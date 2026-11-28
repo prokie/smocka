@@ -41,6 +41,12 @@ impl PongScore {
             .into_iter()
             .find(|&side| self.of(side) >= goals_to_win)
     }
+
+    /// Whether the next goal can decide the match: at least one side is one goal from winning and
+    /// neither has won yet.
+    pub fn is_match_point(&self, goals_to_win: u32) -> bool {
+        self.winner(goals_to_win).is_none() && self.left.max(self.right) + 1 >= goals_to_win
+    }
 }
 
 pub struct ScorePlugin;
@@ -178,5 +184,15 @@ mod tests {
     fn the_side_that_reaches_the_goal_count_wins() {
         assert_eq!(PongScore { left: 3, right: 1 }.winner(3), Some(Side::Left));
         assert_eq!(PongScore { left: 0, right: 3 }.winner(3), Some(Side::Right));
+    }
+
+    #[test]
+    fn match_point_holds_only_when_one_goal_can_decide_the_match() {
+        assert!(!PongScore { left: 3, right: 3 }.is_match_point(5));
+        assert!(PongScore { left: 4, right: 2 }.is_match_point(5));
+        assert!(PongScore { left: 4, right: 4 }.is_match_point(5));
+        assert!(!PongScore { left: 5, right: 4 }.is_match_point(5));
+        assert!(PongScore { left: 0, right: 0 }.is_match_point(1));
+        assert!(!PongScore { left: 1, right: 0 }.is_match_point(1));
     }
 }

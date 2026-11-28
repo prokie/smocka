@@ -27,22 +27,13 @@ every peer can work it out the same way from what it already has.
       angle, instead of a random serve.
 - [ ] **Chaos events** as a lobby setting: multi-ball after a long rally, a paddle that shrinks
       after each goal it scores (a built-in comeback), or a moving obstacle in the middle.
-- [ ] **Match point**: a "MATCH POINT" banner and a zoomed-in camera for the deciding goal.
+- [x] **Match point**: a "MATCH POINT" banner and a zoomed-in camera for the deciding goal. (Done: see `minigames/two_player_pong/match_point.rs`.)
 
 ## Racing
 
-- [x] **Boost pads and slipstream**: pads on the track, and a speed boost for driving close
-      behind another car. Slipstream lets the losers catch up, and makes bumping matter.
-      **Cheap**: the track is the same fixed data on every peer, and drivers already predict
-      every car. (Done: pads are track data, see `minigames/racing/track.rs`, and slipstreams
-      are in `minigames/racing/slipstream.rs`.)
 - [ ] **Drift boost**: a long drift charges a short burst of speed. The skid-mark code already
       works out how much a car is sliding.
 - [ ] **Hazards**: oil slicks dropped from the car, or cones you can knock into others.
-- [x] **New track shapes**: the oval gets old fastest. A figure-eight with a crossing adds crashes
-      for free. (Done: the track is now data, see `minigames/racing/track.rs`.)
-- [x] **A track picker** in the lobby, now that a track is data: the old oval as a quick,
-      flat-out track, the figure-eight as a technical one. (Done: the Track setting.)
 - [ ] **Placement drama**: "FINAL LAP!" and a camera pan across the cars at the finish.
 
 ## Shootout

@@ -1,6 +1,7 @@
 pub mod ball;
 mod collisions;
 pub mod config;
+pub mod match_point;
 pub mod paddles;
 mod pong_input;
 pub mod score;

@@ -5,6 +5,7 @@ use super::PHASE;
 use super::PongInput;
 use super::ball::{Ball, BallPosition};
 use super::config::{BALL_MAX_SPEED, BALL_SIZE, SCORE_FONT_SIZE, WALL_THICKNESS};
+use super::match_point::MatchPointPlugin;
 use super::paddles::{Paddle, PaddlePosition, Side};
 use super::score::PongScore;
 use super::sounds::PongSoundsPlugin;
@@ -50,7 +51,7 @@ pub struct PongVisualsPlugin;
 
 impl Plugin for PongVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(PongSoundsPlugin);
+        app.add_plugins((PongSoundsPlugin, MatchPointPlugin));
         app.add_systems(
             OnEnter(PHASE),
             (spawn_camera, spawn_arena, spawn_score_text, spawn_name_text),
@@ -138,7 +139,7 @@ fn add_ball_sprite(trigger: On<Add<Ball>>, assets: Res<AssetServer>, mut command
     ));
 }
 
-fn sync_ball_transform(
+pub(super) fn sync_ball_transform(
     time: Res<Time<Fixed>>,
     mut balls: Query<Smoothed<BallPosition>, With<Ball>>,
 ) {
