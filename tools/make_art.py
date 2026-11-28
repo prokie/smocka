@@ -872,8 +872,8 @@ def draw_shootout_thumbnail() -> None:
 
 # Sumo
 
-SUMO_INITIAL_RADIUS: Final[float] = 152.0  # minigames::sumo::config::INITIAL_RADIUS
-SUMO_SPAWN_RADIUS: Final[float] = 96.0  # minigames::sumo::config::SPAWN_RADIUS
+SUMO_INITIAL_RADIUS: Final[float] = 172.0  # minigames::sumo::config::INITIAL_RADIUS
+SUMO_SPAWN_RADIUS: Final[float] = 108.0  # minigames::sumo::config::SPAWN_RADIUS
 SUMO_RAMMER_LENGTH: Final[float] = 16.0  # minigames::sumo::config::CAR_LENGTH
 SUMO_RAMMER_WIDTH: Final[float] = 10.0  # minigames::sumo::config::CAR_WIDTH
 SUMO_PIT: Final[RGBA] = (16, 18, 28, 255)

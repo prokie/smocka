@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::car::{SumoCar, SumoCarState, spawn_car_for, spawn_pose};
 use super::config::{
-    INITIAL_RADIUS, MIN_RADIUS, ROUND_COUNTDOWN, ROUND_PAUSE, SHRINK_DELAY, shrink_duration,
+    INITIAL_RADIUS, MIN_RADIUS, ROUND_COUNTDOWN, ROUND_PAUSE, shrink_delay, shrink_duration,
 };
-use super::{PHASE, ROUNDS_SETTING, SHRINK_SPEED_SETTING, SumoSystems};
+use super::{PHASE, ROUNDS_SETTING, SHRINK_DELAY_SETTING, SHRINK_SPEED_SETTING, SumoSystems};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use crate::minigames::settings::MinigameSettings;
@@ -24,7 +24,8 @@ use crate::players::Player;
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SumoRules {
     pub countdown: Duration,
-    pub shrink_delay: Duration,
+    /// When set, overrides the host's `Shrink delay` lobby setting.
+    pub shrink_delay_override: Option<Duration>,
     /// Pause between rounds to show the round winner before resetting.
     pub round_pause: Duration,
     /// When set, overrides the host's `Ring shrink` lobby setting.
@@ -37,7 +38,7 @@ impl Default for SumoRules {
     fn default() -> Self {
         Self {
             countdown: START_COUNTDOWN,
-            shrink_delay: SHRINK_DELAY,
+            shrink_delay_override: None,
             round_pause: ROUND_PAUSE,
             shrink_duration_override: None,
             rounds_override: None,
@@ -266,10 +267,11 @@ fn shrink_platform(
     let duration = rules
         .shrink_duration_override
         .unwrap_or_else(|| shrink_duration(settings.get(SHRINK_SPEED_SETTING)));
+    let delay = rules
+        .shrink_delay_override
+        .unwrap_or_else(|| shrink_delay(settings.get(SHRINK_DELAY_SETTING)));
     let was_shrinking = round.1.shrinking;
-    round
-        .1
-        .advance(time.delta_secs(), rules.shrink_delay, duration);
+    round.1.advance(time.delta_secs(), delay, duration);
     if !was_shrinking && round.1.shrinking {
         info!("Sumo platform is shrinking (round {})", round.1.round);
     }

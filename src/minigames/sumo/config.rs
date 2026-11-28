@@ -54,13 +54,13 @@ pub const DASH_MASS: f32 = 1.5;
 /// Extra impulse multiplier when at least one colliding rammer is mid-dash.
 pub const DASH_BUMP_BONUS: f32 = 1.12;
 
-/// Starting radius of the round Sumo platform, in world units (fits comfortably inside `640×360`
-/// with clear abyss around the rim).
-pub const INITIAL_RADIUS: f32 = 152.0;
+/// Starting radius of the round Sumo platform, in world units (nearly fills the `360`-unit-tall
+/// view, leaving a thin strip of abyss above and below the rim).
+pub const INITIAL_RADIUS: f32 = 172.0;
 /// Smallest radius the platform shrinks down to, so the last cars are forced into contact.
 pub const MIN_RADIUS: f32 = 30.0;
 /// Distance from the centre where cars spawn, facing inward.
-pub const SPAWN_RADIUS: f32 = 96.0;
+pub const SPAWN_RADIUS: f32 = 108.0;
 /// Most players a round of Sumo can seat at once.
 pub const MAX_PLAYERS: usize = 8;
 
@@ -75,8 +75,19 @@ pub const ROUND_PAUSE: Duration = Duration::from_millis(1500);
 /// Countdown before subsequent rounds (round 1 uses [`START_COUNTDOWN`](crate::minigames::countdown::START_COUNTDOWN)).
 pub const ROUND_COUNTDOWN: Duration = Duration::from_secs(2);
 
-/// Grace period after play starts before the platform begins shrinking.
-pub const SHRINK_DELAY: Duration = Duration::from_secs(4);
+/// Choices for the host's `Shrink delay` setting: how long after play starts the platform waits
+/// before it begins shrinking.
+pub const SHRINK_DELAY_LABELS: &[&str] = &["5s", "10s", "15s", "20s", "30s"];
+/// Default choice index (`15s`).
+pub const SHRINK_DELAY_DEFAULT: u32 = 2;
+/// The grace period for each `Shrink delay` choice, matching [`SHRINK_DELAY_LABELS`].
+pub const SHRINK_DELAYS: [Duration; 5] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+    Duration::from_secs(20),
+    Duration::from_secs(30),
+];
 /// Choices for the host's `Ring shrink` setting (`Slow`, `Normal`, `Fast`).
 pub const SHRINK_SPEED_LABELS: &[&str] = &["Slow", "Normal", "Fast"];
 /// Default choice index (`Normal`).
@@ -89,10 +100,31 @@ pub const SHRINK_DURATIONS: [Duration; 3] = [
     Duration::from_secs(15),
 ];
 
+/// Grace period before shrinking for `setting` (an index into [`SHRINK_DELAYS`]).
+pub fn shrink_delay(setting: u32) -> Duration {
+    SHRINK_DELAYS
+        .get(setting as usize)
+        .copied()
+        .unwrap_or(SHRINK_DELAYS[SHRINK_DELAY_DEFAULT as usize])
+}
+
 /// Shrink duration for `setting` (`0` = Slow, `1` = Normal, `2` = Fast).
 pub fn shrink_duration(setting: u32) -> Duration {
     SHRINK_DURATIONS
         .get(setting as usize)
         .copied()
         .unwrap_or(SHRINK_DURATIONS[SHRINK_SPEED_DEFAULT as usize])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SHRINK_DELAY_LABELS, SHRINK_DELAYS};
+
+    #[test]
+    fn every_shrink_delay_label_has_a_matching_delay() {
+        assert_eq!(SHRINK_DELAY_LABELS.len(), SHRINK_DELAYS.len());
+        for (label, delay) in SHRINK_DELAY_LABELS.iter().zip(SHRINK_DELAYS) {
+            assert_eq!(*label, format!("{}s", delay.as_secs()));
+        }
+    }
 }

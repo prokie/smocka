@@ -76,7 +76,7 @@ fn sumo_pair(rules: SumoRules) -> (TestApp, TestApp) {
 fn fast_rules() -> SumoRules {
     SumoRules {
         countdown: Duration::ZERO,
-        shrink_delay: Duration::from_secs(60),
+        shrink_delay_override: Some(Duration::from_secs(60)),
         round_pause: Duration::ZERO,
         shrink_duration_override: None,
         rounds_override: Some(1),
@@ -110,7 +110,7 @@ fn every_player_gets_a_car_facing_the_centre_and_joiners_predict_both() {
 fn cars_wait_for_the_countdown() {
     let (mut host, mut client) = sumo_pair(SumoRules {
         countdown: Duration::from_secs(2),
-        shrink_delay: Duration::from_secs(60),
+        shrink_delay_override: Some(Duration::from_secs(60)),
         round_pause: Duration::ZERO,
         shrink_duration_override: None,
         rounds_override: Some(1),
@@ -166,7 +166,7 @@ fn driving_into_the_other_car_bumps_and_knocks_it_off_the_platform_to_win() {
 fn shrinking_platform_replicates_and_knocks_out_a_car_left_at_the_rim() {
     let (mut host, mut client) = sumo_pair(SumoRules {
         countdown: Duration::ZERO,
-        shrink_delay: Duration::from_millis(50),
+        shrink_delay_override: Some(Duration::from_millis(50)),
         round_pause: Duration::ZERO,
         shrink_duration_override: Some(Duration::from_millis(400)),
         rounds_override: Some(1),
@@ -209,7 +209,7 @@ fn the_host_picks_how_many_rounds_sumo_plays_and_joiners_see_it() {
     let (mut host, mut client, _) = connected_pair();
     *host.0.world_mut().resource_mut::<SumoRules>() = SumoRules {
         countdown: Duration::ZERO,
-        shrink_delay: Duration::from_secs(60),
+        shrink_delay_override: Some(Duration::from_secs(60)),
         round_pause: Duration::from_millis(50),
         shrink_duration_override: None,
         rounds_override: None,

@@ -19,7 +19,8 @@ use super::{Minigame, MinigameInfo};
 use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
 use config::{
-    DEFAULT_ROUNDS, MAX_PLAYERS, MAX_ROUNDS, MIN_ROUNDS, SHRINK_SPEED_DEFAULT, SHRINK_SPEED_LABELS,
+    DEFAULT_ROUNDS, MAX_PLAYERS, MAX_ROUNDS, MIN_ROUNDS, SHRINK_DELAY_DEFAULT, SHRINK_DELAY_LABELS,
+    SHRINK_SPEED_DEFAULT, SHRINK_SPEED_LABELS,
 };
 
 /// The phase a round of Sumo is played in.
@@ -39,6 +40,13 @@ pub const INFO: MinigameInfo = MinigameInfo {
             max: (SHRINK_SPEED_LABELS.len() - 1) as u32,
             default: SHRINK_SPEED_DEFAULT,
             labels: SHRINK_SPEED_LABELS,
+        },
+        Setting {
+            name: "Shrink delay",
+            min: 0,
+            max: (SHRINK_DELAY_LABELS.len() - 1) as u32,
+            default: SHRINK_DELAY_DEFAULT,
+            labels: SHRINK_DELAY_LABELS,
         },
         Setting {
             name: "Rounds",
@@ -74,8 +82,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
 
 /// How fast the platform shrinks, picked by the host (see [`settings`](super::settings)).
 pub const SHRINK_SPEED_SETTING: SettingId = SettingId::new(Minigame::Sumo, 0);
+/// How long the platform waits before it starts shrinking, picked by the host (see
+/// [`settings`](super::settings)).
+pub const SHRINK_DELAY_SETTING: SettingId = SettingId::new(Minigame::Sumo, 1);
 /// How many rounds a game of Sumo plays, picked by the host (see [`settings`](super::settings)).
-pub const ROUNDS_SETTING: SettingId = SettingId::new(Minigame::Sumo, 1);
+pub const ROUNDS_SETTING: SettingId = SettingId::new(Minigame::Sumo, 2);
 
 /// The order Sumo's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -110,13 +121,17 @@ impl Plugin for SumoPlugin {
 
 #[cfg(test)]
 mod tests {
-    use super::{ROUNDS_SETTING, SHRINK_SPEED_SETTING};
+    use super::{ROUNDS_SETTING, SHRINK_DELAY_SETTING, SHRINK_SPEED_SETTING};
 
     #[test]
     fn settings_are_in_sumos_info() {
         let shrink = SHRINK_SPEED_SETTING.setting();
         assert_eq!(shrink.name, "Ring shrink");
         assert_eq!(shrink.label(shrink.default), "Normal");
+
+        let delay = SHRINK_DELAY_SETTING.setting();
+        assert_eq!(delay.name, "Shrink delay");
+        assert_eq!(delay.label(delay.default), "15s");
 
         let rounds = ROUNDS_SETTING.setting();
         assert_eq!(rounds.name, "Rounds");
