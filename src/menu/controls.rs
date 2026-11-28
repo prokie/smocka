@@ -117,10 +117,7 @@ impl Command for OpenControls {
                 screen.spawn(scroll_column(8.0, |list| {
                     for game in Minigame::ALL {
                         list.spawn(label(game.info().name, 24.0, HINT_COLOR));
-                        for action in ControlAction::ALL {
-                            if action.minigame() != game {
-                                continue;
-                            }
+                        for action in ControlAction::of(game) {
                             list.spawn(Node {
                                 column_gap: px(8),
                                 align_items: AlignItems::Center,
@@ -137,7 +134,7 @@ impl Command for OpenControls {
                                 for slot in 0..SLOTS {
                                     let mut button =
                                         row.spawn(control_button(MenuButton::Rebind(action, slot)));
-                                    if action == ControlAction::ALL[0] && slot == 0 {
+                                    if ControlAction::all().next() == Some(action) && slot == 0 {
                                         button.insert(AutoFocus);
                                     }
                                 }
@@ -243,7 +240,7 @@ impl Command for StartRebinding {
 fn describe(action: ControlAction, slot: usize) -> String {
     format!(
         "{}: {}, binding {}",
-        action.minigame().info().name,
+        action.game.info().name,
         action.name(),
         slot + 1
     )
@@ -398,7 +395,12 @@ mod tests {
         Captured, CloseControls, ControlsScreen, OpenControls, Rebinding, ResetControls,
         StartRebinding, capture_control, captured_input, slot_label, update_control_labels,
     };
-    use crate::controls::{Control, ControlAction, Controls, SLOTS};
+    use crate::controls::{Control, ControlAction, Controls, SLOTS, Verb};
+    use crate::minigames::Minigame;
+
+    const THROTTLE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Throttle);
+    const BRAKE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Brake);
+    const STEER_LEFT: ControlAction = ControlAction::new(Minigame::Racing, Verb::Left);
     use crate::menu::MenuButton;
 
     fn captured(
@@ -494,7 +496,7 @@ mod tests {
         world.init_resource::<InputFocus>();
         let button = world.spawn_empty().id();
         world.commands().queue(StartRebinding {
-            action: ControlAction::Throttle,
+            action: THROTTLE,
             slot: 0,
             button,
         });
@@ -516,7 +518,7 @@ mod tests {
         world.run_system_once(capture_control).unwrap();
         assert!(world.contains_resource::<Rebinding>());
         assert_eq!(
-            world.resource::<Controls>().get(ControlAction::Throttle)[0],
+            world.resource::<Controls>().get(THROTTLE)[0],
             Control::Key(KeyCode::KeyW)
         );
 
@@ -524,7 +526,7 @@ mod tests {
         world.run_system_once(capture_control).unwrap();
         assert!(!world.contains_resource::<Rebinding>());
         let controls = world.resource::<Controls>();
-        assert_eq!(slot_label(controls, ControlAction::Throttle, 0), "K");
+        assert_eq!(slot_label(controls, THROTTLE, 0), "K");
         assert_eq!(world.resource::<InputFocus>().get(), Some(button));
     }
 
@@ -545,15 +547,15 @@ mod tests {
         press(&mut world, KeyCode::Backspace);
         world.run_system_once(capture_control).unwrap();
         let controls = world.resource::<Controls>();
-        assert_eq!(slot_label(controls, ControlAction::Throttle, 0), "Up");
-        assert_eq!(slot_label(controls, ControlAction::Throttle, 2), "-");
+        assert_eq!(slot_label(controls, THROTTLE, 0), "Up");
+        assert_eq!(slot_label(controls, THROTTLE, 2), "-");
     }
 
     #[test]
     fn defaults_undo_every_change() {
         let mut world = World::new();
         let mut controls = Controls::default();
-        controls.bind(ControlAction::Brake, 1, Control::Key(KeyCode::Space));
+        controls.bind(BRAKE, 1, Control::Key(KeyCode::Space));
         world.insert_resource(controls);
         world.commands().queue(ResetControls);
         world.flush();
@@ -589,20 +591,20 @@ mod tests {
             .iter(&world)
             .filter(|button| matches!(button, MenuButton::Rebind(..)))
             .count();
-        assert_eq!(bindings, ControlAction::ALL.len() * SLOTS);
+        assert_eq!(bindings, ControlAction::all().count() * SLOTS);
 
         world.run_system_once(update_control_labels).unwrap();
-        assert_eq!(shown(&mut world, ControlAction::Throttle, 2), "Pad RT");
-        assert_eq!(shown(&mut world, ControlAction::SteerLeft, 0), "A");
+        assert_eq!(shown(&mut world, THROTTLE, 2), "Pad RT");
+        assert_eq!(shown(&mut world, STEER_LEFT, 0), "A");
 
         world.insert_resource(Rebinding {
-            action: ControlAction::Throttle,
+            action: THROTTLE,
             slot: 2,
             button: Entity::PLACEHOLDER,
             armed: true,
         });
         world.run_system_once(update_control_labels).unwrap();
-        assert_eq!(shown(&mut world, ControlAction::Throttle, 2), "Press...");
+        assert_eq!(shown(&mut world, THROTTLE, 2), "Press...");
     }
 
     #[test]

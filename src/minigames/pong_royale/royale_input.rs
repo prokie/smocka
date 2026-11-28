@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::arena::Side;
 use super::paddles::Paddle;
-use crate::controls::{ControlAction, Controls, fired, spawn_action};
+use crate::controls::{ControlAction, Controls, Verb, fired, spawn_action};
+use crate::minigames::Minigame;
 
 /// Which way a player is pushing, each -1, 0 or 1: `x` right, `y` up. A paddle on the left or
 /// right moves with `y`, one on the bottom or top with `x`, so players use whichever keys go
@@ -112,23 +113,11 @@ fn spawn_royale_controls(
             DespawnOnExit(PHASE),
         ))
         .id();
-    let bound = |action| controls.get(action);
-    spawn_action::<RoyaleControls, MoveUp>(&mut commands, context, bound(ControlAction::RoyaleUp));
-    spawn_action::<RoyaleControls, MoveDown>(
-        &mut commands,
-        context,
-        bound(ControlAction::RoyaleDown),
-    );
-    spawn_action::<RoyaleControls, MoveLeft>(
-        &mut commands,
-        context,
-        bound(ControlAction::RoyaleLeft),
-    );
-    spawn_action::<RoyaleControls, MoveRight>(
-        &mut commands,
-        context,
-        bound(ControlAction::RoyaleRight),
-    );
+    let bound = |verb| controls.get(ControlAction::new(Minigame::PongRoyale, verb));
+    spawn_action::<RoyaleControls, MoveUp>(&mut commands, context, bound(Verb::Up));
+    spawn_action::<RoyaleControls, MoveDown>(&mut commands, context, bound(Verb::Down));
+    spawn_action::<RoyaleControls, MoveLeft>(&mut commands, context, bound(Verb::Left));
+    spawn_action::<RoyaleControls, MoveRight>(&mut commands, context, bound(Verb::Right));
 }
 
 /// Only this player's own paddle has an [`InputMarker`]; spectators skip this system.

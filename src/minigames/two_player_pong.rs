@@ -19,6 +19,7 @@ use lightyear::prelude::*;
 use super::countdown::{START_COUNTDOWN, StartTick, has_started};
 use super::settings::{Setting, SettingId};
 use super::{Minigame, MinigameInfo};
+use crate::controls::{ControlInfo, Verb};
 use crate::network::is_host;
 use crate::session::SessionPhase;
 use config::{GOALS_TO_WIN, MAX_GOALS_TO_WIN, MIN_GOALS_TO_WIN};
@@ -40,6 +41,16 @@ pub const INFO: MinigameInfo = MinigameInfo {
         default: GOALS_TO_WIN,
         labels: &[],
     }],
+    controls: &[
+        ControlInfo {
+            verb: Verb::Up,
+            name: "Up",
+        },
+        ControlInfo {
+            verb: Verb::Down,
+            name: "Down",
+        },
+    ],
 };
 
 /// How many goals win a game, picked by the host (see [`settings`](super::settings)).

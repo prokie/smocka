@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::car::Car;
-use crate::controls::{ControlAction, Controls, fired, spawn_action};
+use crate::controls::{ControlAction, Controls, Verb, fired, spawn_action};
+use crate::minigames::Minigame;
 
 /// What a player is doing with their car this tick.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
@@ -108,23 +109,11 @@ fn spawn_racing_controls(
             DespawnOnExit(PHASE),
         ))
         .id();
-    let bound = |action| controls.get(action);
-    spawn_action::<RacingControls, Throttle>(
-        &mut commands,
-        context,
-        bound(ControlAction::Throttle),
-    );
-    spawn_action::<RacingControls, Brake>(&mut commands, context, bound(ControlAction::Brake));
-    spawn_action::<RacingControls, SteerLeft>(
-        &mut commands,
-        context,
-        bound(ControlAction::SteerLeft),
-    );
-    spawn_action::<RacingControls, SteerRight>(
-        &mut commands,
-        context,
-        bound(ControlAction::SteerRight),
-    );
+    let bound = |verb| controls.get(ControlAction::new(Minigame::Racing, verb));
+    spawn_action::<RacingControls, Throttle>(&mut commands, context, bound(Verb::Throttle));
+    spawn_action::<RacingControls, Brake>(&mut commands, context, bound(Verb::Brake));
+    spawn_action::<RacingControls, SteerLeft>(&mut commands, context, bound(Verb::Left));
+    spawn_action::<RacingControls, SteerRight>(&mut commands, context, bound(Verb::Right));
 }
 
 /// Only the locally controlled car has an [`InputMarker`]; without one this system is skipped.

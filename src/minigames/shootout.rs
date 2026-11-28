@@ -20,6 +20,7 @@ use bevy::prelude::*;
 use super::countdown::has_started;
 use super::settings::{Setting, SettingId};
 use super::{Minigame, MinigameInfo};
+use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
 use config::{HITS_TO_KNOCK_OUT, MAX_HITS_TO_KNOCK_OUT, MIN_HITS_TO_KNOCK_OUT, SPAWNS};
 
@@ -40,6 +41,28 @@ pub const INFO: MinigameInfo = MinigameInfo {
         default: HITS_TO_KNOCK_OUT,
         labels: &[],
     }],
+    controls: &[
+        ControlInfo {
+            verb: Verb::Up,
+            name: "Move up",
+        },
+        ControlInfo {
+            verb: Verb::Down,
+            name: "Move down",
+        },
+        ControlInfo {
+            verb: Verb::Left,
+            name: "Move left",
+        },
+        ControlInfo {
+            verb: Verb::Right,
+            name: "Move right",
+        },
+        ControlInfo {
+            verb: Verb::Fire,
+            name: "Fire",
+        },
+    ],
 };
 
 /// How many hits knock a gunner out, picked by the host (see [`settings`](super::settings)).

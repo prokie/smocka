@@ -16,6 +16,7 @@ use bevy::prelude::*;
 
 use super::settings::{Setting, SettingId};
 use super::{Minigame, MinigameInfo};
+use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
 use config::{
     DEFAULT_ROUNDS, MAX_PLAYERS, MAX_ROUNDS, MIN_ROUNDS, SHRINK_SPEED_DEFAULT, SHRINK_SPEED_LABELS,
@@ -45,6 +46,24 @@ pub const INFO: MinigameInfo = MinigameInfo {
             max: MAX_ROUNDS,
             default: DEFAULT_ROUNDS,
             labels: &[],
+        },
+    ],
+    controls: &[
+        ControlInfo {
+            verb: Verb::Throttle,
+            name: "Accelerate",
+        },
+        ControlInfo {
+            verb: Verb::Brake,
+            name: "Brake/reverse",
+        },
+        ControlInfo {
+            verb: Verb::Left,
+            name: "Steer left",
+        },
+        ControlInfo {
+            verb: Verb::Right,
+            name: "Steer right",
         },
     ],
 };

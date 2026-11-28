@@ -214,7 +214,8 @@ mod tests {
         LEGACY_NAME_FILE, MAX_NAME_CHARS, SETTINGS_FILE, SavedSettings, clean_name,
         name_from_user_data, name_to_user_data,
     };
-    use crate::controls::{Control, ControlAction, Controls};
+    use crate::controls::{Control, ControlAction, Controls, Verb};
+    use crate::minigames::Minigame;
     use crate::sound::VolumeSettings;
     use bevy::prelude::GamepadButton;
     use std::path::PathBuf;
@@ -233,7 +234,7 @@ mod tests {
         let dir = empty_dir("settings-round-trip");
         let mut controls = Controls::default();
         controls.bind(
-            ControlAction::Throttle,
+            ControlAction::new(Minigame::Racing, Verb::Throttle),
             0,
             Control::Button(GamepadButton::South),
         );

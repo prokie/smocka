@@ -21,6 +21,7 @@ use bevy::prelude::*;
 
 use super::settings::{Setting, SettingId, SettingValues};
 use super::{Minigame, MinigameInfo};
+use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
 use config::{GRID_SLOTS, LAPS, MAX_LAPS, MIN_LAPS};
 use track::TrackId;
@@ -50,6 +51,24 @@ pub const INFO: MinigameInfo = MinigameInfo {
             max: TrackId::ALL.len() as u32 - 1,
             default: TrackId::FigureEight as u32,
             labels: &TrackId::NAMES,
+        },
+    ],
+    controls: &[
+        ControlInfo {
+            verb: Verb::Throttle,
+            name: "Accelerate",
+        },
+        ControlInfo {
+            verb: Verb::Brake,
+            name: "Brake/reverse",
+        },
+        ControlInfo {
+            verb: Verb::Left,
+            name: "Steer left",
+        },
+        ControlInfo {
+            verb: Verb::Right,
+            name: "Steer right",
         },
     ],
 };

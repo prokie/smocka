@@ -17,12 +17,13 @@ pub mod two_player_pong;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::controls::ControlInfo;
+
 /// A minigame the host can start from the lobby. This is also how peers name it to each other.
 ///
 /// It's played in [`SessionPhase::Playing`](crate::session::SessionPhase::Playing). Adding a
 /// minigame takes a variant here (and in [`ALL`](Self::ALL)), its module's `INFO` in
-/// [`info`](Self::info), its plugins in [`MinigamesPlugin`] and [`MinigameVisualsPlugin`], and
-/// the [`ControlAction`](crate::controls::ControlAction)s players bind for it.
+/// [`info`](Self::info), and its plugins in [`MinigamesPlugin`] and [`MinigameVisualsPlugin`].
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Minigame {
     /// Two-player Pong: the two lowest-numbered players play, everyone else watches.
@@ -56,6 +57,9 @@ pub struct MinigameInfo {
     /// What the host can pick before it's played, in the order its settings screen shows them.
     /// The minigame names each with a [`SettingId`](settings::SettingId) const.
     pub settings: &'static [settings::Setting],
+    /// What players can bind controls to, in the order the Controls screen lists them. Each
+    /// [`Verb`](crate::controls::Verb) at most once.
+    pub controls: &'static [ControlInfo],
 }
 
 impl Minigame {

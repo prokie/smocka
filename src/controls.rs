@@ -12,10 +12,13 @@
 //! Players change them on the main menu's Controls screen, and they're remembered between launches
 //! (see [`Controls::load`]).
 
+use std::collections::BTreeMap;
+
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::*;
-use serde::{Deserialize, Serialize};
+use serde::de::IntoDeserializer;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::minigames::Minigame;
 
@@ -29,120 +32,127 @@ pub const SLOTS: usize = 3;
 /// The key that leaves a session, and cancels picking a control. It can't be bound to anything.
 pub const RESERVED_KEY: KeyCode = KeyCode::Escape;
 
-/// Something a player can do in a minigame, and so bind controls to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ControlAction {
-    /// Pong: move the paddle up.
-    PaddleUp,
-    /// Pong: move the paddle down.
-    PaddleDown,
-    /// Racing: speed up.
+/// Something a player can do, named the same in every minigame that has it. A minigame lists the
+/// verbs it uses, and what to call them there, in its
+/// [`MinigameInfo::controls`](crate::minigames::MinigameInfo::controls). A verb has the same
+/// default controls in every minigame (see [`Verb::default_controls`]).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum Verb {
+    /// Move up the screen.
+    Up,
+    /// Move down the screen.
+    Down,
+    /// Move left, or turn anticlockwise.
+    Left,
+    /// Move right, or turn clockwise.
+    Right,
+    /// Speed up.
     Throttle,
-    /// Racing: slow down, then reverse once stopped.
+    /// Slow down, then reverse once stopped.
     Brake,
-    /// Racing: turn anticlockwise.
-    SteerLeft,
-    /// Racing: turn clockwise.
-    SteerRight,
-    /// Shootout: walk up the screen.
-    MoveUp,
-    /// Shootout: walk down the screen.
-    MoveDown,
-    /// Shootout: walk left.
-    MoveLeft,
-    /// Shootout: walk right.
-    MoveRight,
-    /// Shootout: shoot a paint ball.
+    /// Shoot.
     Fire,
-    /// Pong Royale: move a paddle on the left or right side up.
-    RoyaleUp,
-    /// Pong Royale: move a paddle on the left or right side down.
-    RoyaleDown,
-    /// Pong Royale: move a paddle on the bottom or top side left.
-    RoyaleLeft,
-    /// Pong Royale: move a paddle on the bottom or top side right.
-    RoyaleRight,
-    /// Sumo: speed up.
-    SumoThrottle,
-    /// Sumo: slow down, then reverse once stopped.
-    SumoBrake,
-    /// Sumo: turn anticlockwise.
-    SumoSteerLeft,
-    /// Sumo: turn clockwise.
-    SumoSteerRight,
+}
+
+impl Verb {
+    /// What it's bound to until the player changes it: WASD and the arrow keys, mouse click for
+    /// firing, and a gamepad's left stick and triggers.
+    pub const fn default_controls(self) -> [Control; SLOTS] {
+        const fn key(key: KeyCode) -> Control {
+            Control::Key(key)
+        }
+        const fn stick(axis: GamepadAxis, positive: bool) -> Control {
+            Control::Stick { axis, positive }
+        }
+        match self {
+            Verb::Up => [
+                key(KeyCode::KeyW),
+                key(KeyCode::ArrowUp),
+                stick(GamepadAxis::LeftStickY, true),
+            ],
+            Verb::Down => [
+                key(KeyCode::KeyS),
+                key(KeyCode::ArrowDown),
+                stick(GamepadAxis::LeftStickY, false),
+            ],
+            Verb::Left => [
+                key(KeyCode::KeyA),
+                key(KeyCode::ArrowLeft),
+                stick(GamepadAxis::LeftStickX, false),
+            ],
+            Verb::Right => [
+                key(KeyCode::KeyD),
+                key(KeyCode::ArrowRight),
+                stick(GamepadAxis::LeftStickX, true),
+            ],
+            Verb::Throttle => [
+                key(KeyCode::KeyW),
+                key(KeyCode::ArrowUp),
+                Control::Button(GamepadButton::RightTrigger2),
+            ],
+            Verb::Brake => [
+                key(KeyCode::KeyS),
+                key(KeyCode::ArrowDown),
+                Control::Button(GamepadButton::LeftTrigger2),
+            ],
+            Verb::Fire => [
+                Control::Mouse(MouseButton::Left),
+                key(KeyCode::Space),
+                Control::Button(GamepadButton::RightTrigger2),
+            ],
+        }
+    }
+}
+
+/// One thing a minigame lets players do, as its
+/// [`MinigameInfo::controls`](crate::minigames::MinigameInfo::controls) lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlInfo {
+    pub verb: Verb,
+    /// What the Controls screen calls it in this minigame, such as `Steer left` for racing's
+    /// [`Verb::Left`].
+    pub name: &'static str,
+}
+
+/// Something a player can do in one minigame, and so bind controls to. One control can do one
+/// thing per minigame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ControlAction {
+    pub game: Minigame,
+    pub verb: Verb,
 }
 
 impl ControlAction {
-    /// Every action, in the order the Controls screen lists them.
-    pub const ALL: [ControlAction; 19] = [
-        ControlAction::PaddleUp,
-        ControlAction::PaddleDown,
-        ControlAction::Throttle,
-        ControlAction::Brake,
-        ControlAction::SteerLeft,
-        ControlAction::SteerRight,
-        ControlAction::MoveUp,
-        ControlAction::MoveDown,
-        ControlAction::MoveLeft,
-        ControlAction::MoveRight,
-        ControlAction::Fire,
-        ControlAction::RoyaleUp,
-        ControlAction::RoyaleDown,
-        ControlAction::RoyaleLeft,
-        ControlAction::RoyaleRight,
-        ControlAction::SumoThrottle,
-        ControlAction::SumoBrake,
-        ControlAction::SumoSteerLeft,
-        ControlAction::SumoSteerRight,
-    ];
-
-    /// The minigame it's for. One control can do one thing per minigame.
-    pub fn minigame(self) -> Minigame {
-        match self {
-            ControlAction::PaddleUp | ControlAction::PaddleDown => Minigame::TwoPlayerPong,
-            ControlAction::Throttle
-            | ControlAction::Brake
-            | ControlAction::SteerLeft
-            | ControlAction::SteerRight => Minigame::Racing,
-            ControlAction::MoveUp
-            | ControlAction::MoveDown
-            | ControlAction::MoveLeft
-            | ControlAction::MoveRight
-            | ControlAction::Fire => Minigame::Shootout,
-            ControlAction::RoyaleUp
-            | ControlAction::RoyaleDown
-            | ControlAction::RoyaleLeft
-            | ControlAction::RoyaleRight => Minigame::PongRoyale,
-            ControlAction::SumoThrottle
-            | ControlAction::SumoBrake
-            | ControlAction::SumoSteerLeft
-            | ControlAction::SumoSteerRight => Minigame::Sumo,
-        }
+    pub const fn new(game: Minigame, verb: Verb) -> Self {
+        Self { game, verb }
     }
 
-    /// What the Controls screen calls it.
+    /// Every action of every minigame, in the order the Controls screen lists them.
+    pub fn all() -> impl Iterator<Item = ControlAction> {
+        Minigame::ALL.into_iter().flat_map(Self::of)
+    }
+
+    /// `game`'s actions, in the order the Controls screen lists them.
+    pub fn of(game: Minigame) -> impl Iterator<Item = ControlAction> {
+        game.info()
+            .controls
+            .iter()
+            .map(move |control| ControlAction::new(game, control.verb))
+    }
+
+    /// How its minigame lists it, or `None` if its minigame has no such action.
+    fn info(self) -> Option<&'static ControlInfo> {
+        self.game
+            .info()
+            .controls
+            .iter()
+            .find(|control| control.verb == self.verb)
+    }
+
+    /// What the Controls screen calls it: see [`ControlInfo::name`].
     pub fn name(self) -> &'static str {
-        match self {
-            ControlAction::PaddleUp => "Up",
-            ControlAction::PaddleDown => "Down",
-            ControlAction::Throttle => "Accelerate",
-            ControlAction::Brake => "Brake/reverse",
-            ControlAction::SteerLeft => "Steer left",
-            ControlAction::SteerRight => "Steer right",
-            ControlAction::MoveUp => "Move up",
-            ControlAction::MoveDown => "Move down",
-            ControlAction::MoveLeft => "Move left",
-            ControlAction::MoveRight => "Move right",
-            ControlAction::Fire => "Fire",
-            ControlAction::RoyaleUp => "Up",
-            ControlAction::RoyaleDown => "Down",
-            ControlAction::RoyaleLeft => "Left",
-            ControlAction::RoyaleRight => "Right",
-            ControlAction::SumoThrottle => "Accelerate",
-            ControlAction::SumoBrake => "Brake/reverse",
-            ControlAction::SumoSteerLeft => "Steer left",
-            ControlAction::SumoSteerRight => "Steer right",
-        }
+        self.info().map_or("?", |control| control.name)
     }
 }
 
@@ -263,183 +273,118 @@ fn stick_name(axis: GamepadAxis, positive: bool) -> String {
 
 /// This player's controls for every action, up to [`SLOTS`] each. Defaults until the main menu
 /// loads the saved ones (see [`Controls::load`]), so headless tests always play with the defaults.
-#[derive(Resource, Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
-// A field missing from the saved file, such as an action added since, takes its default.
-#[serde(default)]
-pub struct Controls {
-    paddle_up: Vec<Control>,
-    paddle_down: Vec<Control>,
-    throttle: Vec<Control>,
-    brake: Vec<Control>,
-    steer_left: Vec<Control>,
-    steer_right: Vec<Control>,
-    move_up: Vec<Control>,
-    move_down: Vec<Control>,
-    move_left: Vec<Control>,
-    move_right: Vec<Control>,
-    fire: Vec<Control>,
-    royale_up: Vec<Control>,
-    royale_down: Vec<Control>,
-    royale_left: Vec<Control>,
-    royale_right: Vec<Control>,
-    sumo_throttle: Vec<Control>,
-    sumo_brake: Vec<Control>,
-    sumo_steer_left: Vec<Control>,
-    sumo_steer_right: Vec<Control>,
-}
+///
+/// Saved as a table per minigame with a list of controls per [`Verb`]. Reading one fills in the
+/// defaults for actions it's missing (such as ones added since), skips actions that no longer
+/// exist, and also reads the flat table, one list per action, that versions up to 0.1.7 saved.
+#[derive(Resource, Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(transparent)]
+pub struct Controls(BTreeMap<Minigame, BTreeMap<Verb, Vec<Control>>>);
 
 impl Default for Controls {
-    /// WASD and the arrow keys, mouse click for firing, and a gamepad's left stick and triggers.
+    /// Every action's [`Verb::default_controls`].
     fn default() -> Self {
-        let stick = |axis, positive| Control::Stick { axis, positive };
-        Self {
-            paddle_up: vec![
-                Control::Key(KeyCode::KeyW),
-                Control::Key(KeyCode::ArrowUp),
-                stick(GamepadAxis::LeftStickY, true),
-            ],
-            paddle_down: vec![
-                Control::Key(KeyCode::KeyS),
-                Control::Key(KeyCode::ArrowDown),
-                stick(GamepadAxis::LeftStickY, false),
-            ],
-            throttle: vec![
-                Control::Key(KeyCode::KeyW),
-                Control::Key(KeyCode::ArrowUp),
-                Control::Button(GamepadButton::RightTrigger2),
-            ],
-            brake: vec![
-                Control::Key(KeyCode::KeyS),
-                Control::Key(KeyCode::ArrowDown),
-                Control::Button(GamepadButton::LeftTrigger2),
-            ],
-            steer_left: vec![
-                Control::Key(KeyCode::KeyA),
-                Control::Key(KeyCode::ArrowLeft),
-                stick(GamepadAxis::LeftStickX, false),
-            ],
-            steer_right: vec![
-                Control::Key(KeyCode::KeyD),
-                Control::Key(KeyCode::ArrowRight),
-                stick(GamepadAxis::LeftStickX, true),
-            ],
-            move_up: vec![
-                Control::Key(KeyCode::KeyW),
-                Control::Key(KeyCode::ArrowUp),
-                stick(GamepadAxis::LeftStickY, true),
-            ],
-            move_down: vec![
-                Control::Key(KeyCode::KeyS),
-                Control::Key(KeyCode::ArrowDown),
-                stick(GamepadAxis::LeftStickY, false),
-            ],
-            move_left: vec![
-                Control::Key(KeyCode::KeyA),
-                Control::Key(KeyCode::ArrowLeft),
-                stick(GamepadAxis::LeftStickX, false),
-            ],
-            move_right: vec![
-                Control::Key(KeyCode::KeyD),
-                Control::Key(KeyCode::ArrowRight),
-                stick(GamepadAxis::LeftStickX, true),
-            ],
-            fire: vec![
-                Control::Mouse(MouseButton::Left),
-                Control::Key(KeyCode::Space),
-                Control::Button(GamepadButton::RightTrigger2),
-            ],
-            royale_up: vec![
-                Control::Key(KeyCode::KeyW),
-                Control::Key(KeyCode::ArrowUp),
-                stick(GamepadAxis::LeftStickY, true),
-            ],
-            royale_down: vec![
-                Control::Key(KeyCode::KeyS),
-                Control::Key(KeyCode::ArrowDown),
-                stick(GamepadAxis::LeftStickY, false),
-            ],
-            royale_left: vec![
-                Control::Key(KeyCode::KeyA),
-                Control::Key(KeyCode::ArrowLeft),
-                stick(GamepadAxis::LeftStickX, false),
-            ],
-            royale_right: vec![
-                Control::Key(KeyCode::KeyD),
-                Control::Key(KeyCode::ArrowRight),
-                stick(GamepadAxis::LeftStickX, true),
-            ],
-            sumo_throttle: vec![
-                Control::Key(KeyCode::KeyW),
-                Control::Key(KeyCode::ArrowUp),
-                Control::Button(GamepadButton::RightTrigger2),
-            ],
-            sumo_brake: vec![
-                Control::Key(KeyCode::KeyS),
-                Control::Key(KeyCode::ArrowDown),
-                Control::Button(GamepadButton::LeftTrigger2),
-            ],
-            sumo_steer_left: vec![
-                Control::Key(KeyCode::KeyA),
-                Control::Key(KeyCode::ArrowLeft),
-                stick(GamepadAxis::LeftStickX, false),
-            ],
-            sumo_steer_right: vec![
-                Control::Key(KeyCode::KeyD),
-                Control::Key(KeyCode::ArrowRight),
-                stick(GamepadAxis::LeftStickX, true),
-            ],
+        let mut controls = Self(BTreeMap::new());
+        for action in ControlAction::all() {
+            *controls.get_mut(action) = action.verb.default_controls().to_vec();
         }
+        controls
     }
+}
+
+impl<'de> Deserialize<'de> for Controls {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// One entry of the saved table.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Entry {
+            /// A minigame's controls, by verb.
+            Game(BTreeMap<String, Vec<Control>>),
+            /// One action's controls, as versions up to 0.1.7 saved them.
+            Legacy(Vec<Control>),
+        }
+
+        let mut controls = Controls::default();
+        let mut migrated = false;
+        for (key, entry) in BTreeMap::<String, Entry>::deserialize(deserializer)? {
+            match entry {
+                Entry::Game(verbs) => {
+                    let Some(game) = parse_key::<Minigame>(&key) else {
+                        warn!("Ignoring saved controls for unknown minigame {key:?}");
+                        continue;
+                    };
+                    for (verb, bound) in verbs {
+                        match parse_key::<Verb>(&verb).map(|verb| ControlAction::new(game, verb)) {
+                            Some(action) if action.info().is_some() => {
+                                *controls.get_mut(action) = bound;
+                            }
+                            _ => warn!("Ignoring saved controls for unknown action {key}.{verb}"),
+                        }
+                    }
+                }
+                Entry::Legacy(bound) => match legacy_action(&key) {
+                    Some(action) => {
+                        *controls.get_mut(action) = bound;
+                        migrated = true;
+                    }
+                    None => warn!("Ignoring saved controls for unknown action {key:?}"),
+                },
+            }
+        }
+        if migrated {
+            info!("Read controls saved by an older version; the next save updates them");
+        }
+        Ok(controls)
+    }
+}
+
+/// `key` read as a `T` named by it, such as `"Racing"` as [`Minigame::Racing`].
+fn parse_key<'a, T: Deserialize<'a>>(key: &'a str) -> Option<T> {
+    T::deserialize(IntoDeserializer::<serde::de::value::Error>::into_deserializer(key)).ok()
+}
+
+/// The action a key of the flat controls table that versions up to 0.1.7 saved stands for.
+fn legacy_action(key: &str) -> Option<ControlAction> {
+    let (game, verb) = match key {
+        "paddle_up" => (Minigame::TwoPlayerPong, Verb::Up),
+        "paddle_down" => (Minigame::TwoPlayerPong, Verb::Down),
+        "throttle" => (Minigame::Racing, Verb::Throttle),
+        "brake" => (Minigame::Racing, Verb::Brake),
+        "steer_left" => (Minigame::Racing, Verb::Left),
+        "steer_right" => (Minigame::Racing, Verb::Right),
+        "move_up" => (Minigame::Shootout, Verb::Up),
+        "move_down" => (Minigame::Shootout, Verb::Down),
+        "move_left" => (Minigame::Shootout, Verb::Left),
+        "move_right" => (Minigame::Shootout, Verb::Right),
+        "fire" => (Minigame::Shootout, Verb::Fire),
+        "royale_up" => (Minigame::PongRoyale, Verb::Up),
+        "royale_down" => (Minigame::PongRoyale, Verb::Down),
+        "royale_left" => (Minigame::PongRoyale, Verb::Left),
+        "royale_right" => (Minigame::PongRoyale, Verb::Right),
+        "sumo_throttle" => (Minigame::Sumo, Verb::Throttle),
+        "sumo_brake" => (Minigame::Sumo, Verb::Brake),
+        "sumo_steer_left" => (Minigame::Sumo, Verb::Left),
+        "sumo_steer_right" => (Minigame::Sumo, Verb::Right),
+        _ => return None,
+    };
+    Some(ControlAction::new(game, verb))
 }
 
 impl Controls {
     /// The controls bound to `action`, in slot order.
     pub fn get(&self, action: ControlAction) -> &[Control] {
-        match action {
-            ControlAction::PaddleUp => &self.paddle_up,
-            ControlAction::PaddleDown => &self.paddle_down,
-            ControlAction::Throttle => &self.throttle,
-            ControlAction::Brake => &self.brake,
-            ControlAction::SteerLeft => &self.steer_left,
-            ControlAction::SteerRight => &self.steer_right,
-            ControlAction::MoveUp => &self.move_up,
-            ControlAction::MoveDown => &self.move_down,
-            ControlAction::MoveLeft => &self.move_left,
-            ControlAction::MoveRight => &self.move_right,
-            ControlAction::Fire => &self.fire,
-            ControlAction::RoyaleUp => &self.royale_up,
-            ControlAction::RoyaleDown => &self.royale_down,
-            ControlAction::RoyaleLeft => &self.royale_left,
-            ControlAction::RoyaleRight => &self.royale_right,
-            ControlAction::SumoThrottle => &self.sumo_throttle,
-            ControlAction::SumoBrake => &self.sumo_brake,
-            ControlAction::SumoSteerLeft => &self.sumo_steer_left,
-            ControlAction::SumoSteerRight => &self.sumo_steer_right,
-        }
+        self.0
+            .get(&action.game)
+            .and_then(|verbs| verbs.get(&action.verb))
+            .map_or(&[], Vec::as_slice)
     }
 
     fn get_mut(&mut self, action: ControlAction) -> &mut Vec<Control> {
-        match action {
-            ControlAction::PaddleUp => &mut self.paddle_up,
-            ControlAction::PaddleDown => &mut self.paddle_down,
-            ControlAction::Throttle => &mut self.throttle,
-            ControlAction::Brake => &mut self.brake,
-            ControlAction::SteerLeft => &mut self.steer_left,
-            ControlAction::SteerRight => &mut self.steer_right,
-            ControlAction::MoveUp => &mut self.move_up,
-            ControlAction::MoveDown => &mut self.move_down,
-            ControlAction::MoveLeft => &mut self.move_left,
-            ControlAction::MoveRight => &mut self.move_right,
-            ControlAction::Fire => &mut self.fire,
-            ControlAction::RoyaleUp => &mut self.royale_up,
-            ControlAction::RoyaleDown => &mut self.royale_down,
-            ControlAction::RoyaleLeft => &mut self.royale_left,
-            ControlAction::RoyaleRight => &mut self.royale_right,
-            ControlAction::SumoThrottle => &mut self.sumo_throttle,
-            ControlAction::SumoBrake => &mut self.sumo_brake,
-            ControlAction::SumoSteerLeft => &mut self.sumo_steer_left,
-            ControlAction::SumoSteerRight => &mut self.sumo_steer_right,
-        }
+        self.0
+            .entry(action.game)
+            .or_default()
+            .entry(action.verb)
+            .or_default()
     }
 
     /// Bind `control` to `action`'s `slot` (from 0 to [`SLOTS`]), in place of what was there, or
@@ -466,8 +411,8 @@ impl Controls {
             keep
         });
         let mut taken_from = None;
-        for other in ControlAction::ALL {
-            if other != action && other.minigame() == action.minigame() {
+        for other in ControlAction::of(action.game) {
+            if other != action {
                 let list = self.get_mut(other);
                 let before = list.len();
                 list.retain(|bound| *bound != control);
@@ -490,8 +435,8 @@ impl Controls {
     /// never the [`RESERVED_KEY`].
     pub fn sanitized(mut self) -> Self {
         let mut seen: Vec<(Minigame, Control)> = Vec::new();
-        for action in ControlAction::ALL {
-            let game = action.minigame();
+        for action in ControlAction::all() {
+            let game = action.game;
             let list = self.get_mut(action);
             list.retain(|&control| {
                 let keep =
@@ -572,17 +517,38 @@ fn log_gamepad_connections(mut connections: MessageReader<GamepadConnectionEvent
 mod tests {
     use bevy::prelude::*;
 
-    use super::{Control, ControlAction, Controls, RESERVED_KEY, SLOTS};
+    use super::{Control, ControlAction, Controls, RESERVED_KEY, SLOTS, Verb};
+    use crate::minigames::Minigame;
 
     const W: Control = Control::Key(KeyCode::KeyW);
     const UP: Control = Control::Key(KeyCode::ArrowUp);
     const K: Control = Control::Key(KeyCode::KeyK);
     const RT: Control = Control::Button(GamepadButton::RightTrigger2);
 
+    const THROTTLE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Throttle);
+    const BRAKE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Brake);
+    const STEER_LEFT: ControlAction = ControlAction::new(Minigame::Racing, Verb::Left);
+    const PADDLE_UP: ControlAction = ControlAction::new(Minigame::TwoPlayerPong, Verb::Up);
+    const SUMO_LEFT: ControlAction = ControlAction::new(Minigame::Sumo, Verb::Left);
+
+    #[test]
+    fn every_minigame_lists_each_verb_once() {
+        for game in Minigame::ALL {
+            let verbs: Vec<Verb> = ControlAction::of(game).map(|action| action.verb).collect();
+            assert!(!verbs.is_empty(), "{game:?} has no controls");
+            for (index, verb) in verbs.iter().enumerate() {
+                assert!(
+                    !verbs[..index].contains(verb),
+                    "{game:?} lists {verb:?} twice"
+                );
+            }
+        }
+    }
+
     #[test]
     fn every_action_has_keys_and_a_gamepad_control_by_default() {
         let controls = Controls::default();
-        for action in ControlAction::ALL {
+        for action in ControlAction::all() {
             let bound = controls.get(action);
             assert_eq!(bound.len(), SLOTS, "{action:?}");
             assert!(
@@ -600,78 +566,151 @@ mod tests {
     #[test]
     fn binding_a_slot_replaces_what_was_there() {
         let mut controls = Controls::default();
-        assert_eq!(controls.bind(ControlAction::Throttle, 2, K), None);
-        assert_eq!(controls.get(ControlAction::Throttle), [W, UP, K]);
+        assert_eq!(controls.bind(THROTTLE, 2, K), None);
+        assert_eq!(controls.get(THROTTLE), [W, UP, K]);
     }
 
     #[test]
     fn binding_an_empty_slot_adds_after_the_others() {
         let mut controls = Controls::default();
-        controls.clear(ControlAction::Throttle, 0);
-        controls.clear(ControlAction::Throttle, 0);
-        assert_eq!(controls.get(ControlAction::Throttle), [RT]);
-        controls.bind(ControlAction::Throttle, 2, K);
-        assert_eq!(controls.get(ControlAction::Throttle), [RT, K]);
+        controls.clear(THROTTLE, 0);
+        controls.clear(THROTTLE, 0);
+        assert_eq!(controls.get(THROTTLE), [RT]);
+        controls.bind(THROTTLE, 2, K);
+        assert_eq!(controls.get(THROTTLE), [RT, K]);
     }
 
     #[test]
     fn a_control_moved_within_an_action_leaves_its_old_slot() {
         let mut controls = Controls::default();
-        controls.bind(ControlAction::Throttle, 2, W);
-        assert_eq!(controls.get(ControlAction::Throttle), [UP, W]);
+        controls.bind(THROTTLE, 2, W);
+        assert_eq!(controls.get(THROTTLE), [UP, W]);
     }
 
     #[test]
     fn a_control_taken_by_another_action_of_the_minigame_leaves_the_first() {
         let mut controls = Controls::default();
-        let taken_from = controls.bind(ControlAction::Brake, 0, W);
-        assert_eq!(taken_from, Some(ControlAction::Throttle));
-        assert_eq!(controls.get(ControlAction::Throttle), [UP, RT]);
-        assert_eq!(controls.get(ControlAction::Brake)[0], W);
+        let taken_from = controls.bind(BRAKE, 0, W);
+        assert_eq!(taken_from, Some(THROTTLE));
+        assert_eq!(controls.get(THROTTLE), [UP, RT]);
+        assert_eq!(controls.get(BRAKE)[0], W);
         // Pong keeps W: it's another minigame.
-        assert_eq!(controls.get(ControlAction::PaddleUp)[0], W);
+        assert_eq!(controls.get(PADDLE_UP)[0], W);
     }
 
     #[test]
     fn clearing_a_slot_moves_the_rest_up() {
         let mut controls = Controls::default();
-        assert_eq!(controls.clear(ControlAction::Throttle, 0), Some(W));
-        assert_eq!(controls.get(ControlAction::Throttle), [UP, RT]);
-        assert_eq!(controls.clear(ControlAction::Throttle, 2), None);
+        assert_eq!(controls.clear(THROTTLE, 0), Some(W));
+        assert_eq!(controls.get(THROTTLE), [UP, RT]);
+        assert_eq!(controls.clear(THROTTLE, 2), None);
     }
 
     #[test]
     fn edited_controls_are_made_safe() {
-        let controls = Controls {
-            throttle: vec![W, Control::Key(RESERVED_KEY), UP, RT, K],
-            brake: vec![W, Control::Key(KeyCode::KeyS)],
-            ..Controls::default()
-        };
+        let mut controls = Controls::default();
+        *controls.get_mut(THROTTLE) = vec![W, Control::Key(RESERVED_KEY), UP, RT, K];
+        *controls.get_mut(BRAKE) = vec![W, Control::Key(KeyCode::KeyS)];
         let controls = controls.sanitized();
-        assert_eq!(controls.get(ControlAction::Throttle), [W, UP, RT]);
-        assert_eq!(
-            controls.get(ControlAction::Brake),
-            [Control::Key(KeyCode::KeyS)]
-        );
-        assert_eq!(controls.get(ControlAction::PaddleUp)[0], W);
+        assert_eq!(controls.get(THROTTLE), [W, UP, RT]);
+        assert_eq!(controls.get(BRAKE), [Control::Key(KeyCode::KeyS)]);
+        assert_eq!(controls.get(PADDLE_UP)[0], W);
     }
 
     #[test]
     fn controls_survive_a_trip_through_the_settings_file() {
         let mut controls = Controls::default();
-        controls.bind(ControlAction::SteerLeft, 1, RT);
+        controls.bind(STEER_LEFT, 1, RT);
         let text = toml::to_string_pretty(&controls).unwrap();
         assert_eq!(toml::from_str::<Controls>(&text).unwrap(), controls);
     }
 
     #[test]
-    fn actions_missing_from_the_file_get_their_defaults() {
-        let controls: Controls = toml::from_str("throttle = [{ Key = \"KeyK\" }]").unwrap();
-        assert_eq!(controls.get(ControlAction::Throttle), [K]);
+    fn controls_are_saved_by_minigame_and_verb() {
+        let text = toml::to_string_pretty(&Controls::default()).unwrap();
+        let table: toml::Table = toml::from_str(&text).unwrap();
         assert_eq!(
-            controls.get(ControlAction::Brake),
-            Controls::default().get(ControlAction::Brake)
+            table["Racing"]["throttle"].as_array().map(Vec::len),
+            Some(SLOTS)
         );
+        assert_eq!(table["Sumo"]["left"].as_array().map(Vec::len), Some(SLOTS));
+    }
+
+    #[test]
+    fn actions_missing_from_the_file_get_their_defaults() {
+        let controls: Controls =
+            toml::from_str("[Racing]\nthrottle = [{ Key = \"KeyK\" }]").unwrap();
+        assert_eq!(controls.get(THROTTLE), [K]);
+        assert_eq!(controls.get(BRAKE), Controls::default().get(BRAKE));
+        assert_eq!(controls.get(PADDLE_UP), Controls::default().get(PADDLE_UP));
+    }
+
+    #[test]
+    fn unknown_actions_in_the_file_are_skipped() {
+        let text = "jump = [{ Key = \"KeyK\" }]\n\
+                    [Racing]\nthrottle = [{ Key = \"KeyK\" }]\nfire = []\nfly = []\n\
+                    [Chess]\nup = []\n";
+        let controls: Controls = toml::from_str(text).unwrap();
+        assert_eq!(controls.get(THROTTLE), [K]);
+        let racing: Vec<Verb> = ControlAction::of(Minigame::Racing)
+            .map(|action| action.verb)
+            .collect();
+        assert!(!racing.contains(&Verb::Fire));
+        let mut expected = Controls::default();
+        *expected.get_mut(THROTTLE) = vec![K];
+        assert_eq!(controls, expected);
+    }
+
+    #[test]
+    fn controls_saved_by_older_versions_are_kept() {
+        // As 0.1.7 wrote them.
+        let text = "paddle_up = []\n\
+                    [[throttle]]\nKey = \"KeyK\"\n\
+                    [[sumo_steer_left]]\nButton = \"RightTrigger2\"\n\
+                    [[steer_right]]\n[steer_right.Stick]\naxis = \"RightStickX\"\npositive = true\n";
+        let controls: Controls = toml::from_str(text).unwrap();
+        assert_eq!(controls.get(THROTTLE), [K]);
+        assert_eq!(controls.get(PADDLE_UP), []);
+        assert_eq!(controls.get(SUMO_LEFT), [RT]);
+        let right_stick = Control::Stick {
+            axis: GamepadAxis::RightStickX,
+            positive: true,
+        };
+        assert_eq!(
+            controls.get(ControlAction::new(Minigame::Racing, Verb::Right)),
+            [right_stick]
+        );
+        assert_eq!(controls.get(BRAKE), Controls::default().get(BRAKE));
+    }
+
+    #[test]
+    fn every_old_action_name_still_has_an_action() {
+        let old = [
+            "paddle_up",
+            "paddle_down",
+            "throttle",
+            "brake",
+            "steer_left",
+            "steer_right",
+            "move_up",
+            "move_down",
+            "move_left",
+            "move_right",
+            "fire",
+            "royale_up",
+            "royale_down",
+            "royale_left",
+            "royale_right",
+            "sumo_throttle",
+            "sumo_brake",
+            "sumo_steer_left",
+            "sumo_steer_right",
+        ];
+        let actions: Vec<ControlAction> = old
+            .iter()
+            .map(|key| super::legacy_action(key).unwrap_or_else(|| panic!("{key}")))
+            .collect();
+        assert_eq!(actions, ControlAction::all().collect::<Vec<_>>());
     }
 
     #[test]

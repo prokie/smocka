@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::car::SumoCar;
-use crate::controls::{ControlAction, Controls, fired, spawn_action};
+use crate::controls::{ControlAction, Controls, Verb, fired, spawn_action};
+use crate::minigames::Minigame;
 
 /// What a player is doing with their Sumo car this tick.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
@@ -108,27 +109,11 @@ fn spawn_sumo_controls(
             DespawnOnExit(PHASE),
         ))
         .id();
-    let bound = |action| controls.get(action);
-    spawn_action::<SumoControls, SumoThrottle>(
-        &mut commands,
-        context,
-        bound(ControlAction::SumoThrottle),
-    );
-    spawn_action::<SumoControls, SumoBrake>(
-        &mut commands,
-        context,
-        bound(ControlAction::SumoBrake),
-    );
-    spawn_action::<SumoControls, SumoSteerLeft>(
-        &mut commands,
-        context,
-        bound(ControlAction::SumoSteerLeft),
-    );
-    spawn_action::<SumoControls, SumoSteerRight>(
-        &mut commands,
-        context,
-        bound(ControlAction::SumoSteerRight),
-    );
+    let bound = |verb| controls.get(ControlAction::new(Minigame::Sumo, verb));
+    spawn_action::<SumoControls, SumoThrottle>(&mut commands, context, bound(Verb::Throttle));
+    spawn_action::<SumoControls, SumoBrake>(&mut commands, context, bound(Verb::Brake));
+    spawn_action::<SumoControls, SumoSteerLeft>(&mut commands, context, bound(Verb::Left));
+    spawn_action::<SumoControls, SumoSteerRight>(&mut commands, context, bound(Verb::Right));
 }
 
 fn buffer_sumo_input(

@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::gunner::{Gunner, GunnerState, normalize_angle};
 use crate::camera::GameplayCamera;
-use crate::controls::{ControlAction, Controls, fired, spawn_action};
+use crate::controls::{ControlAction, Controls, Verb, fired, spawn_action};
+use crate::minigames::Minigame;
 
 /// How far the right stick must be pushed to aim (0 to 1). Smaller than
 /// [`ACTUATION`](crate::controls::ACTUATION) so aiming feels responsive, while ignoring drift at
@@ -223,24 +224,12 @@ fn spawn_shootout_controls(
             DespawnOnExit(PHASE),
         ))
         .id();
-    let bound = |action| controls.get(action);
-    spawn_action::<ShootoutControls, MoveUp>(&mut commands, context, bound(ControlAction::MoveUp));
-    spawn_action::<ShootoutControls, MoveDown>(
-        &mut commands,
-        context,
-        bound(ControlAction::MoveDown),
-    );
-    spawn_action::<ShootoutControls, MoveLeft>(
-        &mut commands,
-        context,
-        bound(ControlAction::MoveLeft),
-    );
-    spawn_action::<ShootoutControls, MoveRight>(
-        &mut commands,
-        context,
-        bound(ControlAction::MoveRight),
-    );
-    spawn_action::<ShootoutControls, Fire>(&mut commands, context, bound(ControlAction::Fire));
+    let bound = |verb| controls.get(ControlAction::new(Minigame::Shootout, verb));
+    spawn_action::<ShootoutControls, MoveUp>(&mut commands, context, bound(Verb::Up));
+    spawn_action::<ShootoutControls, MoveDown>(&mut commands, context, bound(Verb::Down));
+    spawn_action::<ShootoutControls, MoveLeft>(&mut commands, context, bound(Verb::Left));
+    spawn_action::<ShootoutControls, MoveRight>(&mut commands, context, bound(Verb::Right));
+    spawn_action::<ShootoutControls, Fire>(&mut commands, context, bound(Verb::Fire));
 }
 
 /// This player's bound shootout actions, read by [`buffer_shootout_input`].

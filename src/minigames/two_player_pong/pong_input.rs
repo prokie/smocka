@@ -7,7 +7,8 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
-use crate::controls::{ControlAction, Controls, fired, spawn_action};
+use crate::controls::{ControlAction, Controls, Verb, fired, spawn_action};
+use crate::minigames::Minigame;
 use crate::minigames::two_player_pong::paddles::Paddle;
 
 /// The input a player sends each tick to control their paddle.
@@ -94,12 +95,12 @@ fn spawn_pong_controls(
     spawn_action::<PongControls, PaddleUp>(
         &mut commands,
         context,
-        controls.get(ControlAction::PaddleUp),
+        controls.get(ControlAction::new(Minigame::TwoPlayerPong, Verb::Up)),
     );
     spawn_action::<PongControls, PaddleDown>(
         &mut commands,
         context,
-        controls.get(ControlAction::PaddleDown),
+        controls.get(ControlAction::new(Minigame::TwoPlayerPong, Verb::Down)),
     );
 }
 

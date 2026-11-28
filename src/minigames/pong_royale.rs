@@ -23,6 +23,7 @@ use bevy::prelude::*;
 use super::countdown::{START_COUNTDOWN, has_started};
 use super::settings::{Setting, SettingId};
 use super::{Minigame, MinigameInfo};
+use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
 use arena::Side;
 use config::{LIVES, MAX_LIVES, MIN_LIVES};
@@ -44,6 +45,24 @@ pub const INFO: MinigameInfo = MinigameInfo {
         default: LIVES,
         labels: &[],
     }],
+    controls: &[
+        ControlInfo {
+            verb: Verb::Up,
+            name: "Up",
+        },
+        ControlInfo {
+            verb: Verb::Down,
+            name: "Down",
+        },
+        ControlInfo {
+            verb: Verb::Left,
+            name: "Left",
+        },
+        ControlInfo {
+            verb: Verb::Right,
+            name: "Right",
+        },
+    ],
 };
 
 /// How many lives each player starts with, picked by the host (see [`settings`](super::settings)).
