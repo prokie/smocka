@@ -158,7 +158,7 @@ pub const FIGURE_EIGHT: Layout = Layout {
     thumbnail: "minigames/racing/figure_eight_thumbnail.png",
 };
 
-const FIGURE_EIGHT_PIECES: [Piece; 39] = [
+const FIGURE_EIGHT_PIECES: [Piece; 41] = [
     Piece::Checkpoint,
     // The start straight, across the crossing, with a boost past it.
     Piece::Straight(320.0),
@@ -168,7 +168,9 @@ const FIGURE_EIGHT_PIECES: [Piece; 39] = [
     Piece::Checkpoint,
     Piece::Straight(170.0),
     left(90.0, 90.0),
-    Piece::Straight(40.0),
+    Piece::Straight(20.0),
+    Piece::Checkpoint,
+    Piece::Straight(20.0),
     // The dip: down into the infield and back up, with a checkpoint at the bottom so it can't
     // be skipped across the grass.
     left(50.0, 90.0),
