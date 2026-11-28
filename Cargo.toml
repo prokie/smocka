@@ -1,10 +1,14 @@
+[workspace]
+members = [".", "crates/smocka-relay"]
+
 [package]
 name = "smocka"
-version = "0.1.9"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 
 [dependencies]
+smocka-relay = { path = "crates/smocka-relay" }
 bevy = { version = "0.20.1", default-features = false, features = [
     "2d",
     "ui",

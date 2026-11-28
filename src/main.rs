@@ -6,9 +6,12 @@ use bevy::audio::Volume;
 use bevy::ecs::error::warn;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition};
-use smocka::config::network::{HOST_ADDR, SERVER_ADDR};
+use smocka::config::network::{DEFAULT_RELAY_ADDR, HOST_ADDR, SERVER_ADDR};
 use smocka::menu::MenuPlugin;
-use smocka::network::{HostSession, JoinSession, LagPreset, SimulatedLag, parse_address};
+use smocka::network::{
+    HostSession, JoinRoomSession, JoinSession, JoinTarget, LagPreset, RelayConfig, SimulatedLag,
+    parse_join_target,
+};
 use smocka::profile::{LastAddress, LocalProfile, clean_name};
 use smocka::{SmockaPlugin, camera, minigames, sound};
 
@@ -18,8 +21,8 @@ enum Launch {
     Menu,
     /// `cargo run -- host`: host straight away.
     Host,
-    /// `cargo run -- join [address]`: join straight away (default: a host on this machine).
-    Join(std::net::SocketAddr),
+    /// `cargo run -- join [code|address]`: join straight away (default: a host on this machine).
+    Join(JoinTarget),
 }
 
 /// Where to put the window, to test two players side by side: the left or right half
@@ -78,18 +81,24 @@ fn main() {
         .iter()
         .find_map(|flag| flag.strip_prefix("--name="))
         .map(clean_name);
+    // `--relay=host:port` overrides the default relay; `--relay=off` disables room codes (LAN only).
+    let relay_spec = flags
+        .iter()
+        .find_map(|flag| flag.strip_prefix("--relay="))
+        .unwrap_or(DEFAULT_RELAY_ADDR)
+        .to_string();
     let mut args = positional.into_iter();
     let launch = match args.next().as_deref() {
         Some("host") => Launch::Host,
         Some("join") => match args.next() {
-            Some(typed) => match parse_address(&typed) {
-                Some(addr) => Launch::Join(addr),
+            Some(typed) => match parse_join_target(&typed) {
+                Some(target) => Launch::Join(target),
                 None => {
-                    eprintln!("Not an address: {typed}");
+                    eprintln!("Not an address or 4-letter room code: {typed}");
                     std::process::exit(2);
                 }
             },
-            None => Launch::Join(SERVER_ADDR),
+            None => Launch::Join(JoinTarget::Direct(SERVER_ADDR)),
         },
         _ => Launch::Menu,
     };
@@ -106,6 +115,10 @@ fn main() {
         SmockaPlugin,
     ));
 
+    let relay_config = RelayConfig::from_endpoint(&relay_spec);
+    info!("Relay endpoint: {}", relay_config.describe());
+    app.insert_resource(relay_config);
+
     if let Some(lag) = lag {
         info!("Lag is on (--lag={lag}): sessions will be slower than this network is");
         app.insert_resource(SimulatedLag::from(lag));
@@ -118,7 +131,7 @@ fn main() {
         app.insert_resource(LocalProfile { name });
     }
     // If the join fails, the main menu offers the same address again, without saving it.
-    if let Launch::Join(addr) = launch {
+    if let Launch::Join(JoinTarget::Direct(addr)) = launch {
         app.insert_resource(LastAddress(addr.to_string()));
     }
     if let Some(half) = half {
@@ -130,7 +143,12 @@ fn main() {
         Launch::Menu => {}
         // A failure stays in the main menu, which shows why.
         Launch::Host => commands.queue_handled(HostSession { addr: HOST_ADDR }, warn),
-        Launch::Join(addr) => commands.queue_handled(JoinSession { addr }, warn),
+        Launch::Join(JoinTarget::Direct(addr)) => {
+            commands.queue_handled(JoinSession { addr }, warn);
+        }
+        Launch::Join(JoinTarget::RoomCode(code)) => {
+            commands.queue_handled(JoinRoomSession { code }, warn);
+        }
     });
 
     app.run();

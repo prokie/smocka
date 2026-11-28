@@ -14,7 +14,7 @@ use super::widgets::{
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
 use crate::minigames::Minigame;
 use crate::minigames::settings::PublishedSettings;
-use crate::network::Hosting;
+use crate::network::{Hosting, RelayRoomStatus, SessionRoomCode};
 use crate::party::PartyRounds;
 use crate::players::{
     PLAYER_COLORS, PickColor, Player, color_is_free, local_peer_id, player_color,
@@ -33,6 +33,22 @@ pub struct PlayerList;
 /// The line under the player list saying what happens next.
 #[derive(Component)]
 pub struct LobbyHint;
+
+/// Row showing the relay room code (e.g. `Room code: K7QM`) and `[Copy]` button when online.
+#[derive(Component)]
+pub struct RoomCodeBar;
+
+/// Text inside [`RoomCodeBar`].
+#[derive(Component)]
+pub struct RoomCodeText;
+
+/// `[Copy]` button inside [`RoomCodeBar`]; briefly shows `"Copied!"` after activation.
+#[derive(Component)]
+pub struct CopyRoomCodeButton {
+    pub copied_timer: Timer,
+}
+
+const COPIED_FEEDBACK_SECONDS: f32 = 1.5;
 
 /// A minigame's thumbnail on its tile in the lobby, and which picture it shows (see
 /// [`update_thumbnails`]).
@@ -90,6 +106,35 @@ pub(super) fn spawn_lobby_screen(
             children![label("Lobby", 48.0, Color::WHITE)],
         ))
         .id();
+    let mut copied_timer = Timer::from_seconds(COPIED_FEEDBACK_SECONDS, TimerMode::Once);
+    copied_timer.set_elapsed(copied_timer.duration());
+    let copy_button = commands
+        .spawn((
+            CopyRoomCodeButton { copied_timer },
+            small_button(MenuButton::CopyRoomCode, "Copy"),
+        ))
+        .id();
+    commands
+        .entity(copy_button)
+        .entry::<Node>()
+        .and_modify(|mut node| {
+            node.display = Display::None;
+        });
+    let room_bar = commands
+        .spawn((
+            RoomCodeBar,
+            Node {
+                column_gap: px(12),
+                align_items: AlignItems::Center,
+                display: Display::None,
+                ..default()
+            },
+            children![(RoomCodeText, label("", 22.0, Color::WHITE))],
+        ))
+        .add_child(copy_button)
+        .id();
+    commands.entity(root).add_child(room_bar);
+
     let columns = commands
         .spawn(Node {
             column_gap: px(COLUMN_GAP),
@@ -526,6 +571,72 @@ pub(super) fn update_swatches(
                 commands.entity(entity).insert(InteractionDisabled);
             }
             _ => {}
+        }
+    }
+}
+
+/// Keep the lobby's [`RoomCodeBar`] in sync with [`SessionRoomCode`] / [`RelayRoomStatus`] and
+/// animate the `[Copy]` button's brief `"Copied!"` confirmation.
+pub(super) fn update_room_code_bar(
+    time: Res<Time>,
+    relay_status: Option<Res<RelayRoomStatus>>,
+    session_codes: Query<&SessionRoomCode>,
+    mut bar: Query<&mut Node, (With<RoomCodeBar>, Without<CopyRoomCodeButton>)>,
+    mut room_text: Query<&mut Text, With<RoomCodeText>>,
+    mut copy_buttons: Query<(&mut CopyRoomCodeButton, &mut Node, &Children), Without<RoomCodeBar>>,
+    mut texts: Query<&mut Text, Without<RoomCodeText>>,
+) {
+    let replicated = session_codes.iter().find_map(|c| c.code());
+    let (shown_text, has_code) = match (replicated, relay_status.as_deref()) {
+        (Some(code), _) | (None, Some(&RelayRoomStatus::Ready(code))) => {
+            (Some(format!("Room code: {code}")), true)
+        }
+        (None, Some(RelayRoomStatus::Connecting)) => (Some("Getting room code...".into()), false),
+        (None, Some(RelayRoomStatus::Unavailable(msg))) => (Some(msg.clone()), false),
+        (None, Some(RelayRoomStatus::Idle) | None) => (None, false),
+    };
+
+    for mut node in &mut bar {
+        let wanted = if shown_text.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != wanted {
+            node.display = wanted;
+        }
+    }
+    if let Some(ref caption) = shown_text {
+        for mut text in &mut room_text {
+            if text.0 != *caption {
+                text.0.clone_from(caption);
+            }
+        }
+    }
+
+    for (mut button, mut node, children) in &mut copy_buttons {
+        let wanted = if has_code {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != wanted {
+            node.display = wanted;
+        }
+        if !button.copied_timer.is_finished() {
+            button.copied_timer.tick(time.delta());
+        }
+        let caption = if button.copied_timer.is_finished() {
+            "Copy"
+        } else {
+            "Copied!"
+        };
+        for child in children.iter() {
+            if let Ok(mut text) = texts.get_mut(child)
+                && text.0 != caption
+            {
+                text.0 = caption.to_string();
+            }
         }
     }
 }

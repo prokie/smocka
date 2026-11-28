@@ -1,6 +1,7 @@
 use super::lag::{SimulatedLag, receive_conditioner};
+use super::relay::{RelayClientIo, RelayConfig, RelayRoomStatus, RelayServerIo, RoomCode};
 use crate::app_state::{AppState, SessionEndReason};
-use crate::config::network::{PRIVATE_KEY, PROTOCOL_ID};
+use crate::config::network::{PRIVATE_KEY, PROTOCOL_ID, SERVER_ADDR};
 use crate::profile::{LocalProfile, name_to_user_data};
 use bevy::ecs::resource::IsResource;
 use bevy::prelude::*;
@@ -109,6 +110,30 @@ impl Command for HostSession {
                 Endpoint::new(receive_conditioner(world)),
             ))
             .id();
+
+        let relay_enabled = world
+            .get_resource::<RelayConfig>()
+            .is_some_and(RelayConfig::is_enabled);
+        if relay_enabled {
+            match RelayServerIo::new() {
+                Ok(relay_io) => {
+                    world.entity_mut(server).insert(relay_io);
+                    if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
+                        *status = RelayRoomStatus::Connecting;
+                    }
+                }
+                Err(err) => {
+                    warn!("Couldn't open relay socket: {err}; hosting LAN only");
+                    if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
+                        *status =
+                            RelayRoomStatus::Unavailable("Relay unavailable (LAN only)".into());
+                    }
+                }
+            }
+        } else if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
+            *status = RelayRoomStatus::Idle;
+        }
+
         world.trigger(Start { entity: server });
 
         let client = world
@@ -182,7 +207,12 @@ impl Command for JoinSession {
                     entity: client,
                     reason: UnlinkReason::UserRequested(None),
                 });
-                world.entity_mut(client).insert((PeerAddr(addr), netcode));
+                world.entity_mut(client).remove::<RelayClientIo>().insert((
+                    LocalAddr(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))),
+                    UdpIo::default(),
+                    PeerAddr(addr),
+                    netcode,
+                ));
                 let conditioner = receive_conditioner(world);
                 if let Some(mut link) = world.get_mut::<Link>(client) {
                     link.recv.conditioner = conditioner;
@@ -206,6 +236,89 @@ impl Command for JoinSession {
         world.trigger(Connect { entity: client });
 
         info!("Joining {addr} as client {client_id}");
+        log_simulated_lag(world);
+        Ok(())
+    }
+}
+
+/// Command: connect to a hosted session by its 4-letter relay [`RoomCode`].
+///
+/// On failure the app returns to the main menu and [`SessionEndReason`] says why.
+#[derive(Debug, Clone, Copy)]
+pub struct JoinRoomSession {
+    pub code: RoomCode,
+}
+
+impl Command for JoinRoomSession {
+    type Out = Result;
+
+    fn apply(self, world: &mut World) -> Result {
+        let code = self.code;
+        let client_id = new_client_id();
+
+        let name = world
+            .get_resource::<LocalProfile>()
+            .map(|profile| profile.name.clone())
+            .unwrap_or_default();
+        let config = client::NetcodeConfig::default();
+        // `NetcodeServer` runs with `server_addr_check: false`, so the token address is a dummy
+        // placeholder; actual UDP delivery goes through `RelayClientIo` to the relay server.
+        let token =
+            ConnectToken::build(SERVER_ADDR, PROTOCOL_ID, client_id, Key::from(PRIVATE_KEY))
+                .timeout_seconds(config.client_timeout_secs)
+                .expire_seconds(config.token_expire_secs)
+                .user_data(name_to_user_data(&name))
+                .generate();
+        let netcode = match token
+            .map_err(BevyError::from)
+            .and_then(|token| Ok(NetcodeClient::new(Authentication::Token(token), config)?))
+        {
+            Ok(netcode) => netcode,
+            Err(error) => {
+                if let Some(mut reason) = world.get_resource_mut::<SessionEndReason>() {
+                    reason.0 = Some(format!("Couldn't join room {code}."));
+                }
+                return Err(error);
+            }
+        };
+
+        start_new_session(world);
+
+        let earlier = world
+            .query_filtered::<Entity, (With<Client>, With<NetcodeClient>)>()
+            .iter(world)
+            .next();
+        let client = match earlier {
+            Some(client) => {
+                world.trigger(Unlink {
+                    entity: client,
+                    reason: UnlinkReason::UserRequested(None),
+                });
+                world
+                    .entity_mut(client)
+                    .remove::<UdpIo>()
+                    .insert((RelayClientIo::new(code), netcode));
+                let conditioner = receive_conditioner(world);
+                if let Some(mut link) = world.get_mut::<Link>(client) {
+                    link.recv.conditioner = conditioner;
+                }
+                client
+            }
+            None => world
+                .spawn((
+                    Name::from("Client"),
+                    Client,
+                    Link::default().with_conditioner(receive_conditioner(world)),
+                    ReplicationReceiver,
+                    PredictionManager::default(),
+                    netcode,
+                    RelayClientIo::new(code),
+                ))
+                .id(),
+        };
+        world.trigger(Connect { entity: client });
+
+        info!("Joining relay room {code} as client {client_id}");
         log_simulated_lag(world);
         Ok(())
     }
@@ -248,11 +361,17 @@ impl Command for LeaveSession {
 pub fn close_session(
     clients: Query<Entity, (With<Client>, Without<Disconnected>)>,
     servers: Query<Entity, (With<Server>, With<Started>)>,
+    mut relays: Query<&mut RelayServerIo>,
+    mut status: ResMut<RelayRoomStatus>,
     mut commands: Commands,
 ) {
     for entity in &clients {
         commands.trigger(Disconnect { entity });
     }
+    for mut relay in &mut relays {
+        relay.close_room();
+    }
+    *status = RelayRoomStatus::Idle;
     for entity in &servers {
         commands.trigger(Stop { entity });
     }

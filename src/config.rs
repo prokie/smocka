@@ -18,6 +18,11 @@ pub mod network {
     pub const SERVER_ADDR: SocketAddr =
         SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, SERVER_PORT));
 
+    /// Default UDP port for the Smocka room-code relay server.
+    pub const DEFAULT_RELAY_PORT: u16 = 443;
+    /// Default relay server used for 4-letter room codes when hosting or joining online.
+    pub const DEFAULT_RELAY_ADDR: &str = "tallunden.duckdns.org:443";
+
     /// This build's version, from `Cargo.toml`. Shown in the main menu.
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

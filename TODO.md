@@ -4,13 +4,6 @@ Priority scale: **5** (very important) → **1** (not important).
 
 APIs noted below were checked against the Lightyear 0.31 / Bevy 0.20.1 sources in `~/.cargo/registry`.
 
-## Priority 5 — Very important
-
-- [ ] **[5/5] Playing over the internet without port forwarding.** Today the host forwards UDP port
-      5000 (documented in the README), which is the biggest barrier to casual online play with
-      friends. Alternatives: a relay server, or Steam networking. Lightyear 0.31 ships
-      `lightyear_steam` and `lightyear_p2p` crates (not looked into yet).
-
 ## Priority 4 — Important
 
 - [ ] **[4/5] Skid marks depend on the frame rate.** `leave_skid_marks` runs in `Update` and divides

@@ -65,7 +65,11 @@ fn return_to_menu_when_disconnected(
         "Disconnected while {state:?}: {:?}. Back to the menu",
         disconnected.reason
     );
-    reason.0 = describe(&disconnected.reason, state);
+    if matches!(disconnected.reason, DisconnectedReason::UserRequested(_)) {
+        reason.0 = None;
+    } else if reason.0.is_none() {
+        reason.0 = describe(&disconnected.reason, state);
+    }
     next.set(AppState::MainMenu);
 }
 

@@ -81,8 +81,37 @@ jobs:
           name: ${{ matrix.platform }}
           path: smocka-*.zip
 
+  build-relay:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: relay-x86_64-unknown-linux-gnu
+
+      - name: Build relay
+        run: cargo build --release --locked -p smocka-relay --target x86_64-unknown-linux-gnu
+
+      - name: Package relay
+        shell: bash
+        run: |
+          dir="smocka-relay-$GITHUB_REF_NAME-linux-x86_64"
+          mkdir "$dir"
+          cp "target/x86_64-unknown-linux-gnu/release/smocka-relay" "$dir/"
+          zip -r "$dir.zip" "$dir"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: relay-linux-x86_64
+          path: smocka-relay-*.zip
+
   release:
-    needs: build
+    needs: [build, build-relay]
     runs-on: ubuntu-latest
     steps:
       # The whole history and its tags, so git-cliff can find the commits since the last release.
@@ -115,6 +144,7 @@ jobs:
             echo "| Windows (x86-64) | [smocka-$tag-windows-x86_64.zip]($base/smocka-$tag-windows-x86_64.zip) |"
             echo "| macOS (Apple Silicon) | [smocka-$tag-macos-arm64.zip]($base/smocka-$tag-macos-arm64.zip) |"
             echo "| Linux (x86-64) | [smocka-$tag-linux-x86_64.zip]($base/smocka-$tag-linux-x86_64.zip) |"
+            echo "| Relay server (Linux x86-64) | [smocka-relay-$tag-linux-x86_64.zip]($base/smocka-relay-$tag-linux-x86_64.zip) |"
             echo
             echo "macOS blocks apps from unidentified developers: right-click \`smocka\` and choose **Open** the first time."
             echo

@@ -19,6 +19,7 @@ mod widgets;
 pub use main_menu::{AddressInput, MenuMessage, NameInput};
 
 use bevy::app::OnAppExitSystems;
+use bevy::clipboard::Clipboard;
 use bevy::ecs::error::warn;
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
@@ -93,6 +94,8 @@ pub enum MenuButton {
     UpdateGame,
     /// Toggle automatic GitHub update checks on launch.
     ToggleUpdateChecks,
+    /// Copy the current relay room code to the system clipboard.
+    CopyRoomCode,
 }
 
 /// All local UI. Needs a renderer, so headless tests leave it out.
@@ -226,6 +229,7 @@ impl Plugin for MenuPlugin {
                     lobby::update_player_list,
                     lobby::update_swatches,
                     lobby::update_lobby_hint,
+                    lobby::update_room_code_bar,
                     lobby::dim_disabled_thumbnails,
                     lobby::update_thumbnails,
                     lobby::update_round_picker,
@@ -305,10 +309,20 @@ struct JoinButtonFields<'w, 's> {
     message: Query<'w, 's, &'static mut Text, With<MenuMessage>>,
 }
 
+/// Optional lobby resources used when copying the relay room code.
+#[derive(SystemParam)]
+struct RoomCopyFields<'w, 's> {
+    clipboard: Option<ResMut<'w, Clipboard>>,
+    relay_status: Option<Res<'w, crate::network::RelayRoomStatus>>,
+    session_code: Query<'w, 's, &'static crate::network::SessionRoomCode>,
+    copy_buttons: Query<'w, 's, &'static mut lobby::CopyRoomCodeButton>,
+}
+
 fn on_menu_button(
     trigger: On<Activate>,
     buttons: Query<&MenuButton>,
     mut join_fields: JoinButtonFields,
+    mut room_copy: RoomCopyFields,
     volume_check: Option<Res<sound::VolumeCheckSound>>,
     rebinding: Option<Res<controls::Rebinding>>,
     mut commands: Commands,
@@ -382,6 +396,26 @@ fn on_menu_button(
         MenuButton::LeaveToMainMenu => commands.queue(LeaveSession),
         MenuButton::UpdateGame => commands.queue(updater::StartUpdate),
         MenuButton::ToggleUpdateChecks => commands.queue(updater::ToggleUpdateChecks),
+        MenuButton::CopyRoomCode => {
+            let code = room_copy.session_code.iter().find_map(|c| c.code()).or(
+                match room_copy.relay_status.as_deref() {
+                    Some(crate::network::RelayRoomStatus::Ready(code)) => Some(*code),
+                    _ => None,
+                },
+            );
+            if let Some(code) = code {
+                if let Some(mut clipboard) = room_copy.clipboard {
+                    if let Err(err) = clipboard.set_text(code.as_str()) {
+                        warn!("Couldn't copy room code to clipboard: {err}");
+                    } else {
+                        info!("Copied room code {code} to clipboard");
+                    }
+                }
+                for mut button in &mut room_copy.copy_buttons {
+                    button.copied_timer.reset();
+                }
+            }
+        }
     }
 }
 

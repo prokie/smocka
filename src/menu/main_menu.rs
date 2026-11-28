@@ -14,7 +14,7 @@ use super::widgets::{
 };
 use crate::app_state::{AppState, CONNECT_FAILED_MESSAGE, SessionEndReason};
 use crate::config::network::VERSION;
-use crate::network::{JoinSession, parse_address};
+use crate::network::{JoinRoomSession, JoinSession, JoinTarget, parse_join_target};
 use crate::profile::{LastAddress, LocalProfile, MAX_NAME_CHARS, clean_name};
 use crate::updater::{UpdateSettings, UpdateState};
 
@@ -286,27 +286,30 @@ pub(super) fn join_on_enter(
     }
 }
 
-/// Join the address the player typed, or say why it isn't one.
+/// Join the room code or address the player typed, or say why it isn't one.
 ///
-/// A valid address is remembered (see [`remember_address`]), so the field shows it again if the
-/// join fails.
+/// A valid direct address is remembered (see [`remember_address`]), so the field shows it again if
+/// the join fails. Ephemeral room codes aren't saved.
 pub(super) fn join(
     typed: &str,
     last_address: &mut LastAddress,
     commands: &mut Commands,
     message: &mut Query<&mut Text, With<MenuMessage>>,
 ) {
-    match parse_address(typed) {
-        Some(addr) => {
+    match parse_join_target(typed) {
+        Some(JoinTarget::RoomCode(code)) => {
+            commands.queue_handled(JoinRoomSession { code }, warn);
+        }
+        Some(JoinTarget::Direct(addr)) => {
             remember_address(typed, last_address);
             // A failure leaves the app in this menu, and `show_session_end_reason` shows why.
             commands.queue_handled(JoinSession { addr }, warn);
         }
         None => {
-            debug!("Not joining: {typed:?} isn't an address");
+            debug!("Not joining: {typed:?} isn't an address or room code");
             for mut text in message.iter_mut() {
                 text.0 = format!(
-                    "\"{}\" isn't an address like 192.168.1.10:5000.",
+                    "\"{}\" isn't an address (192.168.1.10:5000) or 4-letter room code.",
                     typed.trim()
                 );
             }

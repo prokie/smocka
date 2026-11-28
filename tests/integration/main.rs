@@ -9,6 +9,7 @@ mod party;
 mod pong;
 mod pong_royale;
 mod racing;
+mod relay;
 mod session;
 mod shootout;
 mod sumo;

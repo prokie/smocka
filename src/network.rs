@@ -1,10 +1,12 @@
 mod client;
 mod lag;
+mod relay;
 mod server;
 mod transport;
 
 pub use lag::{LagPreset, SimulatedLag};
-pub use transport::{HostSession, JoinSession, LeaveSession, close_session};
+pub use relay::{RelayConfig, RelayRoomStatus, RoomCode, SessionRoomCode};
+pub use transport::{HostSession, JoinRoomSession, JoinSession, LeaveSession, close_session};
 
 use crate::app_state::AppState;
 use crate::config::network::{SEND_INTERVAL, SERVER_PORT, TICK_RATE};
@@ -25,6 +27,7 @@ impl Plugin for NetworkPlugin {
             ServerPlugins { tick_duration },
             server::ServerPlugin,
             client::ClientPlugin,
+            relay::RelayPlugin,
         ));
 
         app.insert_resource(ReplicationMetadata::new(SEND_INTERVAL));
@@ -49,6 +52,23 @@ impl Hosting<'_, '_> {
 /// `world.run_system_cached(is_host)`.
 pub fn is_host(hosting: Hosting) -> bool {
     hosting.is_hosting()
+}
+
+/// Destination parsed from the Join field or CLI `join` argument: either a 4-letter relay room
+/// code or a direct IPv4 / `localhost` socket address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinTarget {
+    RoomCode(RoomCode),
+    Direct(SocketAddr),
+}
+
+/// Parse either a 4-character room code (e.g. `K7QM`) or a direct IPv4 / `localhost` address
+/// (see [`parse_address`]).
+pub fn parse_join_target(typed: &str) -> Option<JoinTarget> {
+    if let Some(code) = RoomCode::parse(typed) {
+        return Some(JoinTarget::RoomCode(code));
+    }
+    parse_address(typed).map(JoinTarget::Direct)
 }
 
 /// Accepts an IPv4 address or `localhost`, with or without a port (default [`SERVER_PORT`]).
@@ -121,5 +141,26 @@ mod tests {
         for typed in ["", "my-friend", "1.2.3", "1.2.3.4:port", "1.2.3.4:99999"] {
             assert_eq!(parse_address(typed), None, "{typed:?}");
         }
+    }
+
+    #[test]
+    fn join_target_distinguishes_room_codes_from_addresses() {
+        use super::{JoinTarget, RoomCode, parse_join_target};
+
+        assert_eq!(
+            parse_join_target("k7qm"),
+            Some(JoinTarget::RoomCode(RoomCode::parse("K7QM").unwrap()))
+        );
+        assert_eq!(
+            parse_join_target("localhost"),
+            Some(JoinTarget::Direct(addr(&format!(
+                "127.0.0.1:{SERVER_PORT}"
+            ))))
+        );
+        assert_eq!(
+            parse_join_target("192.168.1.10:6000"),
+            Some(JoinTarget::Direct(addr("192.168.1.10:6000")))
+        );
+        assert_eq!(parse_join_target("not-a-code"), None);
     }
 }
