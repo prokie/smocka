@@ -2,6 +2,7 @@
 name = "smocka"
 version = "0.1.7"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = [

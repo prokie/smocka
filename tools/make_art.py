@@ -870,6 +870,65 @@ def draw_shootout_thumbnail() -> None:
     save_thumbnail(base, folder / "thumbnail.png")
 
 
+# Sumo
+
+SUMO_INITIAL_RADIUS: Final[float] = 152.0  # minigames::sumo::config::INITIAL_RADIUS
+SUMO_SPAWN_RADIUS: Final[float] = 96.0  # minigames::sumo::config::SPAWN_RADIUS
+SUMO_PIT: Final[RGBA] = (20, 22, 30, 255)
+SUMO_PIT_RING: Final[RGBA] = (30, 34, 46, 255)
+SUMO_PLATFORM_BASE: Final[RGBA] = (72, 68, 62, 255)
+SUMO_PLATFORM_INNER: Final[RGBA] = (84, 79, 72, 255)
+SUMO_PLATFORM_RIM: Final[RGBA] = (196, 74, 58, 255)
+SUMO_PLATFORM_LINE: Final[RGBA] = (224, 214, 196, 255)
+
+
+def draw_sumo_backdrop() -> None:
+    """Dark recessed abyss behind the shrinking Sumo platform, with subtle depth rings."""
+    (ASSETS / "sumo").mkdir(parents=True, exist_ok=True)
+    canvas = Canvas(VIEW_W, VIEW_H, SUMO_PIT)
+    for r in (260.0, 210.0, 160.0, 110.0, 60.0):
+        canvas.ellipse(-r, -r, r, r, None, SUMO_PIT_RING, 1.5)
+    canvas.save(ASSETS / "sumo/backdrop.png")
+
+
+def draw_sumo_platform() -> None:
+    """The round Sumo dohyō platform, scaled down in-game as the ring shrinks."""
+    r = SUMO_INITIAL_RADIUS
+    canvas = Canvas(2.0 * r, 2.0 * r)
+    # Outer dark border and warning rim.
+    outer = r - 0.5
+    canvas.ellipse(-outer, -outer, outer, outer, SUMO_PLATFORM_RIM, OUTLINE, 2.0)
+    # Main stone arena floor.
+    inner = r - 9.0
+    canvas.ellipse(-inner, -inner, inner, inner, SUMO_PLATFORM_BASE, SUMO_PLATFORM_LINE, 2.2)
+    # Subtle inner arena circle and crossed starting lines.
+    mid = r * 0.56
+    canvas.ellipse(-mid, -mid, mid, mid, SUMO_PLATFORM_INNER, SUMO_PLATFORM_LINE, 1.4)
+    # Twin shikiri-sen (starting lines) flanking the centre.
+    canvas.line(-14.0, -24.0, -14.0, 24.0, SUMO_PLATFORM_LINE, 2.4)
+    canvas.line(14.0, -24.0, 14.0, 24.0, SUMO_PLATFORM_LINE, 2.4)
+    canvas.save(ASSETS / "sumo/platform.png")
+
+
+def draw_sumo_thumbnail() -> None:
+    """Needs sumo/backdrop.png, sumo/platform.png and racing/car.png. Four cars facing off on the
+    ring."""
+    folder = ASSETS / "sumo"
+    base = Image.open(folder / "backdrop.png").convert("RGBA")
+    platform = Image.open(folder / "platform.png").convert("RGBA")
+    car = Image.open(ASSETS / "racing/car.png").convert("RGBA")
+    place(base, platform, 0.0, 0.0, 0.0, scale=1.0)
+    cars = [
+        (-84.0, 10.0, -8.0),
+        (84.0, -12.0, 172.0),
+        (-12.0, 82.0, -96.0),
+        (16.0, -82.0, 82.0),
+    ]
+    for tint, (x, y, degrees) in zip(PLAYER_TINTS, cars):
+        place(base, tinted(car, tint), x, y, degrees, scale=THUMBNAIL_SPRITE_SCALE * 1.15)
+    save_thumbnail(base, folder / "thumbnail.png")
+
+
 # Menu icons
 
 
@@ -984,11 +1043,14 @@ def main() -> None:
     draw_paint_splat()
     draw_pickups()
     draw_buff_ring()
+    draw_sumo_backdrop()
+    draw_sumo_platform()
     # After the art they're made from.
     draw_pong_thumbnail()
     draw_royale_thumbnail()
     draw_racing_thumbnails()
     draw_shootout_thumbnail()
+    draw_sumo_thumbnail()
     draw_gear()
     draw_leaf()
     draw_frond()

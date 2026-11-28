@@ -5,7 +5,8 @@
 //! into its own small input ([`PongInput`](crate::minigames::two_player_pong::PongInput),
 //! [`RacingInput`](crate::minigames::racing::RacingInput),
 //! [`ShootoutInput`](crate::minigames::shootout::ShootoutInput),
-//! [`RoyaleInput`](crate::minigames::pong_royale::RoyaleInput)) and sends that to the host, so
+//! [`RoyaleInput`](crate::minigames::pong_royale::RoyaleInput),
+//! [`SumoInput`](crate::minigames::sumo::SumoInput)) and sends that to the host, so
 //! the network never sees which controls anyone uses.
 //!
 //! Players change them on the main menu's Controls screen, and they're remembered between launches
@@ -61,11 +62,19 @@ pub enum ControlAction {
     RoyaleLeft,
     /// Pong Royale: move a paddle on the bottom or top side right.
     RoyaleRight,
+    /// Sumo: speed up.
+    SumoThrottle,
+    /// Sumo: slow down, then reverse once stopped.
+    SumoBrake,
+    /// Sumo: turn anticlockwise.
+    SumoSteerLeft,
+    /// Sumo: turn clockwise.
+    SumoSteerRight,
 }
 
 impl ControlAction {
     /// Every action, in the order the Controls screen lists them.
-    pub const ALL: [ControlAction; 15] = [
+    pub const ALL: [ControlAction; 19] = [
         ControlAction::PaddleUp,
         ControlAction::PaddleDown,
         ControlAction::Throttle,
@@ -81,6 +90,10 @@ impl ControlAction {
         ControlAction::RoyaleDown,
         ControlAction::RoyaleLeft,
         ControlAction::RoyaleRight,
+        ControlAction::SumoThrottle,
+        ControlAction::SumoBrake,
+        ControlAction::SumoSteerLeft,
+        ControlAction::SumoSteerRight,
     ];
 
     /// The minigame it's for. One control can do one thing per minigame.
@@ -100,6 +113,10 @@ impl ControlAction {
             | ControlAction::RoyaleDown
             | ControlAction::RoyaleLeft
             | ControlAction::RoyaleRight => Minigame::PongRoyale,
+            ControlAction::SumoThrottle
+            | ControlAction::SumoBrake
+            | ControlAction::SumoSteerLeft
+            | ControlAction::SumoSteerRight => Minigame::Sumo,
         }
     }
 
@@ -121,6 +138,10 @@ impl ControlAction {
             ControlAction::RoyaleDown => "Down",
             ControlAction::RoyaleLeft => "Left",
             ControlAction::RoyaleRight => "Right",
+            ControlAction::SumoThrottle => "Accelerate",
+            ControlAction::SumoBrake => "Brake/reverse",
+            ControlAction::SumoSteerLeft => "Steer left",
+            ControlAction::SumoSteerRight => "Steer right",
         }
     }
 }
@@ -261,6 +282,10 @@ pub struct Controls {
     royale_down: Vec<Control>,
     royale_left: Vec<Control>,
     royale_right: Vec<Control>,
+    sumo_throttle: Vec<Control>,
+    sumo_brake: Vec<Control>,
+    sumo_steer_left: Vec<Control>,
+    sumo_steer_right: Vec<Control>,
 }
 
 impl Default for Controls {
@@ -343,6 +368,26 @@ impl Default for Controls {
                 Control::Key(KeyCode::ArrowRight),
                 stick(GamepadAxis::LeftStickX, true),
             ],
+            sumo_throttle: vec![
+                Control::Key(KeyCode::KeyW),
+                Control::Key(KeyCode::ArrowUp),
+                Control::Button(GamepadButton::RightTrigger2),
+            ],
+            sumo_brake: vec![
+                Control::Key(KeyCode::KeyS),
+                Control::Key(KeyCode::ArrowDown),
+                Control::Button(GamepadButton::LeftTrigger2),
+            ],
+            sumo_steer_left: vec![
+                Control::Key(KeyCode::KeyA),
+                Control::Key(KeyCode::ArrowLeft),
+                stick(GamepadAxis::LeftStickX, false),
+            ],
+            sumo_steer_right: vec![
+                Control::Key(KeyCode::KeyD),
+                Control::Key(KeyCode::ArrowRight),
+                stick(GamepadAxis::LeftStickX, true),
+            ],
         }
     }
 }
@@ -366,6 +411,10 @@ impl Controls {
             ControlAction::RoyaleDown => &self.royale_down,
             ControlAction::RoyaleLeft => &self.royale_left,
             ControlAction::RoyaleRight => &self.royale_right,
+            ControlAction::SumoThrottle => &self.sumo_throttle,
+            ControlAction::SumoBrake => &self.sumo_brake,
+            ControlAction::SumoSteerLeft => &self.sumo_steer_left,
+            ControlAction::SumoSteerRight => &self.sumo_steer_right,
         }
     }
 
@@ -386,6 +435,10 @@ impl Controls {
             ControlAction::RoyaleDown => &mut self.royale_down,
             ControlAction::RoyaleLeft => &mut self.royale_left,
             ControlAction::RoyaleRight => &mut self.royale_right,
+            ControlAction::SumoThrottle => &mut self.sumo_throttle,
+            ControlAction::SumoBrake => &mut self.sumo_brake,
+            ControlAction::SumoSteerLeft => &mut self.sumo_steer_left,
+            ControlAction::SumoSteerRight => &mut self.sumo_steer_right,
         }
     }
 

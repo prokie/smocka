@@ -11,6 +11,7 @@ pub mod settings;
 pub mod shootout;
 pub mod smoothing;
 pub mod sounds;
+pub mod sumo;
 pub mod two_player_pong;
 
 use bevy::prelude::*;
@@ -32,6 +33,8 @@ pub enum Minigame {
     Shootout,
     /// Pong for up to four, a player on each side: the last with lives left wins.
     PongRoyale,
+    /// Bumper cars on a shrinking round platform: the last car on it wins.
+    Sumo,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's module has one,
@@ -57,11 +60,12 @@ pub struct MinigameInfo {
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 4] = [
+    pub const ALL: [Minigame; 5] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
         Minigame::PongRoyale,
+        Minigame::Sumo,
     ];
 
     /// What the session and the menus need to know about this minigame.
@@ -71,6 +75,7 @@ impl Minigame {
             Minigame::Racing => racing::INFO,
             Minigame::Shootout => shootout::INFO,
             Minigame::PongRoyale => pong_royale::INFO,
+            Minigame::Sumo => sumo::INFO,
         }
     }
 
@@ -79,9 +84,10 @@ impl Minigame {
     pub fn thumbnail(self, settings: &settings::SettingValues) -> &'static str {
         match self {
             Minigame::Racing => racing::thumbnail(settings),
-            Minigame::TwoPlayerPong | Minigame::Shootout | Minigame::PongRoyale => {
-                self.info().thumbnail
-            }
+            Minigame::TwoPlayerPong
+            | Minigame::Shootout
+            | Minigame::PongRoyale
+            | Minigame::Sumo => self.info().thumbnail,
         }
     }
 }
@@ -99,6 +105,7 @@ impl Plugin for MinigamesPlugin {
             racing::RacingPlugin,
             shootout::ShootoutPlugin,
             pong_royale::PongRoyalePlugin,
+            sumo::SumoPlugin,
         ));
     }
 }
@@ -115,6 +122,7 @@ impl Plugin for MinigameVisualsPlugin {
             racing::RacingVisualsPlugin,
             shootout::ShootoutVisualsPlugin,
             pong_royale::RoyaleVisualsPlugin,
+            sumo::SumoVisualsPlugin,
         ));
     }
 }
@@ -126,7 +134,7 @@ mod tests {
     use super::racing::TRACK_SETTING;
     use super::racing::track::TrackId;
     use super::settings::SettingValues;
-    use super::{Minigame, racing, shootout, two_player_pong};
+    use super::{Minigame, pong_royale, racing, shootout, sumo, two_player_pong};
     use crate::session::SessionPhase;
 
     #[test]
@@ -171,6 +179,11 @@ mod tests {
         );
         assert_eq!(racing::PHASE, SessionPhase::Playing(Minigame::Racing));
         assert_eq!(shootout::PHASE, SessionPhase::Playing(Minigame::Shootout));
+        assert_eq!(
+            pong_royale::PHASE,
+            SessionPhase::Playing(Minigame::PongRoyale)
+        );
+        assert_eq!(sumo::PHASE, SessionPhase::Playing(Minigame::Sumo));
     }
 
     #[test]

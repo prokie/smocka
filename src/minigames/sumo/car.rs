@@ -1,0 +1,321 @@
+//! Each player's car in the Sumo ring. Every driver predicts every car (with inputs rebroadcast by
+//! the host) so bumps play out identically on all peers; spectators interpolate them.
+
+use std::f32::consts::{PI, TAU};
+
+use bevy::prelude::*;
+use lightyear::prelude::input::native::ActionState;
+use lightyear::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::config::{
+    ACCELERATION, BRAKE_DECELERATION, COAST_DECELERATION, FULL_STEER_SPEED, MAX_REVERSE_SPEED,
+    MAX_SPEED, REVERSE_ACCELERATION, SLIDE_DECELERATION, SPAWN_RADIUS, TURN_RATE,
+};
+use super::sumo_input::SumoInput;
+use super::{PHASE, SumoSystems};
+use crate::minigames::countdown::StartTick;
+use crate::minigames::outcome::Participants;
+use crate::network::is_host;
+use crate::players::Player;
+use crate::session::SessionPhase;
+
+/// Local only: triggered on every peer when a Sumo car is knocked off the platform mid-round
+/// (rather than removed on phase exit or when its player disconnects), so visuals and sounds can
+/// react cleanly.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct SumoCarEliminated {
+    pub position: Vec2,
+    pub heading: f32,
+    pub color: u8,
+}
+
+/// Who drives this Sumo car. Set once at spawn so it survives if its player leaves.
+#[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SumoCar {
+    pub owner: PeerId,
+    pub name: String,
+    /// Index into [`player_color`](crate::players::player_color).
+    pub color: u8,
+}
+
+/// Replicated, predicted state of a Sumo car. Everything [`drive`] and
+/// [`bump`](super::bumps::bump) read or write lives here so rollback replays deterministically.
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct SumoCarState {
+    /// Centre of the car, in world units.
+    pub position: Vec2,
+    /// Heading in radians anticlockwise from facing right (`+x`), in `-π..π`.
+    pub heading: f32,
+    /// Speed along [`heading`](Self::heading), in world units per second. Negative in reverse.
+    pub speed: f32,
+    /// Sideways or excess velocity imparted by bumps, wearing off at [`SLIDE_DECELERATION`].
+    pub slide: Vec2,
+}
+
+impl SumoCarState {
+    pub fn parked(position: Vec2, heading: f32) -> Self {
+        Self {
+            position,
+            heading: wrap_angle(heading),
+            speed: 0.0,
+            slide: Vec2::ZERO,
+        }
+    }
+
+    /// Combined world-space velocity, in world units per second.
+    pub fn velocity(self) -> Vec2 {
+        Vec2::from_angle(self.heading) * self.speed + self.slide
+    }
+}
+
+impl Ease for SumoCarState {
+    fn interpolating_curve_unbounded(start: Self, end: Self) -> impl Curve<Self> {
+        FunctionCurve::new(Interval::UNIT, move |t| SumoCarState {
+            // Avoid 1-ULP drift when a car is stationary.
+            position: if start.position == end.position {
+                start.position
+            } else {
+                start.position.lerp(end.position, t)
+            },
+            heading: lerp_angle(start.heading, end.heading, t),
+            speed: start.speed.lerp(end.speed, t),
+            slide: start.slide.lerp(end.slide, t),
+        })
+    }
+}
+
+/// Registers Sumo car replication, spawns the cars around the ring, and drives them each tick.
+pub struct SumoCarPlugin;
+
+impl Plugin for SumoCarPlugin {
+    fn build(&self, app: &mut App) {
+        app.component::<SumoCar>().replicate();
+        app.component::<SumoCarState>()
+            .replicate()
+            .predict()
+            .add_linear_interpolation();
+
+        app.add_systems(OnEnter(PHASE), spawn_cars.run_if(is_host));
+        app.add_systems(
+            FixedUpdate,
+            drive_cars
+                .in_set(SumoSystems::Drive)
+                .run_if(in_state(PHASE)),
+        );
+        app.add_observer(emit_car_eliminated);
+    }
+}
+
+/// Where player `slot` out of `total` starts on the ring: evenly spaced around [`SPAWN_RADIUS`],
+/// facing directly toward the centre.
+pub fn spawn_pose(slot: usize, total: usize) -> (Vec2, f32) {
+    let count = total.max(1);
+    let angle = PI + TAU * (slot as f32) / (count as f32);
+    let position = Vec2::from_angle(angle) * SPAWN_RADIUS;
+    let heading = wrap_angle(angle + PI);
+    (position, heading)
+}
+
+fn spawn_cars(
+    mut commands: Commands,
+    participants: Single<&Participants>,
+    players: Query<(&Player, &ControlledBy)>,
+) {
+    let active: Vec<(&Player, &ControlledBy)> = participants
+        .0
+        .iter()
+        .filter_map(|id| players.iter().find(|(player, _)| player.id == *id))
+        .collect();
+    let drivers: Vec<PeerId> = active.iter().map(|(player, _)| player.id).collect();
+    let total = active.len();
+
+    debug!(
+        "Spawning {total} Sumo cars: {:?}",
+        active
+            .iter()
+            .map(|(player, _)| player.name())
+            .collect::<Vec<_>>()
+    );
+
+    for (slot, (player, link)) in active.into_iter().enumerate() {
+        let (position, heading) = spawn_pose(slot, total);
+        commands.spawn((
+            SumoCar {
+                owner: player.id,
+                name: player.name.clone(),
+                color: player.color,
+            },
+            SumoCarState::parked(position, heading),
+            DespawnOnExit(PHASE),
+            Replicate::to_clients(NetworkTarget::All),
+            PredictionTarget::to_clients(NetworkTarget::from(drivers.clone())),
+            InterpolationTarget::to_clients(NetworkTarget::from_exclude(drivers.iter().copied())),
+            ControlledBy {
+                owner: link.owner,
+                lifetime: Lifetime::default(),
+            },
+        ));
+    }
+}
+
+type SimulatedCar = (
+    &'static mut SumoCarState,
+    Option<&'static ActionState<SumoInput>>,
+);
+
+fn drive_cars(
+    time: Res<Time>,
+    timeline: Res<LocalTimeline>,
+    start: Option<Single<&StartTick>>,
+    mut cars: Query<SimulatedCar, Without<Interpolated>>,
+) {
+    let Some(start) = start else {
+        return;
+    };
+    let may_drive = start.has_started(timeline.tick());
+    for (mut state, input) in &mut cars {
+        let input = match input {
+            Some(input) if may_drive => input.0,
+            _ => SumoInput::default(),
+        };
+        let next = drive(*state, input, time.delta_secs());
+        state.set_if_neq(next);
+    }
+}
+
+/// Trigger [`SumoCarEliminated`] on every peer when a car leaves the world mid-round while its
+/// player is still in the session.
+fn emit_car_eliminated(
+    trigger: On<Remove<SumoCar>>,
+    phase: Option<Res<State<SessionPhase>>>,
+    cars: Query<(&SumoCar, &SumoCarState)>,
+    players: Query<&Player>,
+    mut commands: Commands,
+) {
+    if !phase.is_some_and(|phase| *phase.get() == PHASE) {
+        return;
+    }
+    let Ok((car, state)) = cars.get(trigger.entity) else {
+        return;
+    };
+    if !players.iter().any(|player| player.id == car.owner) {
+        return;
+    }
+    commands.trigger(SumoCarEliminated {
+        position: state.position,
+        heading: state.heading,
+        color: car.color,
+    });
+}
+
+/// The car's state after driving for `dt` seconds with `input`. Unlike Racing there are no outer
+/// boundary walls: a car pushed past the platform's edge flies off into the abyss.
+pub fn drive(state: SumoCarState, input: SumoInput, dt: f32) -> SumoCarState {
+    let pedal: f32 = match (input.throttle, input.brake) {
+        (true, false) => 1.0,
+        (false, true) => -1.0,
+        _ => 0.0,
+    };
+    let speed = state.speed;
+    let speed = if pedal == 0.0 {
+        approach_zero(speed, COAST_DECELERATION * dt)
+    } else if speed * pedal < 0.0 {
+        approach_zero(speed, BRAKE_DECELERATION * dt)
+    } else if pedal > 0.0 {
+        (speed + ACCELERATION * dt).min(MAX_SPEED)
+    } else {
+        (speed - REVERSE_ACCELERATION * dt).max(-MAX_REVERSE_SPEED)
+    };
+
+    let steer = f32::from(input.steer.clamp(-1, 1));
+    let grip = (speed.abs() / FULL_STEER_SPEED).min(1.0);
+    let turn = steer * TURN_RATE * grip * dt;
+    let heading = wrap_angle(if speed < 0.0 {
+        state.heading - turn
+    } else {
+        state.heading + turn
+    });
+
+    let slide = approach_zero_vec(state.slide, SLIDE_DECELERATION * dt);
+    let position = state.position + (Vec2::from_angle(heading) * speed + slide) * dt;
+
+    SumoCarState {
+        position,
+        heading,
+        speed,
+        slide,
+    }
+}
+
+fn approach_zero(speed: f32, amount: f32) -> f32 {
+    if speed > 0.0 {
+        (speed - amount).max(0.0)
+    } else {
+        (speed + amount).min(0.0)
+    }
+}
+
+fn approach_zero_vec(velocity: Vec2, amount: f32) -> Vec2 {
+    velocity.clamp_length_max((velocity.length() - amount).max(0.0))
+}
+
+/// Wrap `angle` into `-π..π`.
+pub fn wrap_angle(angle: f32) -> f32 {
+    (angle + PI).rem_euclid(TAU) - PI
+}
+
+/// Interpolate from `start` to `end` the short way round.
+pub fn lerp_angle(start: f32, end: f32, t: f32) -> f32 {
+    let delta = wrap_angle(end - start);
+    wrap_angle(start + delta * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::FRAC_PI_2;
+
+    use bevy::math::Vec2;
+
+    use super::{SumoCarState, drive, spawn_pose};
+    use crate::minigames::sumo::config::SPAWN_RADIUS;
+    use crate::minigames::sumo::sumo_input::SumoInput;
+
+    #[test]
+    fn spawns_stand_on_the_ring_facing_the_centre() {
+        for total in [2, 4, 8] {
+            for slot in 0..total {
+                let (pos, heading) = spawn_pose(slot, total);
+                assert!((pos.length() - SPAWN_RADIUS).abs() < 1e-3);
+                let inward = (-pos).normalize();
+                let forward = Vec2::from_angle(heading);
+                assert!(inward.dot(forward) > 0.999);
+            }
+        }
+    }
+
+    #[test]
+    fn throttle_accelerates_forward_and_steering_turns() {
+        let mut state = SumoCarState::parked(Vec2::ZERO, 0.0);
+        let input = SumoInput::from_actions(true, false, true, false);
+        for _ in 0..20 {
+            state = drive(state, input, 1.0 / 64.0);
+        }
+        assert!(state.speed > 0.0);
+        assert!(state.position.x > 0.0);
+        assert!(state.heading > 0.0 && state.heading < FRAC_PI_2);
+    }
+
+    #[test]
+    fn a_shoved_car_keeps_sliding_past_the_ring() {
+        let state = SumoCarState {
+            position: Vec2::new(140.0, 0.0),
+            heading: 0.0,
+            speed: 0.0,
+            slide: Vec2::new(180.0, 0.0),
+        };
+        let next = drive(state, SumoInput::default(), 0.2);
+        assert!(next.position.x > 160.0);
+        assert!(next.slide.x < state.slide.x);
+    }
+}

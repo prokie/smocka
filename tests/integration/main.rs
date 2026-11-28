@@ -11,4 +11,5 @@ mod pong_royale;
 mod racing;
 mod session;
 mod shootout;
+mod sumo;
 mod tournament;
