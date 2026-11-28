@@ -117,6 +117,34 @@ pub fn spawn_pose(slot: usize, total: usize) -> (Vec2, f32) {
     (position, heading)
 }
 
+/// Spawn a single replicated Sumo car for `player` at `(position, heading)`, predicted by every
+/// driver in `drivers` and interpolated by spectators.
+pub fn spawn_car_for(
+    commands: &mut Commands,
+    player: &Player,
+    link: &ControlledBy,
+    drivers: &[PeerId],
+    position: Vec2,
+    heading: f32,
+) {
+    commands.spawn((
+        SumoCar {
+            owner: player.id,
+            name: player.name.clone(),
+            color: player.color,
+        },
+        SumoCarState::parked(position, heading),
+        DespawnOnExit(PHASE),
+        Replicate::to_clients(NetworkTarget::All),
+        PredictionTarget::to_clients(NetworkTarget::from(drivers.to_vec())),
+        InterpolationTarget::to_clients(NetworkTarget::from_exclude(drivers.iter().copied())),
+        ControlledBy {
+            owner: link.owner,
+            lifetime: Lifetime::default(),
+        },
+    ));
+}
+
 fn spawn_cars(
     mut commands: Commands,
     participants: Single<&Participants>,
@@ -140,22 +168,7 @@ fn spawn_cars(
 
     for (slot, (player, link)) in active.into_iter().enumerate() {
         let (position, heading) = spawn_pose(slot, total);
-        commands.spawn((
-            SumoCar {
-                owner: player.id,
-                name: player.name.clone(),
-                color: player.color,
-            },
-            SumoCarState::parked(position, heading),
-            DespawnOnExit(PHASE),
-            Replicate::to_clients(NetworkTarget::All),
-            PredictionTarget::to_clients(NetworkTarget::from(drivers.clone())),
-            InterpolationTarget::to_clients(NetworkTarget::from_exclude(drivers.iter().copied())),
-            ControlledBy {
-                owner: link.owner,
-                lifetime: Lifetime::default(),
-            },
-        ));
+        spawn_car_for(&mut commands, player, link, &drivers, position, heading);
     }
 }
 

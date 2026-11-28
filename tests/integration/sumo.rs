@@ -8,6 +8,8 @@ use bevy::prelude::*;
 use lightyear::prelude::{PeerId, Predicted};
 use smocka::minigames::Minigame;
 use smocka::minigames::outcome::MinigameResult;
+use smocka::minigames::settings::{ChangeSetting, PublishedSettings};
+use smocka::minigames::sumo::ROUNDS_SETTING;
 use smocka::minigames::sumo::car::{SumoCar, SumoCarState};
 use smocka::minigames::sumo::config::{INITIAL_RADIUS, SPAWN_RADIUS};
 use smocka::minigames::sumo::round::{SumoPlatform, SumoRules};
@@ -46,7 +48,7 @@ fn platform(app: &mut TestApp) -> Option<SumoPlatform> {
         .query::<&SumoPlatform>()
         .iter(app.0.world())
         .next()
-        .copied()
+        .cloned()
 }
 
 fn hold(app: &mut TestApp, key: KeyCode) {
@@ -75,7 +77,9 @@ fn fast_rules() -> SumoRules {
     SumoRules {
         countdown: Duration::ZERO,
         shrink_delay: Duration::from_secs(60),
+        round_pause: Duration::ZERO,
         shrink_duration_override: None,
+        rounds_override: Some(1),
     }
 }
 
@@ -107,7 +111,9 @@ fn cars_wait_for_the_countdown() {
     let (mut host, mut client) = sumo_pair(SumoRules {
         countdown: Duration::from_secs(2),
         shrink_delay: Duration::from_secs(60),
+        round_pause: Duration::ZERO,
         shrink_duration_override: None,
+        rounds_override: Some(1),
     });
     let start = car(&mut host, joiners).unwrap().position;
 
@@ -161,7 +167,9 @@ fn shrinking_platform_replicates_and_knocks_out_a_car_left_at_the_rim() {
     let (mut host, mut client) = sumo_pair(SumoRules {
         countdown: Duration::ZERO,
         shrink_delay: Duration::from_millis(50),
+        round_pause: Duration::ZERO,
         shrink_duration_override: Some(Duration::from_millis(400)),
+        rounds_override: Some(1),
     });
     // Park the host safely at the centre while the joiner stays on their rim spawn.
     {
@@ -193,6 +201,82 @@ fn shrinking_platform_replicates_and_knocks_out_a_car_left_at_the_rim() {
             .unwrap();
         assert_eq!(result.placements[0].place, 1);
         assert!(hosts(result.placements[0].player));
+    }
+}
+
+#[test]
+fn the_host_picks_how_many_rounds_sumo_plays_and_joiners_see_it() {
+    let (mut host, mut client, _) = connected_pair();
+    *host.0.world_mut().resource_mut::<SumoRules>() = SumoRules {
+        countdown: Duration::ZERO,
+        shrink_delay: Duration::from_secs(60),
+        round_pause: Duration::from_millis(50),
+        shrink_duration_override: None,
+        rounds_override: None,
+    };
+    update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
+
+    // Default is 3 rounds; step it down by 1 to 2 rounds.
+    ChangeSetting {
+        setting: ROUNDS_SETTING,
+        by: -1,
+    }
+    .apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps[1]
+            .0
+            .world_mut()
+            .query::<&PublishedSettings>()
+            .iter(apps[1].0.world())
+            .next()
+            .is_some_and(|s| s.get(ROUNDS_SETTING) == 2)
+    });
+
+    host.start_minigame(Minigame::Sumo);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Playing(Minigame::Sumo))
+                && cars(app).len() == 2
+                && platform(app).is_some_and(|p| p.total_rounds == 2 && p.round == 1)
+        })
+    });
+
+    // Host knocks the joiner off in Round 1 -> advances to Round 2 rather than ending.
+    hold(&mut host, KeyCode::KeyW);
+    update_until_within(
+        &mut [&mut host, &mut client],
+        Duration::from_secs(8),
+        |apps| {
+            apps.iter_mut().all(|app| {
+                app.phase() == Some(SessionPhase::Playing(Minigame::Sumo))
+                    && platform(app).is_some_and(|p| p.round == 2)
+                    && cars(app).len() == 2
+            })
+        },
+    );
+
+    // Host keeps driving and knocks the joiner off again in Round 2 -> match ends with 2 wins.
+    update_until_within(
+        &mut [&mut host, &mut client],
+        Duration::from_secs(8),
+        |apps| {
+            apps.iter_mut()
+                .all(|app| app.phase() == Some(SessionPhase::Results))
+        },
+    );
+    for app in [&mut host, &mut client] {
+        let result = app
+            .0
+            .world_mut()
+            .query::<&MinigameResult>()
+            .single(app.0.world())
+            .unwrap();
+        assert_eq!(result.summary, "2 rounds");
+        assert_eq!(result.placements[0].place, 1);
+        assert!(hosts(result.placements[0].player));
+        assert_eq!(result.placements[0].note, "2 wins");
+        assert_eq!(result.placements[1].place, 2);
+        assert_eq!(result.placements[1].note, "0 wins");
     }
 }
 

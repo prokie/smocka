@@ -1,16 +1,18 @@
 //! Local-only visuals for Sumo: the abyss backdrop, the shrinking round platform, player cars with
-//! name labels, a `"RING SHRINKING!"` banner, and a spinning fall-off effect on ring-outs.
+//! name labels, a `"RING SHRINKING!"` banner, a multi-round HUD, and a spinning fall-off effect on
+//! ring-outs.
 
 use bevy::prelude::*;
 
 use super::PHASE;
 use super::car::{SumoCar, SumoCarEliminated, SumoCarState};
-use super::config::{CAR_LENGTH, CAR_WIDTH, INITIAL_RADIUS};
+use super::config::{CAR_LENGTH, CAR_WIDTH, INITIAL_RADIUS, MAX_SPEED};
 use super::round::SumoPlatform;
 use super::sounds::SumoSoundsPlugin;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{ART_SCALE, VIEW_HEIGHT, VIEW_WIDTH};
-use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
+use crate::config::network::TICK_RATE;
+use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::players::player_color;
 
 const BACKDROP_IMAGE: &str = "minigames/sumo/backdrop.png";
@@ -23,12 +25,21 @@ const PLATFORM_Z: f32 = 1.0;
 const CAR_Z: f32 = 2.0;
 const LABEL_Z: f32 = 3.0;
 
+/// A car moved further than this in one tick was teleported back to its spawn for the next round.
+const CAR_RESET_STEP: f32 = 2.0 * MAX_SPEED / TICK_RATE as f32;
+
 const NAME_FONT_SIZE: f32 = 9.0;
 const NAME_OFFSET_Y: f32 = 14.0;
 const SHRINK_BANNER_SECONDS: f32 = 2.5;
 const SHRINK_BANNER_FONT_SIZE: f32 = 32.0;
 const SHRINK_BANNER_TOP_MARGIN: f32 = 20.0;
 const SHRINK_BANNER_COLOR: Color = Color::srgba(1.0, 0.45, 0.25, 0.95);
+const ROUND_NOTE_FONT_SIZE: f32 = 34.0;
+const ROUND_NOTE_TOP_MARGIN: f32 = 58.0;
+const ROUND_NOTE_COLOR: Color = Color::srgba(1.0, 0.88, 0.35, 0.98);
+const HUD_MARGIN: f32 = 16.0;
+const ROUND_HUD_FONT_SIZE: f32 = 22.0;
+const SCORE_HUD_FONT_SIZE: f32 = 16.0;
 const FALL_DURATION: f32 = 0.65;
 const FALL_SPIN_SPEED: f32 = 10.0;
 
@@ -47,6 +58,15 @@ struct ShrinkBanner {
 }
 
 #[derive(Component)]
+struct RoundBanner;
+
+#[derive(Component)]
+struct RoundHud;
+
+#[derive(Component)]
+struct ScoresHud;
+
+#[derive(Component)]
 struct FallingCar {
     timer: Timer,
     base_color: Color,
@@ -61,7 +81,12 @@ impl Plugin for SumoVisualsPlugin {
         app.add_plugins(SumoSoundsPlugin);
         app.add_systems(
             OnEnter(PHASE),
-            (spawn_camera, spawn_arena, spawn_shrink_banner),
+            (
+                spawn_camera,
+                spawn_arena,
+                spawn_shrink_banner,
+                spawn_round_hud,
+            ),
         );
         app.add_observer(add_car_sprite);
         app.add_observer(spawn_falling_car);
@@ -74,6 +99,7 @@ impl Plugin for SumoVisualsPlugin {
             (
                 sync_platform_sprite,
                 update_shrink_banner,
+                update_round_hud,
                 animate_falling_cars,
             )
                 .run_if(in_state(PHASE)),
@@ -138,6 +164,61 @@ fn spawn_shrink_banner(mut commands: Commands) {
     ));
 }
 
+fn spawn_round_hud(mut commands: Commands) {
+    commands
+        .spawn((
+            DespawnOnExit(PHASE),
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(HUD_MARGIN),
+                left: px(HUD_MARGIN),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(4.0),
+                ..default()
+            },
+        ))
+        .with_children(|column| {
+            column.spawn((
+                RoundHud,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(ROUND_HUD_FONT_SIZE),
+                    ..default()
+                },
+                TextColor(Color::WHITE),
+            ));
+            column.spawn((
+                ScoresHud,
+                Text::new(""),
+                TextFont {
+                    font_size: FontSize::Px(SCORE_HUD_FONT_SIZE),
+                    ..default()
+                },
+                TextColor(Color::srgba(0.9, 0.9, 0.95, 0.85)),
+            ));
+        });
+
+    commands.spawn((
+        RoundBanner,
+        DespawnOnExit(PHASE),
+        Visibility::Hidden,
+        Text::new(""),
+        TextFont {
+            font_size: FontSize::Px(ROUND_NOTE_FONT_SIZE),
+            ..default()
+        },
+        TextColor(ROUND_NOTE_COLOR),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(ROUND_NOTE_TOP_MARGIN),
+            width: percent(100.0),
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        TextLayout::justify(Justify::Center),
+    ));
+}
+
 fn add_car_sprite(
     trigger: On<Add<SumoCar>>,
     cars: Query<(&SumoCar, &SumoCarState)>,
@@ -174,12 +255,22 @@ fn add_car_sprite(
     ));
 }
 
+fn shown_car_state(
+    state: SumoCarState,
+    previous: Option<&PreviousTick<SumoCarState>>,
+    overstep: f32,
+) -> SumoCarState {
+    let previous = previous
+        .filter(|PreviousTick(prev)| prev.position.distance(state.position) <= CAR_RESET_STEP);
+    smoothed(&state, previous, overstep)
+}
+
 fn sync_car_transform(
     time: Res<Time<Fixed>>,
     mut cars: Query<Smoothed<SumoCarState>, With<SumoCar>>,
 ) {
     for (state, previous, mut transform) in &mut cars {
-        let shown = smoothed(state, previous, time.overstep_fraction());
+        let shown = shown_car_state(*state, previous, time.overstep_fraction());
         transform.translation.x = shown.position.x;
         transform.translation.y = shown.position.y;
         transform.rotation = Quat::from_rotation_z(shown.heading);
@@ -221,14 +312,69 @@ fn update_shrink_banner(
     mut banner: Single<BannerParts>,
 ) {
     let shrinking = platform.is_some_and(|platform| platform.shrinking);
-    if shrinking && !banner.0.announced {
+    if !shrinking {
+        banner.0.announced = false;
+        banner.1.set_if_neq(Visibility::Hidden);
+        return;
+    }
+    if !banner.0.announced {
         banner.0.announced = true;
         banner.0.timer.reset();
         banner.1.set_if_neq(Visibility::Inherited);
     }
-    if banner.0.announced && !banner.0.timer.is_finished() {
+    if !banner.0.timer.is_finished() {
         banner.0.timer.tick(time.delta());
         if banner.0.timer.is_finished() {
+            banner.1.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+type RoundBannerParts = (&'static mut Text, &'static mut Visibility);
+type RoundHudFilter = (With<RoundHud>, Without<ScoresHud>, Without<RoundBanner>);
+type ScoresHudFilter = (With<ScoresHud>, Without<RoundHud>, Without<RoundBanner>);
+type RoundBannerFilter = (With<RoundBanner>, Without<RoundHud>, Without<ScoresHud>);
+
+fn update_round_hud(
+    platform: Option<Single<&SumoPlatform>>,
+    mut round_text: Single<&mut Text, RoundHudFilter>,
+    mut scores_text: Single<&mut Text, ScoresHudFilter>,
+    mut banner: Single<RoundBannerParts, RoundBannerFilter>,
+) {
+    let Some(platform) = platform else {
+        return;
+    };
+    let round_label = if platform.total_rounds > 1 {
+        format!("Round {} / {}", platform.round, platform.total_rounds)
+    } else {
+        String::new()
+    };
+    if round_text.0 != round_label {
+        round_text.0 = round_label;
+    }
+
+    let scores_label = if platform.total_rounds > 1 {
+        platform
+            .scores
+            .iter()
+            .map(|entry| format!("{}: {}", entry.name, entry.wins))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        String::new()
+    };
+    if scores_text.0 != scores_label {
+        scores_text.0 = scores_label;
+    }
+
+    match &platform.round_note {
+        Some(note) => {
+            if banner.0.0 != *note {
+                banner.0.0.clone_from(note);
+            }
+            banner.1.set_if_neq(Visibility::Inherited);
+        }
+        None => {
             banner.1.set_if_neq(Visibility::Hidden);
         }
     }

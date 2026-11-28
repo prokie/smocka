@@ -17,7 +17,9 @@ use bevy::prelude::*;
 use super::settings::{Setting, SettingId};
 use super::{Minigame, MinigameInfo};
 use crate::session::SessionPhase;
-use config::{MAX_PLAYERS, SHRINK_SPEED_DEFAULT, SHRINK_SPEED_LABELS};
+use config::{
+    DEFAULT_ROUNDS, MAX_PLAYERS, MAX_ROUNDS, MIN_ROUNDS, SHRINK_SPEED_DEFAULT, SHRINK_SPEED_LABELS,
+};
 
 /// The phase a round of Sumo is played in.
 pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Sumo);
@@ -29,17 +31,28 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/sumo/thumbnail.png",
-    settings: &[Setting {
-        name: "Ring shrink",
-        min: 0,
-        max: (SHRINK_SPEED_LABELS.len() - 1) as u32,
-        default: SHRINK_SPEED_DEFAULT,
-        labels: SHRINK_SPEED_LABELS,
-    }],
+    settings: &[
+        Setting {
+            name: "Ring shrink",
+            min: 0,
+            max: (SHRINK_SPEED_LABELS.len() - 1) as u32,
+            default: SHRINK_SPEED_DEFAULT,
+            labels: SHRINK_SPEED_LABELS,
+        },
+        Setting {
+            name: "Rounds",
+            min: MIN_ROUNDS,
+            max: MAX_ROUNDS,
+            default: DEFAULT_ROUNDS,
+            labels: &[],
+        },
+    ],
 };
 
 /// How fast the platform shrinks, picked by the host (see [`settings`](super::settings)).
 pub const SHRINK_SPEED_SETTING: SettingId = SettingId::new(Minigame::Sumo, 0);
+/// How many rounds a game of Sumo plays, picked by the host (see [`settings`](super::settings)).
+pub const ROUNDS_SETTING: SettingId = SettingId::new(Minigame::Sumo, 1);
 
 /// The order Sumo's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -74,12 +87,17 @@ impl Plugin for SumoPlugin {
 
 #[cfg(test)]
 mod tests {
-    use super::SHRINK_SPEED_SETTING;
+    use super::{ROUNDS_SETTING, SHRINK_SPEED_SETTING};
 
     #[test]
-    fn shrink_speed_setting_is_in_sumos_info() {
-        let setting = SHRINK_SPEED_SETTING.setting();
-        assert_eq!(setting.name, "Ring shrink");
-        assert_eq!(setting.label(setting.default), "Normal");
+    fn settings_are_in_sumos_info() {
+        let shrink = SHRINK_SPEED_SETTING.setting();
+        assert_eq!(shrink.name, "Ring shrink");
+        assert_eq!(shrink.label(shrink.default), "Normal");
+
+        let rounds = ROUNDS_SETTING.setting();
+        assert_eq!(rounds.name, "Rounds");
+        assert_eq!(rounds.min, 1);
+        assert!(rounds.default >= rounds.min && rounds.default <= rounds.max);
     }
 }

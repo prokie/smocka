@@ -44,6 +44,17 @@ pub const SPAWN_RADIUS: f32 = 96.0;
 /// Most players a round of Sumo can seat at once.
 pub const MAX_PLAYERS: usize = 8;
 
+/// Rounds played in a game of Sumo unless the host picks another number in the lobby.
+pub const DEFAULT_ROUNDS: u32 = 3;
+/// Fewest rounds the host can pick.
+pub const MIN_ROUNDS: u32 = 1;
+/// Most rounds the host can pick.
+pub const MAX_ROUNDS: u32 = 10;
+/// Pause after a round ends before resetting the platform for the next round.
+pub const ROUND_PAUSE: Duration = Duration::from_millis(1500);
+/// Countdown before subsequent rounds (round 1 uses [`START_COUNTDOWN`](crate::minigames::countdown::START_COUNTDOWN)).
+pub const ROUND_COUNTDOWN: Duration = Duration::from_secs(2);
+
 /// Grace period after play starts before the platform begins shrinking.
 pub const SHRINK_DELAY: Duration = Duration::from_secs(4);
 /// Choices for the host's `Ring shrink` setting (`Slow`, `Normal`, `Fast`).
