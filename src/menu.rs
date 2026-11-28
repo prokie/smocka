@@ -38,6 +38,7 @@ use crate::party::{ChangeRounds, StartParty};
 use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
 use crate::sound::{ChangeVolume, VolumeControl, VolumeSettings};
+use crate::updater::{self, UpdateSettings, UpdateState};
 use widgets::{HINT_COLOR, label, menu_button, screen};
 
 /// The font for all text.
@@ -88,6 +89,10 @@ pub enum MenuButton {
     ReturnToLobby,
     /// Leave the session and go back to the main menu.
     LeaveToMainMenu,
+    /// Download, install and restart into the newer GitHub release.
+    UpdateGame,
+    /// Toggle automatic GitHub update checks on launch.
+    ToggleUpdateChecks,
 }
 
 /// All local UI. Needs a renderer, so headless tests leave it out.
@@ -106,10 +111,15 @@ impl Plugin for MenuPlugin {
         app.insert_resource(LastAddress::load());
         app.insert_resource(Controls::load());
         app.insert_resource(VolumeSettings::load());
+        app.insert_resource(UpdateSettings::load());
+        app.init_resource::<UpdateState>();
         app.add_systems(PreStartup, use_ui_font);
         app.add_systems(Startup, sound::load_volume_check);
         app.init_resource::<main_menu::NameEdited>();
-        app.add_systems(OnEnter(AppState::MainMenu), main_menu::spawn_main_menu);
+        app.add_systems(
+            OnEnter(AppState::MainMenu),
+            (main_menu::spawn_main_menu, updater::check_on_main_menu),
+        );
         app.add_systems(OnExit(AppState::MainMenu), main_menu::save_profile);
         // Quitting (the Quit button or closing the window) never leaves the main menu, so save a
         // new name on the way out too. Runs after the window's own exit systems, which send
@@ -172,6 +182,7 @@ impl Plugin for MenuPlugin {
                 (
                     main_menu::join_on_enter.run_if(main_menu::address_input_focused),
                     main_menu::show_session_end_reason,
+                    main_menu::sync_update_ui,
                     main_menu::follow_name_input,
                 )
                     .run_if(in_state(AppState::MainMenu)),
@@ -259,6 +270,17 @@ impl Plugin for MenuPlugin {
                 )
                     .run_if(in_state(AppState::InSession)),
                 close_session.run_if(on_message::<WindowCloseRequested>),
+            ),
+        );
+        app.add_systems(
+            Update,
+            (
+                updater::poll_update_check,
+                updater::poll_update_install,
+                save_update_settings.run_if(
+                    resource_changed::<UpdateSettings>
+                        .and_then(not(resource_added::<UpdateSettings>)),
+                ),
             ),
         );
     }
@@ -358,6 +380,8 @@ fn on_menu_button(
             commands.queue(ReturnToLobby);
         }
         MenuButton::LeaveToMainMenu => commands.queue(LeaveSession),
+        MenuButton::UpdateGame => commands.queue(updater::StartUpdate),
+        MenuButton::ToggleUpdateChecks => commands.queue(updater::ToggleUpdateChecks),
     }
 }
 
@@ -370,6 +394,12 @@ fn save_controls(controls: Res<Controls>) {
 /// Remember changed volumes for the next launch. Separate from changing them, like
 /// [`save_controls`].
 fn save_volume(settings: Res<VolumeSettings>) {
+    settings.save();
+}
+
+/// Remember whether automatic update checks are on for the next launch. Separate from toggling,
+/// like [`save_controls`].
+fn save_update_settings(settings: Res<UpdateSettings>) {
     settings.save();
 }
 

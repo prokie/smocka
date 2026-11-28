@@ -5,15 +5,18 @@ use bevy::ecs::error::warn;
 use bevy::input_focus::{AutoFocus, InputFocus};
 use bevy::prelude::*;
 use bevy::text::EditableText;
+use bevy::ui::InteractionDisabled;
 
 use super::MenuButton;
 use super::widgets::{
-    ERROR_COLOR, HINT_COLOR, label, menu_button, screen, status_line, text_field,
+    ERROR_COLOR, HINT_COLOR, corner_button, label, menu_button, screen, status_line, text_field,
+    update_menu_button,
 };
-use crate::app_state::{AppState, SessionEndReason};
+use crate::app_state::{AppState, CONNECT_FAILED_MESSAGE, SessionEndReason};
 use crate::config::network::VERSION;
 use crate::network::{JoinSession, parse_address};
 use crate::profile::{LastAddress, LocalProfile, MAX_NAME_CHARS, clean_name};
+use crate::updater::{UpdateSettings, UpdateState};
 
 /// The text field holding the address to join.
 #[derive(Component)]
@@ -33,56 +36,201 @@ pub(super) struct NameEdited(bool);
 #[derive(Component)]
 pub struct MenuMessage;
 
+/// The main menu's `"Update to vX"` button, hidden until a newer release is found.
+#[derive(Component)]
+pub struct UpdateButton;
+
+/// Bottom-right toggle controlling whether the game checks GitHub for updates on launch.
+#[derive(Component)]
+pub struct UpdateCheckToggle;
+
+/// Fixed width for [`UpdateCheckToggle`] so toggling `"On"` / `"Off"` never shifts it.
+const UPDATE_TOGGLE_WIDTH: f32 = 200.0;
+
 pub(super) fn spawn_main_menu(
     mut commands: Commands,
     reason: Res<SessionEndReason>,
     profile: Res<LocalProfile>,
     last_address: Res<LastAddress>,
+    update_state: Option<Res<UpdateState>>,
+    update_settings: Option<Res<UpdateSettings>>,
 ) {
-    commands.spawn((
-        screen(AppState::MainMenu),
-        children![
-            label("SMOCKA", 64.0, Color::WHITE),
-            label(format!("Version {VERSION}"), 16.0, HINT_COLOR),
-            (
-                Node {
-                    column_gap: px(12),
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                children![
-                    label("Name", 24.0, HINT_COLOR),
-                    (
-                        NameInput(profile.name.clone()),
-                        text_field(profile.name.clone(), MAX_NAME_CHARS, 12.0),
-                    ),
-                ],
+    let state = update_state.map(|s| s.clone()).unwrap_or_default();
+    let check_enabled = update_settings.is_none_or(|s| s.check_for_updates);
+    let initial_message = main_menu_message(reason.0.as_deref(), &state);
+    let update_button = commands
+        .spawn((UpdateButton, update_menu_button(MenuButton::UpdateGame, "")))
+        .id();
+    if state.available_release().is_none() {
+        commands
+            .entity(update_button)
+            .entry::<Node>()
+            .and_modify(|mut node| {
+                node.display = Display::None;
+            });
+    }
+    let toggle_button = commands
+        .spawn((
+            UpdateCheckToggle,
+            corner_button(
+                MenuButton::ToggleUpdateChecks,
+                update_check_toggle_label(check_enabled),
+                UPDATE_TOGGLE_WIDTH,
             ),
-            menu_button(MenuButton::Host, "Host game"),
-            (
-                Node {
-                    column_gap: px(12),
-                    align_items: AlignItems::Center,
-                    ..default()
-                },
-                children![
-                    (
-                        AddressInput,
-                        text_field(last_address.0.clone(), 64, 14.0),
-                        AutoFocus,
-                    ),
-                    menu_button(MenuButton::Join, "Join"),
-                ],
-            ),
-            menu_button(MenuButton::Controls, "Controls"),
-            menu_button(MenuButton::Sound, "Sound"),
-            menu_button(MenuButton::Quit, "Quit"),
-            (
-                MenuMessage,
-                status_line(reason.0.clone().unwrap_or_default(), ERROR_COLOR),
-            ),
-        ],
-    ));
+        ))
+        .id();
+    commands
+        .entity(toggle_button)
+        .entry::<Node>()
+        .and_modify(|mut node| {
+            node.position_type = PositionType::Absolute;
+            node.right = px(12);
+            node.bottom = px(12);
+        });
+
+    let root = commands
+        .spawn((
+            screen(AppState::MainMenu),
+            children![
+                label("SMOCKA", 64.0, Color::WHITE),
+                label(format!("Version {VERSION}"), 16.0, HINT_COLOR),
+            ],
+        ))
+        .id();
+    commands.entity(root).add_child(update_button);
+    commands.entity(root).with_children(|screen| {
+        screen.spawn((
+            Node {
+                column_gap: px(12),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            children![
+                label("Name", 24.0, HINT_COLOR),
+                (
+                    NameInput(profile.name.clone()),
+                    text_field(profile.name.clone(), MAX_NAME_CHARS, 12.0),
+                ),
+            ],
+        ));
+        screen.spawn(menu_button(MenuButton::Host, "Host game"));
+        screen.spawn((
+            Node {
+                column_gap: px(12),
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            children![
+                (
+                    AddressInput,
+                    text_field(last_address.0.clone(), 64, 14.0),
+                    AutoFocus,
+                ),
+                menu_button(MenuButton::Join, "Join"),
+            ],
+        ));
+        screen.spawn(menu_button(MenuButton::Controls, "Controls"));
+        screen.spawn(menu_button(MenuButton::Sound, "Sound"));
+        screen.spawn(menu_button(MenuButton::Quit, "Quit"));
+        screen.spawn((MenuMessage, status_line(initial_message, ERROR_COLOR)));
+    });
+    commands.entity(root).add_child(toggle_button);
+}
+
+/// Label for the bottom-right automatic update check toggle.
+pub fn update_check_toggle_label(enabled: bool) -> &'static str {
+    if enabled {
+        "Update check: On"
+    } else {
+        "Update check: Off"
+    }
+}
+
+/// Label and disabled state for the `"Update to vX"` button, or `None` when it should stay hidden.
+pub fn update_button_look(state: &UpdateState) -> Option<(String, bool)> {
+    match state {
+        UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate => None,
+        UpdateState::Available(release) | UpdateState::Failed { release, .. } => {
+            Some((format!("Update to {}", release.tag), false))
+        }
+        UpdateState::Installing(_) => Some(("Updating...".into(), true)),
+        UpdateState::Restarting(_) => Some(("Restarting...".into(), true)),
+    }
+}
+
+/// Error/status text for [`MenuMessage`]: surfaces update failures and, when a join fails while a
+/// newer release is known, points at the update button.
+pub fn main_menu_message(reason: Option<&str>, update: &UpdateState) -> String {
+    if let UpdateState::Failed { error, .. } = update {
+        return format!("Update failed: {error}");
+    }
+    if reason == Some(CONNECT_FAILED_MESSAGE)
+        && let Some(release) = update.available_release()
+    {
+        return format!(
+            "Couldn't connect to the host. {} is available — try updating above if the host already updated.",
+            release.tag
+        );
+    }
+    reason.unwrap_or_default().to_string()
+}
+
+/// Keep the main menu's update button and corner toggle in sync with [`UpdateState`] and
+/// [`UpdateSettings`].
+pub(super) fn sync_update_ui(
+    update_state: Option<Res<UpdateState>>,
+    update_settings: Option<Res<UpdateSettings>>,
+    mut update_buttons: Query<
+        (Entity, &mut Node, &Children, Has<InteractionDisabled>),
+        With<UpdateButton>,
+    >,
+    toggles: Query<&Children, With<UpdateCheckToggle>>,
+    mut texts: Query<&mut Text>,
+    mut commands: Commands,
+) {
+    if let Some(state) = update_state {
+        let look = update_button_look(&state);
+        for (entity, mut node, children, disabled) in &mut update_buttons {
+            let expected_display = if look.is_some() {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            if node.display != expected_display {
+                node.display = expected_display;
+            }
+            if let Some((ref caption, should_disable)) = look {
+                for child in children.iter() {
+                    if let Ok(mut text) = texts.get_mut(child)
+                        && text.0 != *caption
+                    {
+                        text.0.clone_from(caption);
+                    }
+                }
+                match (should_disable, disabled) {
+                    (true, false) => {
+                        commands.entity(entity).insert(InteractionDisabled);
+                    }
+                    (false, true) => {
+                        commands.entity(entity).remove::<InteractionDisabled>();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if let Some(settings) = update_settings {
+        let caption = update_check_toggle_label(settings.check_for_updates);
+        for children in &toggles {
+            for child in children.iter() {
+                if let Ok(mut text) = texts.get_mut(child)
+                    && text.0 != caption
+                {
+                    text.0 = caption.to_string();
+                }
+            }
+        }
+    }
 }
 
 /// When the player edits the name field, use the new name for hosting and joining.
@@ -177,17 +325,31 @@ fn remember_address(typed: &str, last_address: &mut LastAddress) {
     last_address.save();
 }
 
-/// Shows a reason set while already in the menu, such as a [`JoinSession`] that failed.
+/// Shows a reason set while already in the menu (such as a failed [`JoinSession`]) or an update
+/// status message. Preserves address-typo messages when an unrelated background check completes.
 pub(super) fn show_session_end_reason(
     reason: Res<SessionEndReason>,
+    update: Option<Res<UpdateState>>,
     mut message: Query<&mut Text, With<MenuMessage>>,
 ) {
-    if !reason.is_changed() {
+    let update_changed = update.as_ref().is_some_and(|u| u.is_changed());
+    if !reason.is_changed() && !update_changed {
         return;
     }
-    if let Some(text) = &reason.0 {
+    let state = update.map(|u| u.clone()).unwrap_or_default();
+    let shown = main_menu_message(reason.0.as_deref(), &state);
+    let clear_previous_update_error = matches!(
+        state,
+        UpdateState::Installing(_) | UpdateState::Restarting(_)
+    );
+    if !shown.is_empty()
+        || clear_previous_update_error
+        || (reason.is_changed() && reason.0.is_some())
+    {
         for mut line in &mut message {
-            line.0.clone_from(text);
+            if line.0 != shown {
+                line.0.clone_from(&shown);
+            }
         }
     }
 }
@@ -196,9 +358,11 @@ pub(super) fn show_session_end_reason(
 mod tests {
     use super::{
         AddressInput, MenuMessage, SessionEndReason, address_input_focused, join,
-        show_session_end_reason,
+        main_menu_message, show_session_end_reason, update_button_look, update_check_toggle_label,
     };
+    use crate::app_state::CONNECT_FAILED_MESSAGE;
     use crate::profile::LastAddress;
+    use crate::updater::{ReleaseInfo, UpdateState, Version};
     use bevy::input_focus::InputFocus;
     use bevy::prelude::*;
 
@@ -259,5 +423,49 @@ mod tests {
         world.resource_mut::<SessionEndReason>().0 = Some("Couldn't join.".into());
         system.run((), &mut world).unwrap();
         assert_eq!(world.get::<Text>(message).unwrap().0, "Couldn't join.");
+    }
+
+    #[test]
+    fn connect_failure_points_at_update_button_when_newer_release_exists() {
+        let release = ReleaseInfo {
+            tag: "v0.2.0".into(),
+            version: Version::parse("0.2.0").unwrap(),
+            download_url: "https://example.com/smocka.zip".into(),
+        };
+        assert_eq!(
+            main_menu_message(Some(CONNECT_FAILED_MESSAGE), &UpdateState::UpToDate),
+            CONNECT_FAILED_MESSAGE
+        );
+        let hint = main_menu_message(
+            Some(CONNECT_FAILED_MESSAGE),
+            &UpdateState::Available(release.clone()),
+        );
+        assert!(hint.contains("v0.2.0"), "{hint}");
+        assert!(hint.contains("updating"), "{hint}");
+
+        let failed = main_menu_message(
+            None,
+            &UpdateState::Failed {
+                release: release.clone(),
+                error: "disk full".into(),
+            },
+        );
+        assert_eq!(failed, "Update failed: disk full");
+
+        assert_eq!(update_button_look(&UpdateState::Idle), None);
+        assert_eq!(
+            update_button_look(&UpdateState::Available(release.clone())),
+            Some(("Update to v0.2.0".into(), false))
+        );
+        assert_eq!(
+            update_button_look(&UpdateState::Installing(release.clone())),
+            Some(("Updating...".into(), true))
+        );
+        assert_eq!(
+            update_button_look(&UpdateState::Restarting(release)),
+            Some(("Restarting...".into(), true))
+        );
+        assert_eq!(update_check_toggle_label(true), "Update check: On");
+        assert_eq!(update_check_toggle_label(false), "Update check: Off");
     }
 }

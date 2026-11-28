@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::network::SERVER_ADDR;
 use crate::controls::Controls;
 use crate::sound::VolumeSettings;
+use crate::updater::UpdateSettings;
 
 /// The longest name allowed, in characters.
 pub const MAX_NAME_CHARS: usize = 16;
@@ -102,6 +103,27 @@ impl VolumeSettings {
     }
 }
 
+impl UpdateSettings {
+    /// Whether update checks were enabled on the last run (defaults to `true`). Like
+    /// [`LocalProfile`], only the main menu loads and saves this.
+    pub fn load() -> Self {
+        Self {
+            check_for_updates: SavedSettings::load().check_for_updates,
+        }
+    }
+
+    /// Save the update-check preference for the next run. Failing to save is logged, not fatal.
+    pub fn save(&self) {
+        SavedSettings::update("update settings", |saved| {
+            saved.check_for_updates = self.check_for_updates;
+        });
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
 /// The file everything is saved to, in [`settings_dir`].
 const SETTINGS_FILE: &str = "settings.toml";
 /// Where versions up to 0.1.1 saved the name, read when there's no [`SETTINGS_FILE`] yet.
@@ -109,7 +131,7 @@ const LEGACY_NAME_FILE: &str = "name.txt";
 
 /// Everything remembered between launches, saved as TOML. A missing field takes its default, so
 /// files from older versions still load.
-#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
 struct SavedSettings {
     /// The player's name, as typed.
@@ -120,6 +142,21 @@ struct SavedSettings {
     controls: Controls,
     /// How loud sound and music are.
     volume: VolumeSettings,
+    /// Whether to check GitHub for newer releases on launch.
+    #[serde(default = "default_true")]
+    check_for_updates: bool,
+}
+
+impl Default for SavedSettings {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            last_address: None,
+            controls: Controls::default(),
+            volume: VolumeSettings::default(),
+            check_for_updates: true,
+        }
+    }
 }
 
 impl SavedSettings {
@@ -247,6 +284,7 @@ mod tests {
                 effects: 0,
                 music: 3,
             },
+            check_for_updates: false,
         };
         saved.write(&dir).unwrap();
         assert_eq!(SavedSettings::read(&dir), saved);
@@ -261,6 +299,7 @@ mod tests {
         std::fs::write(dir.join(SETTINGS_FILE), "name = \"Ada\"\n").unwrap();
         let saved = SavedSettings::read(&dir);
         assert_eq!((saved.name.as_str(), saved.last_address), ("Ada", None));
+        assert!(saved.check_for_updates);
 
         std::fs::write(dir.join(SETTINGS_FILE), "this isn't toml").unwrap();
         assert_eq!(SavedSettings::read(&dir), SavedSettings::default());

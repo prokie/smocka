@@ -108,6 +108,31 @@ pub fn wide_menu_button(action: MenuButton, text: &str) -> impl Bundle {
     button(action, text, 240.0, 24.0)
 }
 
+/// A button sized for labels like `"Update to v0.2.0"` and `"Restarting..."`.
+pub fn update_menu_button(action: MenuButton, text: &str) -> impl Bundle {
+    button(action, text, 280.0, 22.0)
+}
+
+/// A subtle smaller button for secondary corner toggles, such as `"Update check: On"`.
+pub fn corner_button(action: MenuButton, text: &str, width: f32) -> impl Bundle {
+    (
+        action,
+        Button,
+        Hovered::default(),
+        TabIndex(0),
+        Node {
+            width: px(width),
+            height: px(36),
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border_radius: BorderRadius::all(px(6)),
+            ..default()
+        },
+        BackgroundColor(BUTTON_COLOR),
+        children![label(text, 16.0, HINT_COLOR)],
+    )
+}
+
 /// A square [`menu_button`] for a single character, such as "+".
 pub fn small_button(action: MenuButton, text: &str) -> impl Bundle {
     button(action, text, 48.0, 24.0)

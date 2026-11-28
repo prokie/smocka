@@ -12,6 +12,7 @@ pub mod session;
 pub mod sound;
 pub mod standings;
 pub mod tournament;
+pub mod updater;
 
 use bevy::prelude::*;
 

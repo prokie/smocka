@@ -36,24 +36,11 @@ APIs below were checked against the Lightyear 0.31 / Bevy 0.20.1 sources in `~/.
       `name_from_user_data` cleans the name. If it matters: a session password the host checks
       after connecting, or tokens handed out by a server (a relay could do it).
 
-- [ ] **Update from inside the game**, instead of downloading and unzipping each release by
-      hand. Everyone in a session needs the same version (`PROTOCOL_ID` comes from it), so today
-      a friend on an old zip simply can't join. On the main menu, ask GitHub's
-      `releases/latest` API for the newest tag in the background (Bevy's `IoTaskPool`, so the menu
-      never waits on the network). If it's newer than `CARGO_PKG_VERSION`, show an "Update to
-      vX" button that downloads this platform's zip (`smocka-vX-<platform>.zip`, as
-      `release.yml` names them), swaps the files, and restarts. Things to sort out:
-      - The zip has the binary *and* the `assets` folder. Either replace both, or embed the
-        assets in the binary so only it needs swapping (check for an embedded-assets crate that
-        supports Bevy 0.20).
-      - Windows can't overwrite a running `.exe`. Rename it aside first, which is what the
-        `self_update` / `self_replace` crates do. Check their current versions, and whether
-        `self_update`'s GitHub backend handles this zip layout.
-      - It needs an HTTPS client (e.g. `ureq` with rustls). That adds compile time and
-        dependencies.
-      - Show the version in the main menu, and when a join fails because the host runs another
-        version, say so and point at the update button.
-      - A setting to turn off the check, for players who'd rather not contact GitHub on launch.
+- [x] **Update from inside the game**, instead of downloading and unzipping each release by
+      hand. Implemented in `src/updater.rs` + `src/menu/main_menu.rs`: checks GitHub's
+      `releases/latest` on `IoTaskPool`, shows an "Update to vX" button (and points at it on a
+      connect timeout), downloads this platform's zip, swaps both the binary (`self-replace`) and
+      `assets/`, restarts, and offers a persisted toggle to disable automatic checks.
 
 ## Bugs and rough edges
 

@@ -8,8 +8,11 @@ Download the zip for your system from the
 [Releases page](https://github.com/prokie/smocka/releases), unzip it, and run `smocka`
 (`smocka.exe` on Windows). Keep the `assets` folder next to it.
 
-- **Everyone needs the same version.** The main menu shows it under the title. A player on
-  another version can't join: their join times out.
+- **Everyone needs the same version.** The main menu shows it under the title and checks GitHub
+  Releases in the background for a newer build. When one is available, an **Update to vX** button
+  downloads this system's zip, replaces the game and its `assets` folder, and restarts. You can
+  turn off automatic update checks with the **Update check** toggle in the bottom-right corner of
+  the main menu. A player on another version can't join: their join times out.
 - The builds aren't signed, so the first launch shows a warning. On **Windows**, click
   *More info → Run anyway*. On **macOS**, right-click `smocka` and choose *Open* (or run
   `xattr -dr com.apple.quarantine smocka` in the unzipped folder). The macOS build is for Apple

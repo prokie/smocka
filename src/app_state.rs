@@ -69,13 +69,17 @@ fn return_to_menu_when_disconnected(
     next.set(AppState::MainMenu);
 }
 
+/// Shown in the main menu when a join attempt times out or fails while [`AppState::Connecting`].
+/// Because Netcode drops packets with a mismatched `PROTOCOL_ID`, a wrong version looks like a
+/// timeout on the wire; the main menu points at the update button when a newer release is known.
+pub const CONNECT_FAILED_MESSAGE: &str =
+    "Couldn't connect to the host. Check the address, and that you both have the same version.";
+
 /// `None` if this player chose to leave.
 fn describe(reason: &DisconnectedReason, state: AppState) -> Option<String> {
     let text = match (reason, state) {
         (DisconnectedReason::UserRequested(_), _) => return None,
-        (_, AppState::Connecting) => {
-            "Couldn't connect to the host. Check the address, and that you both have the same version."
-        }
+        (_, AppState::Connecting) => CONNECT_FAILED_MESSAGE,
         (DisconnectedReason::ByPeer(_), _) => "The host ended the session.",
         _ => "The connection to the host was lost.",
     };
