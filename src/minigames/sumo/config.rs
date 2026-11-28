@@ -4,9 +4,9 @@
 
 use std::time::Duration;
 
-/// Car length (nose to tail) in world units. Matches `minigames/racing/car.png`.
+/// Rammer length (nose to tail) in world units. Matches `minigames/sumo/rammer.png`.
 pub const CAR_LENGTH: f32 = 16.0;
-/// Car width in world units. Matches `minigames/racing/car.png`.
+/// Rammer width in world units. Matches `minigames/sumo/rammer.png`.
 pub const CAR_WIDTH: f32 = 10.0;
 
 /// Top speed going forwards.
@@ -33,6 +33,26 @@ pub const BUMP_RESTITUTION: f32 = 0.85;
 /// How fast a sideways shove wears off. Lower than Racing so a solid side-hit sends a rival
 /// skidding across the ring.
 pub const SLIDE_DECELERATION: f32 = 260.0;
+
+/// How long a Ram Dash burst lasts, in seconds.
+pub const DASH_DURATION: f32 = 0.20;
+/// Recharge time between Ram Dashes, in seconds.
+pub const DASH_COOLDOWN: f32 = 3.2;
+/// Forward speed cap during an active Ram Dash.
+pub const DASH_SPEED: f32 = 310.0;
+/// Instant forward speed kick when Ram Dash fires.
+pub const DASH_IMPULSE: f32 = 135.0;
+/// Forward thrust keeping the rig near [`DASH_SPEED`] during the burst.
+pub const DASH_ACCELERATION: f32 = 900.0;
+/// How quickly excess dash speed settles back down to [`MAX_SPEED`] once the burst ends.
+pub const DASH_DECAY_DECELERATION: f32 = 340.0;
+/// Steering multiplier during a Ram Dash so charges feel committed and dodgeable.
+pub const DASH_TURN_FACTOR: f32 = 0.45;
+/// Effective mass of a dashing rammer during collisions (normal rammers have mass `1.0`), so
+/// ramming into a rival deals more knockback and takes less recoil.
+pub const DASH_MASS: f32 = 1.5;
+/// Extra impulse multiplier when at least one colliding rammer is mid-dash.
+pub const DASH_BUMP_BONUS: f32 = 1.12;
 
 /// Starting radius of the round Sumo platform, in world units (fits comfortably inside `640×360`
 /// with clear abyss around the rim).

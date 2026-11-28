@@ -9,8 +9,10 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::config::{
-    ACCELERATION, BRAKE_DECELERATION, COAST_DECELERATION, FULL_STEER_SPEED, MAX_REVERSE_SPEED,
-    MAX_SPEED, REVERSE_ACCELERATION, SLIDE_DECELERATION, SPAWN_RADIUS, TURN_RATE,
+    ACCELERATION, BRAKE_DECELERATION, COAST_DECELERATION, DASH_ACCELERATION, DASH_COOLDOWN,
+    DASH_DECAY_DECELERATION, DASH_DURATION, DASH_IMPULSE, DASH_SPEED, DASH_TURN_FACTOR,
+    FULL_STEER_SPEED, MAX_REVERSE_SPEED, MAX_SPEED, REVERSE_ACCELERATION, SLIDE_DECELERATION,
+    SPAWN_RADIUS, TURN_RATE,
 };
 use super::sumo_input::SumoInput;
 use super::{PHASE, SumoSystems};
@@ -19,6 +21,15 @@ use crate::minigames::outcome::Participants;
 use crate::network::is_host;
 use crate::players::Player;
 use crate::session::SessionPhase;
+
+/// Local only: triggered once on every driver/host when a Sumo car fires its Ram Dash (suppressed
+/// during rollbacks), so audio and burst visuals can react cleanly.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct SumoCarDashed {
+    pub position: Vec2,
+    pub heading: f32,
+    pub color: u8,
+}
 
 /// Local only: triggered on every peer when a Sumo car is knocked off the platform mid-round
 /// (rather than removed on phase exit or when its player disconnects), so visuals and sounds can
@@ -51,6 +62,10 @@ pub struct SumoCarState {
     pub speed: f32,
     /// Sideways or excess velocity imparted by bumps, wearing off at [`SLIDE_DECELERATION`].
     pub slide: Vec2,
+    /// Remaining seconds of an active Ram Dash burst (`0.0` when not dashing).
+    pub dash_remaining: f32,
+    /// Remaining seconds until Ram Dash is ready to fire again (`0.0` when ready).
+    pub dash_cooldown: f32,
 }
 
 impl SumoCarState {
@@ -60,12 +75,27 @@ impl SumoCarState {
             heading: wrap_angle(heading),
             speed: 0.0,
             slide: Vec2::ZERO,
+            dash_remaining: 0.0,
+            dash_cooldown: 0.0,
         }
     }
 
     /// Combined world-space velocity, in world units per second.
     pub fn velocity(self) -> Vec2 {
         Vec2::from_angle(self.heading) * self.speed + self.slide
+    }
+
+    /// Whether this rig is currently mid-Ram Dash.
+    pub fn is_dashing(self) -> bool {
+        self.dash_remaining > 0.0
+    }
+
+    /// Recharge progress of Ram Dash from `0.0` (just fired) to `1.0` (ready).
+    pub fn dash_charge(self) -> f32 {
+        if DASH_COOLDOWN <= 0.0 {
+            return 1.0;
+        }
+        (1.0 - self.dash_cooldown / DASH_COOLDOWN).clamp(0.0, 1.0)
     }
 }
 
@@ -81,6 +111,8 @@ impl Ease for SumoCarState {
             heading: lerp_angle(start.heading, end.heading, t),
             speed: start.speed.lerp(end.speed, t),
             slide: start.slide.lerp(end.slide, t),
+            dash_remaining: start.dash_remaining.lerp(end.dash_remaining, t),
+            dash_cooldown: start.dash_cooldown.lerp(end.dash_cooldown, t),
         })
     }
 }
@@ -173,6 +205,7 @@ fn spawn_cars(
 }
 
 type SimulatedCar = (
+    &'static SumoCar,
     &'static mut SumoCarState,
     Option<&'static ActionState<SumoInput>>,
 );
@@ -180,19 +213,31 @@ type SimulatedCar = (
 fn drive_cars(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
+    rollback: Option<Res<Rollback>>,
     start: Option<Single<&StartTick>>,
     mut cars: Query<SimulatedCar, Without<Interpolated>>,
+    mut commands: Commands,
 ) {
     let Some(start) = start else {
         return;
     };
     let may_drive = start.has_started(timeline.tick());
-    for (mut state, input) in &mut cars {
+    let replaying = rollback.is_some();
+    for (car, mut state, input) in &mut cars {
         let input = match input {
             Some(input) if may_drive => input.0,
             _ => SumoInput::default(),
         };
+        let was_dashing = state.is_dashing();
         let next = drive(*state, input, time.delta_secs());
+        if !replaying && !was_dashing && next.is_dashing() {
+            debug!("{} triggered Ram Dash", car.name);
+            commands.trigger(SumoCarDashed {
+                position: next.position,
+                heading: next.heading,
+                color: car.color,
+            });
+        }
         state.set_if_neq(next);
     }
 }
@@ -223,15 +268,41 @@ fn emit_car_eliminated(
 }
 
 /// The car's state after driving for `dt` seconds with `input`. Unlike Racing there are no outer
-/// boundary walls: a car pushed past the platform's edge flies off into the abyss.
+/// boundary walls: a car pushed past the platform's edge flies off into the abyss. Pressing `dash`
+/// while off cooldown fires a short Ram Dash burst that boosts forward speed and cancels opposing
+/// backward slide for clutch recoveries or heavy shoves.
 pub fn drive(state: SumoCarState, input: SumoInput, dt: f32) -> SumoCarState {
+    let mut dash_remaining = state.dash_remaining;
+    let mut dash_cooldown = state.dash_cooldown;
+    let mut speed = state.speed;
+    let mut slide = state.slide;
+
+    if input.dash && dash_cooldown <= 0.0 && dash_remaining <= 0.0 {
+        dash_remaining = DASH_DURATION;
+        dash_cooldown = DASH_COOLDOWN;
+        speed = (speed.max(0.0) + DASH_IMPULSE).clamp(DASH_SPEED * 0.85, DASH_SPEED);
+        // Cancel any slide pushing opposite the nose so Ram Dash can rescue you at the rim.
+        let forward = Vec2::from_angle(state.heading);
+        let opposing = slide.dot(forward).min(0.0);
+        slide -= forward * opposing;
+    }
+
+    let dashing = dash_remaining > 0.0;
     let pedal: f32 = match (input.throttle, input.brake) {
         (true, false) => 1.0,
         (false, true) => -1.0,
         _ => 0.0,
     };
-    let speed = state.speed;
-    let speed = if pedal == 0.0 {
+
+    speed = if dashing {
+        (speed + DASH_ACCELERATION * dt).min(DASH_SPEED)
+    } else if speed > MAX_SPEED {
+        if pedal < 0.0 {
+            approach_zero(speed, BRAKE_DECELERATION * dt)
+        } else {
+            (speed - DASH_DECAY_DECELERATION * dt).max(MAX_SPEED)
+        }
+    } else if pedal == 0.0 {
         approach_zero(speed, COAST_DECELERATION * dt)
     } else if speed * pedal < 0.0 {
         approach_zero(speed, BRAKE_DECELERATION * dt)
@@ -243,21 +314,26 @@ pub fn drive(state: SumoCarState, input: SumoInput, dt: f32) -> SumoCarState {
 
     let steer = f32::from(input.steer.clamp(-1, 1));
     let grip = (speed.abs() / FULL_STEER_SPEED).min(1.0);
-    let turn = steer * TURN_RATE * grip * dt;
+    let turn_factor = if dashing { DASH_TURN_FACTOR } else { 1.0 };
+    let turn = steer * TURN_RATE * grip * turn_factor * dt;
     let heading = wrap_angle(if speed < 0.0 {
         state.heading - turn
     } else {
         state.heading + turn
     });
 
-    let slide = approach_zero_vec(state.slide, SLIDE_DECELERATION * dt);
+    slide = approach_zero_vec(slide, SLIDE_DECELERATION * dt);
     let position = state.position + (Vec2::from_angle(heading) * speed + slide) * dt;
+    dash_remaining = (dash_remaining - dt).max(0.0);
+    dash_cooldown = (dash_cooldown - dt).max(0.0);
 
     SumoCarState {
         position,
         heading,
         speed,
         slide,
+        dash_remaining,
+        dash_cooldown,
     }
 }
 
@@ -310,7 +386,7 @@ mod tests {
     #[test]
     fn throttle_accelerates_forward_and_steering_turns() {
         let mut state = SumoCarState::parked(Vec2::ZERO, 0.0);
-        let input = SumoInput::from_actions(true, false, true, false);
+        let input = SumoInput::from_actions(true, false, true, false, false);
         for _ in 0..20 {
             state = drive(state, input, 1.0 / 64.0);
         }
@@ -326,9 +402,47 @@ mod tests {
             heading: 0.0,
             speed: 0.0,
             slide: Vec2::new(180.0, 0.0),
+            dash_remaining: 0.0,
+            dash_cooldown: 0.0,
         };
         let next = drive(state, SumoInput::default(), 0.2);
         assert!(next.position.x > 160.0);
         assert!(next.slide.x < state.slide.x);
+    }
+
+    #[test]
+    fn ram_dash_bursts_forward_cancels_backward_slide_and_respects_cooldown() {
+        use crate::minigames::sumo::config::{DASH_COOLDOWN, DASH_DURATION, MAX_SPEED};
+
+        let shoved = SumoCarState {
+            position: Vec2::new(-120.0, 0.0),
+            heading: 0.0,
+            speed: 0.0,
+            slide: Vec2::new(-160.0, 20.0),
+            dash_remaining: 0.0,
+            dash_cooldown: 0.0,
+        };
+        let dash = SumoInput::from_actions(false, false, false, false, true);
+        let after = drive(shoved, dash, 1.0 / 64.0);
+        assert!(after.is_dashing());
+        assert!(after.speed > MAX_SPEED);
+        assert!(after.slide.x >= 0.0, "backward slide should be cancelled");
+        assert!(after.dash_cooldown > DASH_COOLDOWN - 0.1);
+
+        // Let the dash finish; pressing dash again before cooldown ends does nothing.
+        let mut state = after;
+        for _ in 0..((DASH_DURATION * 64.0) as usize + 4) {
+            state = drive(state, dash, 1.0 / 64.0);
+        }
+        assert!(!state.is_dashing());
+        assert!(state.dash_cooldown > 0.0);
+
+        // Once cooldown elapses, dash can fire again.
+        for _ in 0..((DASH_COOLDOWN * 64.0) as usize + 4) {
+            state = drive(state, SumoInput::default(), 1.0 / 64.0);
+        }
+        assert_eq!(state.dash_cooldown, 0.0);
+        let second = drive(state, dash, 1.0 / 64.0);
+        assert!(second.is_dashing());
     }
 }

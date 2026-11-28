@@ -11,7 +11,7 @@ use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::settings::{ChangeSetting, PublishedSettings};
 use smocka::minigames::sumo::ROUNDS_SETTING;
 use smocka::minigames::sumo::car::{SumoCar, SumoCarState};
-use smocka::minigames::sumo::config::{INITIAL_RADIUS, SPAWN_RADIUS};
+use smocka::minigames::sumo::config::{INITIAL_RADIUS, MAX_SPEED, SPAWN_RADIUS};
 use smocka::minigames::sumo::round::{SumoPlatform, SumoRules};
 use smocka::party::PartyRules;
 use smocka::session::SessionPhase;
@@ -278,6 +278,23 @@ fn the_host_picks_how_many_rounds_sumo_plays_and_joiners_see_it() {
         assert_eq!(result.placements[1].place, 2);
         assert_eq!(result.placements[1].note, "0 wins");
     }
+}
+
+#[test]
+fn a_joiner_fires_ram_dash_past_top_speed_and_enters_cooldown_on_every_peer() {
+    let (mut host, mut client) = sumo_pair(fast_rules());
+    hold(&mut client, KeyCode::Space);
+    update_until_within(
+        &mut [&mut host, &mut client],
+        Duration::from_secs(2),
+        |apps| {
+            apps.iter_mut().all(|app| {
+                car(app, joiners).is_some_and(|state| {
+                    state.is_dashing() && state.speed > MAX_SPEED && state.dash_cooldown > 0.0
+                })
+            })
+        },
+    );
 }
 
 #[test]

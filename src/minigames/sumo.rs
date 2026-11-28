@@ -65,6 +65,10 @@ pub const INFO: MinigameInfo = MinigameInfo {
             verb: Verb::Right,
             name: "Steer right",
         },
+        ControlInfo {
+            verb: Verb::Dash,
+            name: "Ram dash",
+        },
     ],
 };
 

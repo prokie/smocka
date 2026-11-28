@@ -315,6 +315,17 @@ def minigame_sounds() -> dict[str, Signal]:
     }
 
 
+def sumo_sounds() -> dict[str, Signal]:
+    return {
+        # Punchy low-end Ram Dash roar: bass thump + rising turbo whoosh.
+        "dash": mix(
+            scaled(0.75, noise(0.24, 0.075, smoothing=0.72, seed=31)),
+            tone(125.0, 0.22, 0.08, BRIGHT, glide=2.1, bright_decay=0.05),
+            scaled(0.55, tone(250.0, 0.16, 0.055, SOFT, glide=1.7)),
+        ),
+    }
+
+
 def menu_sounds() -> dict[str, Signal]:
     return {
         # Played at the new volume when the player changes it on the Sound screen.
@@ -326,6 +337,7 @@ SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "two_player_pong": pong_sounds,
     ASSETS / "racing": racing_sounds,
     ASSETS / "shootout": shootout_sounds,
+    ASSETS / "sumo": sumo_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

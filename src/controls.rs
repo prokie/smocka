@@ -53,6 +53,8 @@ pub enum Verb {
     Brake,
     /// Shoot.
     Fire,
+    /// Short forward burst / ram dash.
+    Dash,
 }
 
 impl Verb {
@@ -100,6 +102,11 @@ impl Verb {
                 Control::Mouse(MouseButton::Left),
                 key(KeyCode::Space),
                 Control::Button(GamepadButton::RightTrigger2),
+            ],
+            Verb::Dash => [
+                key(KeyCode::Space),
+                key(KeyCode::ShiftLeft),
+                Control::Button(GamepadButton::South),
             ],
         }
     }
@@ -706,11 +713,14 @@ mod tests {
             "sumo_steer_left",
             "sumo_steer_right",
         ];
-        let actions: Vec<ControlAction> = old
-            .iter()
-            .map(|key| super::legacy_action(key).unwrap_or_else(|| panic!("{key}")))
-            .collect();
-        assert_eq!(actions, ControlAction::all().collect::<Vec<_>>());
+        let all: Vec<ControlAction> = ControlAction::all().collect();
+        for key in old {
+            let action = super::legacy_action(key).unwrap_or_else(|| panic!("{key}"));
+            assert!(
+                all.contains(&action),
+                "legacy action {key} -> {action:?} missing"
+            );
+        }
     }
 
     #[test]

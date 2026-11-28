@@ -4,15 +4,17 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
 use super::bumps::SumoCarsBumped;
-use super::car::{SumoCarEliminated, SumoCarState};
+use super::car::{SumoCarDashed, SumoCarEliminated, SumoCarState};
 use super::config::MAX_SPEED;
 use super::{PHASE, SumoInput};
 use crate::sound::{Sound, play_sound, play_varied_sound};
 
 const BUMP_SOUND: &str = "minigames/racing/bump.wav";
+const DASH_SOUND: &str = "minigames/sumo/dash.wav";
 const ENGINE_SOUND: &str = "minigames/racing/engine.wav";
 const KNOCKOUT_SOUND: &str = "minigames/shootout/knockout.wav";
 
+const DASH_VOLUME: f32 = 0.55;
 const ENGINE_VOLUME: f32 = 0.22;
 const KNOCKOUT_VOLUME: f32 = 0.6;
 const BUMP_MAX_VOLUME: f32 = 0.8;
@@ -29,17 +31,19 @@ type OwnSumoCar = With<InputMarker<SumoInput>>;
 #[derive(Resource)]
 struct SumoSounds {
     bump: Handle<AudioSource>,
+    dash: Handle<AudioSource>,
     engine: Handle<AudioSource>,
     knockout: Handle<AudioSource>,
 }
 
-/// Plays Sumo's bump, knockout and engine sounds on every peer.
+/// Plays Sumo's bump, dash, knockout and engine sounds on every peer.
 pub(super) struct SumoSoundsPlugin;
 
 impl Plugin for SumoSoundsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_sounds);
         app.add_observer(play_bump_sound);
+        app.add_observer(play_dash_sound);
         app.add_observer(play_knockout_sound);
         app.add_systems(
             Update,
@@ -51,6 +55,7 @@ impl Plugin for SumoSoundsPlugin {
 fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
     commands.insert_resource(SumoSounds {
         bump: assets.load(BUMP_SOUND),
+        dash: assets.load(DASH_SOUND),
         engine: assets.load(ENGINE_SOUND),
         knockout: assets.load(KNOCKOUT_SOUND),
     });
@@ -77,6 +82,17 @@ fn play_bump_sound(
     if let Some(volume) = bump_volume(trigger.impact) {
         play_varied_sound(&mut commands, &sounds.bump, volume);
     }
+}
+
+fn play_dash_sound(
+    _trigger: On<SumoCarDashed>,
+    sounds: Option<Res<SumoSounds>>,
+    mut commands: Commands,
+) {
+    let Some(sounds) = sounds else {
+        return;
+    };
+    play_varied_sound(&mut commands, &sounds.dash, DASH_VOLUME);
 }
 
 fn play_knockout_sound(

@@ -23,6 +23,8 @@ pub struct SumoInput {
     pub brake: bool,
     /// `1` steers left (anticlockwise), `-1` right, `0` straight.
     pub steer: i8,
+    /// Fires a forward Ram Dash burst when off cooldown.
+    pub dash: bool,
 }
 
 impl MapEntities for SumoInput {
@@ -31,11 +33,12 @@ impl MapEntities for SumoInput {
 
 impl SumoInput {
     /// The input for a player doing these actions. Steering both ways at once goes straight.
-    pub fn from_actions(throttle: bool, brake: bool, left: bool, right: bool) -> Self {
+    pub fn from_actions(throttle: bool, brake: bool, left: bool, right: bool, dash: bool) -> Self {
         Self {
             throttle,
             brake,
             steer: i8::from(left) - i8::from(right),
+            dash,
         }
     }
 }
@@ -59,6 +62,10 @@ struct SumoSteerLeft;
 #[derive(InputAction)]
 #[action_output(bool)]
 struct SumoSteerRight;
+
+#[derive(InputAction)]
+#[action_output(bool)]
+struct SumoDash;
 
 /// Buffers this player's driving, and has the host rebroadcast every driver's input so drivers
 /// predict every car on the same timeline (see [`bumps`](super::bumps)).
@@ -114,6 +121,7 @@ fn spawn_sumo_controls(
     spawn_action::<SumoControls, SumoBrake>(&mut commands, context, bound(Verb::Brake));
     spawn_action::<SumoControls, SumoSteerLeft>(&mut commands, context, bound(Verb::Left));
     spawn_action::<SumoControls, SumoSteerRight>(&mut commands, context, bound(Verb::Right));
+    spawn_action::<SumoControls, SumoDash>(&mut commands, context, bound(Verb::Dash));
 }
 
 fn buffer_sumo_input(
@@ -121,9 +129,16 @@ fn buffer_sumo_input(
     brake: Single<&TriggerState, With<Action<SumoBrake>>>,
     left: Single<&TriggerState, With<Action<SumoSteerLeft>>>,
     right: Single<&TriggerState, With<Action<SumoSteerRight>>>,
+    dash: Single<&TriggerState, With<Action<SumoDash>>>,
     mut car: Single<&mut ActionState<SumoInput>, With<InputMarker<SumoInput>>>,
 ) {
-    car.0 = SumoInput::from_actions(fired(&throttle), fired(&brake), fired(&left), fired(&right));
+    car.0 = SumoInput::from_actions(
+        fired(&throttle),
+        fired(&brake),
+        fired(&left),
+        fired(&right),
+        fired(&dash),
+    );
 }
 
 fn mark_controlled_car(
