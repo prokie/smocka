@@ -272,7 +272,7 @@ fn use_ui_font(mut fonts: ResMut<Assets<Font>>) {
         error!("Couldn't use the UI font, keeping Bevy's: {error}");
         return;
     }
-    debug!("Using Fira Sans for all text");
+    debug!("Using Fira Mono for all text");
 }
 
 /// Main-menu fields read when the Join button is activated.

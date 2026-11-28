@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 
 use super::MenuButton;
-use super::lobby::{picker, show_pick};
+use super::lobby::{picker, setting_name_width, show_pick};
 use super::widgets::{label, menu_button};
 use crate::minigames::Minigame;
 use crate::minigames::settings::{MinigameSettings, SettingId};
@@ -71,23 +71,35 @@ impl Command for OpenMinigameSettings {
             ))
             .id();
         let mut commands = world.commands();
+        let name_width = setting_name_width(game);
+        let rows = commands
+            .spawn(Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexStart,
+                row_gap: px(16),
+                ..default()
+            })
+            .id();
         for (row_index, id) in SettingId::all_of(game).enumerate() {
             let setting = id.setting();
             let change = move |by| MenuButton::ChangeSetting(id, by);
             let row = picker(
                 setting.name,
+                Some(name_width),
                 SettingValue(id),
                 setting.step_labels(),
+                setting.max_label_chars(),
                 Some(change),
                 &mut commands,
             );
             if row_index == 0 {
                 focus_first_button(row, &mut commands);
             }
-            commands.entity(screen).add_child(row);
+            commands.entity(rows).add_child(row);
         }
         commands
             .entity(screen)
+            .add_child(rows)
             .with_child(menu_button(MenuButton::CloseMinigameSettings, "Back"));
         world.flush();
     }
@@ -180,10 +192,13 @@ mod tests {
         CloseMinigameSettings, MinigameSettingsScreen, OpenMinigameSettings, SettingValue,
         update_setting_values,
     };
+    use crate::menu::MenuButton;
+    use crate::menu::widgets::tests::text_layout_app;
     use crate::minigames::Minigame;
     use crate::minigames::racing::track::TrackId;
     use crate::minigames::racing::{LAPS_SETTING, TRACK_SETTING};
-    use crate::minigames::settings::MinigameSettings;
+    use crate::minigames::settings::{MinigameSettings, SettingId};
+    use bevy::ui::UiGlobalTransform;
 
     fn screens(world: &mut World) -> usize {
         world
@@ -226,5 +241,105 @@ mod tests {
             .map(|text| text.0.clone())
             .collect();
         assert_eq!(shown, ["7", "Oval"]);
+    }
+
+    #[test]
+    fn stepping_any_setting_never_moves_its_buttons_or_changes_value_size() {
+        for game in Minigame::ALL {
+            if game.info().settings.is_empty() {
+                continue;
+            }
+            let mut app = text_layout_app(1280, 720);
+            app.init_resource::<MinigameSettings>();
+            app.add_systems(Update, update_setting_values);
+            app.world_mut().commands().queue(OpenMinigameSettings(game));
+            app.update();
+
+            let snapshot = |world: &mut World| {
+                let mut buttons: Vec<(MenuButton, Vec2)> = world
+                    .query::<(&MenuButton, &UiGlobalTransform)>()
+                    .iter(world)
+                    .map(|(button, at)| (*button, at.translation))
+                    .collect();
+                buttons.sort_by_key(|(button, _)| format!("{button:?}"));
+                let mut slots: Vec<(SettingId, Vec2, f32)> = world
+                    .query::<(&SettingValue, &ComputedNode, &ChildOf)>()
+                    .iter(world)
+                    .map(|(SettingValue(id), text_node, parent)| {
+                        let slot_size = world.get::<ComputedNode>(parent.parent()).unwrap().size();
+                        (*id, slot_size, text_node.size().y)
+                    })
+                    .collect();
+                slots.sort_by_key(|(id, _, _)| *id);
+                (buttons, slots)
+            };
+
+            let baseline = snapshot(app.world_mut());
+            assert!(
+                baseline
+                    .1
+                    .iter()
+                    .all(|(_, slot_size, text_h)| slot_size.x > 0.0 && *text_h > 0.0),
+                "font must measure text: {baseline:?}"
+            );
+            for id in SettingId::all_of(game) {
+                let setting = id.setting();
+                for value in setting.min..=setting.max {
+                    app.world_mut()
+                        .resource_mut::<MinigameSettings>()
+                        .set(id, value);
+                    app.update();
+                    let now = snapshot(app.world_mut());
+                    assert_eq!(
+                        now,
+                        baseline,
+                        "{} {} = {:?}",
+                        game.info().name,
+                        setting.name,
+                        setting.label(value)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_values_stay_centred_inside_their_reserved_picker_slot() {
+        let mut app = text_layout_app(1280, 720);
+        let mut settings = MinigameSettings::default();
+        settings.set(TRACK_SETTING, TrackId::Oval as u32);
+        app.insert_resource(settings);
+        app.add_systems(Update, update_setting_values);
+        app.world_mut()
+            .commands()
+            .queue(OpenMinigameSettings(Minigame::Racing));
+        app.update();
+
+        let (text_at, slot_at, slot_size) = app
+            .world_mut()
+            .query::<(&SettingValue, &UiGlobalTransform, &ChildOf)>()
+            .iter(app.world())
+            .find(|(SettingValue(id), _, _)| *id == TRACK_SETTING)
+            .map(|(_, text_at, parent)| {
+                let slot_at = app
+                    .world()
+                    .get::<UiGlobalTransform>(parent.parent())
+                    .unwrap()
+                    .translation;
+                let slot_size = app
+                    .world()
+                    .get::<ComputedNode>(parent.parent())
+                    .unwrap()
+                    .size();
+                (text_at.translation, slot_at, slot_size)
+            })
+            .unwrap();
+        assert!(
+            (text_at.x - slot_at.x).abs() < 1.0,
+            "expected Oval (x={}) to be centred in its reserved slot (x={}, width={})",
+            text_at.x,
+            slot_at.x,
+            slot_size.x
+        );
     }
 }

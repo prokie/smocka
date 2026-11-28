@@ -32,6 +32,28 @@ const ICON_SIZE: f32 = 22.0;
 
 /// Size of the colour square next to each player's name.
 const ROW_SWATCH_SIZE: f32 = 18.0;
+/// Font size of a [`player_row`]'s text, in pixels.
+pub const ROW_FONT_SIZE: f32 = 24.0;
+
+/// Width of one character in `FiraMono-Regular.ttf` relative to its font size (`600 / 1000` em).
+const MONO_CHAR_WIDTH: f32 = 0.6;
+/// Extra horizontal breathing room added to a reserved text slot so subpixel rounding never wraps
+/// or grows the slot past its fixed width.
+const TEXT_SLOT_PADDING: f32 = 8.0;
+/// Font size of a [`status_line`], in pixels.
+const STATUS_FONT_SIZE: f32 = 20.0;
+/// Bevy's default line height, relative to the font size (`LineHeight::default()`).
+const LINE_HEIGHT: f32 = 1.2;
+
+/// Pixel width wide enough to hold `chars` characters of the UI font at `font_size` on one line
+/// without shifting layout when the text changes.
+///
+/// It counts characters, assuming every one is as wide as the monospace UI font's. A glyph the
+/// font lacks (an emoji, say) comes from a fallback font and may be wider, so only use it for text
+/// the game writes, such as setting labels, not for player names.
+pub fn text_slot_width(chars: usize, font_size: f32) -> f32 {
+    (chars as f32 * font_size * MONO_CHAR_WIDTH).ceil() + TEXT_SLOT_PADDING
+}
 
 /// How wide a [`scroll_column`]'s scrollbar is, and the room kept clear for it either side of the
 /// content (so the content stays centred), in pixels.
@@ -179,33 +201,92 @@ pub fn text_field(text: String, max_characters: usize, visible_width: f32) -> im
     )
 }
 
+/// A one-line status or hint text that keeps its height while empty, so text appearing or
+/// disappearing never moves what's around it.
+pub fn status_line(text: impl Into<String>, color: Color) -> impl Bundle {
+    (
+        label(text, STATUS_FONT_SIZE, color),
+        Node {
+            min_height: px(STATUS_FONT_SIZE * LINE_HEIGHT),
+            ..default()
+        },
+    )
+}
+
+/// The row node every player row is built in.
+fn player_row_node() -> Node {
+    Node {
+        column_gap: px(10),
+        align_items: AlignItems::Center,
+        ..default()
+    }
+}
+
+/// The square of a player's colour at the start of their row.
+fn player_swatch(color: u8) -> impl Bundle {
+    (
+        Node {
+            width: px(ROW_SWATCH_SIZE),
+            height: px(ROW_SWATCH_SIZE),
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
+        },
+        BackgroundColor(player_color(color)),
+    )
+}
+
 /// A player's row: a square of their colour, then their name.
 pub fn player_row(text: &str, color: u8) -> impl Bundle {
     (
-        Node {
-            column_gap: px(10),
-            align_items: AlignItems::Center,
-            ..default()
-        },
+        player_row_node(),
         children![
-            (
-                Node {
-                    width: px(ROW_SWATCH_SIZE),
-                    height: px(ROW_SWATCH_SIZE),
-                    border_radius: BorderRadius::all(px(4)),
-                    ..default()
-                },
-                BackgroundColor(player_color(color)),
-            ),
-            label(text.to_string(), 24.0, Color::WHITE),
+            player_swatch(color),
+            label(text.to_string(), ROW_FONT_SIZE, Color::WHITE),
         ],
     )
 }
 
-/// What a list of [`player_row`]s shows, and which list entity it was built in. Keep one in a
-/// `Local` per list, and pass it to [`show_rows`].
-#[derive(Default)]
-pub struct ShownRows(Option<(Entity, Vec<(String, u8)>)>);
+/// A [`player_row`] reading "`text` — `end`", with `end` in a slot `end_width` pixels wide so the
+/// row keeps its width when `end` changes (see [`text_slot_width`]).
+pub fn player_row_ending(text: &str, color: u8, end: &str, end_width: f32) -> impl Bundle {
+    (
+        player_row_node(),
+        children![
+            player_swatch(color),
+            (
+                Node {
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                children![
+                    (
+                        label(format!("{text} — "), ROW_FONT_SIZE, Color::WHITE),
+                        TextLayout::no_wrap(),
+                    ),
+                    (
+                        label(end.to_string(), ROW_FONT_SIZE, Color::WHITE),
+                        Node {
+                            min_width: px(end_width),
+                            ..default()
+                        },
+                        TextLayout::new(Justify::Left, LineBreak::NoWrap),
+                    ),
+                ],
+            ),
+        ],
+    )
+}
+
+/// What a list of rows shows, and which list entity it was built in. Keep one in a `Local` per
+/// list, and pass it to [`show_rows`] (rows of `(text, colour)`, the default) or
+/// [`show_rows_with`].
+pub struct ShownRows<R = (String, u8)>(Option<(Entity, Vec<R>)>);
+
+impl<R> Default for ShownRows<R> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
 
 /// Rebuild `list` with one [`player_row`] per `(text, colour)` in `rows`, unless it already shows
 /// them. A screen spawned again gets a new list, which is always filled.
@@ -215,6 +296,19 @@ pub fn show_rows(
     shown: &mut ShownRows,
     commands: &mut Commands,
 ) {
+    show_rows_with(list, rows, shown, commands, |list, (text, color)| {
+        list.with_child(player_row(text, *color));
+    });
+}
+
+/// Like [`show_rows`], for any kind of row: `spawn_row` adds one row to `list`.
+pub fn show_rows_with<R: PartialEq>(
+    list: Entity,
+    rows: Vec<R>,
+    shown: &mut ShownRows<R>,
+    commands: &mut Commands,
+    spawn_row: impl Fn(&mut EntityCommands, &R),
+) {
     if shown
         .0
         .as_ref()
@@ -222,9 +316,10 @@ pub fn show_rows(
     {
         return;
     }
-    commands.entity(list).despawn_children();
-    for (text, color) in &rows {
-        commands.entity(list).with_child(player_row(text, *color));
+    let mut list_commands = commands.entity(list);
+    list_commands.despawn_children();
+    for row in &rows {
+        spawn_row(&mut list_commands, row);
     }
     shown.0 = Some((list, rows));
 }
@@ -513,6 +608,7 @@ pub(super) mod tests {
     use bevy::transform::systems::StaticTransformOptimizations;
     use bevy::ui::ui_surface::UiSurface;
     use bevy::ui::update::propagate_ui_target_cameras;
+    use bevy::ui::widget::{measure_text_system, text_system};
     use bevy::ui::{
         ComputedUiRenderTargetInfo, ComputedUiTargetCamera, UiGlobalTransform,
         sync_font_size_to_em_size, ui_layout_system,
@@ -581,6 +677,40 @@ pub(super) mod tests {
             },
         ));
         app
+    }
+
+    /// Like [`layout_app`], with the real UI font loaded and Bevy's text measurement systems wired
+    /// in so tests can assert exact laid-out positions as text changes.
+    pub(in crate::menu) fn text_layout_app(width: u32, height: u32) -> App {
+        let mut app = layout_app(width, height);
+        app.add_plugins((AssetPlugin::default(), bevy::text::TextPlugin))
+            .init_asset::<Image>()
+            .init_asset::<TextureAtlasLayout>()
+            .add_systems(PreStartup, crate::menu::use_ui_font)
+            .add_systems(
+                PostUpdate,
+                measure_text_system
+                    .after(bevy::text::detect_text_needs_rerender)
+                    .after(sync_font_size_to_em_size)
+                    .before(ui_layout_system),
+            )
+            .add_systems(PostUpdate, text_system.after(ui_layout_system));
+        app
+    }
+
+    /// Panics unless every non-empty text has been measured, which [`text_layout_app`] needs the
+    /// font for. Without it every text is 0×0 and nothing ever moves, whatever the layout.
+    pub(in crate::menu) fn assert_text_measured(world: &mut World) {
+        let unmeasured: Vec<String> = world
+            .query::<(&Text, &ComputedNode)>()
+            .iter(world)
+            .filter(|(text, node)| !text.0.is_empty() && node.size().x <= 0.0)
+            .map(|(text, _)| text.0.clone())
+            .collect();
+        assert!(
+            unmeasured.is_empty(),
+            "font must measure text: {unmeasured:?}"
+        );
     }
 
     /// The button under a [`scroll_column`] that must stay in view.

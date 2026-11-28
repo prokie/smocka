@@ -7,7 +7,9 @@ use bevy::prelude::*;
 use bevy::text::EditableText;
 
 use super::MenuButton;
-use super::widgets::{ERROR_COLOR, HINT_COLOR, label, menu_button, screen, text_field};
+use super::widgets::{
+    ERROR_COLOR, HINT_COLOR, label, menu_button, screen, status_line, text_field,
+};
 use crate::app_state::{AppState, SessionEndReason};
 use crate::config::network::VERSION;
 use crate::network::{JoinSession, parse_address};
@@ -77,7 +79,7 @@ pub(super) fn spawn_main_menu(
             menu_button(MenuButton::Quit, "Quit"),
             (
                 MenuMessage,
-                label(reason.0.clone().unwrap_or_default(), 20.0, ERROR_COLOR),
+                status_line(reason.0.clone().unwrap_or_default(), ERROR_COLOR),
             ),
         ],
     ));

@@ -14,9 +14,10 @@ use bevy::ui_widgets::Button;
 use lightyear::prelude::*;
 
 use super::MenuButton;
-use super::lobby::{Thumbnail, picker, player_label, show_pick};
+use super::lobby::{Thumbnail, picker, player_label, setting_name_width, show_pick};
 use super::widgets::{
-    BUTTON_COLOR, HINT_COLOR, ShownRows, label, menu_button, screen, show_rows, wide_menu_button,
+    BUTTON_COLOR, HINT_COLOR, ROW_FONT_SIZE, ShownRows, label, menu_button, player_row,
+    player_row_ending, screen, show_rows_with, status_line, text_slot_width, wide_menu_button,
 };
 use crate::minigames::Minigame;
 use crate::minigames::pong_paddle::{
@@ -65,19 +66,37 @@ pub fn has_paddle_pick(game: Minigame) -> bool {
 
 /// One player's row on the setup screen: their name (marking host and you) plus their paddle
 /// shape for games that use one.
-pub fn setup_player_label(
+pub fn setup_player_row(
     game: Minigame,
     player: &Player,
     you: Option<PeerId>,
     shape: Option<PaddleShape>,
-) -> String {
+) -> (String, Option<&'static str>) {
     let base = player_label(player, you);
     if has_paddle_pick(game) {
-        let shape = shape.unwrap_or_default();
-        format!("{base} — {}", shape.name())
+        (base, Some(shape.unwrap_or_default().name()))
     } else {
-        base
+        (base, None)
     }
+}
+
+/// Width reserved for the paddle shape name at the end of a setup player row so picking between
+/// `"Classic"`, `"Bumper"`, `"Wedge"` and `"Split"` never shifts the screen's columns.
+fn paddle_shape_slot_width() -> f32 {
+    let max_chars = PaddleShape::ALL
+        .iter()
+        .map(|shape| shape.name().chars().count())
+        .max()
+        .unwrap_or(0);
+    text_slot_width(max_chars, ROW_FONT_SIZE)
+}
+
+/// One entry rendered in [`SetupPlayerList`].
+#[derive(PartialEq, Eq)]
+pub(super) struct SetupRow {
+    base: String,
+    shape: Option<&'static str>,
+    color: u8,
 }
 
 /// The hint under the setup screen's controls.
@@ -99,8 +118,21 @@ pub(super) fn spawn_setup_screen(
     let SessionPhase::Setup(game) = *phase.get() else {
         return;
     };
+    spawn_setup_screen_for(
+        game,
+        hosting.is_hosting(),
+        &|path| assets.load(path),
+        &mut commands,
+    );
+}
+
+fn spawn_setup_screen_for(
+    game: Minigame,
+    is_hosting: bool,
+    image: &impl Fn(&'static str) -> Handle<Image>,
+    commands: &mut Commands,
+) {
     let info = game.info();
-    let is_hosting = hosting.is_hosting();
 
     let root = commands
         .spawn((
@@ -131,15 +163,18 @@ pub(super) fn spawn_setup_screen(
         commands
             .entity(left)
             .with_child(label("Settings", 20.0, HINT_COLOR));
+        let name_width = setting_name_width(game);
         for id in SettingId::all_of(game) {
             let setting = id.setting();
             let change = is_hosting.then_some(move |by| MenuButton::ChangeSetting(id, by));
             let row = picker(
                 setting.name,
+                Some(name_width),
                 SetupSettingValue(id),
                 setting.step_labels(),
+                setting.max_label_chars(),
                 change,
-                &mut commands,
+                commands,
             );
             commands.entity(left).add_child(row);
         }
@@ -185,7 +220,7 @@ pub(super) fn spawn_setup_screen(
             })
             .id();
         for shape in PaddleShape::ALL {
-            let card = spawn_shape_card(shape, assets.load(shape.image()), &mut commands);
+            let card = spawn_shape_card(shape, image(shape.image()), commands);
             commands.entity(grid).add_child(card);
         }
         commands.entity(right).add_child(grid);
@@ -195,7 +230,7 @@ pub(super) fn spawn_setup_screen(
                 game,
                 shown: info.thumbnail,
             },
-            ImageNode::new(assets.load(info.thumbnail)),
+            ImageNode::new(image(info.thumbnail)),
             Node {
                 width: px(SETUP_THUMBNAIL_WIDTH),
                 height: px(SETUP_THUMBNAIL_WIDTH * 9.0 / 16.0),
@@ -226,7 +261,7 @@ pub(super) fn spawn_setup_screen(
     }
     commands
         .entity(root)
-        .with_child((SetupHint, label("", 20.0, HINT_COLOR)));
+        .with_child((SetupHint, status_line("", HINT_COLOR)));
 }
 
 fn spawn_shape_card(shape: PaddleShape, image: Handle<Image>, commands: &mut Commands) -> Entity {
@@ -310,7 +345,7 @@ pub(super) fn update_setup_players(
     list: Single<Entity, With<SetupPlayerList>>,
     players: Query<(&Player, Option<&PlayerPaddleShape>)>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
-    mut shown: Local<ShownRows>,
+    mut shown: Local<ShownRows<SetupRow>>,
     mut commands: Commands,
 ) {
     let SessionPhase::Setup(game) = *phase.get() else {
@@ -319,16 +354,26 @@ pub(super) fn update_setup_players(
     let you = local_peer_id(&clients);
     let mut players: Vec<_> = players.iter().collect();
     players.sort_by_key(|(player, _)| player.number);
-    let rows = players
+    let rows: Vec<SetupRow> = players
         .into_iter()
         .map(|(player, shape)| {
-            (
-                setup_player_label(game, player, you, shape.map(|shape| shape.0)),
-                player.color,
-            )
+            let (base, shape) = setup_player_row(game, player, you, shape.map(|s| s.0));
+            SetupRow {
+                base,
+                shape,
+                color: player.color,
+            }
         })
         .collect();
-    show_rows(*list, rows, &mut shown, &mut commands);
+    let shape_width = paddle_shape_slot_width();
+    show_rows_with(*list, rows, &mut shown, &mut commands, |list, row| {
+        match row.shape {
+            Some(shape) => {
+                list.with_child(player_row_ending(&row.base, row.color, shape, shape_width))
+            }
+            None => list.with_child(player_row(&row.base, row.color)),
+        };
+    });
 }
 
 /// Highlight this player's picked paddle shape card and tint every preview in their colour.
@@ -395,12 +440,25 @@ pub(super) fn update_setup_hint(
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::*;
+    use bevy::ui::UiGlobalTransform;
     use lightyear::prelude::PeerId;
 
-    use super::{has_paddle_pick, setup_hint, setup_player_label};
+    use super::{
+        PaddleShapeCard, has_paddle_pick, setup_hint, setup_player_row, spawn_setup_screen_for,
+        update_setup_players, update_setup_settings,
+    };
+    use crate::menu::MenuButton;
+    use crate::menu::lobby::Thumbnail;
+    use crate::menu::widgets::tests::{assert_text_measured, text_layout_app};
     use crate::minigames::Minigame;
-    use crate::minigames::pong_paddle::PaddleShape;
+    use crate::minigames::pong_paddle::{PaddleShape, PlayerPaddleShape};
+    use crate::minigames::racing::TRACK_SETTING;
+    use crate::minigames::racing::track::TrackId;
+    use crate::minigames::settings::{PublishedSettings, SettingValues};
     use crate::players::Player;
+    use crate::profile::MAX_NAME_CHARS;
+    use crate::session::SessionPhase;
 
     #[test]
     fn pong_games_offer_paddle_picks_and_others_do_not() {
@@ -411,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_player_label_shows_paddle_shape_only_for_pong_games() {
+    fn setup_player_row_shows_paddle_shape_only_for_pong_games() {
         let player = Player {
             id: PeerId::Local(0),
             number: 1,
@@ -419,22 +477,22 @@ mod tests {
             color: 0,
         };
         assert_eq!(
-            setup_player_label(
+            setup_player_row(
                 Minigame::TwoPlayerPong,
                 &player,
                 Some(PeerId::Local(0)),
                 Some(PaddleShape::Wedge)
             ),
-            "Ada (host, you) — Wedge"
+            ("Ada (host, you)".into(), Some("Wedge"))
         );
         assert_eq!(
-            setup_player_label(
+            setup_player_row(
                 Minigame::Racing,
                 &player,
                 Some(PeerId::Local(0)),
                 Some(PaddleShape::Wedge)
             ),
-            "Ada (host, you)"
+            ("Ada (host, you)".into(), None)
         );
     }
 
@@ -446,5 +504,119 @@ mod tests {
             "Waiting for at least one more player."
         );
         assert_eq!(setup_hint(false, true), "Waiting for the host to start.");
+    }
+
+    #[test]
+    fn changing_track_or_paddle_shape_never_shifts_setup_screen_layout() {
+        // Racing (both host and joiner): switching between "Figure eight" and "Oval" must not
+        // move buttons or the right-hand track preview.
+        for hosting in [true, false] {
+            let mut racing = text_layout_app(1280, 720);
+            racing.insert_resource(State::new(SessionPhase::Setup(Minigame::Racing)));
+            let published = racing
+                .world_mut()
+                .spawn(PublishedSettings(SettingValues::default()))
+                .id();
+            racing.world_mut().spawn(Player {
+                id: PeerId::Local(0),
+                number: 1,
+                name: "Ada".into(),
+                color: 0,
+            });
+            spawn_setup_screen_for(
+                Minigame::Racing,
+                hosting,
+                &|_| Handle::default(),
+                &mut racing.world_mut().commands(),
+            );
+            racing.add_systems(Update, (update_setup_settings, update_setup_players));
+            racing.update();
+
+            let layout_snapshot = |world: &mut World| {
+                let mut buttons: Vec<(MenuButton, Vec2)> = world
+                    .query::<(&MenuButton, &UiGlobalTransform)>()
+                    .iter(world)
+                    .map(|(button, at)| (*button, at.translation))
+                    .collect();
+                buttons.sort_by_key(|(button, _)| format!("{button:?}"));
+                let thumb = world
+                    .query_filtered::<&UiGlobalTransform, With<Thumbnail>>()
+                    .single(world)
+                    .unwrap()
+                    .translation;
+                (buttons, thumb)
+            };
+
+            assert_text_measured(racing.world_mut());
+            let racing_before = layout_snapshot(racing.world_mut());
+            assert_eq!(!racing_before.0.is_empty(), hosting);
+            for track in TrackId::ALL {
+                let mut picks = SettingValues::default();
+                picks.set(TRACK_SETTING, track as u32);
+                racing
+                    .world_mut()
+                    .entity_mut(published)
+                    .insert(PublishedSettings(picks));
+                racing.update();
+                assert_eq!(
+                    layout_snapshot(racing.world_mut()),
+                    racing_before,
+                    "hosting={hosting} track {track:?}"
+                );
+            }
+        }
+
+        // Pong: clicking different paddle shapes must not shift the paddle cards or layout. A name of
+        // the longest allowed length makes the player row the widest in its column, so a shape
+        // name that changes its width would move everything centred with it.
+        let mut pong = text_layout_app(1280, 720);
+        pong.insert_resource(State::new(SessionPhase::Setup(Minigame::TwoPlayerPong)));
+        pong.world_mut()
+            .spawn(PublishedSettings(SettingValues::default()));
+        let player = pong
+            .world_mut()
+            .spawn((
+                Player {
+                    id: PeerId::Local(0),
+                    number: 1,
+                    name: "W".repeat(MAX_NAME_CHARS),
+                    color: 0,
+                },
+                PlayerPaddleShape(PaddleShape::Classic),
+            ))
+            .id();
+        spawn_setup_screen_for(
+            Minigame::TwoPlayerPong,
+            true,
+            &|_| Handle::default(),
+            &mut pong.world_mut().commands(),
+        );
+        pong.add_systems(Update, (update_setup_settings, update_setup_players));
+        pong.update();
+
+        let card_positions = |world: &mut World| {
+            let mut positions: Vec<(String, Vec2)> = world
+                .query::<(&PaddleShapeCard, &UiGlobalTransform)>()
+                .iter(world)
+                .map(|(PaddleShapeCard(shape), at)| (shape.name().to_string(), at.translation))
+                .collect();
+            positions.sort_by(|a, b| a.0.cmp(&b.0));
+            positions
+        };
+
+        assert_text_measured(pong.world_mut());
+        let pong_before = card_positions(pong.world_mut());
+        assert_eq!(pong_before.len(), PaddleShape::ALL.len());
+        for shape in PaddleShape::ALL {
+            pong.world_mut()
+                .entity_mut(player)
+                .insert(PlayerPaddleShape(shape));
+            pong.update();
+            assert_eq!(
+                card_positions(pong.world_mut()),
+                pong_before,
+                "paddle shape {shape:?}"
+            );
+        }
     }
 }

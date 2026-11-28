@@ -49,6 +49,23 @@ impl Setting {
             ("←", "→")
         }
     }
+
+    /// Length in characters of the widest value string [`Self::label`] can return, so pickers can
+    /// reserve a fixed width and never shift as the host steps between values.
+    pub fn max_label_chars(self) -> usize {
+        if self.labels.is_empty() {
+            self.label(self.min)
+                .chars()
+                .count()
+                .max(self.label(self.max).chars().count())
+        } else {
+            self.labels
+                .iter()
+                .map(|label| label.chars().count())
+                .max()
+                .unwrap_or(0)
+        }
+    }
 }
 
 /// Which setting: a minigame, and where the setting is in that minigame's
@@ -237,6 +254,22 @@ mod tests {
         assert_eq!(labelled.label(3), "Three");
         // Out of range falls back to the number rather than panicking.
         assert_eq!(labelled.label(9), "9");
+        assert_eq!(numbered.max_label_chars(), 1);
+        assert_eq!(labelled.max_label_chars(), "Three".len());
+    }
+
+    #[test]
+    fn max_label_chars_covers_every_value_of_every_setting() {
+        for game in Minigame::ALL {
+            for id in SettingId::all_of(game) {
+                let setting = id.setting();
+                let longest = (setting.min..=setting.max)
+                    .map(|value| setting.label(value).chars().count())
+                    .max()
+                    .unwrap_or(0);
+                assert_eq!(setting.max_label_chars(), longest, "{setting:?}");
+            }
+        }
     }
 
     #[test]

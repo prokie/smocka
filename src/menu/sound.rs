@@ -108,14 +108,17 @@ impl Command for OpenSound {
                                 down.insert(AutoFocus);
                             }
                             row.spawn((
-                                VolumeText(control),
-                                label("", 24.0, Color::WHITE),
                                 Node {
                                     min_width: px(80),
                                     justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
                                     ..default()
                                 },
-                                TextLayout::justify(Justify::Center),
+                                children![(
+                                    VolumeText(control),
+                                    label("", 24.0, Color::WHITE),
+                                    TextLayout::no_wrap(),
+                                )],
                             ));
                             row.spawn(small_button(MenuButton::ChangeVolume(control, 1), "+"));
                         });

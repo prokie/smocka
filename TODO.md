@@ -36,6 +36,25 @@ APIs below were checked against the Lightyear 0.31 / Bevy 0.20.1 sources in `~/.
       `name_from_user_data` cleans the name. If it matters: a session password the host checks
       after connecting, or tokens handed out by a server (a relay could do it).
 
+- [ ] **Update from inside the game**, instead of downloading and unzipping each release by
+      hand. Everyone in a session needs the same version (`PROTOCOL_ID` comes from it), so today
+      a friend on an old zip simply can't join. On the main menu, ask GitHub's
+      `releases/latest` API for the newest tag in the background (Bevy's `IoTaskPool`, so the menu
+      never waits on the network). If it's newer than `CARGO_PKG_VERSION`, show an "Update to
+      vX" button that downloads this platform's zip (`smocka-vX-<platform>.zip`, as
+      `release.yml` names them), swaps the files, and restarts. Things to sort out:
+      - The zip has the binary *and* the `assets` folder. Either replace both, or embed the
+        assets in the binary so only it needs swapping (check for an embedded-assets crate that
+        supports Bevy 0.20).
+      - Windows can't overwrite a running `.exe`. Rename it aside first, which is what the
+        `self_update` / `self_replace` crates do. Check their current versions, and whether
+        `self_update`'s GitHub backend handles this zip layout.
+      - It needs an HTTPS client (e.g. `ureq` with rustls). That adds compile time and
+        dependencies.
+      - Show the version in the main menu, and when a join fails because the host runs another
+        version, say so and point at the update button.
+      - A setting to turn off the check, for players who'd rather not contact GitHub on launch.
+
 ## Bugs and rough edges
 
 - [ ] **Skid marks depend on the frame rate.** `leave_skid_marks` runs in `Update` and divides
@@ -86,18 +105,22 @@ They change the order replicated types are registered in, and what's sent over t
 That's safe, since `PROTOCOL_ID` comes from the version, but the host and joiners must run the
 same build.
 
-- [ ] **`Controls` as a map keyed by `ControlAction`**, instead of one field per action and the
-      `get` / `get_mut` matches. `#[serde(rename_all = "snake_case")]` on `ControlAction` keeps
-      the saved `throttle = [...]` keys. Fill missing actions from the defaults in
-      `sanitized()`. The settings-file tests in `controls.rs` check both.
+- [ ] **One generic input setup for every minigame.** The five `*_input.rs` files repeat the
+      same wiring: a context component, a `#[derive(InputAction)]` struct per action, a system
+      that (re)spawns the actions when the phase starts or `Controls` change, and a
+      `mark_controlled_*` observer. Now that each minigame lists its controls in
+      `MinigameInfo::controls`, `controls.rs` could have one `InputAction` type per `Verb` (one
+      match from `Verb` to `spawn_action`), a `MinigameControlsPlugin::<Ctx>::new(game, PHASE)`
+      that spawns them from `game.info().controls`, and a generic
+      `mark_controlled::<Marker, Input>` observer. Each file would keep only its input struct,
+      its buffer system and its Lightyear `InputPlugin`.
 - [ ] **Party rounds as a setting.** Minigame settings are now generic
       (`minigames/settings.rs`), but `PartyRounds` / `ChangeRounds` (`party.rs`) still repeat
       the pattern on their own: a replicated number, a command that changes it within limits, an
       observer spawning it on `Started`, a system keeping it up to date, and a lobby picker.
       `SettingId` names a minigame's setting; letting it name the party's too would remove the
       copy and `MenuButton::ChangeRounds`.
-- [ ] **Small duplications.** `mark_controlled_car` and `mark_controlled_paddle` could be one
-      generic observer. `spawn_cars` and `spawn_paddles` repeat a "participants still here"
+- [ ] **Small duplications.** `spawn_cars` and `spawn_paddles` repeat a "participants still here"
       lookup that could be a `Participants` method.
 - [ ] Optional: move the key, button and stick names (~75 lines) out of `controls.rs` into
       `controls/names.rs`.

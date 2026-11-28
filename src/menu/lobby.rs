@@ -9,7 +9,7 @@ use lightyear::prelude::*;
 use super::MenuButton;
 use super::widgets::{
     BUTTON_COLOR, HINT_COLOR, ShownRows, icon_button, icon_button_node, label, menu_button, screen,
-    show_rows, small_button,
+    show_rows, small_button, text_slot_width,
 };
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
 use crate::minigames::Minigame;
@@ -62,6 +62,11 @@ const GRID_ROWS_SHOWN: usize = 2;
 const ROW_PEEK: f32 = TILE_PADDING + 30.0;
 /// The settings icon on a tile.
 const GEAR_ICON: &str = "menu/gear.png";
+/// Font sizes for a [`picker`]'s name and value, in pixels.
+const PICKER_NAME_FONT_SIZE: f32 = 20.0;
+const PICKER_VALUE_FONT_SIZE: f32 = 24.0;
+/// Minimum width reserved for a [`picker`]'s value slot, in pixels.
+const MIN_PICKER_VALUE_WIDTH: f32 = 40.0;
 
 /// The host's pick of how many rounds the next party has.
 #[derive(Component)]
@@ -136,10 +141,16 @@ pub(super) fn spawn_lobby_screen(
             InteractionDisabled,
         ));
     }
+    let max_rounds_chars = MIN_ROUNDS
+        .to_string()
+        .len()
+        .max(MAX_ROUNDS.to_string().len());
     let rounds = picker(
         "Party rounds",
+        None,
         RoundsText,
         ("-", "+"),
+        max_rounds_chars,
         hosting.is_hosting().then_some(MenuButton::ChangeRounds),
         &mut commands,
     );
@@ -338,16 +349,47 @@ pub(super) fn dim_disabled_thumbnails(
     }
 }
 
+/// Pixel width reserved for a [`picker`]'s value slot when its widest value is `max_value_chars`
+/// characters long.
+pub(super) fn picker_value_width(max_value_chars: usize) -> f32 {
+    text_slot_width(max_value_chars, PICKER_VALUE_FONT_SIZE).max(MIN_PICKER_VALUE_WIDTH)
+}
+
+/// Pixel width reserved for the name column of `game`'s setting pickers so stacked rows line up.
+pub(super) fn setting_name_width(game: Minigame) -> f32 {
+    let max_chars = game
+        .info()
+        .settings
+        .iter()
+        .map(|setting| setting.name.chars().count())
+        .max()
+        .unwrap_or(0);
+    text_slot_width(max_chars, PICKER_NAME_FONT_SIZE)
+}
+
 /// A row showing one of the host's picks: `name`, then the value in a text marked with `marker`.
 /// Everyone sees it; only the host gets step buttons labelled `step_labels` (e.g. `("-", "+")` or
 /// `("←", "→")`), which are `change(-1)` and `change(1)`.
+///
+/// The value reserves width for `max_value_chars` characters so stepping between values of
+/// different lengths (such as `"Figure eight"` and `"Oval"`) never shifts the buttons or columns.
+/// Pass `name_width` to align the controls across stacked pickers.
 pub(super) fn picker(
     name: &str,
+    name_width: Option<f32>,
     marker: impl Component,
     step_labels: (&str, &str),
+    max_value_chars: usize,
     change: Option<impl Fn(i32) -> MenuButton>,
     commands: &mut Commands,
 ) -> Entity {
+    let name_node = match name_width {
+        Some(width) => Node {
+            min_width: px(width),
+            ..default()
+        },
+        None => Node::default(),
+    };
     let row = commands
         .spawn((
             Node {
@@ -355,19 +397,31 @@ pub(super) fn picker(
                 align_items: AlignItems::Center,
                 ..default()
             },
-            children![label(name, 20.0, HINT_COLOR)],
+            children![(
+                label(name, PICKER_NAME_FONT_SIZE, HINT_COLOR),
+                name_node,
+                TextLayout::no_wrap(),
+            )],
         ))
         .id();
-    let text = commands
+    let slot_justify = if change.is_some() {
+        JustifyContent::Center
+    } else {
+        JustifyContent::FlexStart
+    };
+    let slot = commands
         .spawn((
-            marker,
-            label("", 24.0, Color::WHITE),
             Node {
-                min_width: px(30),
-                justify_content: JustifyContent::Center,
+                min_width: px(picker_value_width(max_value_chars)),
+                justify_content: slot_justify,
+                align_items: AlignItems::Center,
                 ..default()
             },
-            TextLayout::justify(Justify::Center),
+            children![(
+                marker,
+                label("", PICKER_VALUE_FONT_SIZE, Color::WHITE),
+                TextLayout::no_wrap(),
+            )],
         ))
         .id();
     match change {
@@ -375,11 +429,11 @@ pub(super) fn picker(
             commands
                 .entity(row)
                 .with_child(small_button(change(-1), step_labels.0))
-                .add_child(text)
+                .add_child(slot)
                 .with_child(small_button(change(1), step_labels.1));
         }
         None => {
-            commands.entity(row).add_child(text);
+            commands.entity(row).add_child(slot);
         }
     }
     row
