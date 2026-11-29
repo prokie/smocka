@@ -12,12 +12,13 @@ use super::config::{
 use super::paddles::{Paddle, PaddlePosition, Side};
 use crate::minigames::pong_paddle::PaddleShape;
 use crate::network::is_host;
+use crate::players::local_peer_id;
 
 /// Marker for the Pong ball.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct Ball;
 
-/// Where the ball is, in world units. Interpolated on clients.
+/// Where the ball is, in world units. Interpolated on joiners.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct BallPosition(pub Vec2);
 
@@ -56,7 +57,12 @@ impl Plugin for BallPlugin {
 }
 
 /// Spawns the ball in the centre, served to a random side.
-fn spawn_ball(mut commands: Commands) {
+///
+/// The host's own player is left out of [`InterpolationTarget`]: the host simulates the ball, and
+/// would otherwise mark it [`Interpolated`], so it'd be drawn without smoothing (see
+/// [`smoothing`](crate::minigames::smoothing)).
+fn spawn_ball(mut commands: Commands, host: Query<&LocalId, (With<Client>, With<Connected>)>) {
+    let host = local_peer_id(&host);
     let mut rng = rand::rng();
     let side = if rng.random_bool(0.5) {
         Side::Left
@@ -70,7 +76,7 @@ fn spawn_ball(mut commands: Commands) {
         BallPosition(Vec2::ZERO),
         BallVelocity(serve_velocity(side, &mut rng)),
         Replicate::to_clients(NetworkTarget::All),
-        InterpolationTarget::to_clients(NetworkTarget::All),
+        InterpolationTarget::to_clients(NetworkTarget::from_exclude(host)),
     ));
 }
 

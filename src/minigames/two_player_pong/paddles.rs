@@ -12,7 +12,7 @@ use crate::minigames::outcome::Participants;
 use crate::minigames::pong_paddle::{PaddleShape, PlayerPaddleShape};
 use crate::network::is_host;
 use crate::party::Party;
-use crate::players::Player;
+use crate::players::{Player, local_peer_id};
 
 /// Which player controls this paddle, and what shape it has. Set once at spawn, copied from
 /// [`Player`] so names and colours stay available even if a player disconnects.
@@ -32,7 +32,8 @@ pub enum Side {
     Right,
 }
 
-/// Changes every tick. Predicted for the owner, interpolated for everyone else.
+/// Changes every tick. Predicted for the owner, interpolated for everyone else but the host,
+/// which simulates every paddle.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct PaddlePosition(pub Vec2);
 
@@ -91,7 +92,9 @@ fn spawn_paddles(
     participants: Single<&Participants>,
     party: Option<Single<&Party>>,
     players: Query<(&Player, Option<&PlayerPaddleShape>, &ControlledBy)>,
+    host: Query<&LocalId, (With<Client>, With<Connected>)>,
 ) {
+    let host = local_peer_id(&host);
     let seated: Vec<_> = participants
         .0
         .iter()
@@ -120,22 +123,37 @@ fn spawn_paddles(
     };
     let left_shape = shape_for(left_shape);
     let right_shape = shape_for(right_shape);
-    spawn_paddle(&mut commands, left, left_link.owner, Side::Left, left_shape);
+    spawn_paddle(
+        &mut commands,
+        left,
+        left_link.owner,
+        Side::Left,
+        left_shape,
+        host,
+    );
     spawn_paddle(
         &mut commands,
         right,
         right_link.owner,
         Side::Right,
         right_shape,
+        host,
     );
 }
 
+/// A paddle for `player` on `side`. `link` is the player's link to the host, and `host` the
+/// host's own player, if it has one.
+///
+/// The host's own player is left out of [`InterpolationTarget`]: the host simulates every paddle,
+/// and would otherwise mark the others [`Interpolated`], so they'd be drawn without smoothing
+/// (see [`smoothing`](crate::minigames::smoothing)).
 fn spawn_paddle(
     commands: &mut Commands,
     player: &Player,
     link: Entity,
     side: Side,
     shape: PaddleShape,
+    host: Option<PeerId>,
 ) {
     let owner = player.id;
     commands.spawn((
@@ -150,7 +168,9 @@ fn spawn_paddle(
         PaddlePosition(Vec2::new(side.x_pos(), 0.0)),
         Replicate::to_clients(NetworkTarget::All),
         PredictionTarget::to_clients(NetworkTarget::Single(owner)),
-        InterpolationTarget::to_clients(NetworkTarget::AllExceptSingle(owner)),
+        InterpolationTarget::to_clients(NetworkTarget::from_exclude(
+            [Some(owner), host].into_iter().flatten(),
+        )),
         ControlledBy {
             owner: link,
             lifetime: Lifetime::default(),

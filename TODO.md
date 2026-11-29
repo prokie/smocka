@@ -27,13 +27,6 @@ APIs noted below were checked against the Lightyear 0.31 / Bevy 0.20.1 sources i
       three times. At 60 Hz only ~24% is. Lay a strip only once the wheel has moved a set
       distance (2–3 units, keeping the last point per wheel in `SkidTrail`), and cap how many
       there are.
-- [ ] **[4/5] The host draws the joiner's Pong paddle and the ball a tick at a time.** They're
-      replicated with `InterpolationTarget`s that include the host's own player
-      (`AllExceptSingle(owner)`, `All`), so the host marks them `Interpolated` though it never
-      interpolates them, and `remember_previous_tick` (`minigames/smoothing.rs`) leaves them
-      unsmoothed: they stutter on screens faster than 128 Hz. Leave the host's own player out of
-      those targets, as racing (`spawn_cars`), shootout (`spawn_gunners`), and sumo (`spawn_cars`)
-      do.
 - [ ] **[4/5] Music.** Everything is ready (`PlayMusic` / `StopMusic` in `sound.rs`, the Sound
       screen's Music volume slider, Ogg Vorbis support) except the tracks. Pick where each starts,
       e.g. a theme on `OnEnter(AppState::MainMenu)`. Switching tracks cuts straight over; fading

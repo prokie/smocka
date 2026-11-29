@@ -1,7 +1,7 @@
 //! Two-player Pong: paddles and the ball move on every peer, and goals are scored on every peer.
 
 use bevy::prelude::*;
-use lightyear::prelude::PeerId;
+use lightyear::prelude::{Interpolated, PeerId};
 use smocka::minigames::Minigame;
 use smocka::minigames::settings::PublishedSettings;
 use smocka::minigames::two_player_pong::ball::{Ball, BallPosition};
@@ -106,6 +106,41 @@ fn neither_paddles_nor_the_ball_move_until_the_countdown_is_over() {
                 && ball_position(app).is_some_and(|ball| ball != Vec2::ZERO)
         })
     });
+}
+
+/// Whether this app interpolates the paddle whose owner matches `is_owner`, if it has it yet.
+fn paddle_interpolated(app: &mut TestApp, is_owner: impl Fn(PeerId) -> bool) -> Option<bool> {
+    app.0
+        .world_mut()
+        .query::<(&Paddle, Has<Interpolated>)>()
+        .iter(app.0.world())
+        .find(|(paddle, _)| is_owner(paddle.owner))
+        .map(|(_, interpolated)| interpolated)
+}
+
+/// Whether this app interpolates the ball, if it has one yet.
+fn ball_interpolated(app: &mut TestApp) -> Option<bool> {
+    app.0
+        .world_mut()
+        .query_filtered::<Has<Interpolated>, With<Ball>>()
+        .iter(app.0.world())
+        .next()
+}
+
+#[test]
+fn only_the_joiner_interpolates_the_other_paddle_and_the_ball() {
+    let (mut host, mut client, _) = pong_pair();
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| ball_interpolated(app).is_some())
+    });
+    // The joiner predicts their own paddle and interpolates the host's and the ball.
+    assert_eq!(paddle_interpolated(&mut client, joiners), Some(false));
+    assert_eq!(paddle_interpolated(&mut client, hosts), Some(true));
+    assert_eq!(ball_interpolated(&mut client), Some(true));
+    // The host simulates all of them: interpolated ones wouldn't be drawn smoothly.
+    assert_eq!(paddle_interpolated(&mut host, hosts), Some(false));
+    assert_eq!(paddle_interpolated(&mut host, joiners), Some(false));
+    assert_eq!(ball_interpolated(&mut host), Some(false));
 }
 
 #[test]
