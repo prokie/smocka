@@ -39,6 +39,16 @@ pub(super) struct Panel {
     drawn: Option<Drawn>,
 }
 
+impl Panel {
+    /// `player`'s attempt in round `round` as bars, once it's been worked out (while it plays).
+    pub(super) fn attempt_bars(&self, round: u32, player: PeerId) -> Option<&Bars> {
+        self.attempts
+            .iter()
+            .find(|(r, id, _)| *r == round && *id == player)
+            .map(|(_, _, bars)| bars)
+    }
+}
+
 /// What the bars were drawn from.
 #[derive(Debug, Clone, PartialEq)]
 struct Drawn {
@@ -91,7 +101,7 @@ fn rgb(color: Color) -> [u8; 3] {
 }
 
 /// How many bars have played `secs` into a sound.
-fn bars_played(secs: f32) -> usize {
+pub(super) fn bars_played(secs: f32) -> usize {
     (secs.max(0.0) / BAR_SECS) as usize
 }
 

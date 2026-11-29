@@ -12,6 +12,7 @@ pub mod microphone;
 mod panel;
 pub mod picture;
 pub mod round;
+mod stage;
 mod visuals;
 pub mod voice;
 

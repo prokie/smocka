@@ -1353,6 +1353,180 @@ def draw_mimic_thumbnail() -> None:
     save_thumbnail(base, folder / "thumbnail.png")
 
 
+# Avatars
+
+AVATAR_ASSETS: Final[Path] = Path("assets/avatars")
+# Keep in step with avatars::AVATAR_WIDTH, AVATAR_HEIGHT, MOUTH_OFFSET and MOUTH_WIDTH/HEIGHT.
+AVATAR_W: Final[float] = 56.0
+AVATAR_H: Final[float] = 72.0
+MOUTH_W: Final[float] = 16.0
+MOUTH_H: Final[float] = 10.0
+EYE_WHITE: Final[RGBA] = (250, 250, 252, 255)
+PUPIL: Final[RGBA] = (24, 24, 32, 255)
+CHEEK: Final[RGBA] = (255, 150, 170, 255)
+BEAK: Final[RGBA] = (255, 170, 50, 255)
+ROBOT_LIGHT: Final[RGBA] = (255, 80, 80, 255)
+MOUTH_INSIDE: Final[RGBA] = (70, 22, 34, 255)
+TONGUE: Final[RGBA] = (230, 96, 110, 255)
+
+
+def avatar_eyes(canvas: Canvas, square: bool = False) -> None:
+    """Two big eyes, looking slightly up, above where the game puts the mouth."""
+    for side in (-1.0, 1.0):
+        x = side * 9.0
+        if square:
+            canvas.rect(x - 5.0, 0.0, x + 5.0, 10.0, EYE_WHITE, radius=1.5, outline=OUTLINE, width=1.2)
+        else:
+            canvas.ellipse(x - 5.0, -1.0, x + 5.0, 11.0, EYE_WHITE, OUTLINE, 1.2)
+        canvas.ellipse(x - 2.4, 3.6, x + 2.6, 8.8, PUPIL, PUPIL, 0.0)
+        canvas.ellipse(x - 0.4, 6.4, x + 1.4, 8.2, EYE_WHITE, EYE_WHITE, 0.0)
+
+
+def avatar_cheeks(canvas: Canvas) -> None:
+    for side in (-1.0, 1.0):
+        canvas.ellipse(side * 15.0 - 3.0, -9.0, side * 15.0 + 3.0, -5.0, CHEEK, CHEEK, 0.0)
+
+
+def draw_avatar(name: str, body: "Callable[[Canvas], None]", face: "Callable[[Canvas], None]") -> None:
+    """One avatar in two layers: `{name}.png`, the body in white and light grey for the game to
+    tint in its player's colour, and `{name}_face.png`, the eyes and trimmings, drawn as they
+    are. The game draws the mouth (`mouth.png`) over both."""
+    AVATAR_ASSETS.mkdir(parents=True, exist_ok=True)
+    canvas = Canvas(AVATAR_W, AVATAR_H)
+    body(canvas)
+    canvas.save(AVATAR_ASSETS / f"{name}.png")
+    canvas = Canvas(AVATAR_W, AVATAR_H)
+    face(canvas)
+    canvas.save(AVATAR_ASSETS / f"{name}_face.png")
+
+
+def feet(canvas: Canvas) -> None:
+    for side in (-1.0, 1.0):
+        canvas.ellipse(side * 8.0 - 6.0, -36.0, side * 8.0 + 6.0, -28.0, WHITE, OUTLINE, 1.5)
+
+
+def belly(canvas: Canvas, top: float = -6.0) -> None:
+    canvas.ellipse(-12.0, -28.0, 12.0, top, LIGHT, LIGHT, 0.0)
+
+
+def blob_body(canvas: Canvas) -> None:
+    feet(canvas)
+    canvas.rect(-21.0, -32.0, 21.0, 22.0, WHITE, radius=18.0, outline=OUTLINE, width=1.5)
+    belly(canvas)
+
+
+def bear_body(canvas: Canvas) -> None:
+    feet(canvas)
+    for side in (-1.0, 1.0):
+        canvas.ellipse(side * 16.0 - 8.0, 10.0, side * 16.0 + 8.0, 26.0, WHITE, OUTLINE, 1.5)
+        canvas.ellipse(side * 16.0 - 4.0, 14.0, side * 16.0 + 4.0, 22.0, LIGHT, LIGHT, 0.0)
+    canvas.ellipse(-23.0, -33.0, 23.0, 21.0, WHITE, OUTLINE, 1.5)
+    belly(canvas)
+
+
+def bunny_body(canvas: Canvas) -> None:
+    feet(canvas)
+    for side in (-1.0, 1.0):
+        canvas.ellipse(side * 9.5 - 5.5, 8.0, side * 9.5 + 5.5, 36.0, WHITE, OUTLINE, 1.5)
+        canvas.ellipse(side * 9.5 - 2.5, 14.0, side * 9.5 + 2.5, 32.0, LIGHT, LIGHT, 0.0)
+    canvas.rect(-20.0, -32.0, 20.0, 18.0, WHITE, radius=16.0, outline=OUTLINE, width=1.5)
+    belly(canvas)
+
+
+def robot_body(canvas: Canvas) -> None:
+    for side in (-1.0, 1.0):
+        canvas.rect(side * 9.0 - 6.0, -36.0, side * 9.0 + 6.0, -28.0, LIGHT, radius=1.5, outline=OUTLINE, width=1.5)
+    canvas.line(0.0, 18.0, 0.0, 30.0, OUTLINE, 1.6)
+    canvas.rect(-22.0, -30.0, 22.0, 20.0, WHITE, radius=5.0, outline=OUTLINE, width=1.5)
+    canvas.rect(-12.0, -26.0, 12.0, -14.0, LIGHT, radius=2.0)
+    for side in (-1.0, 1.0):
+        canvas.ellipse(side * 18.0 - 2.0, 14.0, side * 18.0 + 2.0, 18.0, LIGHT, OUTLINE, 0.8)
+
+
+def robot_face(canvas: Canvas) -> None:
+    canvas.ellipse(-3.5, 28.0, 3.5, 35.0, ROBOT_LIGHT, OUTLINE, 1.2)
+    avatar_eyes(canvas, square=True)
+
+
+def cat_body(canvas: Canvas) -> None:
+    feet(canvas)
+    for side in (-1.0, 1.0):
+        canvas.polygon([(side * 21.0, 8.0), (side * 17.0, 32.0), (side * 4.0, 16.0)], WHITE, OUTLINE, 1.5)
+        canvas.polygon([(side * 17.0, 13.0), (side * 15.5, 25.0), (side * 9.0, 17.0)], LIGHT)
+    canvas.rect(-21.0, -32.0, 21.0, 20.0, WHITE, radius=15.0, outline=OUTLINE, width=1.5)
+    belly(canvas)
+
+
+def cat_face(canvas: Canvas) -> None:
+    avatar_eyes(canvas)
+    for side in (-1.0, 1.0):
+        for dy in (-1.5, 1.5):
+            canvas.line(side * 12.0, -6.0 + dy, side * 25.0, -5.0 + dy * 2.2, OUTLINE, 0.8)
+
+
+def ghost_body(canvas: Canvas) -> None:
+    points = [(-21.0, 4.0)]
+    for i in range(13):
+        angle = math.pi - math.pi * i / 12
+        points.append((21.0 * math.cos(angle), 4.0 + 26.0 * math.sin(angle)))
+    for i in range(7):
+        x = 21.0 - 7.0 * i
+        points.append((x, -34.0 if i % 2 == 0 else -27.0))
+    canvas.polygon(points, WHITE, OUTLINE, 1.5)
+    canvas.ellipse(-12.0, -24.0, 12.0, -6.0, LIGHT, LIGHT, 0.0)
+
+
+def alien_body(canvas: Canvas) -> None:
+    feet(canvas)
+    for side in (-1.0, 1.0):
+        canvas.line(side * 7.0, 20.0, side * 13.0, 31.0, OUTLINE, 1.4)
+        canvas.ellipse(side * 13.0 - 3.5, 28.0, side * 13.0 + 3.5, 35.0, WHITE, OUTLINE, 1.2)
+    canvas.ellipse(-19.0, -33.0, 19.0, 25.0, WHITE, OUTLINE, 1.5)
+    belly(canvas)
+
+
+def bird_body(canvas: Canvas) -> None:
+    feet(canvas)
+    for dx, height in ((-5.0, 30.0), (0.0, 33.0), (5.0, 29.0)):
+        canvas.polygon([(dx - 3.0, 18.0), (dx, height), (dx + 3.0, 18.0)], WHITE, OUTLINE, 1.2)
+    for side in (-1.0, 1.0):
+        canvas.ellipse(side * 22.0 - 6.0, -22.0, side * 22.0 + 6.0, -2.0, LIGHT, OUTLINE, 1.5)
+    canvas.ellipse(-22.0, -33.0, 22.0, 21.0, WHITE, OUTLINE, 1.5)
+    belly(canvas)
+
+
+def bird_face(canvas: Canvas) -> None:
+    avatar_eyes(canvas)
+    canvas.polygon([(-4.0, -1.0), (4.0, -1.0), (0.0, -4.5)], BEAK, OUTLINE, 1.0)
+
+
+def plain_face(canvas: Canvas) -> None:
+    avatar_eyes(canvas)
+    avatar_cheeks(canvas)
+
+
+def draw_mouth() -> None:
+    """The open mouth the game puts on every avatar, stretching it taller the louder they are."""
+    canvas = Canvas(MOUTH_W, MOUTH_H)
+    canvas.ellipse(-7.0, -4.0, 7.0, 4.0, MOUTH_INSIDE, OUTLINE, 1.2)
+    canvas.ellipse(-4.0, -3.4, 4.0, 0.0, TONGUE, TONGUE, 0.0)
+    AVATAR_ASSETS.mkdir(parents=True, exist_ok=True)
+    canvas.save(AVATAR_ASSETS / "mouth.png")
+
+
+def draw_avatars() -> None:
+    """Keep in step with avatars::AVATARS: one per player colour, in the same order."""
+    draw_avatar("blob", blob_body, plain_face)
+    draw_avatar("bear", bear_body, plain_face)
+    draw_avatar("bunny", bunny_body, plain_face)
+    draw_avatar("robot", robot_body, robot_face)
+    draw_avatar("cat", cat_body, cat_face)
+    draw_avatar("ghost", ghost_body, plain_face)
+    draw_avatar("alien", alien_body, plain_face)
+    draw_avatar("bird", bird_body, bird_face)
+    draw_mouth()
+
+
 # Menu icons
 
 
@@ -1473,6 +1647,7 @@ def main() -> None:
     draw_sumo_danger_ring()
     draw_sumo_fx()
     draw_mimic_backdrop()
+    draw_avatars()
     # After the art they're made from.
     draw_pong_thumbnail()
     draw_royale_thumbnail()

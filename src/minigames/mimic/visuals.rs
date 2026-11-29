@@ -1,6 +1,7 @@
 //! Mimic on this peer's screen and speakers: the backdrop, what's going on (listen, get ready,
 //! record, whose attempt is playing), bars showing the sound and the attempts at it (see
-//! [`panel`](super::panel)), the microphone's level, every attempt's score as it's revealed, and
+//! [`panel`](super::panel)), each player's avatar on the stage as their attempt plays (see
+//! [`stage`](super::stage)), the microphone's level, every attempt's score as it's revealed, and
 //! everyone's points. Plays the clip, the countdown, and each attempt. Also opens the
 //! [`Microphone`] for the game, which is why tests (which have no visuals) don't use one.
 
@@ -14,6 +15,7 @@ use super::config::CLIPS;
 use super::microphone::Microphone;
 use super::panel::{new_panel, update_panel};
 use super::round::{AttemptScore, HeardAttempts, MimicRound, MimicStage};
+use super::stage::update_stage;
 use super::voice::VoiceInput;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
@@ -118,6 +120,7 @@ impl Plugin for MimicVisualsPlugin {
                 update_meters,
                 update_scores,
                 update_panel,
+                update_stage,
             )
                 .chain()
                 .run_if(in_state(PHASE)),

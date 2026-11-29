@@ -81,7 +81,8 @@ that minigame's, and its **Defaults** button resets only those.
 - **Mimic:** no controls, just a microphone (the system's default input). Listen to the sound,
   then copy it when the screen says *Mimic it now!*. Bars show how loud the sound is over time,
   after half a second of quiet: while you record, a line sweeps across them and your own bars
-  grow in your colour, so you can keep time. Everyone records at the same time, so players
+  grow in your colour, so you can keep time. When the attempts play back, each player's avatar
+  takes the stage and sings along. Everyone records at the same time, so players
   in one room will be heard on each other's microphones. Without a microphone you still play
   along, but score nothing. If your attempts come out silent, check that the game (or the terminal
   it was started from) is allowed to use the microphone.
@@ -101,6 +102,11 @@ Sprites live in `assets/minigames/<minigame>/`. To replace one, overwrite the PN
 name, at 3× its size in world units (e.g. a 16×10 car is 48×30 pixels; a full-screen background is
 1920×1080), keeping the same proportions. Draw player-coloured parts in white or grey: the game
 tints them.
+
+Every player colour has an avatar, a little character in `assets/avatars/` (listed in `AVATARS`
+in `src/avatars.rs`, in the same order as the colours): a white `<name>.png` body that the game
+tints, and a `<name>_face.png` drawn over it as it is. All of them share `mouth.png`, which the
+game opens and closes, so leave room for it in the same place on every face.
 
 Each minigame also has a `thumbnail.png` (480×270) for its tile in the lobby, except racing,
 whose tile shows the picked track: `racing/<track>_thumbnail.png`. `assets/menu/gear.png` is the
