@@ -158,11 +158,7 @@ def voice(
         pitch = math.exp(breakpoints(log_contour, t))
         pitch *= 2.0 ** (depth * math.sin(2.0 * math.pi * rate * t) / 12.0)
         phase += 2.0 * math.pi * pitch / RATE
-        tonal = sum(
-            strength * math.sin(n * phase)
-            for n, strength in enumerate(harmonics, 1)
-            if pitch * n < NYQUIST
-        )
+        tonal = sum(strength * math.sin(n * phase) for n, strength in enumerate(harmonics, 1) if pitch * n < NYQUIST)
         hiss = 0.5 * hiss + 0.5 * rng.uniform(-1.0, 1.0)
         level = max(0.0, breakpoints(loudness, t))
         out.append(level * ((1.0 - breath) * tonal / total + breath * hiss))
@@ -170,7 +166,8 @@ def voice(
 
 
 def notes(
-    pattern: Sequence[tuple[float, float, float]], fade: float = 0.03
+    pattern: Sequence[tuple[float, float, float]],
+    fade: float = 0.03,
 ) -> list[tuple[float, float]]:
     """Loudness points for separate notes: (start, length, level) each, fading in and out over
     `fade` seconds, silent between them."""
@@ -507,10 +504,7 @@ def mimic_sounds() -> dict[str, Signal]:
                 )
                 for i, hz in enumerate((554.4, 698.5, 880.0))
             ),
-            *(
-                at(1.05 + 0.22 * i, scaled(0.8, noise(0.16, 0.06, smoothing=0.35, seed=20 + i)))
-                for i in range(4)
-            ),
+            *(at(1.05 + 0.22 * i, scaled(0.8, noise(0.16, 0.06, smoothing=0.35, seed=20 + i))) for i in range(4)),
         ),
     }
 

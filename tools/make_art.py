@@ -16,8 +16,9 @@ Then press F3 in a race to check that the road edges line up with the art. Needs
 
 import math
 from collections.abc import Iterator
-from pathlib import Path
 from dataclasses import dataclass
+from itertools import starmap
+from pathlib import Path
 from typing import Final, TypeAlias
 
 from PIL import Image, ImageChops, ImageDraw
@@ -36,7 +37,6 @@ GRID_ROW: Final[float] = 24.0  # GRID_ROW_SPACING
 GRID_LANE: Final[float] = 14.0  # GRID_LANE_OFFSET
 CAR_LENGTH: Final[float] = 16.0  # CAR_LENGTH
 CAR_WIDTH: Final[float] = 10.0  # CAR_WIDTH
-
 
 
 @dataclass(frozen=True)
@@ -155,7 +155,10 @@ SHOOTOUT_COVER: Final[list[tuple[float, float, float, float]]] = [
 ]
 # SPAWNS, the first four.
 SHOOTOUT_SPAWNS: Final[list[tuple[float, float]]] = [
-    (-420.0, 215.0), (420.0, -215.0), (420.0, 215.0), (-420.0, -215.0),
+    (-420.0, 215.0),
+    (420.0, -215.0),
+    (420.0, 215.0),
+    (-420.0, -215.0),
 ]
 
 KERB: Final[float] = 4.0  # kerb width, inside the road on the bends
@@ -264,7 +267,7 @@ class Canvas:
         width: float = 0.0,
     ) -> None:
         self.draw.polygon(
-            [self.point(x, y) for x, y in points],
+            list(starmap(self.point, points)),
             fill=fill,
             outline=outline,
             width=round(width * self.scale),
@@ -272,12 +275,17 @@ class Canvas:
 
     def line(self, x0: float, y0: float, x1: float, y1: float, fill: RGBA, width: float) -> None:
         self.draw.line(
-            [self.point(x0, y0), self.point(x1, y1)], fill=fill, width=round(width * self.scale)
+            [self.point(x0, y0), self.point(x1, y1)],
+            fill=fill,
+            width=round(width * self.scale),
         )
 
     def ellipse(self, x0: float, y0: float, x1: float, y1: float, fill: RGBA, outline: RGBA, width: float) -> None:
         self.draw.ellipse(
-            self.box(x0, y0, x1, y1), fill=fill, outline=outline, width=round(width * self.scale)
+            self.box(x0, y0, x1, y1),
+            fill=fill,
+            outline=outline,
+            width=round(width * self.scale),
         )
 
     def save(self, path: Path) -> None:
@@ -316,9 +324,7 @@ def track_pieces(track: TrackLayout) -> list[tuple[tuple, list[TrackPoint]]]:
             (length,) = size
             count = max(1, math.ceil(length))
             points = [
-                (x + math.cos(heading) * length * i / count,
-                 y + math.sin(heading) * length * i / count,
-                 heading)
+                (x + math.cos(heading) * length * i / count, y + math.sin(heading) * length * i / count, heading)
                 for i in range(count + 1)
             ]
         else:
@@ -334,8 +340,7 @@ def track_pieces(track: TrackLayout) -> list[tuple[tuple, list[TrackPoint]]]:
             for i in range(count + 1):
                 angle = start + sweep * i / count
                 points.append(
-                    (cx + math.cos(angle) * radius, cy + math.sin(angle) * radius,
-                     heading + sweep * i / count)
+                    (cx + math.cos(angle) * radius, cy + math.sin(angle) * radius, heading + sweep * i / count),
                 )
         pieces.append((piece, points))
         x, y, heading = points[-1]
@@ -356,7 +361,11 @@ def band(canvas: Canvas, points: list[TrackPoint], near: float, far: float, fill
 
 
 def kerbs(
-    canvas: Canvas, half_width: float, radius: float, degrees: float, points: list[TrackPoint]
+    canvas: Canvas,
+    half_width: float,
+    radius: float,
+    degrees: float,
+    points: list[TrackPoint],
 ) -> None:
     """Red and white kerbs along the edges of a bend, inside the road, in pieces about
     KERB_SEGMENT long along the edge. A bend so tight that its inside edge nearly meets the
@@ -395,8 +404,7 @@ def box_junction(canvas: Canvas, crossing: tuple[float, float], half: float) -> 
         hatch.line(d - reach, reach, d + reach, -reach, BOX_JUNCTION, 1.0)
     left, top = canvas.point(cx - inner, cy + inner)
     canvas.image.alpha_composite(hatch.image, (round(left), round(top)))
-    canvas.rect(cx - inner, cy - inner, cx + inner, cy + inner,
-                None, outline=BOX_JUNCTION, width=1.2)
+    canvas.rect(cx - inner, cy - inner, cx + inner, cy + inner, None, outline=BOX_JUNCTION, width=1.2)
 
 
 def draw_track(track: TrackLayout) -> None:
@@ -472,8 +480,14 @@ def draw_boost_pad() -> None:
     canvas = Canvas(length, width)
     half_l, half_w = length / 2, width / 2
     canvas.rect(
-        -half_l + 0.5, -half_w + 0.5, half_l - 0.5, half_w - 0.5, BOOST_PAD,
-        radius=3.0, outline=BOOST_RIM, width=1.0,
+        -half_l + 0.5,
+        -half_w + 0.5,
+        half_l - 0.5,
+        half_w - 0.5,
+        BOOST_PAD,
+        radius=3.0,
+        outline=BOOST_RIM,
+        width=1.0,
     )
     arm, span, y = 3.0, 7.0, half_w - 3.0
     for colour, x in zip(BOOST_CHEVRONS, (-10.5, -3.5, 3.5)):
@@ -504,8 +518,12 @@ def draw_slipstream() -> None:
     canvas = Canvas(length, width)
     half_l = length / 2
     # (y, from x, to x): two along the car's sides, two shorter ones behind it.
-    streaks = [(6.5, -half_l + 1.0, half_l - 1.0), (-6.5, -half_l + 1.0, half_l - 1.0),
-               (2.5, -half_l + 1.0, -1.0), (-2.5, -half_l + 3.0, -3.0)]
+    streaks = [
+        (6.5, -half_l + 1.0, half_l - 1.0),
+        (-6.5, -half_l + 1.0, half_l - 1.0),
+        (2.5, -half_l + 1.0, -1.0),
+        (-2.5, -half_l + 3.0, -3.0),
+    ]
     pieces = 8
     for y, start, end in streaks:
         step = (end - start) / pieces
@@ -524,8 +542,14 @@ def draw_car() -> None:
         for y0, y1 in ((half_w - 1.6, half_w), (-half_w, -half_w + 1.6)):
             canvas.rect(x0, y0, x1, y1, TYRE, radius=0.6)
     canvas.rect(
-        -half_l + 0.4, -half_w + 0.8, half_l - 0.4, half_w - 0.8, WHITE,
-        radius=2.6, outline=OUTLINE, width=0.7,
+        -half_l + 0.4,
+        -half_w + 0.8,
+        half_l - 0.4,
+        half_w - 0.8,
+        WHITE,
+        radius=2.6,
+        outline=OUTLINE,
+        width=0.7,
     )
     canvas.rect(-3.6, -0.8, 1.6, 0.8, LIGHT)  # roof stripe
     canvas.rect(1.6, -2.9, 3.9, 2.9, GLASS, radius=0.8)  # windscreen
@@ -568,8 +592,7 @@ def draw_royale_arena() -> None:
             along += dash + gap
     for x in (-1, 1):
         for y in (-1, 1):
-            canvas.rect(x * half, y * half, x * (half - corner), y * (half - corner), ARENA_WALL,
-                        radius=3.0)
+            canvas.rect(x * half, y * half, x * (half - corner), y * (half - corner), ARENA_WALL, radius=3.0)
     canvas.ellipse(-36, -36, 36, 36, None, ARENA_MARK, 3.0)
     canvas.save(ASSETS / "pong_royale/arena.png")
 
@@ -578,7 +601,9 @@ def draw_paddle() -> None:
     """Tinted per side in the game."""
     canvas = Canvas(PADDLE_WIDTH, PADDLE_HEIGHT)
     half_w, half_h = PADDLE_WIDTH / 2, PADDLE_HEIGHT / 2
-    canvas.rect(-half_w + 0.3, -half_h + 0.3, half_w - 0.3, half_h - 0.3, WHITE, radius=3.0, outline=OUTLINE, width=0.9)
+    canvas.rect(
+        -half_w + 0.3, -half_h + 0.3, half_w - 0.3, half_h - 0.3, WHITE, radius=3.0, outline=OUTLINE, width=0.9
+    )
     canvas.rect(-1.0, -half_h + 5, 1.0, half_h - 5, LIGHT, radius=1.0)
     canvas.save(ASSETS / "two_player_pong/paddle.png")
 
@@ -592,8 +617,14 @@ def draw_paddle_shapes() -> None:
     # Classic: flat rectangle centred at (0, 0).
     classic = Canvas(w, h)
     classic.rect(
-        -half_w + 0.3, -half_h + 0.3, half_w - 0.3, half_h - 0.3,
-        WHITE, radius=3.0, outline=OUTLINE, width=0.9,
+        -half_w + 0.3,
+        -half_h + 0.3,
+        half_w - 0.3,
+        half_h - 0.3,
+        WHITE,
+        radius=3.0,
+        outline=OUTLINE,
+        width=0.9,
     )
     classic.rect(-1.0, -half_h + 5, 1.0, half_h - 5, LIGHT, radius=1.0)
     classic.save(ASSETS / "two_player_pong/paddle_classic.png")
@@ -637,8 +668,14 @@ def draw_paddle_shapes() -> None:
     split = Canvas(w, h)
     for y0, y1 in ((-27.7, -10.3), (10.3, 27.7)):
         split.rect(
-            -half_w + 0.3, y0, half_w - 0.3, y1,
-            WHITE, radius=2.6, outline=OUTLINE, width=0.9,
+            -half_w + 0.3,
+            y0,
+            half_w - 0.3,
+            y1,
+            WHITE,
+            radius=2.6,
+            outline=OUTLINE,
+            width=0.9,
         )
         split.rect(-1.0, y0 + 3.5, 1.0, y1 - 3.5, LIGHT, radius=0.9)
     split.save(ASSETS / "two_player_pong/paddle_split.png")
@@ -675,12 +712,22 @@ def draw_shootout_arena() -> None:
     canvas.rect(-half_w, -half_h, half_w, half_h, None, outline=WALL_TOP, width=1.5)
     for x, y, width, height in SHOOTOUT_COVER:
         canvas.rect(
-            x - width / 2, y - height / 2, x + width / 2, y + height / 2, WALL,
-            radius=2.0, outline=OUTLINE, width=1.0,
+            x - width / 2,
+            y - height / 2,
+            x + width / 2,
+            y + height / 2,
+            WALL,
+            radius=2.0,
+            outline=OUTLINE,
+            width=1.0,
         )
         canvas.rect(
-            x - width / 2 + 2.5, y - height / 2 + 2.5, x + width / 2 - 2.5, y + height / 2 - 2.5,
-            WALL_TOP, radius=1.5,
+            x - width / 2 + 2.5,
+            y - height / 2 + 2.5,
+            x + width / 2 - 2.5,
+            y + height / 2 - 2.5,
+            WALL_TOP,
+            radius=1.5,
         )
     canvas.save(ASSETS / "shootout/arena.png")
 
@@ -754,7 +801,7 @@ def draw_pickups() -> None:
         (2.8, -0.2),
         (0.0, -0.2),
     ]
-    rapid.draw.polygon([rapid.point(x, y) for x, y in bolt], fill=WHITE)
+    rapid.draw.polygon(list(starmap(rapid.point, bolt)), fill=WHITE)
     rapid.save(ASSETS / "shootout/pickup_rapid.png")
 
     # Shield: crisp mint/emerald badge with a bold plus sign.
@@ -849,8 +896,7 @@ def draw_racing_thumbnails() -> None:
             # Three cars on the start straight, heading into the crossing, and a fourth coming
             # down at them.
             cx, cy = track.crossing
-            cars = [(10.0, lanes[0], 0.0), (-90.0, lanes[1], 0.0), (-190.0, lanes[0], 0.0),
-                    (cx, cy + 124.0, -90.0)]
+            cars = [(10.0, lanes[0], 0.0), (-90.0, lanes[1], 0.0), (-190.0, lanes[0], 0.0), (cx, cy + 124.0, -90.0)]
         else:
             # Four cars racing along the start straight, past the line.
             cars = [(sx + x, lanes[i % 2], 0.0) for i, x in enumerate((220.0, 120.0, 10.0, -100.0))]
@@ -946,8 +992,14 @@ def draw_sumo_backdrop() -> None:
             lx, ly = sx * 256.0, sy * 132.0
             # Stone base & lantern housing.
             canvas.rect(
-                lx - 9.0, ly - 9.0, lx + 9.0, ly + 9.0, (36, 40, 54, 255),
-                radius=2.5, outline=OUTLINE, width=1.2,
+                lx - 9.0,
+                ly - 9.0,
+                lx + 9.0,
+                ly + 9.0,
+                (36, 40, 54, 255),
+                radius=2.5,
+                outline=OUTLINE,
+                width=1.2,
             )
             canvas.ellipse(lx - 5.2, ly - 5.2, lx + 5.2, ly + 5.2, SUMO_LANTERN_RIM, OUTLINE, 0.9)
             canvas.ellipse(lx - 2.6, ly - 2.6, lx + 2.6, ly + 2.6, SUMO_LANTERN_CORE, SUMO_LANTERN_CORE, 0.0)
@@ -996,9 +1048,12 @@ def draw_sumo_platform() -> None:
     for i in range(8):
         angle = i * math.pi / 4.0
         canvas.line(
-            math.cos(angle) * 34.0, math.sin(angle) * 34.0,
-            math.cos(angle) * (rope_inner - 1.5), math.sin(angle) * (rope_inner - 1.5),
-            SUMO_CLAY_GROOVE, 0.9,
+            math.cos(angle) * 34.0,
+            math.sin(angle) * 34.0,
+            math.cos(angle) * (rope_inner - 1.5),
+            math.sin(angle) * (rope_inner - 1.5),
+            SUMO_CLAY_GROOVE,
+            0.9,
         )
 
     # Concentric swept-clay texture ring and inner battle zone.
@@ -1026,8 +1081,14 @@ def draw_sumo_platform() -> None:
     # Twin ivory shikiri-sen (starting bars) flanking the centre with dark bevel outlines.
     for sx in (-13.5, 13.5):
         canvas.rect(
-            sx - 1.7, -23.0, sx + 1.7, 23.0, SUMO_IVORY,
-            radius=1.0, outline=SUMO_CLAY_GROOVE, width=0.9,
+            sx - 1.7,
+            -23.0,
+            sx + 1.7,
+            23.0,
+            SUMO_IVORY,
+            radius=1.0,
+            outline=SUMO_CLAY_GROOVE,
+            width=0.9,
         )
 
     canvas.save(ASSETS / "sumo/platform.png")
@@ -1148,8 +1209,13 @@ def draw_sumo_danger_ring() -> None:
     r = SUMO_INITIAL_RADIUS + 3.5
     for width, alpha in ((11.0, 46), (6.5, 92), (3.0, 175)):
         canvas.ellipse(
-            -r, -r, r, r, None,
-            (255, 78, 52, alpha), width,
+            -r,
+            -r,
+            r,
+            r,
+            None,
+            (255, 78, 52, alpha),
+            width,
         )
     canvas.save(ASSETS / "sumo/danger_ring.png")
 
@@ -1164,9 +1230,15 @@ def draw_sumo_fx() -> None:
     pts_inner: list[tuple[float, float]] = []
     for i in range(spikes * 2):
         angle = math.pi * i / spikes
-        pts_rim.append((math.cos(angle) * (6.4 if i % 2 == 0 else 3.1), math.sin(angle) * (6.4 if i % 2 == 0 else 3.1)))
-        pts_outer.append((math.cos(angle) * (5.6 if i % 2 == 0 else 2.6), math.sin(angle) * (5.6 if i % 2 == 0 else 2.6)))
-        pts_inner.append((math.cos(angle) * (3.6 if i % 2 == 0 else 1.7), math.sin(angle) * (3.6 if i % 2 == 0 else 1.7)))
+        pts_rim.append(
+            (math.cos(angle) * (6.4 if i % 2 == 0 else 3.1), math.sin(angle) * (6.4 if i % 2 == 0 else 3.1))
+        )
+        pts_outer.append(
+            (math.cos(angle) * (5.6 if i % 2 == 0 else 2.6), math.sin(angle) * (5.6 if i % 2 == 0 else 2.6))
+        )
+        pts_inner.append(
+            (math.cos(angle) * (3.6 if i % 2 == 0 else 1.7), math.sin(angle) * (3.6 if i % 2 == 0 else 1.7))
+        )
     spark.polygon(pts_rim, (214, 74, 34, 255))
     spark.polygon(pts_outer, SUMO_SPARK_OUTER)
     spark.polygon(pts_inner, SUMO_SPARK_INNER)
@@ -1292,7 +1364,9 @@ def draw_mimic_backdrop() -> None:
         for step in (18.0, 38.0, 58.0, 76.0):
             top_x = side * (half_w - step)
             canvas.line(top_x, half_h, side * (half_w - step * 0.55), 10.0, MIMIC_CURTAIN_FOLD, 2.4)
-            canvas.line(side * (half_w - step * 0.55), 10.0, side * (half_w - step * 0.75), -half_h, MIMIC_CURTAIN_FOLD, 2.4)
+            canvas.line(
+                side * (half_w - step * 0.55), 10.0, side * (half_w - step * 0.75), -half_h, MIMIC_CURTAIN_FOLD, 2.4
+            )
         # The tie-back.
         canvas.ellipse(waist - 7.0, 4.0, waist + 7.0, 16.0, MIMIC_GOLD, OUTLINE, 1.2)
     # The valance along the top.
@@ -1548,7 +1622,8 @@ def draw_gear() -> None:
             (body, angle + half_tooth * 1.4),
         ]
         draw.polygon(
-            [(centre + r * math.cos(a), centre + r * math.sin(a)) for r, a in corners], fill=WHITE
+            [(centre + r * math.cos(a), centre + r * math.sin(a)) for r, a in corners],
+            fill=WHITE,
         )
     draw.ellipse([centre - body, centre - body, centre + body, centre + body], fill=WHITE)
     draw.ellipse([centre - hole, centre - hole, centre + hole, centre + hole], fill=(0, 0, 0, 0))
@@ -1575,7 +1650,7 @@ def draw_leaf() -> None:
         x = -6.5 + 13.0 * t
         width = 3.8 * math.sin(math.pi * t) * (1.0 - 0.15 * t)
         outline.append((x, -width))
-    canvas.draw.polygon([canvas.point(x, y) for x, y in outline], fill=WHITE)
+    canvas.draw.polygon(list(starmap(canvas.point, outline)), fill=WHITE)
     # Subtle centre vein.
     canvas.line(-6.0, 0.0, 5.2, 0.0, LIGHT, 0.55)
     MENU_ASSETS.mkdir(parents=True, exist_ok=True)
