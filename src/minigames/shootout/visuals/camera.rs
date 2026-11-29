@@ -13,6 +13,7 @@ use crate::camera::gameplay_camera_2d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use crate::minigames::shootout::config::{ARENA_HEIGHT, ARENA_WIDTH};
 use crate::minigames::shootout::gunner::{Gunner, GunnerState, Health};
+use crate::minigames::shootout::team::Team;
 use crate::minigames::shootout::{PHASE, ShootoutInput};
 
 /// How far downrange along the gunner's aim direction the camera shifts, in world units.
@@ -25,6 +26,7 @@ const FOLLOW_RATE: f32 = 8.0;
 pub struct ShootoutCamera {
     initialized: bool,
     snapped_to_own: bool,
+    own_team: Option<Team>,
 }
 
 /// Spawns and pans the shootout gameplay camera.
@@ -77,21 +79,32 @@ type FocusGunner = (
     Has<InputMarker<ShootoutInput>>,
 );
 
-/// Pan the shootout camera to follow this player's gunner (or a surviving gunner for spectators /
-/// knocked-out players), smoothly with aim look-ahead and clamped inside the arena.
+/// Pan the shootout camera to follow this player's gunner (or a surviving teammate / gunner for
+/// spectators and knocked-out players), smoothly with aim look-ahead and clamped inside the arena.
 fn follow_gunner(
     time: Res<Time>,
     gunners: Query<FocusGunner>,
     camera: Single<(&mut Transform, &Projection, &mut ShootoutCamera), Without<Gunner>>,
 ) {
+    let (mut cam_transform, projection, mut follow) = camera.into_inner();
     let focus = gunners
         .iter()
         .find(|(_, _, _, _, own)| *own)
-        .map(|(_, state, _, transform, _)| (state.aim, transform.translation.truncate(), true))
+        .map(|(gunner, state, _, transform, _)| {
+            follow.own_team = gunner.team;
+            (state.aim, transform.translation.truncate(), true)
+        })
         .or_else(|| {
+            let own_team = follow.own_team;
             gunners
                 .iter()
-                .min_by_key(|(gunner, _, health, _, _)| (Reverse(health.remaining), gunner.owner))
+                .min_by_key(|(gunner, _, health, _, _)| {
+                    (
+                        Reverse(own_team.is_some() && gunner.team == own_team),
+                        Reverse(health.remaining),
+                        gunner.owner,
+                    )
+                })
                 .map(|(_, state, _, transform, _)| {
                     (state.aim, transform.translation.truncate(), false)
                 })
@@ -100,7 +113,6 @@ fn follow_gunner(
         return;
     };
 
-    let (mut cam_transform, projection, mut follow) = camera.into_inner();
     let view_size = match projection {
         Projection::Orthographic(ortho) => {
             let area = ortho.area.size();
@@ -147,6 +159,7 @@ mod tests {
     use crate::minigames::shootout::ShootoutInput;
     use crate::minigames::shootout::config::{ARENA_HEIGHT, ARENA_WIDTH};
     use crate::minigames::shootout::gunner::{Gunner, GunnerState, Health};
+    use crate::minigames::shootout::team::Team;
 
     #[test]
     fn aim_look_ahead_shifts_downrange_and_clamp_stays_inside_arena() {
@@ -205,6 +218,7 @@ mod tests {
                     owner: PeerId::Netcode(1),
                     name: "Ada".into(),
                     color: 0,
+                    team: None,
                 },
                 GunnerState {
                     position: Vec2::new(-50.0, 20.0),
@@ -220,6 +234,7 @@ mod tests {
                 owner: PeerId::Netcode(2),
                 name: "Bo".into(),
                 color: 1,
+                team: None,
             },
             GunnerState {
                 position: Vec2::new(100.0, -30.0),
@@ -257,5 +272,72 @@ mod tests {
             .translation
             .truncate();
         assert!(spectating.y < second.y, "{spectating} vs {second}");
+    }
+
+    #[test]
+    fn camera_prefers_surviving_teammate_after_knockout_in_team_mode() {
+        let (mut world, camera) = camera_world(0.5);
+        let own = world
+            .spawn((
+                Gunner {
+                    owner: PeerId::Netcode(1),
+                    name: "Ada".into(),
+                    color: Team::Blue.color_index(),
+                    team: Some(Team::Blue),
+                },
+                GunnerState {
+                    position: Vec2::new(0.0, 0.0),
+                    aim: 0.0,
+                },
+                Health::full(3),
+                InputMarker::<ShootoutInput>::default(),
+                Transform::from_xyz(0.0, 0.0, 1.0),
+            ))
+            .id();
+        // Teammate is on the left with 1 HP; opponent is on the right with full 3 HP.
+        world.spawn((
+            Gunner {
+                owner: PeerId::Netcode(2),
+                name: "Cy".into(),
+                color: Team::Blue.color_index(),
+                team: Some(Team::Blue),
+            },
+            GunnerState {
+                position: Vec2::new(-160.0, 0.0),
+                aim: 0.0,
+            },
+            Health {
+                remaining: 1,
+                max: 3,
+            },
+            Transform::from_xyz(-160.0, 0.0, 1.0),
+        ));
+        world.spawn((
+            Gunner {
+                owner: PeerId::Netcode(3),
+                name: "Bo".into(),
+                color: Team::Red.color_index(),
+                team: Some(Team::Red),
+            },
+            GunnerState {
+                position: Vec2::new(160.0, 0.0),
+                aim: std::f32::consts::PI,
+            },
+            Health::full(3),
+            Transform::from_xyz(160.0, 0.0, 1.0),
+        ));
+
+        // Frame 1: remembers own team (Blue).
+        world.run_system_once(follow_gunner).unwrap();
+        let before = world.get::<Transform>(camera).unwrap().translation.x;
+
+        // Own gunner knocked out: camera pans left toward teammate Cy rather than right toward Bo.
+        world.despawn(own);
+        world.run_system_once(follow_gunner).unwrap();
+        let after = world.get::<Transform>(camera).unwrap().translation.x;
+        assert!(
+            after < before,
+            "expected camera to pan left toward teammate: {after} vs {before}"
+        );
     }
 }

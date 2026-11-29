@@ -13,7 +13,6 @@ use smocka::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use smocka::minigames::Minigame;
 use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::settings::PublishedSettings;
-use smocka::minigames::shootout::HITS_TO_KNOCK_OUT_SETTING;
 use smocka::minigames::shootout::config::{
     ARENA_HALF_HEIGHT, GUNNER_RADIUS, HITS_TO_KNOCK_OUT, PAINT_BALL_RADIUS, PICKUP_SPOTS, SPAWNS,
 };
@@ -21,10 +20,15 @@ use smocka::minigames::shootout::gunner::{Gunner, GunnerState, Health, normalize
 use smocka::minigames::shootout::pickups::{BuffKind, GunnerBuff, Pickup, PickupKind};
 use smocka::minigames::shootout::round::ShootoutRules;
 use smocka::minigames::shootout::shots::{PaintBall, PaintBallPosition};
+use smocka::minigames::shootout::team::{
+    PickShootoutTeam, PlayerShootoutTeam, ShootoutMode, Team, TeamPick,
+};
 use smocka::minigames::shootout::zone::SafeZone;
+use smocka::minigames::shootout::{HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING};
 use smocka::network::LagPreset;
 use smocka::party::PartyRules;
-use smocka::session::SessionPhase;
+use smocka::players::Player;
+use smocka::session::{OpenMinigameSetup, SessionPhase};
 
 use crate::common::{
     TestApp, connected_pair, lagged_pair, update_for, update_until, update_until_within,
@@ -736,4 +740,224 @@ fn sudden_death_shrinks_the_safe_zone_and_knocks_out_a_gunner_outside_it() {
         assert!(hosts(result.placements[0].player));
         assert!(joiners(result.placements[1].player));
     }
+}
+
+/// Connect a host and two joiners ("Bo" and "Cy"), open Shootout setup in Teams mode with 1 hit
+/// to knock out, put host & Bo on Blue and Cy on Red, and start the round.
+fn team_shootout_trio() -> (TestApp, TestApp, TestApp, PeerId, PeerId, PeerId) {
+    let mut host = TestApp::host();
+    let addr = host.host_addr();
+    let mut blue_mate = TestApp::join_as(addr, "Bo");
+    let mut red_foe = TestApp::join_as(addr, "Cy");
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        apps.iter_mut().all(|app| app.players() == 3)
+    });
+
+    host.set_setting(HITS_TO_KNOCK_OUT_SETTING, 1);
+    host.set_setting(MODE_SETTING, ShootoutMode::Teams as u32);
+    OpenMinigameSetup(Minigame::Shootout).apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Setup(Minigame::Shootout)))
+    });
+
+    PickShootoutTeam(TeamPick::Blue).apply(host.0.world_mut());
+    PickShootoutTeam(TeamPick::Blue).apply(blue_mate.0.world_mut());
+    PickShootoutTeam(TeamPick::Red).apply(red_foe.0.world_mut());
+
+    let host_id = host
+        .player_list()
+        .into_iter()
+        .find(|p| p.is_host())
+        .unwrap()
+        .id;
+    let bo_id = host.player_named("Bo").unwrap().id;
+    let cy_id = host.player_named("Cy").unwrap().id;
+
+    let picked_team = |app: &mut TestApp, owner: PeerId| -> Option<TeamPick> {
+        let world = app.0.world_mut();
+        world
+            .query::<(&Player, &PlayerShootoutTeam)>()
+            .iter(world)
+            .find(|(player, _)| player.id == owner)
+            .map(|(_, team)| team.0)
+    };
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        apps.iter_mut().all(|app| {
+            picked_team(app, host_id) == Some(TeamPick::Blue)
+                && picked_team(app, bo_id) == Some(TeamPick::Blue)
+                && picked_team(app, cy_id) == Some(TeamPick::Red)
+        })
+    });
+
+    skip_countdown(&mut host);
+    host.start_minigame(Minigame::Shootout);
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Playing(Minigame::Shootout))
+                && gunners(app).len() == 3
+        })
+    });
+    (host, blue_mate, red_foe, host_id, bo_id, cy_id)
+}
+
+#[test]
+fn team_mode_uses_team_colors_sides_and_passes_shots_through_teammates() {
+    let (mut host, mut blue_mate, mut red_foe, host_id, bo_id, cy_id) = team_shootout_trio();
+
+    // Every peer sees Blue teammates on the left in Blue colour and Red on the right in Red colour.
+    for app in [&mut host, &mut blue_mate, &mut red_foe] {
+        let world = app.0.world_mut();
+        for (gunner, state) in world.query::<(&Gunner, &GunnerState)>().iter(world) {
+            if gunner.owner == cy_id {
+                assert_eq!(gunner.team, Some(Team::Red));
+                assert_eq!(gunner.color, Team::Red.color_index());
+                assert!(
+                    state.position.x > 0.0,
+                    "Red should start on right: {state:?}"
+                );
+            } else {
+                assert_eq!(gunner.team, Some(Team::Blue));
+                assert_eq!(gunner.color, Team::Blue.color_index());
+                assert!(
+                    state.position.x < 0.0,
+                    "Blue should start on left: {state:?}"
+                );
+            }
+        }
+    }
+
+    // Line up host (Blue), Bo (Blue teammate in the middle) and Cy (Red enemy behind Bo) on the
+    // clear top lane. Host's shot must pass harmlessly through Bo and knock out Cy.
+    {
+        let world = host.0.world_mut();
+        for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
+            if gunner.owner == host_id {
+                state.position = Vec2::new(-140.0, 140.0);
+                state.aim = 0.0;
+            } else if gunner.owner == bo_id {
+                state.position = Vec2::new(-40.0, 140.0);
+                state.aim = 0.0;
+            } else {
+                state.position = Vec2::new(100.0, 140.0);
+                state.aim = std::f32::consts::PI;
+            }
+        }
+    }
+
+    hold(&mut host, KeyCode::Space);
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Results))
+    });
+
+    // Both Blue teammates tie for 1st (even though Bo stood right in front of the shot!), and Cy
+    // places 3rd with Blue team winning.
+    for app in [&mut host, &mut blue_mate, &mut red_foe] {
+        let world = app.0.world_mut();
+        let result = world.query::<&MinigameResult>().single(world).unwrap();
+        assert_eq!(result.summary, "Blue team wins");
+        assert_eq!(result.placements.len(), 3);
+        let place_of = |id: PeerId| {
+            result
+                .placements
+                .iter()
+                .find(|p| p.player == id)
+                .map(|p| (p.place, p.note.as_str()))
+        };
+        assert_eq!(place_of(host_id), Some((1, "Blue")));
+        assert_eq!(place_of(bo_id), Some((1, "Blue")));
+        assert_eq!(place_of(cy_id), Some((3, "Red")));
+    }
+}
+
+#[test]
+fn team_shootout_keeps_going_after_one_teammate_falls_and_both_teammates_win_together() {
+    let (mut host, mut blue_mate, mut red_foe, host_id, bo_id, cy_id) = team_shootout_trio();
+
+    // Put Bo (Blue) and Cy (Red) facing each other on the top lane, with host (Blue) safely below.
+    {
+        let world = host.0.world_mut();
+        for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
+            if gunner.owner == host_id {
+                state.position = Vec2::new(-140.0, -140.0);
+                state.aim = 0.0;
+            } else if gunner.owner == bo_id {
+                state.position = Vec2::new(-60.0, 140.0);
+                state.aim = 0.0;
+            } else {
+                state.position = Vec2::new(60.0, 140.0);
+                state.aim = std::f32::consts::PI;
+            }
+        }
+    }
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        position(apps[2], |id| id == cy_id)
+            .is_some_and(|p| p.distance(Vec2::new(60.0, 140.0)) < 1.0)
+    });
+
+    // Cy aims left and knocks out Bo.
+    let mut gamepad = Gamepad::default();
+    gamepad.analog_mut().set(GamepadAxis::RightStickX, -1.0);
+    gamepad.analog_mut().set(GamepadAxis::RightStickY, 0.0);
+    red_foe.0.world_mut().spawn(gamepad);
+    hold_mouse(&mut red_foe, MouseButton::Left);
+
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        apps.iter_mut()
+            .all(|app| health(app, |id| id == bo_id).is_none())
+    });
+
+    // Round must still be running: Blue (host) and Red (Cy) both have a survivor.
+    assert_eq!(
+        host.phase(),
+        Some(SessionPhase::Playing(Minigame::Shootout))
+    );
+
+    // Now line host up behind Cy and knock Cy out: both host and knocked-out Bo win 1st together.
+    {
+        let world = host.0.world_mut();
+        for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
+            if gunner.owner == host_id {
+                state.position = Vec2::new(-100.0, 140.0);
+                state.aim = 0.0;
+            } else if gunner.owner == cy_id {
+                state.position = Vec2::new(100.0, 140.0);
+                state.aim = 0.0;
+            }
+        }
+    }
+    hold(&mut host, KeyCode::Space);
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Results))
+    });
+    for app in [&mut host, &mut blue_mate, &mut red_foe] {
+        let world = app.0.world_mut();
+        let result = world.query::<&MinigameResult>().single(world).unwrap();
+        assert_eq!(result.summary, "Blue team wins");
+        let place_of = |id: PeerId| {
+            result
+                .placements
+                .iter()
+                .find(|p| p.player == id)
+                .map(|p| p.place)
+        };
+        assert_eq!(place_of(host_id), Some(1));
+        assert_eq!(place_of(bo_id), Some(1));
+        assert_eq!(place_of(cy_id), Some(3));
+    }
+}
+
+#[test]
+fn team_shootout_is_abandoned_when_the_opposing_team_leaves() {
+    let (mut host, mut blue_mate, mut red_foe, _, _, _) = team_shootout_trio();
+
+    // Red's only player leaves with no knockouts: both Blue teammates return to the lobby.
+    red_foe.leave();
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        apps[0].phase() == Some(SessionPhase::Lobby)
+            && apps[1].phase() == Some(SessionPhase::Lobby)
+            && gunners(apps[0]).is_empty()
+    });
 }

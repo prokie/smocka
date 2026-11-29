@@ -274,6 +274,17 @@ pub fn player_row(text: &str, color: u8) -> impl Bundle {
 /// A [`player_row`] reading "`text` — `end`", with `end` in a slot `end_width` pixels wide so the
 /// row keeps its width when `end` changes (see [`text_slot_width`]).
 pub fn player_row_ending(text: &str, color: u8, end: &str, end_width: f32) -> impl Bundle {
+    player_row_ending_colored(text, color, end, Color::WHITE, end_width)
+}
+
+/// Like [`player_row_ending`], colouring `end` with `end_color`.
+pub fn player_row_ending_colored(
+    text: &str,
+    color: u8,
+    end: &str,
+    end_color: Color,
+    end_width: f32,
+) -> impl Bundle {
     (
         player_row_node(),
         children![
@@ -289,7 +300,7 @@ pub fn player_row_ending(text: &str, color: u8, end: &str, end_width: f32) -> im
                         TextLayout::no_wrap(),
                     ),
                     (
-                        label(end.to_string(), ROW_FONT_SIZE, Color::WHITE),
+                        label(end.to_string(), ROW_FONT_SIZE, end_color),
                         Node {
                             min_width: px(end_width),
                             ..default()

@@ -1,5 +1,5 @@
-//! Shootout: a top-down free-for-all in an arena with cover. Players walk, aim and shoot
-//! dodgeable paint balls until one gunner is left standing.
+//! Shootout: a top-down free-for-all or team battle in an arena with cover. Players walk, aim and
+//! shoot dodgeable paint balls until one gunner — or one team — is left standing.
 
 pub mod config;
 pub mod gunner;
@@ -9,6 +9,7 @@ pub mod round;
 mod shootout_input;
 pub mod shots;
 pub mod sounds;
+pub mod team;
 mod visuals;
 pub mod zone;
 
@@ -23,6 +24,7 @@ use super::{Minigame, MinigameInfo};
 use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
 use config::{HITS_TO_KNOCK_OUT, MAX_HITS_TO_KNOCK_OUT, MIN_HITS_TO_KNOCK_OUT, SPAWNS};
+use team::ShootoutMode;
 
 /// The phase a shootout is played in.
 pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Shootout);
@@ -34,13 +36,22 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: SPAWNS.len(),
     thumbnail: "minigames/shootout/thumbnail.png",
-    settings: &[Setting {
-        name: "Hits to knock out",
-        min: MIN_HITS_TO_KNOCK_OUT,
-        max: MAX_HITS_TO_KNOCK_OUT,
-        default: HITS_TO_KNOCK_OUT,
-        labels: &[],
-    }],
+    settings: &[
+        Setting {
+            name: "Hits to knock out",
+            min: MIN_HITS_TO_KNOCK_OUT,
+            max: MAX_HITS_TO_KNOCK_OUT,
+            default: HITS_TO_KNOCK_OUT,
+            labels: &[],
+        },
+        Setting {
+            name: "Mode",
+            min: 0,
+            max: ShootoutMode::ALL.len() as u32 - 1,
+            default: ShootoutMode::FreeForAll as u32,
+            labels: &ShootoutMode::NAMES,
+        },
+    ],
     controls: &[
         ControlInfo {
             verb: Verb::Up,
@@ -68,6 +79,10 @@ pub const INFO: MinigameInfo = MinigameInfo {
 /// How many hits knock a gunner out, picked by the host (see [`settings`](super::settings)).
 pub const HITS_TO_KNOCK_OUT_SETTING: SettingId = SettingId::new(Minigame::Shootout, 0);
 
+/// Whether Shootout is free-for-all or team mode, picked by the host (see
+/// [`ShootoutMode::from_setting`]).
+pub const MODE_SETTING: SettingId = SettingId::new(Minigame::Shootout, 1);
+
 /// The order the shootout's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ShootoutSystems {
@@ -92,6 +107,7 @@ impl Plugin for ShootoutPlugin {
     fn build(&self, app: &mut App) {
         // Order matters: replicated types must be registered in the same order everywhere.
         app.add_plugins((
+            team::ShootoutTeamPlugin,
             gunner::GunnerPlugin,
             shootout_input::ShootoutInputPlugin,
             movement::MovementPlugin,

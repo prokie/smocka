@@ -2,9 +2,10 @@
 //! everyone else leaves.
 //!
 //! The host keeps [`ShootoutDirector`] for the round, recording each knockout with the tick it
-//! happened on so players knocked out on the same tick share a place. Once at most one gunner
-//! remains, the shootout ends — won if at least one knockout happened, or abandoned if every
-//! other player simply left.
+//! happened on so players knocked out on the same tick share a place. In free-for-all, once at
+//! most one gunner remains, the shootout ends; in team mode, it ends once at most one team has
+//! survivors. Either way, it's won if at least one knockout happened, or abandoned if every other
+//! player or team simply left.
 
 use std::time::Duration;
 
@@ -16,9 +17,11 @@ use super::config::{
     ZONE_DAMAGE_INTERVAL,
 };
 use super::gunner::{Gunner, Health};
-use super::{PHASE, ShootoutSystems};
+use super::team::{ShootoutMode, Team};
+use super::{MODE_SETTING, PHASE, ShootoutSystems};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
+use crate::minigames::settings::MinigameSettings;
 use crate::network::is_host;
 
 /// Host only: timing for the countdown, centre pickups and sudden death in the next shootout.
@@ -48,9 +51,10 @@ impl Default for ShootoutRules {
     }
 }
 
-/// Host only: knockouts so far in this shootout. Exists while playing.
+/// Host only: mode and knockouts so far in this shootout. Exists while playing.
 #[derive(Resource, Debug, Default)]
 pub struct ShootoutDirector {
+    mode: ShootoutMode,
     /// Knocked-out gunners in the order they went out, with the tick they were knocked out on.
     knocked_out: Vec<(Gunner, Tick)>,
     /// Set once the shootout has handed control back to the session, so it only does that once.
@@ -58,6 +62,15 @@ pub struct ShootoutDirector {
 }
 
 impl ShootoutDirector {
+    /// A fresh director for a shootout played in `mode`.
+    pub fn new(mode: ShootoutMode) -> Self {
+        Self {
+            mode,
+            knocked_out: Vec::new(),
+            over: false,
+        }
+    }
+
     /// Record that `gunner` was knocked out on `tick`.
     pub fn record_knockout(&mut self, gunner: Gunner, tick: Tick) {
         self.knocked_out.push((gunner, tick));
@@ -120,13 +133,16 @@ impl Plugin for RoundPlugin {
 /// pickup and sudden-death clocks wait.
 fn start_round(
     rules: Res<ShootoutRules>,
+    settings: Res<MinigameSettings>,
     timeline: Res<LocalTimeline>,
     fixed: Res<Time<Fixed>>,
     mut commands: Commands,
 ) {
+    let mode = ShootoutMode::from_setting(settings.get(MODE_SETTING));
     let start = StartTick::after(timeline.tick(), rules.countdown, fixed.timestep());
     info!(
-        "Shootout starts in {} s, on tick {}",
+        "Shootout ({}) starts in {} s, on tick {}",
+        mode.name(),
         rules.countdown.as_secs_f32().ceil() as u32,
         start.0.0
     );
@@ -135,11 +151,12 @@ fn start_round(
         DespawnOnExit(PHASE),
         Replicate::to_clients(NetworkTarget::All),
     ));
-    commands.insert_resource(ShootoutDirector::default());
+    commands.insert_resource(ShootoutDirector::new(mode));
 }
 
-/// Host only: once at most one gunner is left, either finish the shootout with placements or
-/// abandon it if nobody was knocked out (meaning every other player left).
+/// Host only: once at most one gunner (free-for-all) or one team (teams) is left, either finish
+/// the shootout with placements or abandon it if nobody was knocked out (meaning every other
+/// player or the whole opposing team left).
 fn end_shootout(
     mut director: ResMut<ShootoutDirector>,
     gunners: Query<&Gunner>,
@@ -149,25 +166,55 @@ fn end_shootout(
         return;
     }
     let survivors: Vec<Gunner> = gunners.iter().cloned().collect();
-    if survivors.len() >= 2 {
-        return;
+    match director.mode {
+        ShootoutMode::FreeForAll => {
+            if survivors.len() >= 2 {
+                return;
+            }
+        }
+        ShootoutMode::Teams => {
+            let has_blue = survivors
+                .iter()
+                .any(|gunner| gunner.team == Some(Team::Blue));
+            let has_red = survivors
+                .iter()
+                .any(|gunner| gunner.team == Some(Team::Red));
+            if has_blue && has_red {
+                return;
+            }
+        }
     }
     director.over = true;
 
     if director.knocked_out.is_empty() {
-        match survivors.first() {
-            Some(gunner) => info!(
+        match (director.mode, survivors.first()) {
+            (ShootoutMode::Teams, Some(gunner)) => info!(
+                "Abandoning the team shootout: every player on the opposing team left (remaining: {:?})",
+                gunner.team
+            ),
+            (ShootoutMode::FreeForAll, Some(gunner)) => info!(
                 "Abandoning the shootout: every other player left, leaving {} ({:?}) alone",
                 gunner.name, gunner.owner
             ),
-            None => info!("Abandoning the shootout: every player has left"),
+            (_, None) => info!("Abandoning the shootout: every player has left"),
         }
         commands.trigger(MinigameEnded::Abandoned);
         return;
     }
 
-    let placements = shootout_placements(&survivors, &director.knocked_out);
-    let summary = shootout_summary(survivors.len());
+    let (placements, summary) = match director.mode {
+        ShootoutMode::FreeForAll => (
+            shootout_placements(&survivors, &director.knocked_out),
+            shootout_summary(survivors.len()),
+        ),
+        ShootoutMode::Teams => {
+            let winning_team = survivors.first().and_then(|gunner| gunner.team);
+            (
+                team_shootout_placements(&survivors, &director.knocked_out),
+                team_shootout_summary(winning_team),
+            )
+        }
+    };
     let winners: Vec<&str> = placements
         .iter()
         .filter(|placement| placement.place == 1)
@@ -180,7 +227,7 @@ fn end_shootout(
     }));
 }
 
-/// The results screen's line under the headline.
+/// The results screen's line under the headline in free-for-all mode.
 pub fn shootout_summary(survivors: usize) -> String {
     if survivors == 0 {
         "No survivors".into()
@@ -189,12 +236,21 @@ pub fn shootout_summary(survivors: usize) -> String {
     }
 }
 
-/// Final placements: any surviving gunner(s) first, then knocked-out gunners from last-out to
-/// first-out. Players knocked out on the same tick share a place, and the next place skips ahead.
+/// The results screen's line under the headline in team mode.
+pub fn team_shootout_summary(winning_team: Option<Team>) -> String {
+    match winning_team {
+        Some(team) => format!("{} team wins", team.name()),
+        None => "No survivors".into(),
+    }
+}
+
+/// Final placements for a free-for-all shootout: any surviving gunner(s) first, then knocked-out
+/// gunners from last-out to first-out. Players knocked out on the same tick share a place, and
+/// the next place skips ahead.
 pub fn shootout_placements(survivors: &[Gunner], knocked_out: &[(Gunner, Tick)]) -> Vec<Placement> {
     let mut placements = Vec::with_capacity(survivors.len() + knocked_out.len());
     for gunner in survivors {
-        placements.push(placement_for(gunner, 1));
+        placements.push(placement_for(gunner, 1, String::new()));
     }
 
     let mut eliminated: Vec<&(Gunner, Tick)> = knocked_out.iter().collect();
@@ -208,18 +264,63 @@ pub fn shootout_placements(survivors: &[Gunner], knocked_out: &[(Gunner, Tick)])
             current_place = (survivors.len() + index + 1) as u32;
             previous_tick = Some(*tick);
         }
-        placements.push(placement_for(gunner, current_place));
+        placements.push(placement_for(gunner, current_place, String::new()));
     }
     placements
 }
 
-fn placement_for(gunner: &Gunner, place: u32) -> Placement {
+/// Final placements for a team shootout: everyone on the winning team (including teammates
+/// knocked out earlier) ties for 1st, and everyone on the losing team ties for the place below
+/// them so teammates always earn the same points. If no survivors remain (simultaneous final
+/// knockouts), everyone ties for 1st.
+pub fn team_shootout_placements(
+    survivors: &[Gunner],
+    knocked_out: &[(Gunner, Tick)],
+) -> Vec<Placement> {
+    let winning_team = survivors.first().and_then(|gunner| gunner.team);
+    let mut eliminated: Vec<&(Gunner, Tick)> = knocked_out.iter().collect();
+    eliminated.sort_by(|(_, a), (_, b)| b.cmp(a));
+
+    let all: Vec<&Gunner> = survivors
+        .iter()
+        .chain(eliminated.into_iter().map(|(gunner, _)| gunner))
+        .collect();
+
+    let team_note = |gunner: &Gunner| {
+        gunner
+            .team
+            .map_or_else(String::new, |team| team.name().to_string())
+    };
+
+    let Some(winner) = winning_team else {
+        return all
+            .into_iter()
+            .map(|gunner| placement_for(gunner, 1, team_note(gunner)))
+            .collect();
+    };
+
+    let (winners, losers): (Vec<&Gunner>, Vec<&Gunner>) = all
+        .into_iter()
+        .partition(|gunner| gunner.team == Some(winner));
+    let loser_place = (winners.len() + 1) as u32;
+
+    let mut placements = Vec::with_capacity(winners.len() + losers.len());
+    for gunner in winners {
+        placements.push(placement_for(gunner, 1, team_note(gunner)));
+    }
+    for gunner in losers {
+        placements.push(placement_for(gunner, loser_place, team_note(gunner)));
+    }
+    placements
+}
+
+fn placement_for(gunner: &Gunner, place: u32, note: String) -> Placement {
     Placement {
         player: gunner.owner,
         name: gunner.name.clone(),
         color: gunner.color,
         place,
-        note: String::new(),
+        note,
     }
 }
 
@@ -227,14 +328,29 @@ fn placement_for(gunner: &Gunner, place: u32) -> Placement {
 mod tests {
     use lightyear::prelude::{PeerId, Tick};
 
-    use super::{shootout_placements, shootout_summary};
+    use super::{
+        shootout_placements, shootout_summary, team_shootout_placements, team_shootout_summary,
+    };
+    use crate::minigames::outcome::MinigameResult;
     use crate::minigames::shootout::gunner::Gunner;
+    use crate::minigames::shootout::team::Team;
+    use crate::standings::points_for;
 
     fn gunner(id: u64, name: &str) -> Gunner {
         Gunner {
             owner: PeerId::Netcode(id),
             name: name.into(),
             color: id as u8,
+            team: None,
+        }
+    }
+
+    fn team_gunner(id: u64, name: &str, team: Team) -> Gunner {
+        Gunner {
+            owner: PeerId::Netcode(id),
+            name: name.into(),
+            color: team.color_index(),
+            team: Some(team),
         }
     }
 
@@ -271,5 +387,55 @@ mod tests {
         );
         let labels: Vec<String> = placements.iter().map(|p| p.describe()).collect();
         assert_eq!(labels, ["1st Ada", "2nd Bo", "2nd Cy", "4th Di"]);
+    }
+
+    #[test]
+    fn team_win_places_all_winning_teammates_first_and_all_losers_together() {
+        // Ada (Blue) survives; Cy (Blue) was knocked out earlier; Bo and Di (Red) were knocked out.
+        let placements = team_shootout_placements(
+            &[team_gunner(1, "Ada", Team::Blue)],
+            &[
+                (team_gunner(3, "Cy", Team::Blue), Tick(20)),
+                (team_gunner(2, "Bo", Team::Red), Tick(35)),
+                (team_gunner(4, "Di", Team::Red), Tick(50)),
+            ],
+        );
+        let labels: Vec<String> = placements.iter().map(|p| p.describe()).collect();
+        assert_eq!(
+            labels,
+            [
+                "1st Ada (Blue)",
+                "1st Cy (Blue)",
+                "3rd Di (Red)",
+                "3rd Bo (Red)",
+            ]
+        );
+        assert_eq!(team_shootout_summary(Some(Team::Blue)), "Blue team wins");
+
+        // Both Blue teammates earn 2 points (beating both Red players); both Red players earn 0.
+        let result = MinigameResult {
+            placements,
+            summary: team_shootout_summary(Some(Team::Blue)),
+        };
+        let points: Vec<u32> = result
+            .placements
+            .iter()
+            .map(|p| points_for(p, &result))
+            .collect();
+        assert_eq!(points, [2, 2, 0, 0]);
+    }
+
+    #[test]
+    fn team_draw_on_simultaneous_final_knockouts_ties_everyone_for_first() {
+        let placements = team_shootout_placements(
+            &[],
+            &[
+                (team_gunner(1, "Ada", Team::Blue), Tick(40)),
+                (team_gunner(2, "Bo", Team::Red), Tick(40)),
+            ],
+        );
+        let labels: Vec<String> = placements.iter().map(|p| p.describe()).collect();
+        assert_eq!(labels, ["1st Ada (Blue)", "1st Bo (Red)"]);
+        assert_eq!(team_shootout_summary(None), "No survivors");
     }
 }

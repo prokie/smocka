@@ -27,6 +27,7 @@ use super::gunner::{Gunner, GunnerState, Health, NextShot, normalize_angle};
 use super::pickups::{BuffKind, GunnerBuff};
 use super::round::{ShootoutDirector, apply_damage};
 use super::shootout_input::ShootoutInput;
+use super::team::Team;
 use super::{PHASE, ShootoutSystems};
 use crate::minigames::smoothing::PreviousTick;
 use crate::network::is_host;
@@ -41,9 +42,10 @@ pub struct ShootoutChannel;
 pub struct ShotFired {
     /// Who fired it (also who it cannot hit).
     pub shooter: PeerId,
-    /// The shooter's [`Player::color`](crate::players::Player::color), for tinting the ball even
-    /// if the shooter leaves.
+    /// The shooter's colour index (personal or team), for tinting the ball even if they leave.
     pub color: u8,
+    /// The shooter's team in team mode, so paint balls pass harmlessly through teammates.
+    pub team: Option<Team>,
     /// Where the ball starts, in world units (the barrel tip).
     pub origin: Vec2,
     /// Direction of travel, in radians anticlockwise from facing right (+x).
@@ -58,6 +60,7 @@ pub struct ShotFired {
 pub struct PaintBall {
     pub shooter: PeerId,
     pub color: u8,
+    pub team: Option<Team>,
     pub velocity: Vec2,
     pub bounces_left: u8,
     pub authoritative: bool,
@@ -159,10 +162,18 @@ pub fn shot_angle_offsets(buff: Option<BuffKind>) -> &'static [f32] {
     }
 }
 
+/// Whether `ball` can hit `gunner`: paint balls ignore their own shooter and, in team mode, pass
+/// harmlessly through teammates.
+pub fn can_hit(ball: &PaintBall, gunner: &Gunner) -> bool {
+    gunner.owner != ball.shooter && ball.team.is_none_or(|team| gunner.team != Some(team))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn spawn_paint_ball(
     commands: &mut Commands,
     shooter: PeerId,
     color: u8,
+    team: Option<Team>,
     origin: Vec2,
     velocity: Vec2,
     bounces_left: u8,
@@ -172,6 +183,7 @@ fn spawn_paint_ball(
         PaintBall {
             shooter,
             color,
+            team,
             velocity,
             bounces_left,
             authoritative,
@@ -232,6 +244,7 @@ fn fire_gunners_host(
                 &mut commands,
                 gunner.owner,
                 gunner.color,
+                gunner.team,
                 origin,
                 velocity,
                 PAINT_BALL_BOUNCES,
@@ -240,6 +253,7 @@ fn fire_gunners_host(
             let shot = ShotFired {
                 shooter: gunner.owner,
                 color: gunner.color,
+                team: gunner.team,
                 origin,
                 angle,
                 tick,
@@ -282,6 +296,7 @@ fn fire_gunner_local(
             &mut commands,
             gunner.owner,
             gunner.color,
+            gunner.team,
             origin,
             velocity,
             PAINT_BALL_BOUNCES,
@@ -327,6 +342,7 @@ fn receive_shots(
                 &mut commands,
                 shot.shooter,
                 shot.color,
+                shot.team,
                 position,
                 velocity,
                 bounces_left,
@@ -357,9 +373,7 @@ fn step_paint_balls(
             end,
             gunners
                 .iter()
-                .filter(|(_, gunner, _, health)| {
-                    gunner.owner != ball.shooter && health.remaining > 0
-                })
+                .filter(|(_, gunner, _, health)| health.remaining > 0 && can_hit(&ball, gunner))
                 .map(|(entity, _, state, _)| (entity, state.position)),
         );
         match hit {
@@ -413,11 +427,16 @@ fn step_paint_balls(
 
 #[cfg(test)]
 mod tests {
-    use super::{fire_cooldown_ticks, shot_angle_offsets};
+    use bevy::math::Vec2;
+    use lightyear::prelude::PeerId;
+
+    use super::{PaintBall, can_hit, fire_cooldown_ticks, shot_angle_offsets};
     use crate::minigames::shootout::config::{
         FIRE_COOLDOWN_TICKS, RAPID_FIRE_COOLDOWN_TICKS, SPREAD_ANGLE,
     };
+    use crate::minigames::shootout::gunner::Gunner;
     use crate::minigames::shootout::pickups::BuffKind;
+    use crate::minigames::shootout::team::Team;
 
     #[test]
     fn weapon_buffs_adjust_fire_cooldown_and_spread_fan() {
@@ -437,5 +456,34 @@ mod tests {
             shot_angle_offsets(Some(BuffKind::Spread)),
             &[-SPREAD_ANGLE, 0.0, SPREAD_ANGLE]
         );
+    }
+
+    #[test]
+    fn paint_balls_skip_the_shooter_and_teammates_but_hit_opponents() {
+        let ball = |shooter, team| PaintBall {
+            shooter: PeerId::Netcode(shooter),
+            color: 0,
+            team,
+            velocity: Vec2::X,
+            bounces_left: 1,
+            authoritative: true,
+        };
+        let gunner = |owner, team| Gunner {
+            owner: PeerId::Netcode(owner),
+            name: format!("P{owner}"),
+            color: 0,
+            team,
+        };
+
+        // Free-for-all: skips only the shooter.
+        let ffa_ball = ball(1, None);
+        assert!(!can_hit(&ffa_ball, &gunner(1, None)));
+        assert!(can_hit(&ffa_ball, &gunner(2, None)));
+
+        // Teams: skips shooter and teammates, hits the opposing team.
+        let blue_ball = ball(1, Some(Team::Blue));
+        assert!(!can_hit(&blue_ball, &gunner(1, Some(Team::Blue))));
+        assert!(!can_hit(&blue_ball, &gunner(2, Some(Team::Blue))));
+        assert!(can_hit(&blue_ball, &gunner(3, Some(Team::Red))));
     }
 }

@@ -203,6 +203,7 @@ mod tests {
                     owner: PeerId::Netcode(1),
                     name: "Ada".into(),
                     color: 0,
+                    team: None,
                 },
                 GunnerState::at(Vec2::new(0.0, 50.0)),
                 Health::full(3),

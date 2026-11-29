@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 
 use super::config::SPAWNS;
 use super::pickups::GunnerBuff;
-use super::{HITS_TO_KNOCK_OUT_SETTING, PHASE};
+use super::team::{PlayerShootoutTeam, ShootoutMode, Team, TeamPick, assign_teams, team_spawns};
+use super::{HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING, PHASE};
 use crate::minigames::outcome::Participants;
 use crate::minigames::settings::MinigameSettings;
 use crate::network::is_host;
+use crate::party::Party;
 use crate::players::{Player, local_peer_id};
 use crate::session::SessionPhase;
 
@@ -32,8 +34,11 @@ pub struct GunnerKnockedOut {
 pub struct Gunner {
     pub owner: PeerId,
     pub name: String,
-    /// The player's [`Player::color`], an index for [`player_color`](crate::players::player_color).
+    /// Colour index for [`player_color`](crate::players::player_color): the player's own colour in
+    /// free-for-all, or their [`Team::color_index`] in team mode.
     pub color: u8,
+    /// Which team this gunner fights for in [`ShootoutMode::Teams`], or `None` in free-for-all.
+    pub team: Option<Team>,
 }
 
 /// Where a gunner is and which way it aims. Predicted by its own player, interpolated for
@@ -157,6 +162,10 @@ fn notify_knockout(
 
 /// Host only: one gunner per participant still here, each on its own spawn point.
 ///
+/// In [`ShootoutMode::Teams`], players are split into Blue and Red teams using their
+/// [`PlayerShootoutTeam`] picks (or auto-balanced during a [`Party`]), grouped on opposite sides of
+/// the arena and tinted with their team's colour.
+///
 /// The host's own player is left out of [`InterpolationTarget`]: otherwise the host marks other
 /// players' gunners [`Interpolated`] for itself, though it never interpolates them, and systems
 /// that skip interpolated gunners (walking, smoothing) would skip them on the host too.
@@ -164,30 +173,70 @@ fn spawn_gunners(
     mut commands: Commands,
     participants: Single<&Participants>,
     settings: Res<MinigameSettings>,
-    players: Query<(&Player, &ControlledBy)>,
+    party: Option<Single<&Party>>,
+    players: Query<(&Player, Option<&PlayerShootoutTeam>, &ControlledBy)>,
     host: Query<&LocalId, (With<Client>, With<Connected>)>,
 ) {
     let host = local_peer_id(&host);
     let hits = settings.get(HITS_TO_KNOCK_OUT_SETTING);
+    let mode = ShootoutMode::from_setting(settings.get(MODE_SETTING));
     let here: Vec<_> = participants
         .0
         .iter()
-        .filter_map(|id| players.iter().find(|(player, _)| player.id == *id))
+        .filter_map(|id| players.iter().find(|(player, _, _)| player.id == *id))
         .collect();
-    info!(
-        "Shootout ({hits} hits to knock out) between {} players: {:?}",
-        here.len(),
-        here.iter()
-            .map(|(player, _)| player.name())
-            .collect::<Vec<_>>()
-    );
-    for ((player, link), &spawn) in here.into_iter().zip(SPAWNS.iter()) {
+
+    let (assignments, spawns): (Vec<Option<Team>>, Vec<Vec2>) = match mode {
+        ShootoutMode::FreeForAll => {
+            info!(
+                "Shootout ({hits} hits to knock out) between {} players: {:?}",
+                here.len(),
+                here.iter()
+                    .map(|(player, _, _)| player.name())
+                    .collect::<Vec<_>>()
+            );
+            (vec![None; here.len()], SPAWNS[..here.len()].to_vec())
+        }
+        ShootoutMode::Teams => {
+            let in_party = party.is_some();
+            let picks: Vec<TeamPick> = here
+                .iter()
+                .map(|(_, picked, _)| {
+                    if in_party {
+                        TeamPick::Auto
+                    } else {
+                        picked.map_or(TeamPick::Auto, |pick| pick.0)
+                    }
+                })
+                .collect();
+            let teams = assign_teams(&picks, &mut rand::rng());
+            let spawns = team_spawns(&teams);
+            let blue: Vec<&str> = here
+                .iter()
+                .zip(&teams)
+                .filter(|(_, team)| **team == Team::Blue)
+                .map(|((player, _, _), _)| player.name())
+                .collect();
+            let red: Vec<&str> = here
+                .iter()
+                .zip(&teams)
+                .filter(|(_, team)| **team == Team::Red)
+                .map(|((player, _, _), _)| player.name())
+                .collect();
+            info!("Shootout Teams ({hits} hits to knock out): Blue {blue:?} vs Red {red:?}");
+            (teams.into_iter().map(Some).collect(), spawns)
+        }
+    };
+
+    for (((player, _, link), team), spawn) in here.into_iter().zip(assignments).zip(spawns) {
         let owner = player.id;
+        let color = team.map_or(player.color, Team::color_index);
         commands.spawn((
             Gunner {
                 owner,
                 name: player.name.clone(),
-                color: player.color,
+                color,
+                team,
             },
             GunnerState::at(spawn),
             Health::full(hits),
@@ -279,6 +328,7 @@ mod tests {
                     owner,
                     name: "Ada".into(),
                     color: 2,
+                    team: None,
                 },
                 GunnerState::at(Vec2::new(12.0, -4.0)),
                 Health {
@@ -304,6 +354,7 @@ mod tests {
                     owner,
                     name: "Ada".into(),
                     color: 2,
+                    team: None,
                 },
                 GunnerState::at(Vec2::ZERO),
                 Health::full(1),
@@ -326,6 +377,7 @@ mod tests {
                     owner,
                     name: "Ada".into(),
                     color: 2,
+                    team: None,
                 },
                 GunnerState::at(Vec2::ZERO),
                 Health::full(1),

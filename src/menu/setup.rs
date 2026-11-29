@@ -2,8 +2,8 @@
 //! click "Start game".
 //!
 //! Every minigame gets this screen: the host can tweak its settings here (with joiners seeing the
-//! live values), everyone sees who is in the session, and for Pong and Pong Royale every player
-//! picks their [`PaddleShape`].
+//! live values), everyone sees who is in the session, for Pong and Pong Royale every player picks
+//! their [`PaddleShape`], and for Shootout in team mode every player picks their [`TeamPick`].
 
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -17,13 +17,18 @@ use super::MenuButton;
 use super::lobby::{Thumbnail, picker, player_label, setting_name_width, show_pick};
 use super::widgets::{
     BUTTON_COLOR, HINT_COLOR, ROW_FONT_SIZE, ShownRows, label, menu_button, player_row,
-    player_row_ending, screen, show_rows_with, status_line, text_slot_width, wide_menu_button,
+    player_row_ending, player_row_ending_colored, screen, show_rows_with, status_line,
+    text_slot_width, wide_menu_button,
 };
 use crate::minigames::Minigame;
 use crate::minigames::pong_paddle::{
     PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH, PaddleShape, PlayerPaddleShape,
 };
 use crate::minigames::settings::{PublishedSettings, SettingId};
+use crate::minigames::shootout::MODE_SETTING;
+use crate::minigames::shootout::team::{
+    PlayerShootoutTeam, ShootoutMode, Team, TeamPick, all_picked_same_team,
+};
 use crate::network::Hosting;
 use crate::players::{Player, local_peer_id, player_color};
 use crate::session::SessionPhase;
@@ -33,6 +38,8 @@ const SHAPE_CARD_WIDTH: f32 = 216.0;
 const SHAPE_CARD_HEIGHT: f32 = 96.0;
 const SHAPE_PREVIEW_SCALE: f32 = 1.3;
 const SETUP_THUMBNAIL_WIDTH: f32 = 320.0;
+const TEAM_CARD_HEIGHT: f32 = 54.0;
+const TEAM_SWATCH_SIZE: f32 = 24.0;
 
 /// Shows the value of one minigame setting on the setup screen.
 #[derive(Component, Debug)]
@@ -50,6 +57,18 @@ pub(super) struct PaddleShapeCard(pub PaddleShape);
 #[derive(Component, Debug, Clone, Copy)]
 pub(super) struct PaddleShapePreview;
 
+/// Wrapper holding Shootout's thumbnail on the setup screen (shown in free-for-all mode).
+#[derive(Component, Debug)]
+pub(super) struct ShootoutThumbnailSlot;
+
+/// Wrapper holding Shootout's team picker on the setup screen (shown in team mode).
+#[derive(Component, Debug)]
+pub(super) struct ShootoutTeamPicker;
+
+/// A clickable card picking a [`TeamPick`] on Shootout's setup screen.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct TeamPickCard(pub TeamPick);
+
 /// Status line below the setup screen's action buttons.
 #[derive(Component)]
 pub(super) struct SetupHint;
@@ -62,6 +81,18 @@ pub(super) fn in_setup(phase: Option<Res<State<SessionPhase>>>) -> bool {
 /// Whether `game` lets every player pick a [`PaddleShape`] on the setup screen.
 pub fn has_paddle_pick(game: Minigame) -> bool {
     matches!(game, Minigame::TwoPlayerPong | Minigame::PongRoyale)
+}
+
+/// Whether `game` has a team mode where players pick a [`TeamPick`] on the setup screen.
+pub fn has_team_pick(game: Minigame) -> bool {
+    matches!(game, Minigame::Shootout)
+}
+
+/// Whether Shootout's team mode is currently selected in `settings`.
+fn shootout_teams_enabled(settings: Option<&PublishedSettings>) -> bool {
+    settings.is_some_and(|settings| {
+        ShootoutMode::from_setting(settings.get(MODE_SETTING)) == ShootoutMode::Teams
+    })
 }
 
 /// One player's row on the setup screen: their name (marking host and you) plus their paddle
@@ -91,11 +122,29 @@ fn paddle_shape_slot_width() -> f32 {
     text_slot_width(max_chars, ROW_FONT_SIZE)
 }
 
+/// Width reserved for the Shootout team pick at the end of a setup player row so picking between
+/// `"Auto"`, `"Blue"` and `"Red"` never shifts the screen's columns.
+fn team_pick_slot_width() -> f32 {
+    let max_chars = TeamPick::ALL
+        .iter()
+        .map(|pick| pick.name().chars().count())
+        .max()
+        .unwrap_or(0);
+    text_slot_width(max_chars, ROW_FONT_SIZE)
+}
+
+/// Trailing tag on one row in [`SetupPlayerList`].
+#[derive(PartialEq, Eq)]
+enum SetupRowEnding {
+    PaddleShape(&'static str),
+    ShootoutTeam(TeamPick),
+}
+
 /// One entry rendered in [`SetupPlayerList`].
 #[derive(PartialEq, Eq)]
 pub(super) struct SetupRow {
     base: String,
-    shape: Option<&'static str>,
+    ending: Option<SetupRowEnding>,
     color: u8,
 }
 
@@ -197,7 +246,8 @@ fn spawn_setup_screen_for(
         ));
     });
 
-    // Right column: per-player paddle shape picker for Pong / Pong Royale, or a live preview.
+    // Right column: per-player paddle shape picker for Pong / Pong Royale, team picker (when in
+    // Teams mode) or live preview for Shootout, and a live preview for other games.
     let right = commands
         .spawn(Node {
             flex_direction: FlexDirection::Column,
@@ -224,6 +274,47 @@ fn spawn_setup_screen_for(
             commands.entity(grid).add_child(card);
         }
         commands.entity(right).add_child(grid);
+    } else if has_team_pick(game) {
+        let thumb_slot = commands
+            .spawn((
+                ShootoutThumbnailSlot,
+                Node::default(),
+                children![(
+                    Thumbnail {
+                        game,
+                        shown: info.thumbnail,
+                    },
+                    ImageNode::new(image(info.thumbnail)),
+                    Node {
+                        width: px(SETUP_THUMBNAIL_WIDTH),
+                        height: px(SETUP_THUMBNAIL_WIDTH * 9.0 / 16.0),
+                        border_radius: BorderRadius::all(px(8)),
+                        ..default()
+                    },
+                )],
+            ))
+            .id();
+        let team_picker = commands
+            .spawn((
+                ShootoutTeamPicker,
+                Node {
+                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::FlexStart,
+                    row_gap: px(10),
+                    width: px(SETUP_THUMBNAIL_WIDTH),
+                    ..default()
+                },
+                children![label("Your team", 20.0, HINT_COLOR)],
+            ))
+            .id();
+        for pick in TeamPick::ALL {
+            let card = spawn_team_card(pick, commands);
+            commands.entity(team_picker).add_child(card);
+        }
+        commands
+            .entity(right)
+            .add_children(&[thumb_slot, team_picker]);
     } else {
         commands.entity(right).with_child((
             Thumbnail {
@@ -311,6 +402,86 @@ fn spawn_shape_card(shape: PaddleShape, image: Handle<Image>, commands: &mut Com
         .id()
 }
 
+fn spawn_team_card(pick: TeamPick, commands: &mut Commands) -> Entity {
+    let card = commands
+        .spawn((
+            TeamPickCard(pick),
+            MenuButton::PickShootoutTeam(pick),
+            Button,
+            Hovered::default(),
+            TabIndex(0),
+            Node {
+                width: px(SETUP_THUMBNAIL_WIDTH),
+                height: px(TEAM_CARD_HEIGHT),
+                column_gap: px(14),
+                padding: UiRect::horizontal(px(14)),
+                align_items: AlignItems::Center,
+                border: px(2).all(),
+                border_radius: BorderRadius::all(px(8)),
+                ..default()
+            },
+            BackgroundColor(BUTTON_COLOR),
+            BorderColor::all(Color::NONE),
+        ))
+        .id();
+    match pick.team() {
+        Some(team) => {
+            commands.entity(card).with_child((
+                Node {
+                    width: px(TEAM_SWATCH_SIZE),
+                    height: px(TEAM_SWATCH_SIZE),
+                    border_radius: BorderRadius::all(px(4)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(team.color()),
+            ));
+        }
+        None => {
+            commands.entity(card).with_child((
+                Node {
+                    width: px(TEAM_SWATCH_SIZE),
+                    height: px(TEAM_SWATCH_SIZE),
+                    border_radius: BorderRadius::all(px(4)),
+                    overflow: Overflow::clip(),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                children![
+                    (
+                        Node {
+                            width: px(TEAM_SWATCH_SIZE / 2.0),
+                            height: px(TEAM_SWATCH_SIZE),
+                            ..default()
+                        },
+                        BackgroundColor(Team::Blue.color()),
+                    ),
+                    (
+                        Node {
+                            width: px(TEAM_SWATCH_SIZE / 2.0),
+                            height: px(TEAM_SWATCH_SIZE),
+                            ..default()
+                        },
+                        BackgroundColor(Team::Red.color()),
+                    ),
+                ],
+            ));
+        }
+    }
+    commands.entity(card).with_child((
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(2),
+            ..default()
+        },
+        children![
+            label(pick.name(), 20.0, Color::WHITE),
+            label(pick.summary(), 13.0, HINT_COLOR),
+        ],
+    ));
+    card
+}
+
 /// Keep every setting row on the setup screen up to date from the replicated [`PublishedSettings`].
 pub(super) fn update_setup_settings(
     settings: Option<Single<&PublishedSettings>>,
@@ -339,11 +510,17 @@ pub(super) fn update_setup_settings(
     }
 }
 
-/// Rebuild the player roster on the setup screen whenever players or paddle picks change.
+/// Rebuild the player roster on the setup screen whenever players, paddle picks, or Shootout
+/// team picks change.
 pub(super) fn update_setup_players(
     phase: Res<State<SessionPhase>>,
+    settings: Option<Single<&PublishedSettings>>,
     list: Single<Entity, With<SetupPlayerList>>,
-    players: Query<(&Player, Option<&PlayerPaddleShape>)>,
+    players: Query<(
+        &Player,
+        Option<&PlayerPaddleShape>,
+        Option<&PlayerShootoutTeam>,
+    )>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut shown: Local<ShownRows<SetupRow>>,
     mut commands: Commands,
@@ -351,29 +528,56 @@ pub(super) fn update_setup_players(
     let SessionPhase::Setup(game) = *phase.get() else {
         return;
     };
+    let show_teams = has_team_pick(game) && shootout_teams_enabled(settings.as_deref().copied());
     let you = local_peer_id(&clients);
     let mut players: Vec<_> = players.iter().collect();
-    players.sort_by_key(|(player, _)| player.number);
+    players.sort_by_key(|(player, _, _)| player.number);
     let rows: Vec<SetupRow> = players
         .into_iter()
-        .map(|(player, shape)| {
+        .map(|(player, shape, team)| {
             let (base, shape) = setup_player_row(game, player, you, shape.map(|s| s.0));
+            let ending = if let Some(shape) = shape {
+                Some(SetupRowEnding::PaddleShape(shape))
+            } else if show_teams {
+                Some(SetupRowEnding::ShootoutTeam(
+                    team.map_or(TeamPick::Auto, |t| t.0),
+                ))
+            } else {
+                None
+            };
             SetupRow {
                 base,
-                shape,
+                ending,
                 color: player.color,
             }
         })
         .collect();
     let shape_width = paddle_shape_slot_width();
-    show_rows_with(*list, rows, &mut shown, &mut commands, |list, row| {
-        match row.shape {
-            Some(shape) => {
-                list.with_child(player_row_ending(&row.base, row.color, shape, shape_width))
+    let team_width = team_pick_slot_width();
+    show_rows_with(
+        *list,
+        rows,
+        &mut shown,
+        &mut commands,
+        |list, row| match row.ending {
+            Some(SetupRowEnding::PaddleShape(shape)) => {
+                list.with_child(player_row_ending(&row.base, row.color, shape, shape_width));
             }
-            None => list.with_child(player_row(&row.base, row.color)),
-        };
-    });
+            Some(SetupRowEnding::ShootoutTeam(pick)) => {
+                let end_color = pick.team().map_or(HINT_COLOR, Team::color);
+                list.with_child(player_row_ending_colored(
+                    &row.base,
+                    row.color,
+                    pick.name(),
+                    end_color,
+                    team_width,
+                ));
+            }
+            None => {
+                list.with_child(player_row(&row.base, row.color));
+            }
+        },
+    );
 }
 
 /// Highlight this player's picked paddle shape card and tint every preview in their colour.
@@ -405,10 +609,59 @@ pub(super) fn update_paddle_shape_cards(
     }
 }
 
-/// Keep the setup screen's Start button and hint in sync with the player count.
+/// Show Shootout's team picker instead of its thumbnail when team mode is selected, and highlight
+/// this player's current [`TeamPick`].
+pub(super) fn update_shootout_team_cards(
+    settings: Option<Single<&PublishedSettings>>,
+    players: Query<(&Player, Option<&PlayerShootoutTeam>)>,
+    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
+    mut thumbnails: Query<&mut Node, (With<ShootoutThumbnailSlot>, Without<ShootoutTeamPicker>)>,
+    mut pickers: Query<&mut Node, (With<ShootoutTeamPicker>, Without<ShootoutThumbnailSlot>)>,
+    mut cards: Query<(&TeamPickCard, &mut BorderColor)>,
+) {
+    let teams_on = shootout_teams_enabled(settings.as_deref().copied());
+    let thumb_display = if teams_on {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    let picker_display = if teams_on {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut thumbnails {
+        if node.display != thumb_display {
+            node.display = thumb_display;
+        }
+    }
+    for mut node in &mut pickers {
+        if node.display != picker_display {
+            node.display = picker_display;
+        }
+    }
+
+    let you = local_peer_id(&clients);
+    let picked = you
+        .and_then(|you| players.iter().find(|(player, _)| player.id == you))
+        .and_then(|(_, team)| team.map(|team| team.0))
+        .unwrap_or_default();
+    for (TeamPickCard(choice), mut border) in &mut cards {
+        let outline = if *choice == picked {
+            Color::WHITE
+        } else {
+            Color::NONE
+        };
+        border.set_if_neq(BorderColor::all(outline));
+    }
+}
+
+/// Keep the setup screen's Start button and hint in sync with the player count (and warn if every
+/// player explicitly picked the same team in Shootout team mode).
 pub(super) fn update_setup_hint(
     phase: Res<State<SessionPhase>>,
-    players: Query<&Player>,
+    settings: Option<Single<&PublishedSettings>>,
+    players: Query<(&Player, Option<&PlayerShootoutTeam>)>,
     hosting: Hosting,
     mut hint: Single<&mut Text, With<SetupHint>>,
     buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
@@ -418,9 +671,25 @@ pub(super) fn update_setup_hint(
         return;
     };
     let startable = players.iter().len() >= game.info().min_players;
-    let shown = setup_hint(hosting.is_hosting(), startable);
+    let same_team =
+        (startable && has_team_pick(game) && shootout_teams_enabled(settings.as_deref().copied()))
+            .then(|| {
+                all_picked_same_team(
+                    players
+                        .iter()
+                        .map(|(_, team)| team.map_or(TeamPick::Auto, |t| t.0)),
+                )
+            })
+            .flatten();
+    let shown = match same_team {
+        Some(team) => format!(
+            "Everyone picked {} — teams will be split automatically.",
+            team.name()
+        ),
+        None => setup_hint(hosting.is_hosting(), startable).to_string(),
+    };
     if hint.0 != shown {
-        hint.0 = shown.to_string();
+        hint.0 = shown;
     }
     for (button, action, disabled) in &buttons {
         if *action != MenuButton::Start(game) {
@@ -445,8 +714,9 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        PaddleShapeCard, has_paddle_pick, setup_hint, setup_player_row, spawn_setup_screen_for,
-        update_setup_players, update_setup_settings,
+        PaddleShapeCard, ShootoutTeamPicker, ShootoutThumbnailSlot, TeamPickCard, has_paddle_pick,
+        has_team_pick, setup_hint, setup_player_row, spawn_setup_screen_for, update_setup_players,
+        update_setup_settings, update_shootout_team_cards,
     };
     use crate::menu::MenuButton;
     use crate::menu::lobby::Thumbnail;
@@ -456,6 +726,8 @@ mod tests {
     use crate::minigames::racing::TRACK_SETTING;
     use crate::minigames::racing::track::TrackId;
     use crate::minigames::settings::{PublishedSettings, SettingValues};
+    use crate::minigames::shootout::MODE_SETTING;
+    use crate::minigames::shootout::team::{PlayerShootoutTeam, ShootoutMode, TeamPick};
     use crate::players::Player;
     use crate::profile::MAX_NAME_CHARS;
     use crate::session::SessionPhase;
@@ -466,6 +738,8 @@ mod tests {
         assert!(has_paddle_pick(Minigame::PongRoyale));
         assert!(!has_paddle_pick(Minigame::Racing));
         assert!(!has_paddle_pick(Minigame::Shootout));
+        assert!(has_team_pick(Minigame::Shootout));
+        assert!(!has_team_pick(Minigame::Racing));
     }
 
     #[test]
@@ -616,6 +890,107 @@ mod tests {
                 card_positions(pong.world_mut()),
                 pong_before,
                 "paddle shape {shape:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shootout_team_picker_toggles_with_mode_and_never_shifts_layout() {
+        let mut app = text_layout_app(1280, 720);
+        app.insert_resource(State::new(SessionPhase::Setup(Minigame::Shootout)));
+        let published = app
+            .world_mut()
+            .spawn(PublishedSettings(SettingValues::default()))
+            .id();
+        let player = app
+            .world_mut()
+            .spawn((
+                Player {
+                    id: PeerId::Local(0),
+                    number: 1,
+                    name: "W".repeat(MAX_NAME_CHARS),
+                    color: 0,
+                },
+                PlayerShootoutTeam(TeamPick::Auto),
+            ))
+            .id();
+        spawn_setup_screen_for(
+            Minigame::Shootout,
+            true,
+            &|_| Handle::default(),
+            &mut app.world_mut().commands(),
+        );
+        app.add_systems(
+            Update,
+            (
+                update_setup_settings,
+                update_setup_players,
+                update_shootout_team_cards,
+            ),
+        );
+        app.update();
+
+        // Free-for-all: thumbnail visible, team picker hidden.
+        let thumb_display = app
+            .world_mut()
+            .query_filtered::<&Node, With<ShootoutThumbnailSlot>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        let picker_display = app
+            .world_mut()
+            .query_filtered::<&Node, With<ShootoutTeamPicker>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        assert_eq!(thumb_display, Display::Flex);
+        assert_eq!(picker_display, Display::None);
+
+        // Switching to Teams mode hides the thumbnail and shows the team picker.
+        let mut picks = SettingValues::default();
+        picks.set(MODE_SETTING, ShootoutMode::Teams as u32);
+        app.world_mut()
+            .entity_mut(published)
+            .insert(PublishedSettings(picks));
+        app.update();
+
+        let thumb_display = app
+            .world_mut()
+            .query_filtered::<&Node, With<ShootoutThumbnailSlot>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        let picker_display = app
+            .world_mut()
+            .query_filtered::<&Node, With<ShootoutTeamPicker>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        assert_eq!(thumb_display, Display::None);
+        assert_eq!(picker_display, Display::Flex);
+
+        let card_positions = |world: &mut World| {
+            let mut positions: Vec<(String, Vec2)> = world
+                .query::<(&TeamPickCard, &UiGlobalTransform)>()
+                .iter(world)
+                .map(|(TeamPickCard(pick), at)| (pick.name().to_string(), at.translation))
+                .collect();
+            positions.sort_by(|a, b| a.0.cmp(&b.0));
+            positions
+        };
+
+        assert_text_measured(app.world_mut());
+        let before = card_positions(app.world_mut());
+        assert_eq!(before.len(), TeamPick::ALL.len());
+        for pick in TeamPick::ALL {
+            app.world_mut()
+                .entity_mut(player)
+                .insert(PlayerShootoutTeam(pick));
+            app.update();
+            assert_eq!(
+                card_positions(app.world_mut()),
+                before,
+                "team pick {pick:?}"
             );
         }
     }

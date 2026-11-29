@@ -264,6 +264,7 @@ mod tests {
                     owner: PeerId::Netcode(1),
                     name: "Ada".into(),
                     color: 1,
+                    team: None,
                 },
                 Health::full(3),
                 Sprite::from_color(player_color(1), Vec2::ONE),
