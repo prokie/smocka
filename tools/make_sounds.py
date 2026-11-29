@@ -1,5 +1,6 @@
 """Make the placeholder sounds for every minigame and the menus: short synthesised beeps, chimes
-and thumps.
+and thumps, and the sounds Mimic's players copy (a siren, a rooster, a doorbell...), which are
+meant to be replaced with real recordings.
 
 Each sound is built from sine tones and noise, shaped by a quick fade in and a decay, and saved as
 a 16-bit mono WAV file next to the minigame's art (assets/minigames/<minigame>/), or in
@@ -118,6 +119,70 @@ def envelope(t: float, seconds: float, decay: float) -> float:
     fade_out = min(1.0, max(0.0, (seconds - t) / ATTACK)) if ATTACK > 0.0 else 1.0
     decay_factor = math.exp(-t / decay) if decay > 0.0 else 1.0
     return fade_in * fade_out * decay_factor
+
+
+def breakpoints(points: Sequence[tuple[float, float]], t: float) -> float:
+    """The value at time `t` along `points`, (seconds, value) pairs joined by straight lines and
+    held past either end."""
+    if t <= points[0][0]:
+        return points[0][1]
+    for (t0, v0), (t1, v1) in zip(points, points[1:]):
+        if t <= t1:
+            return v1 if t1 <= t0 else v0 + (v1 - v0) * (t - t0) / (t1 - t0)
+    return points[-1][1]
+
+
+def voice(
+    contour: Sequence[tuple[float, float]],
+    loudness: Sequence[tuple[float, float]],
+    harmonics: Sequence[float] = (1.0, 0.5, 0.3),
+    vibrato: tuple[float, float] = (0.0, 0.0),
+    breath: float = 0.0,
+    seed: int = 0,
+) -> Signal:
+    """A sung, called or blown sound: a pitch that follows `contour` ((seconds, Hz) points, sliding
+    between them), at a loudness that follows `loudness` ((seconds, level) points, which also set
+    how long it lasts). `harmonics` are the partials' strengths, as in `tone`. `vibrato` is (rate in
+    Hz, depth in semitones). `breath` (0 to 1) mixes in noise, for a breathy or rough sound.
+    """
+    seconds = loudness[-1][0]
+    rng = random.Random(seed)
+    total = sum(abs(strength) for strength in harmonics) or 1.0
+    log_contour = [(t, math.log(hz)) for t, hz in contour]
+    rate, depth = vibrato
+    phase = 0.0
+    hiss = 0.0
+    out: Signal = []
+    for i in range(round(seconds * RATE)):
+        t = i / RATE
+        pitch = math.exp(breakpoints(log_contour, t))
+        pitch *= 2.0 ** (depth * math.sin(2.0 * math.pi * rate * t) / 12.0)
+        phase += 2.0 * math.pi * pitch / RATE
+        tonal = sum(
+            strength * math.sin(n * phase)
+            for n, strength in enumerate(harmonics, 1)
+            if pitch * n < NYQUIST
+        )
+        hiss = 0.5 * hiss + 0.5 * rng.uniform(-1.0, 1.0)
+        level = max(0.0, breakpoints(loudness, t))
+        out.append(level * ((1.0 - breath) * tonal / total + breath * hiss))
+    return out
+
+
+def notes(
+    pattern: Sequence[tuple[float, float, float]], fade: float = 0.03
+) -> list[tuple[float, float]]:
+    """Loudness points for separate notes: (start, length, level) each, fading in and out over
+    `fade` seconds, silent between them."""
+    points: list[tuple[float, float]] = [(0.0, 0.0)]
+    for start, length, level in pattern:
+        points += [
+            (start, 0.0),
+            (start + fade, level),
+            (start + length - fade, level),
+            (start + length, 0.0),
+        ]
+    return points
 
 
 def mix(*signals: Signal) -> Signal:
@@ -326,6 +391,130 @@ def sumo_sounds() -> dict[str, Signal]:
     }
 
 
+# Partials of a brassy horn, a flute and a nasal moo.
+BRASS: Final[tuple[float, ...]] = (1.0, 0.7, 0.55, 0.4, 0.3, 0.2)
+FLUTE: Final[tuple[float, ...]] = (1.0, 0.12, 0.04)
+NASAL: Final[tuple[float, ...]] = (1.0, 0.9, 0.8, 0.6, 0.45, 0.3, 0.2)
+
+
+def mimic_sounds() -> dict[str, Signal]:
+    """The sounds Mimic's players copy. Keep in step with minigames::mimic::config::CLIPS. Each is
+    a placeholder for a real recording of the same name."""
+    hi, lo = 950.0, 720.0
+    return {
+        # Nee-naw, twice: two tones, switching sharply.
+        "siren": voice(
+            [(0.0, hi), (0.43, hi), (0.47, lo), (0.9, lo), (0.94, hi), (1.37, hi), (1.41, lo)],
+            [(0.0, 0.0), (0.05, 1.0), (1.75, 1.0), (1.85, 0.0)],
+            BRASS,
+        ),
+        # Cu-ckoo, cu-ckoo: a major third down, soft and hollow.
+        "cuckoo": voice(
+            [(0.0, E5), (0.24, E5), (0.3, C5), (0.8, E5), (1.04, E5), (1.1, C5)],
+            notes([(0.0, 0.24, 1.0), (0.3, 0.38, 0.9), (0.8, 0.24, 1.0), (1.1, 0.4, 0.9)]),
+            FLUTE,
+            breath=0.06,
+            seed=1,
+        ),
+        # Woof! Woof! Rough barks, dropping fast in pitch.
+        "dog": voice(
+            [(0.0, 520.0), (0.16, 260.0), (0.4, 540.0), (0.56, 250.0)],
+            notes([(0.0, 0.18, 1.0), (0.4, 0.2, 1.0)], fade=0.015),
+            BRASS,
+            breath=0.35,
+            seed=2,
+        ),
+        # Moooo: low and nasal, swelling, then sagging at the end.
+        "cow": voice(
+            [(0.0, 140.0), (0.5, 165.0), (1.2, 150.0), (1.7, 110.0)],
+            [(0.0, 0.0), (0.25, 0.7), (0.8, 1.0), (1.45, 0.8), (1.75, 0.0)],
+            NASAL,
+            vibrato=(4.0, 0.15),
+            breath=0.08,
+            seed=3,
+        ),
+        # Cock-a-doodle-doooo: three short calls, then a long falling one.
+        "rooster": voice(
+            [(0.0, 620.0), (0.13, 760.0), (0.27, 700.0), (0.42, 820.0), (0.9, 800.0), (1.2, 620.0)],
+            notes([(0.0, 0.12, 0.8), (0.14, 0.11, 0.9), (0.27, 0.13, 0.9), (0.42, 0.8, 1.0)], fade=0.02),
+            BRIGHT,
+            vibrato=(7.0, 0.3),
+            breath=0.15,
+            seed=4,
+        ),
+        # Mee-ow: up, then a long slide down.
+        "cat": voice(
+            [(0.0, 480.0), (0.3, 820.0), (0.5, 760.0), (1.0, 420.0)],
+            [(0.0, 0.0), (0.08, 0.6), (0.35, 1.0), (0.8, 0.7), (1.05, 0.0)],
+            (1.0, 0.55, 0.4, 0.2),
+            vibrato=(5.5, 0.2),
+            breath=0.05,
+            seed=5,
+        ),
+        # Hoo... hoo-hoo: low, round and breathy.
+        "owl": voice(
+            [(0.0, 400.0), (0.35, 380.0), (0.6, 410.0), (0.86, 400.0), (1.35, 360.0)],
+            notes([(0.0, 0.38, 1.0), (0.6, 0.18, 0.8), (0.86, 0.5, 1.0)], fade=0.06),
+            FLUTE,
+            breath=0.15,
+            seed=6,
+        ),
+        # Beep beep: two blasts of a two-note horn.
+        "horn": mix(
+            voice(
+                [(0.0, 420.0)],
+                notes([(0.0, 0.28, 0.6), (0.4, 0.4, 0.6)], fade=0.015),
+                BRASS,
+            ),
+            voice(
+                [(0.0, 528.0)],
+                notes([(0.0, 0.28, 0.5), (0.4, 0.4, 0.5)], fade=0.015),
+                BRASS,
+            ),
+        ),
+        # Wheee... and back down.
+        "slide_whistle": voice(
+            [(0.0, 420.0), (0.85, 1400.0), (1.0, 1400.0), (1.7, 480.0)],
+            [(0.0, 0.0), (0.05, 0.9), (1.65, 0.9), (1.75, 0.0)],
+            FLUTE,
+            vibrato=(6.0, 0.15),
+            breath=0.04,
+            seed=7,
+        ),
+        # Ding... dong: two bell notes, ringing on.
+        "doorbell": mix(
+            tone(E5, 1.0, 0.4, WARM_CHORD, bright_decay=0.15),
+            at(0.55, tone(C5, 1.3, 0.5, WARM_CHORD, bright_decay=0.18)),
+        ),
+        # Wooooo-oooo: wavering up and down, breathy.
+        "ghost": voice(
+            [(0.0, 300.0), (0.6, 460.0), (1.1, 340.0), (1.6, 500.0), (2.2, 280.0)],
+            [(0.0, 0.0), (0.4, 0.8), (1.0, 1.0), (1.8, 0.9), (2.3, 0.0)],
+            (1.0, 0.2, 0.08),
+            vibrato=(5.0, 0.6),
+            breath=0.2,
+            seed=8,
+        ),
+        # Whoo-whooo, then chuff chuff chuff chuff: a whistle chord and puffs of steam.
+        "train": mix(
+            *(
+                voice(
+                    [(0.0, hz)],
+                    notes([(0.0, 0.32, 0.4), (0.4, 0.55, 0.4)], fade=0.04),
+                    FLUTE,
+                    breath=0.15,
+                    seed=9 + i,
+                )
+                for i, hz in enumerate((554.4, 698.5, 880.0))
+            ),
+            *(
+                at(1.05 + 0.22 * i, scaled(0.8, noise(0.16, 0.06, smoothing=0.35, seed=20 + i)))
+                for i in range(4)
+            ),
+        ),
+    }
+
+
 def menu_sounds() -> dict[str, Signal]:
     return {
         # Played at the new volume when the player changes it on the Sound screen.
@@ -338,6 +527,7 @@ SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "racing": racing_sounds,
     ASSETS / "shootout": shootout_sounds,
     ASSETS / "sumo": sumo_sounds,
+    ASSETS / "mimic": mimic_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

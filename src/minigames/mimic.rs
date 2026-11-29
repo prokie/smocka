@@ -1,0 +1,69 @@
+//! Mimic: everyone hears a sound (a siren, a rooster, a doorbell...), then everyone records
+//! themselves copying it, all at once. The host scores each attempt for how close it sounds, and
+//! everyone hears every attempt with its score. Points add up over the rounds.
+//!
+//! Played with a microphone and no controls. A player without one still plays along, scoring
+//! nothing.
+
+pub mod analysis;
+pub mod audio;
+pub mod config;
+pub mod microphone;
+mod panel;
+pub mod picture;
+pub mod round;
+mod visuals;
+pub mod voice;
+
+pub use visuals::{MimicVisualsPlugin, headline};
+
+use bevy::prelude::*;
+
+use super::settings::{Setting, SettingId};
+use super::{Minigame, MinigameInfo};
+use crate::session::SessionPhase;
+use config::{DEFAULT_ROUNDS, MAX_PLAYERS, MAX_ROUNDS, MIN_ROUNDS};
+
+/// The phase a game of Mimic is played in.
+pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Mimic);
+
+/// What the session and the menus need to know about Mimic. Every player in the session plays at
+/// once, up to [`MAX_PLAYERS`].
+pub const INFO: MinigameInfo = MinigameInfo {
+    name: "Mimic",
+    min_players: 2,
+    max_players: MAX_PLAYERS,
+    thumbnail: "minigames/mimic/thumbnail.png",
+    settings: &[Setting {
+        name: "Rounds",
+        min: MIN_ROUNDS,
+        max: MAX_ROUNDS,
+        default: DEFAULT_ROUNDS,
+        labels: &[],
+    }],
+    controls: &[],
+};
+
+/// How many rounds a game of Mimic plays, picked by the host (see [`settings`](super::settings)).
+pub const ROUNDS_SETTING: SettingId = SettingId::new(Minigame::Mimic, 0);
+
+/// Registers Mimic's replicated round, messages and round logic.
+pub struct MimicPlugin;
+
+impl Plugin for MimicPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(round::MimicRoundPlugin);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ROUNDS_SETTING;
+
+    #[test]
+    fn the_rounds_setting_is_in_mimics_info() {
+        let rounds = ROUNDS_SETTING.setting();
+        assert_eq!(rounds.name, "Rounds");
+        assert!(rounds.default >= rounds.min && rounds.default <= rounds.max);
+    }
+}

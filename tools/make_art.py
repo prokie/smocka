@@ -1249,6 +1249,110 @@ def draw_sumo_thumbnail() -> None:
     save_thumbnail(base, folder / "thumbnail.png")
 
 
+# Mimic
+
+MIMIC_WALL: Final[RGBA] = (40, 30, 66, 255)
+MIMIC_WALL_STRIPE: Final[RGBA] = (46, 35, 74, 255)
+MIMIC_SPOT: Final[RGBA] = (66, 54, 100, 255)
+MIMIC_CURTAIN: Final[RGBA] = (156, 38, 60, 255)
+MIMIC_CURTAIN_FOLD: Final[RGBA] = (118, 26, 46, 255)
+MIMIC_GOLD: Final[RGBA] = (232, 184, 72, 255)
+MIMIC_FLOOR: Final[RGBA] = (104, 68, 48, 255)
+MIMIC_FLOOR_LINE: Final[RGBA] = (84, 54, 38, 255)
+MIMIC_FLOOR_SPOT: Final[RGBA] = (150, 106, 74, 255)
+
+
+def draw_mimic_backdrop() -> None:
+    """A small stage: a striped back wall, red curtains drawn to the sides under a scalloped
+    valance, a wooden floor, and a spotlight in the middle, where the game writes what's going
+    on. Flat and dark enough for white text over it."""
+    canvas = Canvas(VIEW_W, VIEW_H, MIMIC_WALL)
+    half_w, half_h = VIEW_W / 2, VIEW_H / 2
+    for x in range(-320, 320, 24):
+        canvas.rect(x, -half_h, x + 12, half_h, MIMIC_WALL_STRIPE)
+    floor_top = -half_h + 84.0
+    # The spotlight's beam, from above the valance down to a pool on the floor.
+    canvas.polygon([(-40.0, half_h), (40.0, half_h), (150.0, floor_top), (-150.0, floor_top)], MIMIC_SPOT)
+    canvas.rect(-half_w, -half_h, half_w, floor_top, MIMIC_FLOOR)
+    for y in (floor_top - 22.0, floor_top - 48.0, floor_top - 72.0):
+        canvas.line(-half_w, y, half_w, y, MIMIC_FLOOR_LINE, 1.2)
+    canvas.ellipse(-150.0, floor_top - 34.0, 150.0, floor_top + 10.0, MIMIC_FLOOR_SPOT, MIMIC_FLOOR_SPOT, 0.0)
+    canvas.line(-half_w, floor_top, half_w, floor_top, OUTLINE, 2.0)
+    # Curtains, gathered towards the sides, with folds.
+    for side in (-1.0, 1.0):
+        outer = side * half_w
+        inner = side * (half_w - 92.0)
+        waist = side * (half_w - 52.0)
+        canvas.polygon(
+            [(outer, half_h), (inner, half_h), (waist, 10.0), (side * (half_w - 70.0), -half_h), (outer, -half_h)],
+            MIMIC_CURTAIN,
+            OUTLINE,
+            1.5,
+        )
+        for step in (18.0, 38.0, 58.0, 76.0):
+            top_x = side * (half_w - step)
+            canvas.line(top_x, half_h, side * (half_w - step * 0.55), 10.0, MIMIC_CURTAIN_FOLD, 2.4)
+            canvas.line(side * (half_w - step * 0.55), 10.0, side * (half_w - step * 0.75), -half_h, MIMIC_CURTAIN_FOLD, 2.4)
+        # The tie-back.
+        canvas.ellipse(waist - 7.0, 4.0, waist + 7.0, 16.0, MIMIC_GOLD, OUTLINE, 1.2)
+    # The valance along the top.
+    canvas.rect(-half_w, half_h - 26.0, half_w, half_h, MIMIC_CURTAIN, outline=OUTLINE, width=1.5)
+    for x in range(-320, 320, 40):
+        canvas.ellipse(x, half_h - 38.0, x + 40.0, half_h - 14.0, MIMIC_CURTAIN, OUTLINE, 1.5)
+    canvas.rect(-half_w, half_h - 28.0, half_w, half_h - 24.0, MIMIC_GOLD)
+    (ASSETS / "mimic").mkdir(parents=True, exist_ok=True)
+    canvas.save(ASSETS / "mimic/backdrop.png")
+
+
+def mimic_microphone() -> Image.Image:
+    """A stage microphone on a short stand, for the thumbnail."""
+    canvas = Canvas(40.0, 100.0)
+    canvas.rect(-3.0, -46.0, 3.0, 0.0, (70, 72, 86, 255), outline=OUTLINE, width=1.0)
+    canvas.rect(-14.0, -50.0, 14.0, -44.0, (70, 72, 86, 255), radius=2.0, outline=OUTLINE, width=1.0)
+    canvas.rect(-6.0, -4.0, 6.0, 22.0, (52, 54, 66, 255), radius=3.0, outline=OUTLINE, width=1.2)
+    canvas.rect(-8.0, 20.0, 8.0, 25.0, MIMIC_GOLD, radius=1.0, outline=OUTLINE, width=1.0)
+    canvas.ellipse(-13.0, 22.0, 13.0, 48.0, LIGHT, OUTLINE, 1.5)
+    for offset in (-6.0, 0.0, 6.0):
+        canvas.line(-10.0, 35.0 + offset, 10.0, 35.0 + offset, (150, 152, 164, 255), 1.0)
+    return supersampled(canvas)
+
+
+def mimic_bubble(bars: list[float]) -> Image.Image:
+    """A white speech bubble holding a sound wave of `bars` (heights from 0 to 1), for tinting."""
+    canvas = Canvas(72.0, 46.0)
+    canvas.polygon([(-18.0, -12.0), (-26.0, -22.0), (-8.0, -12.0)], WHITE, OUTLINE, 1.5)
+    canvas.rect(-34.0, -13.0, 34.0, 21.0, WHITE, radius=9.0, outline=OUTLINE, width=1.5)
+    canvas.polygon([(-17.0, -11.0), (-23.0, -18.0), (-9.0, -11.0)], WHITE)
+    spacing = 52.0 / max(1, len(bars) - 1)
+    for i, height in enumerate(bars):
+        x = -26.0 + i * spacing
+        canvas.line(x, 4.0 - 12.0 * height, x, 4.0 + 12.0 * height, OUTLINE, 2.6)
+    return supersampled(canvas)
+
+
+def supersampled(canvas: Canvas) -> Image.Image:
+    """`canvas` shrunk to ART_SCALE pixels per unit, as `Canvas.save` would save it."""
+    size = (round(canvas.width * ART_SCALE), round(canvas.height * ART_SCALE))
+    return canvas.image.resize(size, Image.Resampling.LANCZOS)
+
+
+def draw_mimic_thumbnail() -> None:
+    """Needs mimic/backdrop.png. A microphone in the spotlight, with players' speech bubbles of
+    sound waves around it."""
+    folder = ASSETS / "mimic"
+    base = Image.open(folder / "backdrop.png").convert("RGBA")
+    place(base, mimic_microphone(), 0.0, -40.0, scale=2.2)
+    bubbles = [
+        (-150.0, 70.0, -6.0, [0.3, 0.7, 1.0, 0.6, 0.9, 0.4, 0.2]),
+        (150.0, 80.0, 6.0, [0.5, 0.9, 0.4, 0.8, 0.3, 0.6, 0.4]),
+        (-160.0, -60.0, 4.0, [0.2, 0.4, 0.8, 1.0, 0.7, 0.3, 0.1]),
+        (165.0, -50.0, -4.0, [0.6, 0.3, 0.9, 0.5, 1.0, 0.4, 0.7]),
+    ]
+    for tint, (x, y, degrees, bars) in zip(PLAYER_TINTS, bubbles):
+        place(base, tinted(mimic_bubble(bars), tint), x, y, degrees, scale=1.7)
+    save_thumbnail(base, folder / "thumbnail.png")
+
+
 # Menu icons
 
 
@@ -1368,12 +1472,14 @@ def main() -> None:
     draw_sumo_rammer()
     draw_sumo_danger_ring()
     draw_sumo_fx()
+    draw_mimic_backdrop()
     # After the art they're made from.
     draw_pong_thumbnail()
     draw_royale_thumbnail()
     draw_racing_thumbnails()
     draw_shootout_thumbnail()
     draw_sumo_thumbnail()
+    draw_mimic_thumbnail()
     draw_gear()
     draw_leaf()
     draw_frond()

@@ -3,6 +3,7 @@
 //! pick), and the [`SessionPhase`](crate::session::SessionPhase) it's played in, called `PHASE`.
 
 pub mod countdown;
+pub mod mimic;
 pub mod outcome;
 pub mod pong_paddle;
 pub mod pong_royale;
@@ -36,6 +37,8 @@ pub enum Minigame {
     PongRoyale,
     /// Bumper cars on a shrinking round platform: the last car on it wins.
     Sumo,
+    /// Everyone hears a sound and records themselves copying it: the closest copies score most.
+    Mimic,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's module has one,
@@ -58,18 +61,20 @@ pub struct MinigameInfo {
     /// The minigame names each with a [`SettingId`](settings::SettingId) const.
     pub settings: &'static [settings::Setting],
     /// What players can bind controls to, in the order the Controls screen lists them. Each
-    /// [`Verb`](crate::controls::Verb) at most once.
+    /// [`Verb`](crate::controls::Verb) at most once. Empty for a minigame played without
+    /// controls, such as [`Mimic`](Minigame::Mimic).
     pub controls: &'static [ControlInfo],
 }
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 5] = [
+    pub const ALL: [Minigame; 6] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
         Minigame::PongRoyale,
         Minigame::Sumo,
+        Minigame::Mimic,
     ];
 
     /// What the session and the menus need to know about this minigame.
@@ -80,6 +85,7 @@ impl Minigame {
             Minigame::Shootout => shootout::INFO,
             Minigame::PongRoyale => pong_royale::INFO,
             Minigame::Sumo => sumo::INFO,
+            Minigame::Mimic => mimic::INFO,
         }
     }
 
@@ -91,7 +97,8 @@ impl Minigame {
             Minigame::TwoPlayerPong
             | Minigame::Shootout
             | Minigame::PongRoyale
-            | Minigame::Sumo => self.info().thumbnail,
+            | Minigame::Sumo
+            | Minigame::Mimic => self.info().thumbnail,
         }
     }
 }
@@ -110,6 +117,7 @@ impl Plugin for MinigamesPlugin {
             shootout::ShootoutPlugin,
             pong_royale::PongRoyalePlugin,
             sumo::SumoPlugin,
+            mimic::MimicPlugin,
         ));
     }
 }
@@ -127,6 +135,7 @@ impl Plugin for MinigameVisualsPlugin {
             shootout::ShootoutVisualsPlugin,
             pong_royale::RoyaleVisualsPlugin,
             sumo::SumoVisualsPlugin,
+            mimic::MimicVisualsPlugin,
         ));
     }
 }
@@ -138,7 +147,7 @@ mod tests {
     use super::racing::TRACK_SETTING;
     use super::racing::track::TrackId;
     use super::settings::SettingValues;
-    use super::{Minigame, pong_royale, racing, shootout, sumo, two_player_pong};
+    use super::{Minigame, mimic, pong_royale, racing, shootout, sumo, two_player_pong};
     use crate::session::SessionPhase;
 
     #[test]
@@ -188,6 +197,7 @@ mod tests {
             SessionPhase::Playing(Minigame::PongRoyale)
         );
         assert_eq!(sumo::PHASE, SessionPhase::Playing(Minigame::Sumo));
+        assert_eq!(mimic::PHASE, SessionPhase::Playing(Minigame::Mimic));
     }
 
     #[test]

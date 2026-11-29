@@ -550,7 +550,8 @@ mod tests {
     fn every_minigame_lists_each_verb_once() {
         for game in Minigame::ALL {
             let verbs: Vec<Verb> = ControlAction::of(game).map(|action| action.verb).collect();
-            assert!(!verbs.is_empty(), "{game:?} has no controls");
+            // Mimic is played with a microphone, not controls.
+            assert_eq!(verbs.is_empty(), game == Minigame::Mimic, "{game:?}");
             for (index, verb) in verbs.iter().enumerate() {
                 assert!(
                     !verbs[..index].contains(verb),

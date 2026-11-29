@@ -4,6 +4,7 @@
 mod app_state;
 mod common;
 mod lobby;
+mod mimic;
 mod network;
 mod party;
 mod pong;

@@ -78,6 +78,13 @@ that minigame's, and its **Defaults** button resets only those.
   left click / `Space` / right trigger fire.
 - **Pong Royale:** `W` / `S` / `↑` / `↓` / left stick move a paddle on the left or right side,
   `A` / `D` / `←` / `→` / left stick one on the bottom or top.
+- **Mimic:** no controls, just a microphone (the system's default input). Listen to the sound,
+  then copy it when the screen says *Mimic it now!*. Bars show how loud the sound is over time,
+  after half a second of quiet: while you record, a line sweeps across them and your own bars
+  grow in your colour, so you can keep time. Everyone records at the same time, so players
+  in one room will be heard on each other's microphones. Without a microphone you still play
+  along, but score nothing. If your attempts come out silent, check that the game (or the terminal
+  it was started from) is allowed to use the microphone.
 - **Session:** Hold `Tab` (or gamepad Back) during a minigame, tournament wait, or results screen
   to view the current standings. Press `Space`, `Enter`, or gamepad `A` on waiting screens to vote
   to skip (moves on once everyone agrees). `Esc` leaves the session, except for the host outside
@@ -115,6 +122,14 @@ faster your car goes, so it should be a short, steady hum that loops without a c
 
 The placeholders come from `python3 tools/make_sounds.py`, which needs nothing outside Python's
 standard library.
+
+Mimic's sounds to copy are in `assets/minigames/mimic/`, listed with their names in `CLIPS` in
+`src/minigames/mimic/config.rs`. The placeholders are synthesised: replace them with real
+recordings of the same name, ideally 1 to 3 seconds long (at most 5). These can be any sample rate,
+mono or stereo, 16, 24 or 32-bit or float WAV. To add a sound, add its file and an entry in
+`CLIPS`. The host scores each attempt on pitch (rising and falling with the sound, whatever the
+player's own pitch), rhythm, tone and length: the weights and tolerances are at the top of
+`src/minigames/mimic/analysis.rs`.
 
 **Sound** in the main menu sets three volumes: master, effects and music. They change sounds
 already playing too, and are saved with the other settings. In code, play every sound with

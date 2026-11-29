@@ -53,18 +53,29 @@ pub struct ControlsScreen {
 }
 
 impl ControlsScreen {
-    /// The minigames this screen lists, in order.
+    /// The minigames this screen lists, in order. Minigames without controls (such as Mimic)
+    /// aren't listed.
     pub fn games(self) -> Vec<Minigame> {
-        self.only
-            .map_or_else(|| Minigame::ALL.to_vec(), |game| vec![game])
+        let games = self
+            .only
+            .map_or_else(|| Minigame::ALL.to_vec(), |game| vec![game]);
+        games
+            .into_iter()
+            .filter(|game| ControlAction::of(*game).next().is_some())
+            .collect()
     }
 }
 
 /// The minigame the session is setting up or playing in `phase`, whose controls are the only
-/// ones worth showing then.
+/// ones worth showing then. `None` outside a minigame, or in one without controls, which then
+/// shows every minigame's instead.
 pub fn current_minigame(phase: Option<SessionPhase>) -> Option<Minigame> {
     match phase? {
-        SessionPhase::Setup(game) | SessionPhase::Playing(game) => Some(game),
+        SessionPhase::Setup(game) | SessionPhase::Playing(game)
+            if ControlAction::of(game).next().is_some() =>
+        {
+            Some(game)
+        }
         _ => None,
     }
 }
@@ -661,14 +672,12 @@ mod tests {
         use crate::session::SessionPhase;
 
         for game in Minigame::ALL {
+            let expected = (game != Minigame::Mimic).then_some(game);
             assert_eq!(
                 current_minigame(Some(SessionPhase::Playing(game))),
-                Some(game)
+                expected
             );
-            assert_eq!(
-                current_minigame(Some(SessionPhase::Setup(game))),
-                Some(game)
-            );
+            assert_eq!(current_minigame(Some(SessionPhase::Setup(game))), expected);
         }
         for phase in [
             SessionPhase::Lobby,
