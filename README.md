@@ -66,7 +66,9 @@ lags, as for real.
 
 ## Controls
 
-Keyboard or gamepad. These are the defaults: change them with **Controls** in the main menu.
+Keyboard or gamepad. These are the defaults: change them with **Controls** in the main menu, or in
+the `Esc` menu during a session. Opened during a minigame or its setup screen, Controls shows only
+that minigame's, and its **Defaults** button resets only those.
 
 - **Pong:** `W` / `↑` / left stick up, `S` / `↓` / left stick down.
 - **Racing:** `W` / `↑` / right trigger accelerate, `S` / `↓` / left trigger brake and reverse,

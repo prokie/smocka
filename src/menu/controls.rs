@@ -1,5 +1,7 @@
-//! The Controls screen, shown over the main menu: what each action in each minigame is bound to.
-//! Clicking a binding waits for the next key, gamepad button or stick push, and binds it there.
+//! The Controls screen, shown over the main menu or the in-session Escape menu: what each action
+//! in each minigame is bound to. Opened during a minigame (or its setup screen), it shows only
+//! that minigame's. Clicking a binding waits for the next key, gamepad button or stick push, and
+//! binds it there.
 
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
@@ -10,6 +12,7 @@ use super::widgets::{HINT_COLOR, control_button, label, menu_button, scroll_colu
 use crate::app_state::AppState;
 use crate::controls::{ACTUATION, Control, ControlAction, Controls, RESERVED_KEY, SLOTS};
 use crate::minigames::Minigame;
+use crate::session::SessionPhase;
 
 /// The line under the bindings, saying how to change them.
 const HINT: &str = "Click a binding, then press a key, mouse or gamepad button, or push a stick.\n\
@@ -42,8 +45,29 @@ const STICK_AXES: [GamepadAxis; 4] = [
 ];
 
 /// The Controls screen.
-#[derive(Component)]
-pub struct ControlsScreen;
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlsScreen {
+    /// The only minigame it shows, when opened while that minigame is being set up or played;
+    /// `None` shows every minigame.
+    pub only: Option<Minigame>,
+}
+
+impl ControlsScreen {
+    /// The minigames this screen lists, in order.
+    pub fn games(self) -> Vec<Minigame> {
+        self.only
+            .map_or_else(|| Minigame::ALL.to_vec(), |game| vec![game])
+    }
+}
+
+/// The minigame the session is setting up or playing in `phase`, whose controls are the only
+/// ones worth showing then.
+pub fn current_minigame(phase: Option<SessionPhase>) -> Option<Minigame> {
+    match phase? {
+        SessionPhase::Setup(game) | SessionPhase::Playing(game) => Some(game),
+        _ => None,
+    }
+}
 
 /// Set while one of the screen's bindings waits for the player to press something.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +92,8 @@ pub enum Captured {
     Bind(Control),
 }
 
-/// Command: show the Controls screen over the main menu, unless it's already there.
+/// Command: show the Controls screen over the current menu, unless it's already there. During a
+/// minigame or its setup screen, it lists only that minigame (see [`current_minigame`]).
 #[derive(Debug, Clone, Copy)]
 pub struct OpenControls;
 
@@ -84,14 +109,25 @@ impl Command for OpenControls {
         if open {
             return;
         }
-        debug!("Opening the controls screen");
+        let phase = world
+            .get_resource::<State<SessionPhase>>()
+            .map(|phase| *phase.get());
+        let screen = ControlsScreen {
+            only: current_minigame(phase),
+        };
+        match screen.only {
+            Some(game) => debug!("Opening the controls screen for {}", game.info().name),
+            None => debug!("Opening the controls screen"),
+        }
+        let games = screen.games();
+        let first_action = games.iter().copied().flat_map(ControlAction::of).next();
         // Despawn when leaving whichever top-level state opened this screen (MainMenu or InSession).
         let state = world
             .get_resource::<State<AppState>>()
             .map_or(AppState::MainMenu, |state| *state.get());
         world
             .spawn((
-                ControlsScreen,
+                screen,
                 DespawnOnExit(state),
                 // `Tab` stays on this screen.
                 TabGroup::modal(),
@@ -112,10 +148,10 @@ impl Command for OpenControls {
             ))
             .with_children(|screen| {
                 screen.spawn((label("Controls", 48.0, Color::WHITE), keep_height()));
-                // Every minigame's bindings: they scroll when the window is too short for them
-                // all, leaving the title above and the hint and buttons below in view.
-                screen.spawn(scroll_column(8.0, |list| {
-                    for game in Minigame::ALL {
+                // The bindings: they scroll when the window is too short for them all, leaving
+                // the title above and the hint and buttons below in view.
+                screen.spawn(scroll_column(8.0, move |list| {
+                    for game in games {
                         list.spawn(label(game.info().name, 24.0, HINT_COLOR));
                         for action in ControlAction::of(game) {
                             list.spawn(Node {
@@ -123,7 +159,7 @@ impl Command for OpenControls {
                                 align_items: AlignItems::Center,
                                 ..default()
                             })
-                            .with_children(|row| {
+                            .with_children(move |row| {
                                 row.spawn((
                                     label(action.name(), 20.0, Color::WHITE),
                                     Node {
@@ -134,7 +170,7 @@ impl Command for OpenControls {
                                 for slot in 0..SLOTS {
                                     let mut button =
                                         row.spawn(control_button(MenuButton::Rebind(action, slot)));
-                                    if ControlAction::all().next() == Some(action) && slot == 0 {
+                                    if first_action == Some(action) && slot == 0 {
                                         button.insert(AutoFocus);
                                     }
                                 }
@@ -192,7 +228,8 @@ impl Command for CloseControls {
     }
 }
 
-/// Command: put every control back to its default.
+/// Command: put the controls the Controls screen shows back to their defaults: every minigame's,
+/// or only the one it was opened for (see [`ControlsScreen::only`]).
 #[derive(Debug, Clone, Copy)]
 pub struct ResetControls;
 
@@ -201,12 +238,23 @@ impl Command for ResetControls {
 
     fn apply(self, world: &mut World) {
         world.remove_resource::<Rebinding>();
-        if *world.resource::<Controls>() == Controls::default() {
-            debug!("Not resetting the controls: they're already the defaults");
+        let only = world
+            .query::<&ControlsScreen>()
+            .iter(world)
+            .next()
+            .and_then(|screen| screen.only);
+        let which = only.map_or("every minigame", |game| game.info().name);
+        let mut reset = world.resource::<Controls>().clone();
+        match only {
+            Some(game) => reset.reset(game),
+            None => reset = Controls::default(),
+        }
+        if *world.resource::<Controls>() == reset {
+            debug!("Not resetting the controls for {which}: they're already the defaults");
             return;
         }
-        *world.resource_mut::<Controls>() = Controls::default();
-        info!("Controls reset to the defaults");
+        *world.resource_mut::<Controls>() = reset;
+        info!("Controls for {which} reset to the defaults");
     }
 }
 
@@ -605,6 +653,81 @@ mod tests {
         });
         world.run_system_once(update_control_labels).unwrap();
         assert_eq!(shown(&mut world, THROTTLE, 2), "Press...");
+    }
+
+    #[test]
+    fn only_the_minigame_being_set_up_or_played_has_its_controls_shown_alone() {
+        use super::current_minigame;
+        use crate::session::SessionPhase;
+
+        for game in Minigame::ALL {
+            assert_eq!(
+                current_minigame(Some(SessionPhase::Playing(game))),
+                Some(game)
+            );
+            assert_eq!(
+                current_minigame(Some(SessionPhase::Setup(game))),
+                Some(game)
+            );
+        }
+        for phase in [
+            SessionPhase::Lobby,
+            SessionPhase::NextRound,
+            SessionPhase::NextMatch,
+            SessionPhase::Results,
+            SessionPhase::Standings,
+            SessionPhase::PartyOver,
+        ] {
+            assert_eq!(current_minigame(Some(phase)), None, "{phase:?}");
+        }
+        // Outside a session (the main menu).
+        assert_eq!(current_minigame(None), None);
+    }
+
+    /// A world with the Controls screen opened while racing.
+    fn controls_opened_while_racing() -> World {
+        use crate::session::SessionPhase;
+
+        let mut world = World::new();
+        world.init_resource::<Controls>();
+        world.insert_resource(State::new(SessionPhase::Playing(Minigame::Racing)));
+        world.commands().queue(OpenControls);
+        world.flush();
+        world
+    }
+
+    #[test]
+    fn opened_during_a_minigame_the_screen_shows_only_its_bindings() {
+        let mut world = controls_opened_while_racing();
+        let shown: Vec<ControlAction> = world
+            .query::<&MenuButton>()
+            .iter(&world)
+            .filter_map(|button| match *button {
+                MenuButton::Rebind(action, _) => Some(action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shown.len(),
+            ControlAction::of(Minigame::Racing).count() * SLOTS
+        );
+        assert!(shown.iter().all(|action| action.game == Minigame::Racing));
+    }
+
+    #[test]
+    fn defaults_on_a_minigames_screen_reset_only_that_minigame() {
+        let mut world = controls_opened_while_racing();
+        let pong_up = ControlAction::new(Minigame::TwoPlayerPong, Verb::Up);
+        let mut controls = Controls::default();
+        controls.bind(BRAKE, 1, Control::Key(KeyCode::Space));
+        controls.bind(pong_up, 0, Control::Key(KeyCode::KeyI));
+        world.insert_resource(controls);
+
+        world.commands().queue(ResetControls);
+        world.flush();
+        let controls = world.resource::<Controls>();
+        assert_eq!(controls.get(BRAKE), Controls::default().get(BRAKE));
+        assert_eq!(controls.get(pong_up)[0], Control::Key(KeyCode::KeyI));
     }
 
     #[test]

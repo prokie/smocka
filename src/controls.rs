@@ -292,8 +292,8 @@ impl Default for Controls {
     /// Every action's [`Verb::default_controls`].
     fn default() -> Self {
         let mut controls = Self(BTreeMap::new());
-        for action in ControlAction::all() {
-            *controls.get_mut(action) = action.verb.default_controls().to_vec();
+        for game in Minigame::ALL {
+            controls.reset(game);
         }
         controls
     }
@@ -378,6 +378,14 @@ fn legacy_action(key: &str) -> Option<ControlAction> {
 }
 
 impl Controls {
+    /// Put each of `game`'s actions back to its [`Verb::default_controls`], leaving other
+    /// minigames' controls alone.
+    pub fn reset(&mut self, game: Minigame) {
+        for action in ControlAction::of(game) {
+            *self.get_mut(action) = action.verb.default_controls().to_vec();
+        }
+    }
+
     /// The controls bound to `action`, in slot order.
     pub fn get(&self, action: ControlAction) -> &[Control] {
         self.0
