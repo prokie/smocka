@@ -2,7 +2,7 @@
 //! the sound is loud then. The clip's bars are drawn faint, an attempt's over them in its
 //! player's colour, and a playhead shows where the sound has got to. Drawn into an RGBA image.
 
-use super::audio::VoiceClip;
+use super::audio::{HIGH_PASS_HZ, HighPass, VoiceClip};
 
 /// The picture's width in pixels.
 pub const PANEL_WIDTH: u32 = 480;
@@ -13,6 +13,16 @@ pub const BAR_SECS: f32 = 0.05;
 /// Bars are as tall as a slice's level (RMS, relative to the loudest slice's) to this power:
 /// under 1 lifts quiet slices a little, so they still show.
 const CURVE: f32 = 0.7;
+/// Slices quieter than this RMS level outright (about -46 dB) count as silence and are left off
+/// the waveform.
+const MIN_BAR_LEVEL: f32 = 0.005;
+/// Slices quieter than this share of the loudest slice (about -28 dB) count as silence.
+const BAR_NOISE_FLOOR_RATIO: f32 = 0.04;
+/// When the loudest slice is at least this many times louder than the quietest 15% of slices,
+/// treat those quiet slices as a background noise floor and gate above them.
+const BAR_DYNAMIC_RANGE_RATIO: f32 = 5.0;
+const BAR_FLOOR_MARGIN_RATIO: f32 = 2.5;
+const BAR_MAX_CUTOFF_RATIO: f32 = 0.25;
 /// Space left above and below the tallest bar, in pixels.
 const MARGIN: f32 = 8.0;
 /// The share of its slot a clip's bar fills; the rest is the gap to the next.
@@ -38,16 +48,34 @@ impl Bars {
         live.finish()
     }
 
-    /// The bars for slices with RMS levels `levels`, each relative to the loudest.
+    /// The bars for slices with RMS levels `levels`, each relative to the loudest, with quiet and
+    /// background-noise slices zeroed out so they don't draw stray dots.
     fn from_levels(levels: &[f32]) -> Self {
         let loudest = levels.iter().copied().fold(0.0f32, f32::max);
-        if loudest <= f32::EPSILON {
+        if loudest < MIN_BAR_LEVEL {
             return Self(vec![0.0; levels.len()]);
         }
+        let mut cutoff = (loudest * BAR_NOISE_FLOOR_RATIO).max(MIN_BAR_LEVEL);
+        if !levels.is_empty() {
+            let mut sorted = levels.to_vec();
+            sorted.sort_by(f32::total_cmp);
+            let floor = sorted[sorted.len() * 15 / 100];
+            if floor > 0.0 && loudest >= floor * BAR_DYNAMIC_RANGE_RATIO {
+                cutoff = cutoff
+                    .max((floor * BAR_FLOOR_MARGIN_RATIO).min(loudest * BAR_MAX_CUTOFF_RATIO));
+            }
+        }
+        let span = (loudest - cutoff).max(f32::EPSILON);
         Self(
             levels
                 .iter()
-                .map(|&level| (level / loudest).clamp(0.0, 1.0).powf(CURVE))
+                .map(|&level| {
+                    if level <= cutoff {
+                        0.0
+                    } else {
+                        ((level - cutoff) / span).clamp(0.0, 1.0).powf(CURVE)
+                    }
+                })
                 .collect(),
         )
     }
@@ -57,6 +85,8 @@ impl Bars {
 #[derive(Debug, Clone)]
 pub struct LiveBars {
     rate: u32,
+    /// High-pass filter removing DC offset and sub-vocal rumble as samples arrive.
+    high_pass: HighPass,
     /// Samples pushed so far.
     len: usize,
     /// The RMS level of each slice finished so far.
@@ -69,8 +99,10 @@ pub struct LiveBars {
 impl LiveBars {
     /// Ready for samples at `rate` a second.
     pub fn new(rate: u32) -> Self {
+        let rate = rate.max(1);
         Self {
-            rate: rate.max(1),
+            rate,
+            high_pass: HighPass::new(rate, HIGH_PASS_HZ),
             len: 0,
             levels: Vec::new(),
             sum: 0.0,
@@ -97,7 +129,8 @@ impl LiveBars {
     pub fn push(&mut self, samples: &[f32]) {
         let slice = ((self.rate as f32 * BAR_SECS) as usize).max(1);
         for &sample in samples {
-            self.sum += sample * sample;
+            let filtered = self.high_pass.step(sample);
+            self.sum += filtered * filtered;
             self.count += 1;
             if self.count == slice {
                 self.levels.push(rms(self.sum, self.count));
@@ -162,6 +195,9 @@ pub fn draw(layers: &[Layer], span: f32, playhead: Option<f32>, pixels: &mut [u8
             (ATTEMPT_BAR_WIDTH, 1.0)
         };
         for (i, &height) in layer.bars.0.iter().take(layer.count).enumerate() {
+            if height <= 0.0 {
+                continue;
+            }
             let centre = x_of(layer.start + (i as f32 + 0.5) * BAR_SECS);
             let half_width = (slot * width / 2.0).max(0.75);
             let half_height = (height * (middle - MARGIN)).max(1.0);
@@ -282,5 +318,33 @@ mod tests {
         assert_eq!(pixel(&pixels, 9 * 24 + 12, middle), red);
         // The 11th bar hasn't played yet.
         assert_ne!(pixel(&pixels, 10 * 24 + 12, middle), red);
+    }
+
+    #[test]
+    fn silent_and_noise_floor_slices_leave_the_baseline_clean() {
+        let mut clip = beep(0.5);
+        // Add a DC offset and quiet room noise across the whole clip (including the silent half).
+        for (i, sample) in clip.samples.iter_mut().enumerate() {
+            let hiss = if i % 2 == 0 { 0.012 } else { -0.012 };
+            *sample += 0.05 + hiss;
+        }
+        let bars = Bars::of(&clip);
+        assert!(bars.0[..10].iter().all(|&h| h > 0.8), "{:?}", bars.0);
+        assert!(bars.0[11..].iter().all(|&h| h == 0.0), "{:?}", bars.0);
+
+        let red = [255, 0, 0];
+        let mut pixels = vec![0u8; (PANEL_WIDTH * PANEL_HEIGHT * 4) as usize];
+        let layer = Layer {
+            bars: &bars,
+            start: 0.0,
+            color: red,
+            count: usize::MAX,
+            clip: false,
+        };
+        draw(&[layer], 1.0, None, &mut pixels);
+        let middle = PANEL_HEIGHT / 2;
+        // Active slice draws in red; trailing quiet slice draws no red dot at all.
+        assert_eq!(pixel(&pixels, 5 * 24 + 12, middle), red);
+        assert_ne!(pixel(&pixels, 15 * 24 + 12, middle), red);
     }
 }

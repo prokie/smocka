@@ -1,10 +1,56 @@
 //! Mimic's audio data: [`VoiceClip`] (samples in memory), reading and writing WAV files, and
 //! [`EncodedVoice`], the compact form attempts travel over the network in (4-bit IMA ADPCM).
 
+use std::f32::consts::TAU;
+
 use serde::{Deserialize, Serialize};
 
 use super::config::{MAX_RECORD_SECS, VOICE_RATE};
 use super::resample::resample;
+
+/// Cutoff frequency for [`HighPass`] filtering out DC offset and low-frequency rumble (fan/desk
+/// noise) below the lowest vocal pitch Mimic tracks.
+pub(super) const HIGH_PASS_HZ: f32 = 70.0;
+
+/// Single-pole high-pass filter stripping DC offset and sub-vocal rumble before analysis and
+/// waveform drawing.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HighPass {
+    alpha: f32,
+    prev_in: f32,
+    prev_out: f32,
+}
+
+impl HighPass {
+    /// Filter cutting off frequencies below `cutoff_hz` at sample rate `rate`.
+    pub(super) fn new(rate: u32, cutoff_hz: f32) -> Self {
+        let alpha = if rate == 0 || cutoff_hz <= 0.0 {
+            1.0
+        } else {
+            let rc = 1.0 / (TAU * cutoff_hz);
+            let dt = 1.0 / rate as f32;
+            rc / (rc + dt)
+        };
+        Self {
+            alpha,
+            prev_in: 0.0,
+            prev_out: 0.0,
+        }
+    }
+
+    /// Filter one sample.
+    pub(super) fn step(&mut self, input: f32) -> f32 {
+        let output = self.alpha * (self.prev_out + input - self.prev_in);
+        self.prev_in = input;
+        self.prev_out = output;
+        output
+    }
+
+    /// Filter a slice of samples in order.
+    pub(super) fn filter(&mut self, samples: &[f32]) -> Vec<f32> {
+        samples.iter().map(|&sample| self.step(sample)).collect()
+    }
+}
 
 /// The loudest sample [`VoiceClip::normalized`] leaves, from 0 to 1.
 const NORMALIZED_PEAK: f32 = 0.9;

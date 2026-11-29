@@ -12,7 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::audio::VoiceClip;
+use super::audio::{HIGH_PASS_HZ, HighPass, VoiceClip};
 
 /// The sample rate sounds are analysed at, whatever they were recorded at: plenty for pitch,
 /// loudness and brightness. [`HOP`], [`WINDOW`] and [`FULL_BRIGHTNESS`] are measured in it.
@@ -31,7 +31,18 @@ const YIN_THRESHOLD: f32 = 0.15;
 /// Frames quieter than this (dB below full scale) are silence, whatever else is in the sound.
 const SILENCE_DB: f32 = -50.0;
 /// Frames this far below the loudest are silence too, for cutting it off before and after.
-const ACTIVE_RANGE_DB: f32 = 35.0;
+const ACTIVE_RANGE_DB: f32 = 26.0;
+/// If the quietest part of the recording is at least this many dB below the peak, treat it as a
+/// background noise floor and gate [`NOISE_FLOOR_MARGIN_DB`] above it (up to
+/// [`MIN_SPEECH_MARGIN_DB`] below the peak).
+const NOISE_FLOOR_DYNAMIC_RANGE_DB: f32 = 15.0;
+const NOISE_FLOOR_MARGIN_DB: f32 = 8.0;
+const MIN_SPEECH_MARGIN_DB: f32 = 12.0;
+/// Consecutive active frames required at the start and end of a sound, so a short breath pop or
+/// key click after a player stops doesn't stretch the trimmed clip. Because [`WINDOW`] (40 ms)
+/// overlaps nearly 3 [`HOP`]s (15 ms), a 10–30 ms click lights up 3–4 frames; requiring 6 frames
+/// demands at least ~35 ms of real sound.
+const MIN_ACTIVE_RUN: usize = 6;
 /// The loudness range frames are compared over, below the loudest frame.
 const LOUDNESS_RANGE_DB: f32 = 40.0;
 /// Zero crossings per sample that count as fully bright (white noise has about 0.4 with
@@ -92,9 +103,11 @@ struct RawFrame {
 }
 
 impl Features {
-    /// Describe `clip`.
+    /// Describe `clip`, high-pass filtering out DC offset and sub-vocal rumble first.
     pub fn of(clip: &VoiceClip) -> Self {
-        Self::from_raw(&raw_frames(&clip.resampled(RATE).samples))
+        let resampled = clip.resampled(RATE);
+        let filtered = HighPass::new(RATE, HIGH_PASS_HZ).filter(&resampled.samples);
+        Self::from_raw(&raw_frames(&filtered))
     }
 
     /// Describe a sound from its [`RawFrame`]s, in order.
@@ -105,10 +118,8 @@ impl Features {
         if loudest < SILENCE_DB {
             return Self::default();
         }
-        let threshold = (loudest - ACTIVE_RANGE_DB).max(SILENCE_DB);
-        let first = raw.iter().position(|frame| frame.db >= threshold);
-        let last = raw.iter().rposition(|frame| frame.db >= threshold);
-        let (Some(first), Some(last)) = (first, last) else {
+        let threshold = active_threshold(raw, loudest);
+        let Some((first, last)) = active_bounds(raw, threshold) else {
             return Self::default();
         };
         let active = &raw[first..=last];
@@ -153,6 +164,41 @@ impl Features {
     pub fn secs(&self) -> f32 {
         self.frames.len() as f32 * FRAME_SECS
     }
+}
+
+/// Silence cutoff in dB for trimming leading and trailing quiet from `raw`: at least
+/// [`ACTIVE_RANGE_DB`] below `loudest` and [`SILENCE_DB`], raised above the recording's own quiet
+/// background floor when it has one.
+fn active_threshold(raw: &[RawFrame], loudest: f32) -> f32 {
+    let base = (loudest - ACTIVE_RANGE_DB).max(SILENCE_DB);
+    let mut sorted: Vec<f32> = raw.iter().map(|frame| frame.db).collect();
+    sorted.sort_by(f32::total_cmp);
+    let floor = sorted[sorted.len() * 15 / 100];
+    if loudest - floor >= NOISE_FLOOR_DYNAMIC_RANGE_DB {
+        let gated = (floor + NOISE_FLOOR_MARGIN_DB).min(loudest - MIN_SPEECH_MARGIN_DB);
+        base.max(gated)
+    } else {
+        base
+    }
+}
+
+/// First and last active frame indexes (inclusive). Prefers runs of at least [`MIN_ACTIVE_RUN`]
+/// consecutive active frames so isolated clicks or breaths don't stretch the trimmed clip,
+/// falling back to single frames for very short sounds.
+fn active_bounds(raw: &[RawFrame], threshold: f32) -> Option<(usize, usize)> {
+    let run_start = raw
+        .windows(MIN_ACTIVE_RUN)
+        .position(|run| run.iter().all(|frame| frame.db >= threshold));
+    let run_end = raw
+        .windows(MIN_ACTIVE_RUN)
+        .rposition(|run| run.iter().all(|frame| frame.db >= threshold))
+        .map(|start| start + MIN_ACTIVE_RUN - 1);
+    if let (Some(first), Some(last)) = (run_start, run_end) {
+        return Some((first, last));
+    }
+    let first = raw.iter().position(|frame| frame.db >= threshold)?;
+    let last = raw.iter().rposition(|frame| frame.db >= threshold)?;
+    Some((first, last))
 }
 
 /// `hz` in semitones: MIDI note numbers, where 69 is A 440 Hz.
@@ -557,5 +603,58 @@ mod tests {
             let result = compare(&Features::of(&tune(&MELODY)), &features);
             assert!(result.score <= 100);
         }
+    }
+
+    #[test]
+    fn background_noise_and_low_rumble_around_an_attempt_dont_hurt_its_score() {
+        let target = tune(&MELODY);
+        let mut padded = vec![(0.0, 0.7)];
+        padded.extend(MELODY);
+        padded.push((0.0, 1.0));
+        let mut noisy = tune(&padded);
+        let mut rng = StdRng::seed_from_u64(42);
+        for (i, sample) in noisy.samples.iter_mut().enumerate() {
+            let t = i as f32 / RATE as f32;
+            // DC offset + 30 Hz fan/desk rumble + steady -28 dB room hiss.
+            let rumble = 0.04 + 0.04 * (TAU * 30.0 * t).sin();
+            let hiss = 0.025 * rng.random_range(-1.0f32..1.0);
+            *sample = (*sample + rumble + hiss).clamp(-1.0, 1.0);
+        }
+
+        let target_features = Features::of(&target);
+        let noisy_features = Features::of(&noisy);
+        assert!(
+            (noisy_features.secs() - target_features.secs()).abs() < 0.2,
+            "expected trimmed length near {:.2}s, got {:.2}s",
+            target_features.secs(),
+            noisy_features.secs()
+        );
+        let result = compare(&target_features, &noisy_features);
+        assert!(result.score >= 80, "{result:?}");
+    }
+
+    #[test]
+    fn an_isolated_trailing_click_doesnt_stretch_the_trimmed_sound() {
+        let target = tune(&MELODY);
+        let mut padded = MELODY.to_vec();
+        padded.push((0.0, 1.2));
+        let mut with_click = tune(&padded);
+        // Drop a short 10 ms key-click / breath pop near the end of the trailing silence.
+        let click_at = with_click.samples.len() - (0.2 * RATE as f32) as usize;
+        let click_len = (0.01 * RATE as f32) as usize;
+        for i in 0..click_len {
+            with_click.samples[click_at + i] = 0.4 * (TAU * 600.0 * i as f32 / RATE as f32).sin();
+        }
+
+        let target_features = Features::of(&target);
+        let click_features = Features::of(&with_click);
+        assert!(
+            (click_features.secs() - target_features.secs()).abs() < 0.15,
+            "trailing click stretched sound from {:.2}s to {:.2}s",
+            target_features.secs(),
+            click_features.secs()
+        );
+        let result = compare(&target_features, &click_features);
+        assert!(result.score >= 85, "{result:?}");
     }
 }
