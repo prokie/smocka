@@ -968,7 +968,7 @@ mod tests {
         mimic_placements, record_attempt,
     };
     use crate::minigames::mimic::audio::{EncodedVoice, VoiceClip};
-    use crate::minigames::mimic::config::{CLIPS, MAX_RECORD_SECS};
+    use crate::minigames::mimic::config::{CLIPS, MAX_RECORD_SECS, VOICE_RATE};
     use crate::minigames::mimic::voice::{CannedVoice, VoiceInput};
     use crate::minigames::outcome::Participants;
 
@@ -998,7 +998,7 @@ mod tests {
     #[test]
     fn heard_attempts_are_forgotten_in_the_next_round() {
         let voice = EncodedVoice {
-            rate: 12_000,
+            rate: VOICE_RATE,
             len: 2,
             data: vec![0],
         };

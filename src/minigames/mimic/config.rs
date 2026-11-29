@@ -35,9 +35,14 @@ pub const REVEAL: Duration = Duration::from_millis(2200);
 /// How long the round's scores show before the next round.
 pub const ROUND_PAUSE: Duration = Duration::from_secs(5);
 
-/// Sample rate attempts are recorded at for sending and scoring, in Hz. Plenty for a voice's
-/// pitch and loudness, and small to send: 6 KB a second once encoded.
-pub const VOICE_RATE: u32 = 12_000;
+/// Sample rate attempts are sent and played back at, in Hz. Keeps a voice's sound up to about
+/// 10 kHz, where "s", "sh" and whistles live (at 12 kHz voices sounded like they came from a
+/// jar), and is still small to send: 12 KB a second once encoded.
+pub const VOICE_RATE: u32 = 24_000;
+/// Sample rate attempts are turned into for playing, in Hz: what most output devices run at,
+/// so the audio engine has no converting of its own to do (it only draws straight lines
+/// between samples, which adds a metallic ring).
+pub const PLAYBACK_RATE: u32 = 48_000;
 
 /// A sound players hear and then mimic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

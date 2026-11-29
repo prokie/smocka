@@ -13,10 +13,10 @@
 use serde::{Deserialize, Serialize};
 
 use super::audio::VoiceClip;
-use super::config::VOICE_RATE;
 
-/// The sample rate sounds are analysed at.
-const RATE: u32 = VOICE_RATE;
+/// The sample rate sounds are analysed at, whatever they were recorded at: plenty for pitch,
+/// loudness and brightness. [`HOP`], [`WINDOW`] and [`FULL_BRIGHTNESS`] are measured in it.
+const RATE: u32 = 12_000;
 /// Samples between the starts of two frames: 15 ms.
 const HOP: usize = 180;
 /// Samples in a frame: 40 ms, enough for two periods of the lowest pitch.

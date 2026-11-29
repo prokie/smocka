@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 
 use super::PHASE;
-use super::config::CLIPS;
+use super::config::{CLIPS, PLAYBACK_RATE};
 use super::microphone::Microphone;
 use super::panel::{Panel, new_panel, update_panel};
 use super::round::{AttemptScore, HeardAttempts, MimicRound, MimicStage};
@@ -349,7 +349,9 @@ fn play_attempt(
 ) {
     match heard.get(round, attempt.player) {
         Some(voice) => {
-            let wav = voice.decode().to_wav();
+            // Turned into the output device's rate here, through a proper filter, rather than
+            // by the audio engine, which only draws straight lines between samples.
+            let wav = voice.decode().resampled(PLAYBACK_RATE).to_wav();
             let handle = audio.add(AudioSource {
                 bytes: Arc::from(wav),
             });

@@ -11,6 +11,7 @@ pub mod config;
 pub mod microphone;
 mod panel;
 pub mod picture;
+mod resample;
 pub mod round;
 mod stage;
 mod visuals;

@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::config::{MAX_RECORD_SECS, VOICE_RATE};
+use super::resample::resample;
 
 /// The loudest sample [`VoiceClip::normalized`] leaves, from 0 to 1.
 const NORMALIZED_PEAK: f32 = 0.9;
@@ -34,48 +35,14 @@ impl VoiceClip {
             .fold(0.0f32, |peak, sample| peak.max(sample.abs()))
     }
 
-    /// The same sound at `rate` samples per second. Going down, each new sample averages the old
-    /// ones it covers, which keeps most of the too-high frequencies from folding back as noise.
+    /// The same sound at `rate` samples per second, through a sharp windowed-sinc low-pass
+    /// filter: going down, frequencies the new rate can't hold are removed rather than folded
+    /// back as noise, and going up adds nothing above the sound. Empty if either rate is zero.
     pub fn resampled(&self, rate: u32) -> Self {
-        if rate == self.rate || self.samples.is_empty() || self.rate == 0 || rate == 0 {
-            return Self {
-                rate,
-                samples: if self.rate == 0 || rate == 0 {
-                    Vec::new()
-                } else {
-                    self.samples.clone()
-                },
-            };
+        Self {
+            rate,
+            samples: resample(&self.samples, self.rate, rate),
         }
-        let ratio = f64::from(self.rate) / f64::from(rate);
-        let len = (self.samples.len() as f64 / ratio).floor() as usize;
-        let mut samples = Vec::with_capacity(len);
-        if ratio > 1.0 {
-            let mut prefix = Vec::with_capacity(self.samples.len() + 1);
-            prefix.push(0.0f64);
-            let mut sum = 0.0f64;
-            for &sample in &self.samples {
-                sum += f64::from(sample);
-                prefix.push(sum);
-            }
-            for i in 0..len {
-                let start = (i as f64 * ratio) as usize;
-                let end = (((i + 1) as f64 * ratio) as usize)
-                    .min(self.samples.len())
-                    .max(start + 1);
-                samples.push(((prefix[end] - prefix[start]) / (end - start) as f64) as f32);
-            }
-        } else {
-            for i in 0..len {
-                let position = i as f64 * ratio;
-                let index = position.floor() as usize;
-                let fraction = (position - index as f64) as f32;
-                let a = self.samples[index];
-                let b = self.samples.get(index + 1).copied().unwrap_or(a);
-                samples.push(a + (b - a) * fraction);
-            }
-        }
-        Self { rate, samples }
     }
 
     /// Turned up (or down) so the loudest sample is at 90%, by at most 30 dB, so every attempt
