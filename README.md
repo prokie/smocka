@@ -19,8 +19,11 @@ Download the zip for your system from the
   Silicon.
 - **Same network** (home Wi-Fi or LAN): join with the host's local address, such as
   `192.168.1.10`.
-- **Over the internet:** the host must forward **UDP port 5000** on their router to their
-  computer, and the others join with the host's public IP address.
+- **Over the internet:** the host's lobby shows a 4-letter **room code** (with a *Copy* button).
+  The others type it into the join field on the main menu. No port forwarding needed: the game
+  connects through a relay server (see [Relay server](#relay-server)). If the relay can't be
+  reached, the lobby says so. The host can then forward **UDP port 5000** on their router to their
+  computer, and the others join with the host's public IP address instead.
 
 ## Requirements
 
@@ -160,3 +163,61 @@ previous tag, grouped by its first word (Add…, Fix…, Remove…, everything e
 [git-cliff](https://git-cliff.org) using `cliff.toml`. So write commit messages as one-line,
 imperative summaries a player could read. To preview the notes before tagging, run
 `git cliff --unreleased`.
+
+## Relay server
+
+Online games use a small UDP relay (`crates/smocka-relay`) so players can join with a 4-letter
+room code instead of the host forwarding a port. The game uses `tallunden.duckdns.org:443` unless
+started with `--relay=host:port` (or `--relay=off` for LAN only); the default is
+`DEFAULT_RELAY_ADDR` in `src/config.rs`.
+
+To run your own relay on a Linux server as a systemd service, here on UDP port 5001:
+
+1. Build and install it (or take `smocka-relay` from the relay zip on the Releases page):
+   ```sh
+   cargo build -r -p smocka-relay
+   sudo install -m 0755 target/release/smocka-relay /usr/local/bin/smocka-relay
+   ```
+2. Stop any relay you started by hand, so the port is free (`sudo ss -ulnp | grep :5001` should
+   print nothing):
+   ```sh
+   pkill -f smocka-relay || true
+   ```
+3. Create the service. Ports above 1024 need no extra capabilities; `DynamicUser` runs it as a
+   throwaway unprivileged user:
+   ```sh
+   sudo tee /etc/systemd/system/smocka-relay.service > /dev/null <<'UNIT'
+   [Unit]
+   Description=Smocka UDP relay
+   After=network-online.target
+   Wants=network-online.target
+
+   [Service]
+   ExecStart=/usr/local/bin/smocka-relay --bind 0.0.0.0:5001
+   Restart=always
+   RestartSec=2
+   DynamicUser=yes
+
+   [Install]
+   WantedBy=multi-user.target
+   UNIT
+   sudo systemd-analyze verify /etc/systemd/system/smocka-relay.service
+   ```
+4. Start it now and on every boot:
+   ```sh
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now smocka-relay
+   ```
+   `journalctl -u smocka-relay -n 10` should show `smocka-relay listening on udp://0.0.0.0:5001`,
+   and rooms being created and joined after that.
+5. Let UDP traffic reach that port: open it in the server's firewall, and forward it on the
+   router. Players reach the relay at the port the game is given (443 by default), so either
+   forward external UDP 443 to the server's 5001, or bind the relay to the port players use.
+
+`smocka-relay --help` lists the options (`--bind`, `--max-rooms`).
+
+To update the relay after pulling changes to `crates/smocka-relay`:
+
+```sh
+cargo build -r -p smocka-relay && sudo install -m 0755 target/release/smocka-relay /usr/local/bin/smocka-relay && sudo systemctl restart smocka-relay
+```
