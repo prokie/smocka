@@ -13,7 +13,7 @@ use super::panel::{Panel, bars_played};
 use super::round::{MimicRound, MimicStage};
 use super::visuals::StageView;
 use crate::avatars::{
-    AVATAR_HEIGHT, AVATAR_WIDTH, MOUTH_IMAGE, MOUTH_OFFSET, MOUTH_SIZE, avatar_for,
+    AVATAR_HEIGHT, AVATAR_WIDTH, AVATARS, MOUTH_IMAGE, MOUTH_OFFSET, MOUTH_SIZE, avatar_for,
 };
 use crate::config::display::VIEW_HEIGHT;
 use crate::players::player_color;
@@ -51,6 +51,33 @@ pub(super) struct OnStage {
 #[derive(Component)]
 pub(super) struct Mouth;
 
+/// Preloaded avatar textures kept for the length of a Mimic match, so avatars don't reload from
+/// disk between attempts and rounds and are freed on exit.
+#[derive(Resource)]
+pub(super) struct AvatarAssets {
+    /// `(body, face)` for each entry in [`AVATARS`], in the same order.
+    avatars: Vec<(Handle<Image>, Handle<Image>)>,
+    mouth: Handle<Image>,
+}
+
+impl AvatarAssets {
+    fn images_for(&self, color: u8) -> (&Handle<Image>, &Handle<Image>) {
+        let (body, face) = &self.avatars[usize::from(color) % self.avatars.len()];
+        (body, face)
+    }
+}
+
+/// Preload every avatar's images when Mimic starts.
+pub(super) fn load_avatars(assets: Res<AssetServer>, mut commands: Commands) {
+    commands.insert_resource(AvatarAssets {
+        avatars: AVATARS
+            .iter()
+            .map(|avatar| (assets.load(avatar.body), assets.load(avatar.face)))
+            .collect(),
+        mouth: assets.load(MOUTH_IMAGE),
+    });
+}
+
 /// How big an avatar is `secs` after it starts popping up, as a share of its full size: it
 /// overshoots a little, then settles.
 pub fn pop_scale(secs: f32) -> f32 {
@@ -78,7 +105,7 @@ pub(super) fn update_stage(
     round: Option<Single<&MimicRound>>,
     view: Res<StageView>,
     panel: Res<Panel>,
-    assets: Res<AssetServer>,
+    avatar_assets: Res<AvatarAssets>,
     mut avatars: Query<(Entity, &OnStage, &mut Transform), Without<Mouth>>,
     mut mouths: Query<&mut Transform, (With<Mouth>, Without<OnStage>)>,
     mut commands: Commands,
@@ -104,6 +131,7 @@ pub(super) fn update_stage(
     };
     if !on_stage {
         let avatar = avatar_for(attempt.color);
+        let (body, face) = avatar_assets.images_for(attempt.color);
         debug!(
             "{}'s avatar ({}) takes the Mimic stage",
             attempt.name, avatar.name
@@ -115,7 +143,7 @@ pub(super) fn update_stage(
             Sprite {
                 custom_size: Some(size),
                 color: player_color(attempt.color),
-                ..Sprite::from_image(assets.load(avatar.body))
+                ..Sprite::from_image(body.clone())
             },
             Transform::from_translation(AVATAR_POSITION.extend(AVATAR_Z))
                 .with_scale(Vec3::splat(0.0)),
@@ -123,7 +151,7 @@ pub(super) fn update_stage(
                 (
                     Sprite {
                         custom_size: Some(size),
-                        ..Sprite::from_image(assets.load(avatar.face))
+                        ..Sprite::from_image(face.clone())
                     },
                     Transform::from_xyz(0.0, 0.0, 0.01),
                 ),
@@ -131,7 +159,7 @@ pub(super) fn update_stage(
                     Mouth,
                     Sprite {
                         custom_size: Some(MOUTH_SIZE),
-                        ..Sprite::from_image(assets.load(MOUTH_IMAGE))
+                        ..Sprite::from_image(avatar_assets.mouth.clone())
                     },
                     Transform::from_translation(MOUTH_OFFSET.extend(0.02)).with_scale(Vec3::new(
                         1.0,

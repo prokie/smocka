@@ -102,13 +102,15 @@ impl VoiceSource for Microphone {
         if self.stream.is_none() || !self.shared.recording.swap(false, Ordering::AcqRel) {
             return None;
         }
-        let samples = std::mem::take(
-            &mut *self
-                .shared
-                .samples
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        // Copy out and clear instead of taking the Vec so its pre-allocated capacity stays intact
+        // across rounds and the audio callback never reallocates.
+        let mut guard = self
+            .shared
+            .samples
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let samples = guard.clone();
+        guard.clear();
         Some(VoiceClip {
             rate: self.rate,
             samples,
@@ -130,6 +132,12 @@ fn open_stream(shared: &Arc<Shared>) -> Result<(cpal::Stream, u32, String), Stri
     let rate = config.sample_rate();
     let channels = usize::from(config.channels());
     let max_samples = (MAX_RECORD_SECS * 1.5 * rate as f32) as usize;
+    // Pre-allocate before starting the stream so the real-time audio callback never reallocates.
+    shared
+        .samples
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .reserve_exact(max_samples);
     let stream_config = config.config();
     let input = Input {
         device: &device,
@@ -197,7 +205,7 @@ impl Input<'_> {
                         / frame.len() as f32;
                     peak = peak.max(mono.abs());
                     if let Some(samples) = kept.as_mut()
-                        && samples.len() < max_samples
+                        && samples.len() < max_samples.min(samples.capacity())
                     {
                         samples.push(mono);
                     }

@@ -891,6 +891,17 @@ fn record_attempt(
         return;
     }
     let recording_now = matches!(round.stage, MimicStage::Record | MimicStage::Collect);
+    if recording.left.is_some() && (!recording_now || recording.round != Some(round.round)) {
+        // The round moved past collecting (or on to a new round) before this recording finished:
+        // stop and discard it instead of sending a late attempt or tagging it for the next round.
+        recording.left = None;
+        if recording.started
+            && let Some(voice) = voice.as_mut()
+        {
+            voice.0.stop();
+        }
+        recording.started = false;
+    }
     if recording.left.is_none() && recording_now && recording.round != Some(round.round) {
         recording.round = Some(round.round);
         recording.left = Some(round.record_secs);
@@ -924,34 +935,42 @@ fn record_attempt(
     } else {
         None
     };
+    let attempt_round = recording.round.unwrap_or(round.round);
     let encoded = clip.map(|clip| {
         if clip.peak() <= f32::EPSILON {
             warn!(
-                "The Mimic attempt for round {} is silent: is the microphone muted or blocked?",
-                round.round
+                "The Mimic attempt for round {attempt_round} is silent: is the microphone muted or blocked?"
             );
         } else {
             debug!(
-                "Recorded a Mimic attempt for round {} ({:.1} s)",
-                round.round,
+                "Recorded a Mimic attempt for round {attempt_round} ({:.1} s)",
                 clip.secs()
             );
         }
         EncodedVoice::encode(&clip)
     });
     commands.queue(SubmitAttempt {
-        round: round.round,
+        round: attempt_round,
         voice: encoded,
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use lightyear::prelude::PeerId;
+    use std::time::Duration;
 
-    use super::{HeardAttempts, MimicTotal, load_clip, mimic_placements};
-    use crate::minigames::mimic::audio::EncodedVoice;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    use lightyear::prelude::{Client, Connected, LocalId, PeerId, RemoteId};
+
+    use super::{
+        HeardAttempts, LocalRecording, MimicRound, MimicStage, MimicTotal, load_clip,
+        mimic_placements, record_attempt,
+    };
+    use crate::minigames::mimic::audio::{EncodedVoice, VoiceClip};
     use crate::minigames::mimic::config::{CLIPS, MAX_RECORD_SECS};
+    use crate::minigames::mimic::voice::{CannedVoice, VoiceInput};
+    use crate::minigames::outcome::Participants;
 
     fn total(id: u64, points: u32) -> MimicTotal {
         MimicTotal {
@@ -1003,5 +1022,81 @@ mod tests {
                 clip.name
             );
         }
+    }
+
+    fn recording_world(me: PeerId, stage: MimicStage) -> World {
+        let mut world = World::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_millis(100));
+        world.insert_resource(time);
+        world.insert_resource(HeardAttempts::default());
+        world.insert_resource(LocalRecording::default());
+        world.insert_resource(VoiceInput(Box::new(CannedVoice::new(VoiceClip {
+            rate: 12_000,
+            samples: vec![0.5; 1200],
+        }))));
+        world.spawn((Client, Connected, LocalId(me), RemoteId(PeerId::Server)));
+        world.spawn(Participants(vec![me]));
+        world.spawn(MimicRound {
+            round: 1,
+            total_rounds: 3,
+            clip: 0,
+            clip_secs: 1.0,
+            plays: 0,
+            lead_in: 0.0,
+            stage,
+            step: 1,
+            step_secs: 2.0,
+            record_secs: 2.0,
+            submitted: Vec::new(),
+            scores: Vec::new(),
+            totals: Vec::new(),
+        });
+        world
+    }
+
+    #[test]
+    fn a_recording_still_running_after_collect_is_discarded() {
+        let me = PeerId::Netcode(1);
+        let mut world = recording_world(me, MimicStage::Record);
+        world.run_system_once(record_attempt).unwrap();
+        assert!(world.resource::<LocalRecording>().left.is_some());
+
+        // Host timed out Collect and moved to Original while this peer was still recording.
+        world
+            .query::<&mut MimicRound>()
+            .single_mut(&mut world)
+            .unwrap()
+            .stage = MimicStage::Original;
+        world.run_system_once(record_attempt).unwrap();
+
+        assert!(world.resource::<LocalRecording>().left.is_none());
+        assert!(world.resource::<VoiceInput>().0.peek(0).is_none());
+        assert!(world.resource::<HeardAttempts>().get(1, me).is_none());
+    }
+
+    #[test]
+    fn a_recording_from_an_earlier_round_is_replaced_when_the_next_round_starts() {
+        let me = PeerId::Netcode(1);
+        let mut world = recording_world(me, MimicStage::Record);
+        world.run_system_once(record_attempt).unwrap();
+        assert_eq!(world.resource::<LocalRecording>().round, Some(1));
+
+        // Round 2 starts recording before round 1's local timer ran out.
+        {
+            let mut round = world
+                .query::<&mut MimicRound>()
+                .single_mut(&mut world)
+                .unwrap();
+            round.round = 2;
+            round.stage = MimicStage::Record;
+        }
+        world.run_system_once(record_attempt).unwrap();
+
+        let state = world.resource::<LocalRecording>();
+        assert_eq!(state.round, Some(2));
+        assert!(state.left.is_some());
+        assert!(world.resource::<HeardAttempts>().get(1, me).is_none());
+        assert!(world.resource::<HeardAttempts>().get(2, me).is_none());
     }
 }

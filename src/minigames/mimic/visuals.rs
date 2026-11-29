@@ -13,14 +13,14 @@ use lightyear::prelude::*;
 use super::PHASE;
 use super::config::CLIPS;
 use super::microphone::Microphone;
-use super::panel::{new_panel, update_panel};
+use super::panel::{Panel, new_panel, update_panel};
 use super::round::{AttemptScore, HeardAttempts, MimicRound, MimicStage};
-use super::stage::update_stage;
+use super::stage::{AvatarAssets, load_avatars, update_stage};
 use super::voice::VoiceInput;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use crate::minigames::outcome::Participants;
-use crate::players::{local_peer_id, player_color};
+use crate::players::{Player, local_peer_id, player_color};
 use crate::sound::play_sound;
 
 const BACKDROP_IMAGE: &str = "minigames/mimic/backdrop.png";
@@ -109,9 +109,15 @@ impl Plugin for MimicVisualsPlugin {
         app.add_systems(Startup, load_sounds);
         app.add_systems(
             OnEnter(PHASE),
-            (open_microphone, spawn_scene, spawn_hud, reset_view),
+            (
+                open_microphone,
+                load_avatars,
+                spawn_scene,
+                spawn_hud,
+                reset_view,
+            ),
         );
-        app.add_systems(OnExit(PHASE), close_microphone);
+        app.add_systems(OnExit(PHASE), (close_microphone, cleanup_visuals));
         app.add_systems(
             Update,
             (
@@ -143,6 +149,11 @@ fn open_microphone(mut commands: Commands) {
 fn close_microphone(mut commands: Commands) {
     debug!("Closing the microphone after Mimic");
     commands.remove_resource::<VoiceInput>();
+}
+
+fn cleanup_visuals(mut commands: Commands) {
+    commands.remove_resource::<Panel>();
+    commands.remove_resource::<AvatarAssets>();
 }
 
 fn reset_view(mut view: ResMut<StageView>) {
@@ -357,6 +368,7 @@ fn play_attempt(
 /// What the title and the line under it say.
 pub fn headline(
     round: &MimicRound,
+    present: &[PeerId],
     elapsed: f32,
     playing: bool,
     revealed: bool,
@@ -380,7 +392,9 @@ pub fn headline(
             let waiting: Vec<&str> = round
                 .totals
                 .iter()
-                .filter(|total| !round.submitted.contains(&total.player))
+                .filter(|total| {
+                    present.contains(&total.player) && !round.submitted.contains(&total.player)
+                })
                 .map(|total| total.name.as_str())
                 .collect();
             let line = if waiting.is_empty() {
@@ -420,6 +434,7 @@ fn set_text(text: &mut Text, content: String) {
 fn update_hud(
     round: Option<Single<&MimicRound>>,
     participants: Single<&Participants>,
+    players: Query<&Player>,
     local: Query<&LocalId, (With<Client>, With<Connected>)>,
     voice: Option<Res<VoiceInput>>,
     view: Res<StageView>,
@@ -429,7 +444,8 @@ fn update_hud(
         return;
     };
     let playing = local_peer_id(&local).is_some_and(|me| participants.contains(me));
-    let (title, subtitle) = headline(&round, view.elapsed, playing, view.revealed);
+    let present: Vec<PeerId> = players.iter().map(|player| player.id).collect();
+    let (title, subtitle) = headline(&round, &present, view.elapsed, playing, view.revealed);
     let mut totals: Vec<_> = round.totals.iter().collect();
     totals.sort_by_key(|total| std::cmp::Reverse(total.points));
     let lines: Vec<String> = totals
@@ -607,21 +623,37 @@ mod tests {
 
     #[test]
     fn the_headline_follows_the_round() {
+        let present = [PeerId::Netcode(1), PeerId::Netcode(2)];
         assert_eq!(
-            headline(&round(MimicStage::Listen(0)), 0.0, true, false),
+            headline(&round(MimicStage::Listen(0)), &present, 0.0, true, false),
             ("Listen!".into(), "Police siren".into())
         );
-        assert_eq!(headline(&round(MimicStage::Ready), 0.5, true, false).1, "3");
         assert_eq!(
-            headline(&round(MimicStage::Collect), 0.0, true, false).1,
+            headline(&round(MimicStage::Ready), &present, 0.5, true, false).1,
+            "3"
+        );
+        assert_eq!(
+            headline(&round(MimicStage::Collect), &present, 0.0, true, false).1,
             "Waiting for Bo"
+        );
+        // If Bo disconnected, Collect doesn't claim to be waiting for them.
+        assert_eq!(
+            headline(
+                &round(MimicStage::Collect),
+                &[PeerId::Netcode(1)],
+                0.0,
+                true,
+                false
+            )
+            .1,
+            ""
         );
         let attempt = round(MimicStage::Attempt(0));
         assert_eq!(
-            headline(&attempt, 0.5, true, false),
+            headline(&attempt, &present, 0.5, true, false),
             ("Bo's attempt".into(), "...".into())
         );
-        assert_eq!(headline(&attempt, 2.5, true, true).1, "64 points");
+        assert_eq!(headline(&attempt, &present, 2.5, true, true).1, "64 points");
     }
 
     #[test]

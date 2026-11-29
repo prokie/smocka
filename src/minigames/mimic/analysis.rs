@@ -222,12 +222,13 @@ fn pitch(window: &[f32]) -> Option<f32> {
     while lag < longest && normalised[lag + 1] < normalised[lag] {
         lag += 1;
     }
-    // Between samples: the bottom of a parabola through the dip and its neighbours.
+    // Between samples: the bottom of a parabola through the dip and its neighbours, only when
+    // `lag` is a true local minimum (not falling off below `shortest`).
     let exact = if lag > 1 && lag < longest {
         let (a, b, c) = (normalised[lag - 1], normalised[lag], normalised[lag + 1]);
         let curve = a - 2.0 * b + c;
-        if curve.abs() > 1e-9 {
-            lag as f32 + 0.5 * (a - c) / curve
+        if a >= b && c >= b && curve > 1e-9 {
+            lag as f32 + (0.5 * (a - c) / curve).clamp(-0.5, 0.5)
         } else {
             lag as f32
         }
@@ -538,5 +539,23 @@ mod tests {
             &Features::of(&tune(&[(300.0, 0.5)])),
         );
         assert!(full.length < 50, "{full:?}");
+    }
+
+    #[test]
+    fn tones_above_the_highest_pitch_never_produce_nan() {
+        // Above MAX_PITCH (2000 Hz): the YIN dip falls below `shortest`, so `lag == shortest`
+        // isn't a local minimum and must not extrapolate a negative or NaN pitch.
+        for hz in [2200.0, 2400.0, 3000.0] {
+            let high = tune(&[(hz, 0.4)]);
+            let features = Features::of(&high);
+            assert!(!features.is_silent());
+            for frame in &features.frames {
+                if let Some(pitch) = frame.pitch {
+                    assert!(pitch.is_finite(), "non-finite pitch {pitch} for {hz} Hz");
+                }
+            }
+            let result = compare(&Features::of(&tune(&MELODY)), &features);
+            assert!(result.score <= 100);
+        }
     }
 }
