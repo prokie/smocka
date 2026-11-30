@@ -29,6 +29,11 @@ pub struct Paddle {
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct PaddlePosition(pub f32);
 
+/// Host-only copy of where the paddle was at the start of the current fixed tick, before it moved,
+/// so shaped paddle hit detection compares against its previous contour.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct PreviousPaddlePosition(pub f32);
+
 impl Ease for PaddlePosition {
     fn interpolating_curve_unbounded(start: Self, end: Self) -> impl Curve<Self> {
         FunctionCurve::new(Interval::UNIT, move |t| {
@@ -82,6 +87,7 @@ pub fn spawn_paddle(
             shape,
         },
         PaddlePosition(0.0),
+        PreviousPaddlePosition(0.0),
         Lives(lives),
         DespawnOnExit(PHASE),
         Replicate::to_clients(NetworkTarget::All),
@@ -97,17 +103,26 @@ pub fn spawn_paddle(
     ));
 }
 
+type SimulatedPaddles<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Paddle,
+        &'static mut PaddlePosition,
+        Option<&'static mut PreviousPaddlePosition>,
+        &'static ActionState<RoyaleInput>,
+    ),
+    Without<Interpolated>,
+>;
+
 /// Runs on the host for every paddle, and on each player's machine for their own (the one it
 /// predicts). Everyone else's is interpolated there, so it's left alone. Lightyear re-runs it
 /// during rollback, so it only reads the input and the position.
-fn move_paddles(
-    time: Res<Time>,
-    mut paddles: Query<
-        (&Paddle, &mut PaddlePosition, &ActionState<RoyaleInput>),
-        Without<Interpolated>,
-    >,
-) {
-    for (paddle, mut position, input) in &mut paddles {
+fn move_paddles(time: Res<Time>, mut paddles: SimulatedPaddles) {
+    for (paddle, mut position, previous, input) in &mut paddles {
+        if let Some(mut previous) = previous {
+            previous.0 = position.0;
+        }
         let along = step_paddle_with_shape(
             position.0,
             paddle.shape,

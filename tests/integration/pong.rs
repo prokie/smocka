@@ -334,3 +334,68 @@ fn players_pick_paddle_shapes_on_the_setup_screen_and_play_with_them_in_pong() {
         })
     });
 }
+
+#[test]
+fn a_moving_wedge_paddle_never_lets_an_incoming_ball_through() {
+    use smocka::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
+    use smocka::minigames::two_player_pong::ball::BallVelocity;
+    use smocka::minigames::two_player_pong::config::PADDLE_X_OFFSET;
+    use smocka::session::OpenMinigameSetup;
+
+    let (mut host, mut client, _) = connected_pair();
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| app.players() == 2)
+    });
+
+    OpenMinigameSetup(Minigame::TwoPlayerPong).apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Setup(Minigame::TwoPlayerPong)))
+    });
+    PickPaddleShape(PaddleShape::Wedge).apply(host.0.world_mut());
+    host.start_minigame(Minigame::TwoPlayerPong);
+    wait_for_paddles(&mut host, &mut client);
+
+    // Wait for the countdown to finish so FixedUpdate is actively stepping paddles and the ball.
+    update_until(&mut [&mut host, &mut client], |apps| {
+        ball_position(apps[0]).is_some_and(|pos| pos != Vec2::ZERO)
+    });
+
+    // Position the left Wedge paddle at y = -12 and the ball just in front of its sloped face
+    // heading straight into it while the host slides the Wedge upward.
+    {
+        let world = host.0.world_mut();
+        for (paddle, mut pos) in world
+            .query::<(&Paddle, &mut PaddlePosition)>()
+            .iter_mut(world)
+        {
+            if hosts(paddle.owner) {
+                pos.0 = Vec2::new(-PADDLE_X_OFFSET, -12.0);
+            }
+        }
+        for (mut pos, mut vel) in world
+            .query_filtered::<(&mut BallPosition, &mut BallVelocity), With<Ball>>()
+            .iter_mut(world)
+        {
+            pos.0 = Vec2::new(-PADDLE_X_OFFSET + 10.1, 0.0);
+            vel.0 = Vec2::new(-200.0, 0.0);
+        }
+    }
+    hold(&mut host, KeyCode::KeyW);
+
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(250));
+
+    let vel_x = host
+        .0
+        .world_mut()
+        .query_filtered::<&BallVelocity, With<Ball>>()
+        .iter(host.0.world())
+        .next()
+        .map(|v| v.0.x);
+    assert!(
+        vel_x.is_some_and(|vx| vx > 0.0) && score(&mut host) == Some(PongScore::default()),
+        "moving Wedge let the ball tunnel through! vel_x={vel_x:?}, score={:?}, ball={:?}",
+        score(&mut host),
+        ball_position(&mut host),
+    );
+}

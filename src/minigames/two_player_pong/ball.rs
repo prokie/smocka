@@ -9,7 +9,7 @@ use super::collisions::{bounce_off_paddle_with_shape, bounce_off_walls, hits_pad
 use super::config::{
     BALL_HIT_SPEEDUP, BALL_MAX_SPEED, BALL_SERVE_MAX_ANGLE, BALL_SERVE_MIN_ANGLE, BALL_SERVE_SPEED,
 };
-use super::paddles::{Paddle, PaddlePosition, Side};
+use super::paddles::{Paddle, PaddlePosition, PreviousPaddlePosition, Side};
 use crate::minigames::pong_paddle::PaddleShape;
 use crate::network::is_host;
 use crate::party::PartyStats;
@@ -85,11 +85,18 @@ fn move_ball(
     time: Res<Time>,
     mut party_stats: Option<ResMut<PartyStats>>,
     mut balls: Query<(&mut BallPosition, &mut BallVelocity)>,
-    paddles: Query<(&Paddle, &PaddlePosition)>,
+    paddles: Query<(&Paddle, &PaddlePosition, Option<&PreviousPaddlePosition>)>,
 ) {
-    let paddles: Vec<(PeerId, Vec2, PaddleShape)> = paddles
+    let paddles: Vec<(PeerId, Vec2, Vec2, PaddleShape)> = paddles
         .iter()
-        .map(|(paddle, position)| (paddle.owner, position.0, paddle.shape))
+        .map(|(paddle, position, previous)| {
+            (
+                paddle.owner,
+                previous.map_or(position.0, |prev| prev.0),
+                position.0,
+                paddle.shape,
+            )
+        })
         .collect();
     for (mut position, mut velocity) in &mut balls {
         let (next_pos, next_vel, hit_owner) = step_ball_shaped(
@@ -118,20 +125,24 @@ pub fn serve_velocity(side: Side, rng: &mut impl RngExt) -> Vec2 {
 }
 
 /// The ball's next position, velocity, and (if it bounced off a paddle) that paddle's owner after
-/// moving for `dt` seconds past shaped `paddles`.
+/// moving for `dt` seconds past shaped `paddles` `(owner, previous_pos, current_pos, shape)`.
 fn step_ball_shaped(
     position: Vec2,
     velocity: Vec2,
-    paddles: impl IntoIterator<Item = (PeerId, Vec2, PaddleShape)>,
+    paddles: impl IntoIterator<Item = (PeerId, Vec2, Vec2, PaddleShape)>,
     dt: f32,
 ) -> (Vec2, Vec2, Option<PeerId>) {
     let previous = position;
     let (position, mut velocity) = bounce_off_walls(position + velocity * dt, velocity);
 
     let mut hit_owner = None;
-    if let Some((owner, paddle, shape)) = paddles.into_iter().find(|&(_, paddle, shape)| {
-        hits_paddle_with_shape(previous, position, velocity, paddle, shape)
-    }) {
+    if let Some((owner, _, paddle, shape)) =
+        paddles
+            .into_iter()
+            .find(|&(_, prev_paddle, paddle, shape)| {
+                hits_paddle_with_shape(previous, position, velocity, prev_paddle, paddle, shape)
+            })
+    {
         velocity = bounce_off_paddle_with_shape(position, velocity, paddle, shape);
         velocity = (velocity * BALL_HIT_SPEEDUP).clamp_length_max(BALL_MAX_SPEED);
         hit_owner = Some(owner);
@@ -152,7 +163,7 @@ fn step_ball(
         velocity,
         paddles
             .into_iter()
-            .map(|paddle| (PeerId::Local(0), paddle, PaddleShape::Classic)),
+            .map(|paddle| (PeerId::Local(0), paddle, paddle, PaddleShape::Classic)),
         dt,
     );
     (pos, vel)

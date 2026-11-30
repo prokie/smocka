@@ -7,7 +7,7 @@ use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
 
 use super::arena::{Side, Sides, seats, serve_velocity, step_ball};
-use super::paddles::{Lives, Paddle, PaddlePosition, spawn_paddle};
+use super::paddles::{Lives, Paddle, PaddlePosition, PreviousPaddlePosition, spawn_paddle};
 use super::{LIVES_SETTING, PHASE, RoyaleRules, RoyaleSystems};
 use crate::minigames::countdown::StartTick;
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
@@ -185,11 +185,13 @@ fn count_down_to_the_start(
 
 /// The paddles and walls the ball can meet this tick.
 fn sides(paddles: &Query<PaddleState>, walls: &Query<&Wall>) -> Sides {
-    let with_paddles = paddles
-        .iter()
-        .fold(Sides::default(), |sides, (_, paddle, position, _)| {
-            sides.with_shaped_paddle(paddle.side, position.0, paddle.shape)
-        });
+    let with_paddles = paddles.iter().fold(
+        Sides::default(),
+        |sides, (_, paddle, position, previous, _)| {
+            let prev_along = previous.map_or(position.0, |prev| prev.0);
+            sides.with_shaped_paddle_step(paddle.side, prev_along, position.0, paddle.shape)
+        },
+    );
     walls
         .iter()
         .fold(with_paddles, |sides, wall| sides.with_wall(wall.0))
@@ -199,6 +201,7 @@ type PaddleState = (
     Entity,
     &'static Paddle,
     &'static PaddlePosition,
+    Option<&'static PreviousPaddlePosition>,
     &'static mut Lives,
 );
 
@@ -224,9 +227,9 @@ fn move_ball(
         velocity.0 = step.velocity;
         if let Some(hit_side) = step.hit_paddle
             && let Some(stats) = party_stats.as_deref_mut()
-            && let Some((_, paddle, _, _)) = paddles
+            && let Some((_, paddle, _, _, _)) = paddles
                 .iter()
-                .find(|(_, paddle, _, _)| paddle.side == hit_side)
+                .find(|(_, paddle, _, _, _)| paddle.side == hit_side)
         {
             stats.record_paddle_save(paddle.owner);
         }
@@ -235,9 +238,9 @@ fn move_ball(
         };
 
         let mut still_in = None;
-        if let Some((entity, paddle, _, mut lives)) = paddles
+        if let Some((entity, paddle, _, _, mut lives)) = paddles
             .iter_mut()
-            .find(|(_, paddle, _, _)| paddle.side == side)
+            .find(|(_, paddle, _, _, _)| paddle.side == side)
         {
             lives.0 = lives.0.saturating_sub(1);
             if lives.0 > 0 {
@@ -264,8 +267,8 @@ fn move_ball(
         let mut rng = rand::rng();
         let remaining: Vec<Side> = paddles
             .iter()
-            .filter(|(_, _, _, lives)| lives.0 > 0)
-            .map(|(_, paddle, _, _)| paddle.side)
+            .filter(|(_, _, _, _, lives)| lives.0 > 0)
+            .map(|(_, paddle, _, _, _)| paddle.side)
             .collect();
         position.0 = Vec2::ZERO;
         velocity.0 = match still_in.or_else(|| remaining.choose(&mut rng).copied()) {

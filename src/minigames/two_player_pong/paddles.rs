@@ -37,6 +37,12 @@ pub enum Side {
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct PaddlePosition(pub Vec2);
 
+/// Host-only copy of where the paddle was at the start of the current fixed tick, before it moved,
+/// so shaped paddle hit detection checks the ball's previous position against the paddle's
+/// previous contour.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct PreviousPaddlePosition(pub Vec2);
+
 impl Ease for PaddlePosition {
     fn interpolating_curve_unbounded(start: Self, end: Self) -> impl Curve<Self> {
         FunctionCurve::new(Interval::UNIT, move |t| {
@@ -166,6 +172,7 @@ fn spawn_paddle(
         },
         DespawnOnExit(PHASE),
         PaddlePosition(Vec2::new(side.x_pos(), 0.0)),
+        PreviousPaddlePosition(Vec2::new(side.x_pos(), 0.0)),
         Replicate::to_clients(NetworkTarget::All),
         PredictionTarget::to_clients(NetworkTarget::Single(owner)),
         InterpolationTarget::to_clients(NetworkTarget::from_exclude(
@@ -182,9 +189,17 @@ fn spawn_paddle(
 /// re-runs it during rollback, so it must only depend on the input and the current position.
 fn move_paddles(
     time: Res<Time>,
-    mut paddles: Query<(&Paddle, &mut PaddlePosition, &ActionState<PongInput>)>,
+    mut paddles: Query<(
+        &Paddle,
+        &mut PaddlePosition,
+        Option<&mut PreviousPaddlePosition>,
+        &ActionState<PongInput>,
+    )>,
 ) {
-    for (paddle, mut position, input) in &mut paddles {
+    for (paddle, mut position, previous, input) in &mut paddles {
+        if let Some(mut previous) = previous {
+            previous.0 = position.0;
+        }
         let y = step_with_shape(position.0.y, paddle.shape, input.0, time.delta_secs());
         position.set_if_neq(PaddlePosition(Vec2::new(position.0.x, y)));
     }

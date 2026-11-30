@@ -29,18 +29,34 @@ fn geometry(paddle: Vec2, shape: PaddleShape) -> PaddleGeometry {
 /// front face of a [`PaddleShape::Classic`] paddle at `paddle`.
 #[cfg(test)]
 pub fn hits_paddle(previous: Vec2, ball: Vec2, velocity: Vec2, paddle: Vec2) -> bool {
-    hits_paddle_with_shape(previous, ball, velocity, paddle, PaddleShape::Classic)
+    hits_paddle_with_shape(
+        previous,
+        ball,
+        velocity,
+        paddle,
+        paddle,
+        PaddleShape::Classic,
+    )
 }
 
-/// Shape-aware version of [`hits_paddle`].
+/// Shape-aware version of [`hits_paddle`], accounting for the paddle moving from
+/// `previous_paddle` to `paddle` during this tick.
 pub fn hits_paddle_with_shape(
     previous: Vec2,
     ball: Vec2,
     velocity: Vec2,
+    previous_paddle: Vec2,
     paddle: Vec2,
     shape: PaddleShape,
 ) -> bool {
-    hits_paddle_shape(geometry(paddle, shape), previous, ball, velocity, BALL_SIZE)
+    hits_paddle_shape(
+        geometry(paddle, shape),
+        previous_paddle,
+        previous,
+        ball,
+        velocity,
+        BALL_SIZE,
+    )
 }
 
 /// Same speed, aimed by where it hit a [`PaddleShape::Classic`] paddle: the centre sends it

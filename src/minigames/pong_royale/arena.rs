@@ -93,11 +93,20 @@ pub fn serve_velocity(side: Side, rng: &mut impl RngExt) -> Vec2 {
     (side.normal() * angle.cos() + side.tangent() * either_way * angle.sin()) * BALL_SERVE_SPEED
 }
 
-/// What's at each side of the arena this tick: a paddle (`along`, shape), or a wall. A side with
-/// neither is an open goal.
+/// One paddle's motion and shape for this tick: where it started (`previous_along`), where it is
+/// now (`along`), and its [`PaddleShape`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaddleStep {
+    pub previous_along: f32,
+    pub along: f32,
+    pub shape: PaddleShape,
+}
+
+/// What's at each side of the arena this tick: a paddle, or a wall. A side with neither is an open
+/// goal.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sides {
-    paddles: [Option<(f32, PaddleShape)>; 4],
+    paddles: [Option<PaddleStep>; 4],
     walls: [bool; 4],
 }
 
@@ -110,8 +119,22 @@ impl Sides {
         self.with_shaped_paddle(side, along, PaddleShape::Classic)
     }
 
-    pub fn with_shaped_paddle(mut self, side: Side, along: f32, shape: PaddleShape) -> Self {
-        self.paddles[Self::index(side)] = Some((along, shape));
+    pub fn with_shaped_paddle(self, side: Side, along: f32, shape: PaddleShape) -> Self {
+        self.with_shaped_paddle_step(side, along, along, shape)
+    }
+
+    pub fn with_shaped_paddle_step(
+        mut self,
+        side: Side,
+        previous_along: f32,
+        along: f32,
+        shape: PaddleShape,
+    ) -> Self {
+        self.paddles[Self::index(side)] = Some(PaddleStep {
+            previous_along,
+            along,
+            shape,
+        });
         self
     }
 
@@ -120,7 +143,7 @@ impl Sides {
         self
     }
 
-    pub fn paddle(&self, side: Side) -> Option<(f32, PaddleShape)> {
+    pub fn paddle(&self, side: Side) -> Option<PaddleStep> {
         self.paddles[Self::index(side)]
     }
 
@@ -157,10 +180,11 @@ pub fn step_ball(position: Vec2, velocity: Vec2, sides: &Sides, dt: f32) -> Step
     }
     let mut hit_paddle = None;
     for side in Side::ALL {
-        if let Some((along, shape)) = sides.paddle(side)
-            && hits_paddle_shaped(side, along, shape, previous, position, velocity)
+        if let Some(paddle) = sides.paddle(side)
+            && hits_paddle_shaped_step(side, paddle, previous, position, velocity)
         {
-            velocity = bounce_off_paddle_shaped(side, along, shape, position, velocity);
+            velocity =
+                bounce_off_paddle_shaped(side, paddle.along, paddle.shape, position, velocity);
             velocity = (velocity * BALL_HIT_SPEEDUP).clamp_length_max(BALL_MAX_SPEED);
             hit_paddle = Some(side);
         }
@@ -278,8 +302,30 @@ pub fn hits_paddle_shaped(
     ball: Vec2,
     velocity: Vec2,
 ) -> bool {
+    hits_paddle_shaped_step(
+        side,
+        PaddleStep {
+            previous_along: along,
+            along,
+            shape,
+        },
+        previous,
+        ball,
+        velocity,
+    )
+}
+
+/// Shape- and motion-aware version of [`hits_paddle`].
+pub fn hits_paddle_shaped_step(
+    side: Side,
+    paddle: PaddleStep,
+    previous: Vec2,
+    ball: Vec2,
+    velocity: Vec2,
+) -> bool {
     hits_paddle_shape(
-        paddle_geometry(side, along, shape),
+        paddle_geometry(side, paddle.along, paddle.shape),
+        side.paddle_centre(paddle.previous_along),
         previous,
         ball,
         velocity,
