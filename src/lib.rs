@@ -1,4 +1,5 @@
 pub mod app_state;
+pub mod art_studio;
 pub mod avatars;
 pub mod camera;
 pub mod config;

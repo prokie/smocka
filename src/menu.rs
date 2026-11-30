@@ -294,10 +294,10 @@ impl Plugin for MenuPlugin {
     }
 }
 
-/// Puts [`UI_FONT`] in place of Bevy's default font, which every text uses unless it picks
-/// another. Must run before `bevy_text` first reads the fonts (in `PostUpdate`): it doesn't notice
-/// a font replaced later.
-fn use_ui_font(mut fonts: ResMut<Assets<Font>>) {
+/// Puts the bundled Fira Mono font in place of Bevy's default font, which every text uses unless
+/// it picks another. Must run before `bevy_text` first reads the fonts (in `PostUpdate`): it
+/// doesn't notice a font replaced later.
+pub fn use_ui_font(mut fonts: ResMut<Assets<Font>>) {
     if let Err(error) = fonts.insert(AssetId::default(), Font::from_bytes(UI_FONT.to_vec())) {
         error!("Couldn't use the UI font, keeping Bevy's: {error}");
         return;

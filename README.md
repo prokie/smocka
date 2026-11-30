@@ -46,6 +46,7 @@ cargo run -- join 192.168.1.10   # join another machine (port 5000 unless given)
 cargo run -- host --name=Ada     # play as "Ada" this time, without changing the saved name
 cargo run -- join --mute         # play without sound
 cargo run -- join --lag=poor     # play as if over a bad internet connection (see below)
+cargo run -- art                 # open the live-reloading Art Studio window
 ```
 
 To test two players on one machine, `tools/dev.sh` builds once and starts a host on the left half
@@ -113,7 +114,10 @@ whose tile shows the picked track: `racing/<track>_thumbnail.png`. `assets/menu/
 settings icon on the tiles.
 
 The placeholders come from `python3 tools/make_art.py`, which makes the thumbnails from the
-minigames' art, so replacing the art and running it again updates them. Each racing track's art
+minigames' art, so replacing the art and running it again updates them. Run `cargo run -- art` to
+open the Art Studio window, drag any image from `assets/` onto a `640×360` canvas, test player
+colour tints and layering, and watch sprites hot-reload live whenever you save a PNG or re-run
+`tools/make_art.py`. Each racing track's art
 (`racing/figure_eight.png`, `racing/oval.png`) must match its `Layout` in
 `src/minigames/racing/track.rs`, as must the copy of those layouts in the script; press `F3` in a
 race to check. Boost pads aren't in the track art: the game draws `racing/boost_pad.png` wherever
