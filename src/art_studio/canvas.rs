@@ -4,6 +4,7 @@
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::ScalingMode;
+use bevy::ecs::system::SystemParam;
 use bevy::image::ImageSampler;
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::input_focus::InputFocus;
@@ -743,24 +744,37 @@ pub fn deselect_on_empty_canvas_click(
     }
 }
 
+/// Bundled viewport and camera state for [`handle_canvas_pan_and_zoom`].
+#[derive(SystemParam)]
+pub struct CanvasPanZoomParams<'w, 's> {
+    window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
+    viewport:
+        Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<CanvasViewport>>,
+    pan: ResMut<'w, PanState>,
+    view: ResMut<'w, CanvasView>,
+    camera: Single<
+        'w,
+        's,
+        (
+            &'static Camera,
+            &'static GlobalTransform,
+            &'static mut Transform,
+            &'static mut Projection,
+        ),
+        With<CanvasCamera>,
+    >,
+}
+
 /// Handles canvas panning (middle/right drag or `Space + Left` drag) and zoom-to-cursor via scroll
 /// wheel when the pointer is over the canvas viewport.
-#[allow(clippy::too_many_arguments)]
 pub fn handle_canvas_pan_and_zoom(
     mouse: Res<ButtonInput<MouseButton>>,
     keys: Res<ButtonInput<KeyCode>>,
     mut wheel: MessageReader<MouseWheel>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    viewport: Query<(&ComputedNode, &UiGlobalTransform), With<CanvasViewport>>,
-    mut pan: ResMut<PanState>,
-    mut view: ResMut<CanvasView>,
-    mut camera: Single<
-        (&Camera, &GlobalTransform, &mut Transform, &mut Projection),
-        With<CanvasCamera>,
-    >,
+    mut ctx: CanvasPanZoomParams,
 ) {
-    let cursor = window.cursor_position();
-    let over_canvas = cursor.is_some_and(|pos| cursor_in_viewport(pos, &viewport));
+    let cursor = ctx.window.cursor_position();
+    let over_canvas = cursor.is_some_and(|pos| cursor_in_viewport(pos, &ctx.viewport));
 
     // Start pan on right/middle press or Space + Left inside the canvas.
     let pan_started = mouse.just_pressed(MouseButton::Middle)
@@ -774,18 +788,18 @@ pub fn handle_canvas_pan_and_zoom(
         && over_canvas
         && let Some(pos) = cursor
     {
-        pan.active = true;
-        pan.last_cursor = pos;
+        ctx.pan.active = true;
+        ctx.pan.last_cursor = pos;
     }
     if !pan_held {
-        pan.active = false;
+        ctx.pan.active = false;
     }
-    let (cam, cam_global, cam_transform, cam_projection) = &mut *camera;
-    if pan.active
+    let (cam, cam_global, cam_transform, cam_projection) = &mut *ctx.camera;
+    if ctx.pan.active
         && let Some(pos) = cursor
     {
-        let delta = pos - pan.last_cursor;
-        pan.last_cursor = pos;
+        let delta = pos - ctx.pan.last_cursor;
+        ctx.pan.last_cursor = pos;
         if delta != Vec2::ZERO
             && let Projection::Orthographic(ortho) = &**cam_projection
         {
@@ -810,9 +824,9 @@ pub fn handle_canvas_pan_and_zoom(
     {
         let old_scale = ortho.scale;
         let world_before = cursor_to_world(pos, cam, cam_global);
-        let new_zoom = (view.zoom * 1.15f32.powf(scroll_steps)).clamp(MIN_ZOOM, MAX_ZOOM);
+        let new_zoom = (ctx.view.zoom * 1.15f32.powf(scroll_steps)).clamp(MIN_ZOOM, MAX_ZOOM);
         let new_scale = 1.0 / new_zoom;
-        view.zoom = new_zoom;
+        ctx.view.zoom = new_zoom;
         ortho.scale = new_scale;
         if let Some(world_before) = world_before {
             let cam_xy = cam_transform.translation.truncate();
@@ -928,30 +942,42 @@ pub fn draw_canvas_gizmos(
     }
 }
 
+/// Bundled canvas state mutated by [`handle_canvas_shortcuts`].
+#[derive(SystemParam)]
+pub struct CanvasShortcutParams<'w, 's> {
+    focus: ResMut<'w, InputFocus>,
+    search_fields: Query<'w, 's, (), With<SearchField>>,
+    selected: ResMut<'w, SelectedArt>,
+    background: ResMut<'w, BackgroundKind>,
+    overlays: ResMut<'w, CanvasOverlays>,
+    view: ResMut<'w, CanvasView>,
+    catalog: ResMut<'w, ArtCatalog>,
+    asset_server: Res<'w, AssetServer>,
+    window: Single<'w, 's, &'static Window, With<PrimaryWindow>>,
+    viewport:
+        Query<'w, 's, (&'static ComputedNode, &'static UiGlobalTransform), With<CanvasViewport>>,
+    camera: Single<'w, 's, (&'static mut Transform, &'static mut Projection), With<CanvasCamera>>,
+    placed: Query<
+        'w,
+        's,
+        (&'static mut PlacedArt, &'static Sprite, &'static Transform),
+        Without<CanvasCamera>,
+    >,
+}
+
 /// Keyboard shortcuts for transforming the selected sprite, managing layers, and controlling view.
-#[allow(clippy::too_many_arguments)]
 pub fn handle_canvas_shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
-    mut focus: ResMut<InputFocus>,
-    search_fields: Query<(), With<SearchField>>,
-    mut selected: ResMut<SelectedArt>,
-    mut background: ResMut<BackgroundKind>,
-    mut overlays: ResMut<CanvasOverlays>,
-    mut view: ResMut<CanvasView>,
-    mut catalog: ResMut<ArtCatalog>,
-    asset_server: Res<AssetServer>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    viewport: Query<(&ComputedNode, &UiGlobalTransform), With<CanvasViewport>>,
-    mut camera: Single<(&mut Transform, &mut Projection), With<CanvasCamera>>,
-    mut placed: Query<(&mut PlacedArt, &Sprite, &Transform), Without<CanvasCamera>>,
+    mut ctx: CanvasShortcutParams,
     mut commands: Commands,
 ) {
-    let typing = focus
+    let typing = ctx
+        .focus
         .get()
-        .is_some_and(|entity| search_fields.contains(entity));
+        .is_some_and(|entity| ctx.search_fields.contains(entity));
     if typing {
         if keys.just_pressed(KeyCode::Escape) {
-            focus.clear();
+            ctx.focus.clear();
         }
         return;
     }
@@ -965,65 +991,71 @@ pub fn handle_canvas_shortcuts(
     ]);
 
     if keys.just_pressed(KeyCode::Escape) {
-        selected.entity = None;
+        ctx.selected.entity = None;
     }
     if keys.just_pressed(KeyCode::KeyG) {
-        overlays.show_grid = !overlays.show_grid;
+        ctx.overlays.show_grid = !ctx.overlays.show_grid;
     }
     if keys.just_pressed(KeyCode::KeyB) {
-        *background = background.next();
+        *ctx.background = ctx.background.next();
     }
     if keys.just_pressed(KeyCode::Digit0) || keys.just_pressed(KeyCode::Numpad0) {
-        let (cam_transform, cam_projection) = &mut *camera;
-        set_camera_view(cam_transform, cam_projection, &mut view, Vec2::ZERO, 1.0);
+        let (cam_transform, cam_projection) = &mut *ctx.camera;
+        set_camera_view(
+            cam_transform,
+            cam_projection,
+            &mut ctx.view,
+            Vec2::ZERO,
+            1.0,
+        );
     }
     if keys.just_pressed(KeyCode::KeyF) {
-        let size = viewport_logical_size(&viewport, &window);
-        let bounds = placed_art_bounds(placed.iter());
+        let size = viewport_logical_size(&ctx.viewport, &ctx.window);
+        let bounds = placed_art_bounds(ctx.placed.iter());
         let (center, zoom) = fit_camera_to_bounds(bounds, size, 0.08);
-        let (cam_transform, cam_projection) = &mut *camera;
-        set_camera_view(cam_transform, cam_projection, &mut view, center, zoom);
+        let (cam_transform, cam_projection) = &mut *ctx.camera;
+        set_camera_view(cam_transform, cam_projection, &mut ctx.view, center, zoom);
     }
     if keys.just_pressed(KeyCode::KeyR) && !ctrl {
-        let diff = catalog.sync_with_disk(&asset_server);
+        let diff = ctx.catalog.sync_with_disk(&ctx.asset_server);
         info!(
             "Manual rescan of assets/: +{} added, -{} removed ({} total)",
             diff.added,
             diff.removed,
-            catalog.entries.len()
+            ctx.catalog.entries.len()
         );
     }
 
-    let Some(sel_entity) = selected.entity else {
+    let Some(sel_entity) = ctx.selected.entity else {
         return;
     };
 
     if keys.any_just_pressed([KeyCode::Delete, KeyCode::Backspace]) {
         commands.entity(sel_entity).despawn();
-        selected.entity = None;
+        ctx.selected.entity = None;
         return;
     }
 
     if keys.just_pressed(KeyCode::KeyD) {
-        if let Ok((art, sprite, transform)) = placed.get(sel_entity) {
+        if let Ok((art, sprite, transform)) = ctx.placed.get(sel_entity) {
             let mut copy = art.clone();
-            copy.z_layer = view.allocate_z_layer();
+            copy.z_layer = ctx.view.allocate_z_layer();
             let pos = transform.translation.truncate() + Vec2::new(16.0, -16.0);
             let spawned = commands
                 .spawn((
                     copy,
                     Pickable::default(),
                     sprite.clone(),
-                    Transform::from_xyz(pos.x, pos.y, layer_to_z(view.next_z_layer - 1)),
+                    Transform::from_xyz(pos.x, pos.y, layer_to_z(ctx.view.next_z_layer - 1)),
                 ))
                 .id();
-            selected.entity = Some(spawned);
+            ctx.selected.entity = Some(spawned);
         }
         return;
     }
 
-    let Ok((mut art, _, _)) = placed.get_mut(sel_entity) else {
-        selected.entity = None;
+    let Ok((mut art, _, _)) = ctx.placed.get_mut(sel_entity) else {
+        ctx.selected.entity = None;
         return;
     };
 
@@ -1042,7 +1074,7 @@ pub fn handle_canvas_shortcuts(
     }
     if keys.just_pressed(KeyCode::BracketRight) {
         art.z_layer += 1;
-        view.next_z_layer = view.next_z_layer.max(art.z_layer + 1);
+        ctx.view.next_z_layer = ctx.view.next_z_layer.max(art.z_layer + 1);
     }
     if keys.just_pressed(KeyCode::BracketLeft) {
         art.z_layer -= 1;

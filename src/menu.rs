@@ -19,7 +19,6 @@ mod widgets;
 
 pub use main_menu::{AddressInput, MenuMessage, NameInput};
 
-use bevy::app::OnAppExitSystems;
 use bevy::clipboard::Clipboard;
 use bevy::ecs::error::warn;
 use bevy::ecs::system::SystemParam;
@@ -43,7 +42,7 @@ use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
 use crate::sound::{ChangeVolume, VolumeControl, VolumeSettings};
 use crate::updater::{self, UpdateSettings, UpdateState};
-use widgets::{HINT_COLOR, label, menu_button, screen};
+use widgets::{label, menu_button, screen};
 
 /// The font for all text.
 const UI_FONT: &[u8] = include_bytes!(concat!(
@@ -114,53 +113,37 @@ impl Plugin for MenuPlugin {
         if !app.is_plugin_added::<TabNavigationPlugin>() {
             app.add_plugins(TabNavigationPlugin);
         }
-        app.add_plugins(background::MenuBackgroundPlugin);
         // Only the real game remembers the player's name, last address, controls and volumes;
-        // headless tests start with none of them.
+        // headless tests leave `MenuPlugin` out so they never touch disk.
         app.insert_resource(LocalProfile::load());
         app.insert_resource(LastAddress::load());
         app.insert_resource(Controls::load());
         app.insert_resource(VolumeSettings::load());
         app.insert_resource(UpdateSettings::load());
         app.init_resource::<UpdateState>();
+
+        app.add_plugins((
+            background::MenuBackgroundPlugin,
+            main_menu::MainMenuPlugin,
+            controls::ControlsMenuPlugin,
+            sound::SoundMenuPlugin,
+            minigame_settings::MinigameSettingsMenuPlugin,
+            emotes::EmotesMenuPlugin,
+            lobby::LobbyMenuPlugin,
+            setup::SetupMenuPlugin,
+            session_menu::SessionMenuPlugin,
+            notices::NoticesPlugin,
+        ));
+
         app.add_systems(PreStartup, use_ui_font);
-        app.add_systems(
-            Startup,
-            (sound::load_volume_check, emotes::load_emote_assets),
-        );
-        app.init_resource::<main_menu::NameEdited>();
-        app.add_systems(
-            OnEnter(AppState::MainMenu),
-            (main_menu::spawn_main_menu, updater::check_on_main_menu),
-        );
-        app.add_systems(OnExit(AppState::MainMenu), main_menu::save_profile);
-        // Quitting (the Quit button or closing the window) never leaves the main menu, so save a
-        // new name on the way out too. Runs after the window's own exit systems, which send
-        // `AppExit` in `Last`.
-        app.add_systems(
-            Last,
-            main_menu::save_profile
-                .in_set(OnAppExitSystems)
-                .run_if(on_message::<AppExit>),
-        );
         app.add_systems(OnEnter(AppState::Connecting), spawn_connecting_screen);
         app.add_systems(
             OnEnter(AppState::InSession),
             (
-                spawn_menu_hint,
-                notices::spawn_notice_area,
-                emotes::spawn_emote_hud,
                 watching::spawn_watching_text,
                 standings::spawn_standings_overlay,
             ),
         );
-        app.add_systems(OnEnter(SessionPhase::Lobby), lobby::spawn_lobby_screen);
-        for game in Minigame::ALL {
-            app.add_systems(
-                OnEnter(SessionPhase::Setup(game)),
-                setup::spawn_setup_screen,
-            );
-        }
         app.add_systems(
             OnEnter(SessionPhase::Results),
             results::spawn_results_screen,
@@ -181,10 +164,9 @@ impl Plugin for MenuPlugin {
             OnEnter(SessionPhase::PartyOver),
             party::spawn_party_over_screen,
         );
+
         app.add_observer(on_menu_button);
-        app.add_observer(lobby::on_swatch);
-        app.add_observer(notices::notice_player_left);
-        app.add_observer(emotes::on_emote_received);
+
         app.add_systems(
             Update,
             (
@@ -193,69 +175,18 @@ impl Plugin for MenuPlugin {
                     widgets::scroll_focus_into_view,
                     widgets::show_scrollbars_when_needed,
                     widgets::style_scrollbar_thumbs,
+                    widgets::update_countdowns,
                 ),
                 (
-                    main_menu::join_on_enter.run_if(main_menu::address_input_focused),
-                    main_menu::show_session_end_reason,
-                    main_menu::sync_update_ui,
-                    main_menu::follow_name_input,
-                )
-                    .run_if(in_state(AppState::MainMenu)),
-                (
-                    controls::close_controls_on_escape
-                        .run_if(not(resource_exists::<controls::Rebinding>)),
-                    controls::capture_control.run_if(resource_exists::<controls::Rebinding>),
-                    controls::update_control_labels,
-                )
-                    .chain()
-                    .run_if(any_with_component::<controls::ControlsScreen>),
-                save_controls
-                    .run_if(resource_changed::<Controls>.and_then(not(resource_added::<Controls>))),
-                (sound::close_sound_on_escape, sound::update_volume_labels)
-                    .run_if(any_with_component::<sound::SoundScreen>),
-                save_volume.run_if(
-                    resource_changed::<VolumeSettings>
-                        .and_then(not(resource_added::<VolumeSettings>)),
-                ),
-                (
-                    // While connecting, `Esc` cancels; in a session it toggles the Escape menu
-                    // unless a settings screen is on top to consume `Esc` first.
-                    cancel_connecting_on_escape.run_if(in_state(AppState::Connecting)),
-                    session_menu::toggle_on_escape.run_if(
-                        in_state(AppState::InSession)
+                    widgets::vote_skip_on_input.run_if(
+                        not(any_with_component::<session_menu::SessionMenuScreen>)
                             .and_then(not(any_with_component::<controls::ControlsScreen>))
-                            .and_then(not(any_with_component::<sound::SoundScreen>))
-                            .and_then(not(any_with_component::<
-                                minigame_settings::MinigameSettingsScreen,
-                            >)),
+                            .and_then(not(any_with_component::<sound::SoundScreen>)),
                     ),
-                    session_menu::update_back_to_lobby_button
-                        .run_if(any_with_component::<session_menu::SessionMenuScreen>),
-                ),
-                (
-                    minigame_settings::update_setting_values,
-                    minigame_settings::close_on_escape,
+                    widgets::update_skip_hints,
                 )
-                    .run_if(any_with_component::<minigame_settings::MinigameSettingsScreen>),
-                (
-                    lobby::update_player_list,
-                    lobby::update_swatches,
-                    lobby::update_lobby_hint,
-                    lobby::update_room_code_bar,
-                    lobby::dim_disabled_thumbnails,
-                    lobby::update_thumbnails,
-                    lobby::update_round_picker,
-                )
-                    .run_if(in_state(SessionPhase::Lobby)),
-                (
-                    setup::update_setup_settings,
-                    setup::update_setup_players,
-                    setup::update_paddle_shape_cards,
-                    setup::update_shootout_team_cards,
-                    setup::update_setup_hint,
-                    lobby::update_thumbnails,
-                )
-                    .run_if(setup::in_setup),
+                    .run_if(any_with_component::<widgets::SkipHint>),
+                cancel_connecting_on_escape.run_if(in_state(AppState::Connecting)),
                 results::update_results_screen.run_if(in_state(SessionPhase::Results)),
                 standings::update_standings_screen.run_if(
                     in_state(SessionPhase::Standings)
@@ -270,43 +201,12 @@ impl Plugin for MenuPlugin {
                     next_match::restart_countdown_for_a_new_match,
                 )
                     .run_if(in_state(SessionPhase::NextMatch)),
-                widgets::update_countdowns,
-                (
-                    widgets::vote_skip_on_input.run_if(
-                        not(any_with_component::<session_menu::SessionMenuScreen>)
-                            .and_then(not(any_with_component::<controls::ControlsScreen>))
-                            .and_then(not(any_with_component::<sound::SoundScreen>)),
-                    ),
-                    widgets::update_skip_hints,
-                )
-                    .run_if(any_with_component::<widgets::SkipHint>),
-                notices::expire_notices,
                 (
                     watching::update_watching_text,
                     standings::update_standings_overlay,
-                    emotes::send_emote_on_input,
-                    emotes::sync_emote_bar_visibility,
-                    emotes::expire_hud_emote_pills,
                 )
                     .run_if(in_state(AppState::InSession)),
                 close_session.run_if(on_message::<WindowCloseRequested>),
-            ),
-        );
-        app.add_systems(
-            PostUpdate,
-            emotes::animate_world_bubbles
-                .before(TransformSystems::Propagate)
-                .run_if(in_state(AppState::InSession)),
-        );
-        app.add_systems(
-            Update,
-            (
-                updater::poll_update_check,
-                updater::poll_update_install,
-                save_update_settings.run_if(
-                    resource_changed::<UpdateSettings>
-                        .and_then(not(resource_added::<UpdateSettings>)),
-                ),
             ),
         );
     }
@@ -443,24 +343,6 @@ fn on_menu_button(
     }
 }
 
-/// Remember changed controls for the next launch. Separate from changing them, so tests of the
-/// Controls screen never write to the developer's settings.
-fn save_controls(controls: Res<Controls>) {
-    controls.save();
-}
-
-/// Remember changed volumes for the next launch. Separate from changing them, like
-/// [`save_controls`].
-fn save_volume(settings: Res<VolumeSettings>) {
-    settings.save();
-}
-
-/// Remember whether automatic update checks are on for the next launch. Separate from toggling,
-/// like [`save_controls`].
-fn save_update_settings(settings: Res<UpdateSettings>) {
-    settings.save();
-}
-
 fn spawn_connecting_screen(mut commands: Commands) {
     commands.spawn((
         screen(AppState::Connecting),
@@ -468,19 +350,6 @@ fn spawn_connecting_screen(mut commands: Commands) {
             label("Connecting...", 32.0, Color::WHITE),
             menu_button(MenuButton::Cancel, "Cancel"),
         ],
-    ));
-}
-
-fn spawn_menu_hint(mut commands: Commands) {
-    commands.spawn((
-        DespawnOnExit(AppState::InSession),
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(12),
-            bottom: px(8),
-            ..default()
-        },
-        children![label("Esc: menu", 16.0, HINT_COLOR)],
     ));
 }
 

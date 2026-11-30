@@ -6,6 +6,17 @@ use super::widgets::label;
 use crate::app_state::AppState;
 use crate::players::PlayerLeft;
 
+/// In-session toast notices (such as a player leaving) and their expiration timer.
+pub(super) struct NoticesPlugin;
+
+impl Plugin for NoticesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(AppState::InSession), spawn_notice_area);
+        app.add_observer(notice_player_left);
+        app.add_systems(Update, expire_notices);
+    }
+}
+
 pub const NOTICE_DURATION: Duration = Duration::from_secs(4);
 /// Behind notices and other lines drawn over a minigame, so they read over any art.
 pub const NOTICE_BACKGROUND: Color = Color::srgba(0.1, 0.1, 0.12, 0.85);

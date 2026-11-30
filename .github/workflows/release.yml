@@ -60,7 +60,7 @@ jobs:
           key: ${{ matrix.target }}
 
       - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+        run: cargo build --release --locked --no-default-features --target ${{ matrix.target }}
 
       # The game looks for `assets/` next to its executable.
       - name: Package

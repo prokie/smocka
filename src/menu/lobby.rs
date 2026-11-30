@@ -21,6 +21,29 @@ use crate::players::{
 };
 use crate::session::{SessionPhase, can_start};
 
+/// Lobby screen: player list, colour swatches, room code bar, minigame grid, and round picker.
+pub(super) struct LobbyMenuPlugin;
+
+impl Plugin for LobbyMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(SessionPhase::Lobby), spawn_lobby_screen);
+        app.add_observer(on_swatch);
+        app.add_systems(
+            Update,
+            (
+                update_player_list,
+                update_swatches,
+                update_lobby_hint,
+                update_room_code_bar,
+                dim_disabled_thumbnails,
+                update_thumbnails,
+                update_round_picker,
+            )
+                .run_if(in_state(SessionPhase::Lobby)),
+        );
+    }
+}
+
 /// Size of the colour swatches you click to pick a colour, in screen pixels.
 const SWATCH_SIZE: f32 = 36.0;
 /// A colour someone else has is drawn this transparent.

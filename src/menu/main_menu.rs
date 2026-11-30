@@ -1,6 +1,7 @@
 //! The title screen: the player's name, hosting, joining an address, and why the last session
 //! ended.
 
+use bevy::app::OnAppExitSystems;
 use bevy::ecs::error::warn;
 use bevy::input_focus::{AutoFocus, InputFocus};
 use bevy::prelude::*;
@@ -16,7 +17,54 @@ use crate::app_state::{AppState, CONNECT_FAILED_MESSAGE, SessionEndReason};
 use crate::config::network::VERSION;
 use crate::network::{JoinRoomSession, JoinSession, JoinTarget, parse_join_target};
 use crate::profile::{LastAddress, LocalProfile, MAX_NAME_CHARS, clean_name};
-use crate::updater::{UpdateSettings, UpdateState};
+use crate::updater::{self, UpdateSettings, UpdateState};
+
+/// Main menu screen, profile persistence, and GitHub update checks.
+pub(super) struct MainMenuPlugin;
+
+impl Plugin for MainMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<NameEdited>();
+        app.add_systems(
+            OnEnter(AppState::MainMenu),
+            (spawn_main_menu, updater::check_on_main_menu),
+        );
+        app.add_systems(OnExit(AppState::MainMenu), save_profile);
+        // Quitting (the Quit button or closing the window) never leaves the main menu, so save a
+        // new name on the way out too. Runs after the window's own exit systems, which send
+        // `AppExit` in `Last`.
+        app.add_systems(
+            Last,
+            save_profile
+                .in_set(OnAppExitSystems)
+                .run_if(on_message::<AppExit>),
+        );
+        app.add_systems(
+            Update,
+            (
+                (
+                    join_on_enter.run_if(address_input_focused),
+                    show_session_end_reason,
+                    sync_update_ui,
+                    follow_name_input,
+                )
+                    .run_if(in_state(AppState::MainMenu)),
+                updater::poll_update_check,
+                updater::poll_update_install,
+                save_update_settings.run_if(
+                    resource_changed::<UpdateSettings>
+                        .and_then(not(resource_added::<UpdateSettings>)),
+                ),
+            ),
+        );
+    }
+}
+
+/// Remember whether automatic update checks are on for the next launch. Separate from toggling,
+/// so tests never touch the developer's settings file.
+fn save_update_settings(settings: Res<UpdateSettings>) {
+    settings.save();
+}
 
 /// The text field holding the address to join.
 #[derive(Component)]

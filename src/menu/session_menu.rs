@@ -9,10 +9,47 @@ use bevy::input_focus::{AutoFocus, InputFocus};
 use bevy::prelude::*;
 
 use super::MenuButton;
-use super::widgets::{label, wide_menu_button};
+use super::controls::ControlsScreen;
+use super::minigame_settings::MinigameSettingsScreen;
+use super::sound::SoundScreen;
+use super::widgets::{HINT_COLOR, label, wide_menu_button};
 use crate::app_state::AppState;
 use crate::network::{Hosting, is_host};
 use crate::session::SessionPhase;
+
+/// In-session Escape overlay menu and its bottom-left `Esc: menu` hint.
+pub(super) struct SessionMenuPlugin;
+
+impl Plugin for SessionMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(AppState::InSession), spawn_menu_hint);
+        app.add_systems(
+            Update,
+            (
+                toggle_on_escape.run_if(
+                    in_state(AppState::InSession)
+                        .and_then(not(any_with_component::<ControlsScreen>))
+                        .and_then(not(any_with_component::<SoundScreen>))
+                        .and_then(not(any_with_component::<MinigameSettingsScreen>)),
+                ),
+                update_back_to_lobby_button.run_if(any_with_component::<SessionMenuScreen>),
+            ),
+        );
+    }
+}
+
+fn spawn_menu_hint(mut commands: Commands) {
+    commands.spawn((
+        DespawnOnExit(AppState::InSession),
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(12),
+            bottom: px(8),
+            ..default()
+        },
+        children![label("Esc: menu", 16.0, HINT_COLOR)],
+    ));
+}
 
 /// Sits above the lobby, waiting screens, HUD and standings overlay, and below Controls/Sound.
 const SESSION_MENU_Z_INDEX: i32 = 10;

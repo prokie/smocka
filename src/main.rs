@@ -5,7 +5,11 @@
 use bevy::audio::Volume;
 use bevy::ecs::error::warn;
 use bevy::prelude::*;
-use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition, WindowResolution};
+#[cfg(feature = "dev")]
+use bevy::window::WindowResolution;
+use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition};
+#[cfg(feature = "dev")]
+use smocka::art_studio;
 use smocka::config::network::{DEFAULT_RELAY_ADDR, HOST_ADDR, SERVER_ADDR};
 use smocka::menu::MenuPlugin;
 use smocka::network::{
@@ -13,7 +17,7 @@ use smocka::network::{
     parse_join_target,
 };
 use smocka::profile::{LastAddress, LocalProfile, clean_name};
-use smocka::{SmockaPlugin, art_studio, camera, minigames, sound};
+use smocka::{SmockaPlugin, camera, minigames, sound};
 
 /// What to do at startup, from the command line.
 enum Launch {
@@ -24,6 +28,7 @@ enum Launch {
     /// `cargo run -- join [code|address]`: join straight away (default: a host on this machine).
     Join(JoinTarget),
     /// `cargo run -- art`: open the live-reloading art studio window.
+    #[cfg(feature = "dev")]
     Art,
 }
 
@@ -91,6 +96,7 @@ fn main() {
         .to_string();
     let mut args = positional.into_iter();
     let launch = match args.next().as_deref() {
+        #[cfg(feature = "dev")]
         Some("art") => Launch::Art,
         Some("host") => Launch::Host,
         Some("join") => match args.next() {
@@ -106,6 +112,7 @@ fn main() {
         _ => Launch::Menu,
     };
 
+    #[cfg(feature = "dev")]
     if matches!(launch, Launch::Art) {
         let mut app = App::new();
         app.add_plugins((
@@ -167,7 +174,9 @@ fn main() {
     }
 
     app.add_systems(Startup, move |mut commands: Commands| match launch {
-        Launch::Menu | Launch::Art => {}
+        Launch::Menu => {}
+        #[cfg(feature = "dev")]
+        Launch::Art => {}
         // A failure stays in the main menu, which shows why.
         Launch::Host => commands.queue_handled(HostSession { addr: HOST_ADDR }, warn),
         Launch::Join(JoinTarget::Direct(addr)) => {

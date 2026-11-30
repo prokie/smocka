@@ -44,6 +44,34 @@ const STICK_AXES: [GamepadAxis; 4] = [
     GamepadAxis::RightStickY,
 ];
 
+/// Controls overlay screen, live rebinding, and disk persistence of changed bindings.
+pub(super) struct ControlsMenuPlugin;
+
+impl Plugin for ControlsMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (
+                (
+                    close_controls_on_escape.run_if(not(resource_exists::<Rebinding>)),
+                    capture_control.run_if(resource_exists::<Rebinding>),
+                    update_control_labels,
+                )
+                    .chain()
+                    .run_if(any_with_component::<ControlsScreen>),
+                save_controls
+                    .run_if(resource_changed::<Controls>.and_then(not(resource_added::<Controls>))),
+            ),
+        );
+    }
+}
+
+/// Remember changed controls for the next launch. Separate from changing them, so tests of the
+/// Controls screen never write to the developer's settings.
+fn save_controls(controls: Res<Controls>) {
+    controls.save();
+}
+
 /// The Controls screen.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlsScreen {

@@ -171,7 +171,6 @@ fn award_card(award: &PartyAward) -> impl Bundle {
 
 /// Name the winners (in the winner's colour if there's only one) and populate the superlative
 /// award cards once [`Party::awards`] arrives from the host.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn update_party_over_screen(
     players: Query<(&Player, &Points)>,
     party: Option<Single<&Party>>,

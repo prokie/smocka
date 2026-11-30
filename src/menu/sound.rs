@@ -16,6 +16,32 @@ const VOLUME_CHECK_VOLUME: f32 = 0.5;
 /// How wide the column of volume names is, in pixels.
 const NAME_COLUMN_WIDTH: f32 = 120.0;
 
+/// Sound overlay screen, volume check beep, and disk persistence of changed volumes.
+pub(super) struct SoundMenuPlugin;
+
+impl Plugin for SoundMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, load_volume_check);
+        app.add_systems(
+            Update,
+            (
+                (close_sound_on_escape, update_volume_labels)
+                    .run_if(any_with_component::<SoundScreen>),
+                save_volume.run_if(
+                    resource_changed::<VolumeSettings>
+                        .and_then(not(resource_added::<VolumeSettings>)),
+                ),
+            ),
+        );
+    }
+}
+
+/// Remember changed volumes for the next launch. Separate from changing them, so tests never write
+/// to the developer's settings.
+fn save_volume(settings: Res<VolumeSettings>) {
+    settings.save();
+}
+
 /// The Sound screen.
 #[derive(Component)]
 pub struct SoundScreen;

@@ -1,11 +1,31 @@
 [workspace]
 members = [".", "crates/smocka-relay"]
 
+[workspace.package]
+edition = "2024"
+license = "MIT"
+
+[workspace.lints.clippy]
+# Name module files after their folder (`menu.rs` next to `menu/`), never `mod.rs`.
+mod_module_files = "warn"
+float_cmp = "warn"
+let_underscore_must_use = "warn"
+ignored_unit_patterns = "warn"
+inefficient_to_string = "warn"
+explicit_iter_loop = "warn"
+doc_markdown = "warn"
+
 [package]
 name = "smocka"
 version = "0.2.2"
-edition = "2024"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Enabled for local development (`cargo run`, `cargo run -- art`). Shipped releases build with
+# `--no-default-features` to drop `art_studio` and Bevy's background file watcher.
+default = ["dev"]
+dev = ["bevy/file_watcher"]
 
 [dependencies]
 smocka-relay = { path = "crates/smocka-relay" }
@@ -17,7 +37,6 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "wav",
     "vorbis",
     "system_clipboard",
-    "file_watcher",
 ] }
 bevy_enhanced_input = { version = "0.27.2", default-features = false, features = [
     "serialize",
@@ -61,12 +80,5 @@ panic = "abort"
 name = "smocka"
 test = false
 
-[lints.clippy]
-# Name module files after their folder (`menu.rs` next to `menu/`), never `mod.rs`.
-mod_module_files = "warn"
-float_cmp = "warn"
-let_underscore_must_use = "warn"
-ignored_unit_patterns = "warn"
-inefficient_to_string = "warn"
-explicit_iter_loop = "warn"
-doc_markdown = "warn"
+[lints]
+workspace = true

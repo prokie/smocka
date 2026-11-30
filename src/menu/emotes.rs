@@ -37,6 +37,32 @@ use crate::players::player_color;
 use crate::session::SessionPhase;
 use crate::sound::play_varied_sound;
 
+/// Quick-emote HUD bar, pop sound, world-space speech bubbles, and HUD emote pills.
+pub(super) struct EmotesMenuPlugin;
+
+impl Plugin for EmotesMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, load_emote_assets);
+        app.add_systems(OnEnter(AppState::InSession), spawn_emote_hud);
+        app.add_observer(on_emote_received);
+        app.add_systems(
+            Update,
+            (
+                send_emote_on_input,
+                sync_emote_bar_visibility,
+                expire_hud_emote_pills,
+            )
+                .run_if(in_state(AppState::InSession)),
+        );
+        app.add_systems(
+            PostUpdate,
+            animate_world_bubbles
+                .before(TransformSystems::Propagate)
+                .run_if(in_state(AppState::InSession)),
+        );
+    }
+}
+
 /// How long a world-space speech bubble stays visible before despawning.
 const WORLD_BUBBLE_DURATION: Duration = Duration::from_millis(2350);
 /// How long a HUD emote pill stays visible before despawning.
@@ -311,7 +337,6 @@ impl MinigameTargets<'_, '_> {
 
 /// Observer: displays an incoming [`EmoteReceived`] either above the player's minigame entity or
 /// in the top-right HUD feed, and plays the soft pop sound (except during Mimic).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn on_emote_received(
     trigger: On<EmoteReceived>,
     assets: Option<Res<EmoteAssets>>,

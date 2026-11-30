@@ -13,6 +13,7 @@ pub use ballistics::{
     segment_hits_circle, segment_hits_rect, wall_hit,
 };
 
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use lightyear::prelude::client::RemoteTimeline;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
@@ -170,26 +171,9 @@ pub fn can_hit(ball: &PaintBall, gunner: &Gunner) -> bool {
     gunner.owner != ball.shooter && ball.team.is_none_or(|team| gunner.team != Some(team))
 }
 
-#[allow(clippy::too_many_arguments)]
-fn spawn_paint_ball(
-    commands: &mut Commands,
-    shooter: PeerId,
-    color: u8,
-    team: Option<Team>,
-    origin: Vec2,
-    velocity: Vec2,
-    bounces_left: u8,
-    authoritative: bool,
-) {
+fn spawn_paint_ball(commands: &mut Commands, origin: Vec2, ball: PaintBall) {
     commands.spawn((
-        PaintBall {
-            shooter,
-            color,
-            team,
-            velocity,
-            bounces_left,
-            authoritative,
-        },
+        ball,
         PaintBallPosition(origin),
         PreviousTick(PaintBallPosition(origin)),
         DespawnOnExit(PHASE),
@@ -248,13 +232,15 @@ fn fire_gunners_host(
             }
             spawn_paint_ball(
                 &mut commands,
-                gunner.owner,
-                gunner.color,
-                gunner.team,
                 origin,
-                velocity,
-                PAINT_BALL_BOUNCES,
-                true,
+                PaintBall {
+                    shooter: gunner.owner,
+                    color: gunner.color,
+                    team: gunner.team,
+                    velocity,
+                    bounces_left: PAINT_BALL_BOUNCES,
+                    authoritative: true,
+                },
             );
             let shot = ShotFired {
                 shooter: gunner.owner,
@@ -300,13 +286,15 @@ fn fire_gunner_local(
         let velocity = Vec2::from_angle(angle) * PAINT_BALL_SPEED;
         spawn_paint_ball(
             &mut commands,
-            gunner.owner,
-            gunner.color,
-            gunner.team,
             origin,
-            velocity,
-            PAINT_BALL_BOUNCES,
-            false,
+            PaintBall {
+                shooter: gunner.owner,
+                color: gunner.color,
+                team: gunner.team,
+                velocity,
+                bounces_left: PAINT_BALL_BOUNCES,
+                authoritative: false,
+            },
         );
     }
 }
@@ -350,35 +338,48 @@ fn receive_shots(
             };
             spawn_paint_ball(
                 &mut commands,
-                shot.shooter,
-                shot.color,
-                shot.team,
                 position,
-                velocity,
-                bounces_left,
-                false,
+                PaintBall {
+                    shooter: shot.shooter,
+                    color: shot.color,
+                    team: shot.team,
+                    velocity,
+                    bounces_left,
+                    authoritative: false,
+                },
             );
         }
     }
 }
 
+/// Optional host-only bookkeeping updated when an authoritative paint ball hits a gunner.
+#[derive(SystemParam)]
+struct ShotHitState<'w, 's> {
+    arena: Option<Single<'w, 's, &'static ArenaId>>,
+    party_stats: Option<ResMut<'w, PartyStats>>,
+    director: Option<ResMut<'w, ShootoutDirector>>,
+}
+
 /// Move every paint ball along its line and check the stretch it covered against the walls,
 /// cover and other gunners. A ball ricochets off walls up to [`PAINT_BALL_BOUNCES`] times before
 /// splatting. Only the host's authoritative balls reduce [`Health`] and knock gunners out.
-#[allow(clippy::too_many_arguments)]
 fn step_paint_balls(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
-    arena: Option<Single<&ArenaId>>,
-    mut party_stats: Option<ResMut<PartyStats>>,
-    mut director: Option<ResMut<ShootoutDirector>>,
+    mut state: ShotHitState,
     mut balls: Query<(Entity, &mut PaintBall, &mut PaintBallPosition)>,
     mut gunners: Query<(Entity, &Gunner, &GunnerState, &mut Health)>,
     mut commands: Commands,
 ) {
     let dt = time.delta_secs();
     let tick = timeline.tick();
-    let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
+    let cover = state
+        .arena
+        .as_deref()
+        .map(|id| **id)
+        .unwrap_or_default()
+        .layout()
+        .cover;
     for (ball_entity, mut ball, mut position) in &mut balls {
         let start = position.0;
         let end = start + ball.velocity * dt;
@@ -423,7 +424,7 @@ fn step_paint_balls(
                 {
                     let source = format!("{:?}", ball.shooter);
                     let knocked_out = apply_damage(
-                        director.as_deref_mut(),
+                        state.director.as_deref_mut(),
                         &mut commands,
                         target,
                         gunner,
@@ -431,7 +432,7 @@ fn step_paint_balls(
                         tick,
                         &source,
                     );
-                    if let Some(stats) = party_stats.as_deref_mut() {
+                    if let Some(stats) = state.party_stats.as_deref_mut() {
                         stats.record_shot_hit(ball.shooter, knocked_out);
                     }
                 }

@@ -8,6 +8,7 @@
 use std::time::Duration;
 
 use bevy::asset::io::file::FileAssetReader;
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use lightyear::prelude::{server::ClientOf, *};
 use rand::seq::SliceRandom;
@@ -599,136 +600,156 @@ fn accept_attempt(
     director.attempts.push((player, voice));
 }
 
+/// Bundled host state for advancing Mimic's round stages.
+#[derive(SystemParam)]
+struct RoundAdvanceState<'w, 's> {
+    rules: Res<'w, MimicRules>,
+    party_stats: Option<ResMut<'w, PartyStats>>,
+    participants: Single<'w, 's, &'static Participants>,
+    players: Query<'w, 's, &'static Player>,
+    round: Single<'w, 's, &'static mut MimicRound>,
+    director: ResMut<'w, MimicDirector>,
+}
+
 /// Host only: move the round through its stages, score the attempts once they're in, and end the
 /// game after the last round (or if fewer than two players are left).
-#[allow(clippy::too_many_arguments)]
-fn advance_round(
-    time: Res<Time>,
-    rules: Res<MimicRules>,
-    mut party_stats: Option<ResMut<PartyStats>>,
-    participants: Single<&Participants>,
-    players: Query<&Player>,
-    mut round: Single<&mut MimicRound>,
-    mut director: ResMut<MimicDirector>,
-    mut commands: Commands,
-) {
-    if director.over {
+fn advance_round(time: Res<Time>, mut state: RoundAdvanceState, mut commands: Commands) {
+    if state.director.over {
         return;
     }
-    let present: Vec<PeerId> = participants
+    let present: Vec<PeerId> = state
+        .participants
         .0
         .iter()
         .copied()
-        .filter(|id| players.iter().any(|player| player.id == *id))
+        .filter(|id| state.players.iter().any(|player| player.id == *id))
         .collect();
     if present.len() < 2 {
-        if director.rounds_finished == 0 {
-            director.over = true;
+        if state.director.rounds_finished == 0 {
+            state.director.over = true;
             info!(
                 "Abandoning Mimic in round {}: {} of its players left",
-                round.round,
-                participants.0.len() - present.len()
+                state.round.round,
+                state.participants.0.len() - present.len()
             );
             commands.trigger(MinigameEnded::Abandoned);
         } else {
             info!("Ending Mimic early: only {} player left", present.len());
-            finish(&mut director, &round.totals, &mut commands);
+            finish(&mut state.director, &state.round.totals, &mut commands);
         }
         return;
     }
 
-    director.step_left -= time.delta_secs();
-    let everyone_in = present.iter().all(|id| round.submitted.contains(id));
-    let collected = round.stage == MimicStage::Collect && everyone_in;
-    if director.step_left > 0.0 && !collected {
+    state.director.step_left -= time.delta_secs();
+    let everyone_in = present.iter().all(|id| state.round.submitted.contains(id));
+    let collected = state.round.stage == MimicStage::Collect && everyone_in;
+    if state.director.step_left > 0.0 && !collected {
         return;
     }
 
-    match round.stage {
-        MimicStage::Listen(play) if play + 1 < round.plays => {
-            let secs = listen_secs(&round, &rules);
+    match state.round.stage {
+        MimicStage::Listen(play) if play + 1 < state.round.plays => {
+            let secs = listen_secs(&state.round, &state.rules);
             enter(
-                &mut round,
-                &mut director,
+                &mut state.round,
+                &mut state.director,
                 MimicStage::Listen(play + 1),
                 secs,
             );
         }
         MimicStage::Listen(_) => {
             enter(
-                &mut round,
-                &mut director,
+                &mut state.round,
+                &mut state.director,
                 MimicStage::Ready,
-                rules.ready.as_secs_f32(),
+                state.rules.ready.as_secs_f32(),
             );
         }
         MimicStage::Ready => {
-            let secs = round.record_secs;
-            enter(&mut round, &mut director, MimicStage::Record, secs);
+            let secs = state.round.record_secs;
+            enter(
+                &mut state.round,
+                &mut state.director,
+                MimicStage::Record,
+                secs,
+            );
         }
         MimicStage::Record => {
             enter(
-                &mut round,
-                &mut director,
+                &mut state.round,
+                &mut state.director,
                 MimicStage::Collect,
-                rules.collect_timeout.as_secs_f32(),
+                state.rules.collect_timeout.as_secs_f32(),
             );
         }
         MimicStage::Collect => {
             if !everyone_in {
                 let missing: Vec<&str> = present
                     .iter()
-                    .filter(|id| !round.submitted.contains(id))
-                    .filter_map(|id| players.iter().find(|p| p.id == *id))
+                    .filter(|id| !state.round.submitted.contains(id))
+                    .filter_map(|id| state.players.iter().find(|p| p.id == *id))
                     .map(Player::name)
                     .collect();
                 info!(
                     "Stopped waiting for Mimic attempts in round {}: none from {}",
-                    round.round,
+                    state.round.round,
                     missing.join(", ")
                 );
             }
-            round.scores = score_attempts(&round, &director, &present, &players);
-            if let Some(stats) = party_stats.as_deref_mut() {
-                for score in &round.scores {
+            state.round.scores =
+                score_attempts(&state.round, &state.director, &present, &state.players);
+            if let Some(stats) = state.party_stats.as_deref_mut() {
+                for score in &state.round.scores {
                     stats.record_mimic_score(score.player, score.similarity.score);
                 }
             }
-            let secs =
-                round.lead_in + playback_secs(round.clip_secs, &rules) + rules.reveal.as_secs_f32();
-            enter(&mut round, &mut director, MimicStage::Original, secs);
+            let secs = state.round.lead_in
+                + playback_secs(state.round.clip_secs, &state.rules)
+                + state.rules.reveal.as_secs_f32();
+            enter(
+                &mut state.round,
+                &mut state.director,
+                MimicStage::Original,
+                secs,
+            );
         }
         MimicStage::Original | MimicStage::Attempt(_) => {
-            let next = match round.stage {
+            let next = match state.round.stage {
                 MimicStage::Attempt(index) => index + 1,
                 _ => 0,
             };
-            if let Some(attempt) = round.scores.get(next) {
-                let secs = playback_secs(attempt.secs, &rules) + rules.reveal.as_secs_f32();
-                enter(&mut round, &mut director, MimicStage::Attempt(next), secs);
+            if let Some(attempt) = state.round.scores.get(next) {
+                let secs =
+                    playback_secs(attempt.secs, &state.rules) + state.rules.reveal.as_secs_f32();
+                enter(
+                    &mut state.round,
+                    &mut state.director,
+                    MimicStage::Attempt(next),
+                    secs,
+                );
             } else {
-                let round: &mut MimicRound = &mut round;
+                let round: &mut MimicRound = &mut state.round;
                 for score in &round.scores {
                     let total = round.totals.iter_mut().find(|t| t.player == score.player);
                     if let Some(total) = total {
                         total.points += score.similarity.score;
                     }
                 }
-                director.rounds_finished += 1;
+                state.director.rounds_finished += 1;
                 enter(
                     round,
-                    &mut director,
+                    &mut state.director,
                     MimicStage::Summary,
-                    rules.round_pause.as_secs_f32(),
+                    state.rules.round_pause.as_secs_f32(),
                 );
             }
         }
         MimicStage::Summary => {
-            if round.round >= round.total_rounds {
-                finish(&mut director, &round.totals, &mut commands);
-            } else if !begin_round(&mut round, &mut director, &rules) {
+            if state.round.round >= state.round.total_rounds {
+                finish(&mut state.director, &state.round.totals, &mut commands);
+            } else if !begin_round(&mut state.round, &mut state.director, &state.rules) {
                 error!("Ending Mimic early: none of its sound clips could be read");
-                finish(&mut director, &round.totals, &mut commands);
+                finish(&mut state.director, &state.round.totals, &mut commands);
             }
         }
     }

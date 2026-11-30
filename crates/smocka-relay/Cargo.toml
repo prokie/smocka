@@ -1,8 +1,8 @@
 [package]
 name = "smocka-relay"
 version = "0.2.2"
-edition = "2024"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
 description = "Lightweight UDP room-code relay server and shared wire protocol for Smocka."
 
 [dependencies]
@@ -13,11 +13,5 @@ name = "smocka-relay"
 path = "src/main.rs"
 test = false
 
-[lints.clippy]
-mod_module_files = "warn"
-float_cmp = "warn"
-let_underscore_must_use = "warn"
-ignored_unit_patterns = "warn"
-inefficient_to_string = "warn"
-explicit_iter_loop = "warn"
-doc_markdown = "warn"
+[lints]
+workspace = true

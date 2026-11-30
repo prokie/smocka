@@ -13,6 +13,19 @@ use crate::minigames::Minigame;
 use crate::minigames::settings::{MinigameSettings, SettingId};
 use crate::session::SessionPhase;
 
+/// Host-only minigame settings overlay screen.
+pub(super) struct MinigameSettingsMenuPlugin;
+
+impl Plugin for MinigameSettingsMenuPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (update_setting_values, close_on_escape)
+                .run_if(any_with_component::<MinigameSettingsScreen>),
+        );
+    }
+}
+
 /// The settings screen of a minigame.
 #[derive(Component, Debug)]
 pub struct MinigameSettingsScreen(pub Minigame);

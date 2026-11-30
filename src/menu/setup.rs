@@ -33,6 +33,29 @@ use crate::network::Hosting;
 use crate::players::{Player, local_peer_id, player_color};
 use crate::session::SessionPhase;
 
+/// Pre-game setup screen shown before starting a minigame from the lobby.
+pub(super) struct SetupMenuPlugin;
+
+impl Plugin for SetupMenuPlugin {
+    fn build(&self, app: &mut App) {
+        for game in Minigame::ALL {
+            app.add_systems(OnEnter(SessionPhase::Setup(game)), spawn_setup_screen);
+        }
+        app.add_systems(
+            Update,
+            (
+                update_setup_settings,
+                update_setup_players,
+                update_paddle_shape_cards,
+                update_shootout_team_cards,
+                update_setup_hint,
+                super::lobby::update_thumbnails,
+            )
+                .run_if(in_setup),
+        );
+    }
+}
+
 /// Width and height of one paddle shape choice card, in pixels.
 const SHAPE_CARD_WIDTH: f32 = 216.0;
 const SHAPE_CARD_HEIGHT: f32 = 96.0;
