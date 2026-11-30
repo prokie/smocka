@@ -12,13 +12,14 @@ use std::time::Duration;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
+use super::arena::ArenaId;
 use super::config::{
     PICKUP_FIRST_DELAY, PICKUP_INTERVAL, SUDDEN_DEATH_DELAY, SUDDEN_DEATH_SHRINK,
     ZONE_DAMAGE_INTERVAL,
 };
 use super::gunner::{Gunner, Health};
 use super::team::{ShootoutMode, Team};
-use super::{MODE_SETTING, PHASE, ShootoutSystems};
+use super::{ARENA_SETTING, MODE_SETTING, PHASE, ShootoutSystems};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
 use crate::minigames::settings::MinigameSettings;
@@ -112,6 +113,7 @@ pub struct RoundPlugin;
 
 impl Plugin for RoundPlugin {
     fn build(&self, app: &mut App) {
+        app.component::<ArenaId>().replicate();
         app.init_resource::<ShootoutRules>();
         app.add_systems(OnEnter(PHASE), start_round.run_if(is_host));
         app.add_systems(OnExit(PHASE), |mut commands: Commands| {
@@ -139,15 +141,18 @@ fn start_round(
     mut commands: Commands,
 ) {
     let mode = ShootoutMode::from_setting(settings.get(MODE_SETTING));
+    let arena = ArenaId::from_setting(settings.get(ARENA_SETTING));
     let start = StartTick::after(timeline.tick(), rules.countdown, fixed.timestep());
     info!(
-        "Shootout ({}) starts in {} s, on tick {}",
+        "Shootout ({}, {}) starts in {} s, on tick {}",
         mode.name(),
+        arena.name(),
         rules.countdown.as_secs_f32().ceil() as u32,
         start.0.0
     );
     commands.spawn((
         start,
+        arena,
         DespawnOnExit(PHASE),
         Replicate::to_clients(NetworkTarget::All),
     ));

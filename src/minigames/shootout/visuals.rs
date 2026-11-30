@@ -14,16 +14,14 @@ use lightyear::prelude::input::native::InputMarker;
 
 use super::PHASE;
 use super::ShootoutInput;
-use super::config::{ARENA_HEIGHT, ARENA_WIDTH, GUNNER_RADIUS, PAINT_BALL_RADIUS};
+use super::arena::ArenaId;
+use super::config::{ARENA_HEIGHT, ARENA_WIDTH, GUNNER_RADIUS, PAINT_BALL_RADIUS, PICKUP_RADIUS};
 use super::gunner::{Gunner, GunnerState, Health};
 use super::shots::{PaintBall, PaintBallPosition};
 use super::sounds::ShootoutSoundsPlugin;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::player_color;
 
-/// Covers the whole screen: the floor, the border wall and the cover, drawn to match
-/// [`config`](super::config).
-const ARENA_IMAGE: &str = "minigames/shootout/arena.png";
 /// A gunner seen from above, aiming right, centred on its body. Drawn in white and grey, and
 /// tinted with its player's colour.
 const GUNNER_IMAGE: &str = "minigames/shootout/gunner.png";
@@ -32,6 +30,20 @@ const PAINT_BALL_IMAGE: &str = "minigames/shootout/paint_ball.png";
 /// The gunner image's size, in world units: the body, and the barrel sticking out to the right.
 /// Twice [`GUNNER_RADIUS`] wide for the body, plus the barrel on each side so it stays centred.
 const GUNNER_IMAGE_SIZE: f32 = 2.0 * GUNNER_RADIUS + 12.0;
+
+/// Toggles [`ArenaGizmos`].
+const ARENA_GIZMOS_KEY: KeyCode = KeyCode::F3;
+const COVER_GIZMO_COLOR: Color = Color::srgb(1.0, 0.9, 0.2);
+const PICKUP_GIZMO_COLOR: Color = Color::srgb(0.3, 0.9, 1.0);
+
+/// The active arena's background sprite (see [`ArenaLayout::image`](super::arena::ArenaLayout::image)).
+#[derive(Component)]
+pub struct ArenaSprite;
+
+/// Whether to draw the active arena's cover boxes and pickup spots over the art, to check that
+/// physics and art line up.
+#[derive(Resource, Debug, Default)]
+pub struct ArenaGizmos(pub bool);
 
 /// Draw order shared across shootout visual sub-plugins: higher values are drawn on top.
 const ARENA_Z: f32 = 0.0;
@@ -71,7 +83,7 @@ impl Plugin for ShootoutVisualsPlugin {
             pickups::PickupVisualsPlugin,
             zone::ZoneVisualsPlugin,
         ));
-        app.add_systems(OnEnter(PHASE), spawn_arena);
+        app.init_resource::<ArenaGizmos>();
         app.add_systems(OnExit(PHASE), reset_cursor);
         app.add_observer(add_gunner_sprite);
         app.add_observer(add_paint_ball_sprite);
@@ -83,7 +95,16 @@ impl Plugin for ShootoutVisualsPlugin {
             )
                 .run_if(in_state(PHASE)),
         );
-        app.add_systems(Update, update_hit_flash.run_if(in_state(PHASE)));
+        app.add_systems(
+            Update,
+            (
+                spawn_arena,
+                toggle_arena_gizmos,
+                draw_arena_gizmos.run_if(|show: Res<ArenaGizmos>| show.0),
+                update_hit_flash,
+            )
+                .run_if(in_state(PHASE)),
+        );
         app.add_systems(
             PostUpdate,
             (
@@ -98,15 +119,62 @@ impl Plugin for ShootoutVisualsPlugin {
     }
 }
 
-fn spawn_arena(assets: Res<AssetServer>, mut commands: Commands) {
+/// Draw the shootout's arena once its [`ArenaId`] is known: immediately on the host, and on a
+/// joiner as soon as the round entity arrives.
+fn spawn_arena(
+    arena: Option<Single<&ArenaId>>,
+    drawn: Query<(), With<ArenaSprite>>,
+    assets: Res<AssetServer>,
+    mut commands: Commands,
+) {
+    let Some(arena) = arena.map(|arena| **arena) else {
+        return;
+    };
+    if !drawn.is_empty() {
+        return;
+    }
+    let layout = arena.layout();
+    debug!("Drawing the {} shootout arena", arena.name());
     commands.spawn((
+        ArenaSprite,
         DespawnOnExit(PHASE),
         Sprite {
             custom_size: Some(Vec2::new(ARENA_WIDTH, ARENA_HEIGHT)),
-            ..Sprite::from_image(assets.load(ARENA_IMAGE))
+            ..Sprite::from_image(assets.load(layout.image))
         },
         Transform::from_xyz(0.0, 0.0, ARENA_Z),
     ));
+}
+
+fn toggle_arena_gizmos(keys: Res<ButtonInput<KeyCode>>, mut show: ResMut<ArenaGizmos>) {
+    if keys.just_pressed(ARENA_GIZMOS_KEY) {
+        show.0 = !show.0;
+        debug!(
+            "Shootout arena gizmos {}",
+            if show.0 { "on" } else { "off" }
+        );
+    }
+}
+
+fn draw_arena_gizmos(arena: Option<Single<&ArenaId>>, mut gizmos: Gizmos) {
+    let Some(arena) = arena.map(|id| **id) else {
+        return;
+    };
+    let layout = arena.layout();
+    for &block in layout.cover {
+        gizmos.rect_2d(
+            Isometry2d::from_translation(block.center()),
+            block.size(),
+            COVER_GIZMO_COLOR,
+        );
+    }
+    for &spot in layout.pickup_spots {
+        gizmos.circle_2d(
+            Isometry2d::from_translation(spot),
+            PICKUP_RADIUS,
+            PICKUP_GIZMO_COLOR,
+        );
+    }
 }
 
 fn add_gunner_sprite(

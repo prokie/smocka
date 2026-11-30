@@ -90,15 +90,14 @@ impl Minigame {
     }
 
     /// The picture on this minigame's lobby tile with `settings` picked, such as the picked
-    /// track for racing. Otherwise its [`MinigameInfo::thumbnail`].
+    /// track for racing or arena for shootout. Otherwise its [`MinigameInfo::thumbnail`].
     pub fn thumbnail(self, settings: &settings::SettingValues) -> &'static str {
         match self {
             Minigame::Racing => racing::thumbnail(settings),
-            Minigame::TwoPlayerPong
-            | Minigame::Shootout
-            | Minigame::PongRoyale
-            | Minigame::Sumo
-            | Minigame::Mimic => self.info().thumbnail,
+            Minigame::Shootout => shootout::thumbnail(settings),
+            Minigame::TwoPlayerPong | Minigame::PongRoyale | Minigame::Sumo | Minigame::Mimic => {
+                self.info().thumbnail
+            }
         }
     }
 }
@@ -147,6 +146,8 @@ mod tests {
     use super::racing::TRACK_SETTING;
     use super::racing::track::TrackId;
     use super::settings::SettingValues;
+    use super::shootout::ARENA_SETTING;
+    use super::shootout::arena::ArenaId;
     use super::{Minigame, mimic, pong_royale, racing, shootout, sumo, two_player_pong};
     use crate::session::SessionPhase;
 
@@ -172,6 +173,27 @@ mod tests {
     }
 
     #[test]
+    fn shootouts_tile_shows_the_picked_arena() {
+        let mut settings = SettingValues::default();
+        assert_eq!(
+            Minigame::Shootout.thumbnail(&settings),
+            Minigame::Shootout.info().thumbnail
+        );
+        for arena in ArenaId::ALL {
+            settings.set(ARENA_SETTING, arena as u32);
+            assert_eq!(
+                Minigame::Shootout.thumbnail(&settings),
+                arena.layout().thumbnail
+            );
+        }
+        // Other minigames' tiles don't change with shootout's arena.
+        assert_eq!(
+            Minigame::Racing.thumbnail(&settings),
+            Minigame::Racing.info().thumbnail
+        );
+    }
+
+    #[test]
     fn every_thumbnail_a_tile_can_show_exists() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let mut thumbnails: Vec<&str> = Minigame::ALL
@@ -179,6 +201,7 @@ mod tests {
             .map(|game| game.info().thumbnail)
             .collect();
         thumbnails.extend(TrackId::ALL.map(|track| track.layout().thumbnail));
+        thumbnails.extend(ArenaId::ALL.map(|arena| arena.layout().thumbnail));
         for thumbnail in thumbnails {
             assert!(assets.join(thumbnail).is_file(), "{thumbnail} is missing");
         }

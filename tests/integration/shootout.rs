@@ -13,6 +13,7 @@ use smocka::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use smocka::minigames::Minigame;
 use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::settings::PublishedSettings;
+use smocka::minigames::shootout::arena::ArenaId;
 use smocka::minigames::shootout::config::{
     ARENA_HALF_HEIGHT, GUNNER_RADIUS, HITS_TO_KNOCK_OUT, PAINT_BALL_RADIUS, PICKUP_SPOTS, SPAWNS,
 };
@@ -24,7 +25,7 @@ use smocka::minigames::shootout::team::{
     PickShootoutTeam, PlayerShootoutTeam, ShootoutMode, Team, TeamPick,
 };
 use smocka::minigames::shootout::zone::SafeZone;
-use smocka::minigames::shootout::{HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING};
+use smocka::minigames::shootout::{ARENA_SETTING, HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING};
 use smocka::network::LagPreset;
 use smocka::party::PartyRules;
 use smocka::players::Player;
@@ -959,5 +960,59 @@ fn team_shootout_is_abandoned_when_the_opposing_team_leaves() {
         apps[0].phase() == Some(SessionPhase::Lobby)
             && apps[1].phase() == Some(SessionPhase::Lobby)
             && gunners(apps[0]).is_empty()
+    });
+}
+
+#[test]
+fn the_host_picks_which_arena_shootout_plays_on_and_joiners_use_its_cover() {
+    let (mut host, mut client, _) = connected_pair();
+    update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
+
+    host.set_setting(ARENA_SETTING, ArenaId::Pillars as u32);
+    host.set_setting(HITS_TO_KNOCK_OUT_SETTING, 1);
+    {
+        let mut rules = host.0.world_mut().resource_mut::<ShootoutRules>();
+        rules.countdown = Duration::ZERO;
+        rules.pickup_first_delay = Duration::from_millis(20);
+    }
+    host.start_minigame(Minigame::Shootout);
+
+    // Both host and joiner receive the picked ArenaId and spawn a pickup on Pillars' own spots.
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            let world = app.0.world_mut();
+            let arena_matches = world
+                .query::<&ArenaId>()
+                .single(world)
+                .is_ok_and(|id| *id == ArenaId::Pillars);
+            let pickup_matches = world.query::<&Pickup>().iter(world).any(|pickup| {
+                ArenaId::Pillars
+                    .layout()
+                    .pickup_spots
+                    .contains(&pickup.position)
+            });
+            arena_matches && pickup_matches
+        }) && gunners(apps[0]).len() == 2
+    });
+
+    // Place both gunners across (0, 0). On Classic, the central 52×52 block stops this shot;
+    // on Pillars the centre plaza is open, so the host's shot crosses (0, 0) and knocks the joiner
+    // out.
+    {
+        let world = host.0.world_mut();
+        for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
+            if hosts(gunner.owner) {
+                state.position = Vec2::new(-45.0, 0.0);
+                state.aim = 0.0;
+            } else {
+                state.position = Vec2::new(45.0, 0.0);
+                state.aim = std::f32::consts::PI;
+            }
+        }
+    }
+    hold(&mut host, KeyCode::Space);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Results))
     });
 }

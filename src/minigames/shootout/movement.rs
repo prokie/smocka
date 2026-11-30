@@ -6,7 +6,8 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::*;
 
-use super::config::{ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, COVER, GUNNER_RADIUS, GUNNER_SPEED};
+use super::arena::ArenaId;
+use super::config::{ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, GUNNER_RADIUS, GUNNER_SPEED};
 use super::gunner::{Gunner, GunnerState};
 use super::shootout_input::ShootoutInput;
 use super::{PHASE, ShootoutSystems};
@@ -35,14 +36,16 @@ impl Plugin for MovementPlugin {
 /// state.
 fn walk_gunners(
     time: Res<Time>,
+    arena: Option<Single<&ArenaId>>,
     mut gunners: Query<
         (&mut GunnerState, Option<&ActionState<ShootoutInput>>),
         Without<Interpolated>,
     >,
 ) {
+    let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
     for (mut state, input) in &mut gunners {
         let input = input.map(|input| input.0).unwrap_or_default();
-        let next = walk(*state, input, time.delta_secs());
+        let next = walk(*state, input, time.delta_secs(), cover);
         state.set_if_neq(next);
     }
 }
@@ -54,9 +57,11 @@ fn walk_gunners(
 /// simulated while everyone else's is [`Interpolated`], so the local gunner is pushed out of
 /// other gunners without modifying interpolated components.
 fn separate_gunners(
+    arena: Option<Single<&ArenaId>>,
     mut simulated: Query<(Entity, &Gunner, &mut GunnerState), Without<Interpolated>>,
     interpolated: Query<&GunnerState, With<Interpolated>>,
 ) {
+    let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
     let mut order: Vec<(PeerId, Entity)> = simulated
         .iter()
         .map(|(entity, gunner, _)| (gunner.owner, entity))
@@ -73,7 +78,7 @@ fn separate_gunners(
                 else {
                     continue;
                 };
-                let (next_a, next_b) = separate_pair(a.position, b.position);
+                let (next_a, next_b) = separate_pair(a.position, b.position, cover);
                 if next_a != a.position {
                     a.position = next_a;
                 }
@@ -86,7 +91,7 @@ fn separate_gunners(
             for (_, _, mut state) in &mut simulated {
                 let mut position = state.position;
                 for &other in &others {
-                    position = push_out_of_gunner(position, other);
+                    position = push_out_of_gunner(position, other, cover);
                 }
                 if position != state.position {
                     state.position = position;
@@ -96,8 +101,8 @@ fn separate_gunners(
     }
 }
 
-/// Two gunners' positions pushed apart equally if they overlap, each kept out of walls and cover.
-pub fn separate_pair(a: Vec2, b: Vec2) -> (Vec2, Vec2) {
+/// Two gunners' positions pushed apart equally if they overlap, each kept out of walls and `cover`.
+pub fn separate_pair(a: Vec2, b: Vec2, cover: &[Rect]) -> (Vec2, Vec2) {
     let gap = b - a;
     let min_distance = 2.0 * GUNNER_RADIUS;
     let distance = gap.length();
@@ -107,14 +112,14 @@ pub fn separate_pair(a: Vec2, b: Vec2) -> (Vec2, Vec2) {
     let dir = gap.try_normalize().unwrap_or(Vec2::X);
     let half_push = dir * ((min_distance - distance) / 2.0);
     (
-        keep_out_of_walls(a - half_push),
-        keep_out_of_walls(b + half_push),
+        keep_out_of_walls(a - half_push, cover),
+        keep_out_of_walls(b + half_push, cover),
     )
 }
 
 /// Push a single gunner at `position` out of a gunner at `other`, keeping it out of walls and
-/// cover. Used on clients so a predicted gunner doesn't walk through interpolated opponents.
-pub fn push_out_of_gunner(position: Vec2, other: Vec2) -> Vec2 {
+/// `cover`. Used on clients so a predicted gunner doesn't walk through interpolated opponents.
+pub fn push_out_of_gunner(position: Vec2, other: Vec2, cover: &[Rect]) -> Vec2 {
     let gap = position - other;
     let min_distance = 2.0 * GUNNER_RADIUS;
     let distance = gap.length();
@@ -122,26 +127,26 @@ pub fn push_out_of_gunner(position: Vec2, other: Vec2) -> Vec2 {
         return position;
     }
     let dir = gap.try_normalize().unwrap_or(Vec2::X);
-    keep_out_of_walls(other + dir * min_distance)
+    keep_out_of_walls(other + dir * min_distance, cover)
 }
 
 /// The gunner's state after walking and aiming for `dt` seconds with `input`. Diagonals are no
 /// faster than straight lines. A pure function, so Lightyear can re-run it during rollback.
-pub fn walk(state: GunnerState, input: ShootoutInput, dt: f32) -> GunnerState {
+pub fn walk(state: GunnerState, input: ShootoutInput, dt: f32, cover: &[Rect]) -> GunnerState {
     let step = input.walk().normalize_or_zero() * GUNNER_SPEED * dt;
     let position = if step == Vec2::ZERO {
         state.position
     } else {
-        keep_out_of_walls(state.position + step)
+        keep_out_of_walls(state.position + step, cover)
     };
     let aim = input.aim_angle().unwrap_or(state.aim);
     GunnerState { position, aim }
 }
 
 /// The nearest place to `position` where a gunner fits: inside the border wall, and out of every
-/// cover block. Pushing straight out of what it walked into lets it slide along the wall instead
-/// of stopping.
-pub fn keep_out_of_walls(position: Vec2) -> Vec2 {
+/// block in `cover`. Pushing straight out of what it walked into lets it slide along the wall
+/// instead of stopping.
+pub fn keep_out_of_walls(position: Vec2, cover: &[Rect]) -> Vec2 {
     let mut position = position.clamp(
         Vec2::new(
             -ARENA_HALF_WIDTH + GUNNER_RADIUS,
@@ -152,7 +157,7 @@ pub fn keep_out_of_walls(position: Vec2) -> Vec2 {
             ARENA_HALF_HEIGHT - GUNNER_RADIUS,
         ),
     );
-    for block in COVER {
+    for &block in cover {
         position = out_of_block(position, block);
     }
     position
@@ -234,12 +239,12 @@ mod tests {
     #[test]
     fn walks_at_its_speed_and_no_faster_diagonally() {
         let start = at(100.0, 100.0);
-        let right = walk(start, input(1, 0), 1.0);
+        let right = walk(start, input(1, 0), 1.0, &COVER);
         assert!(close(
             right.position,
             Vec2::new(100.0 + GUNNER_SPEED, 100.0)
         ));
-        let diagonal = walk(start, input(1, 1), DT);
+        let diagonal = walk(start, input(1, 1), DT, &COVER);
         let distance = diagonal.position.distance(start.position);
         assert!((distance - GUNNER_SPEED * DT).abs() < 1e-3, "{distance}");
     }
@@ -247,7 +252,7 @@ mod tests {
     #[test]
     fn stands_still_without_input() {
         let start = at(-30.0, 120.0);
-        assert_eq!(walk(start, ShootoutInput::default(), DT), start);
+        assert_eq!(walk(start, ShootoutInput::default(), DT, &COVER), start);
     }
 
     #[test]
@@ -260,6 +265,7 @@ mod tests {
                 ..ShootoutInput::default()
             },
             DT,
+            &COVER,
         );
         assert_eq!(turned.position, start.position);
         assert!((turned.aim - FRAC_PI_2).abs() < 1e-5, "{}", turned.aim);
@@ -271,7 +277,7 @@ mod tests {
             position: Vec2::new(50.0, 100.0),
             aim: FRAC_PI_2,
         };
-        assert_eq!(walk(start, ShootoutInput::default(), DT), start);
+        assert_eq!(walk(start, ShootoutInput::default(), DT, &COVER), start);
         assert_eq!(
             walk(
                 start,
@@ -280,6 +286,7 @@ mod tests {
                     ..ShootoutInput::default()
                 },
                 DT,
+                &COVER,
             ),
             start
         );
@@ -288,7 +295,7 @@ mod tests {
     #[test]
     fn stops_at_the_border_wall() {
         let edge = ARENA_HALF_WIDTH - GUNNER_RADIUS;
-        let state = walk(at(edge - 1.0, 120.0), input(1, 0), 1.0);
+        let state = walk(at(edge - 1.0, 120.0), input(1, 0), 1.0, &COVER);
         assert_eq!(state.position, Vec2::new(edge, 120.0));
     }
 
@@ -300,7 +307,7 @@ mod tests {
         let mut state = at(below.x, below.y);
         // Not far enough to reach its corner.
         for _ in 0..20 {
-            state = walk(state, input(1, 1), DT);
+            state = walk(state, input(1, 1), DT, &COVER);
         }
         assert!(
             (state.position.y - below.y).abs() < 1e-3,
@@ -319,7 +326,7 @@ mod tests {
                 block.max,
                 block.center() + Vec2::X,
             ] {
-                let kept = keep_out_of_walls(point);
+                let kept = keep_out_of_walls(point, &COVER);
                 let nearest = kept.clamp(block.min, block.max);
                 assert!(
                     kept.distance(nearest) >= GUNNER_RADIUS - 1e-3,
@@ -331,14 +338,14 @@ mod tests {
 
     #[test]
     fn overlapping_gunners_are_pushed_apart_without_entering_walls() {
-        let (a, b) = separate_pair(Vec2::new(0.0, 120.0), Vec2::new(4.0, 120.0));
+        let (a, b) = separate_pair(Vec2::new(0.0, 120.0), Vec2::new(4.0, 120.0), &COVER);
         assert!(
             (b.distance(a) - 2.0 * GUNNER_RADIUS).abs() < 1e-3,
             "{a} {b}"
         );
 
         // Two gunners on the exact same spot still separate cleanly.
-        let (a, b) = separate_pair(Vec2::new(0.0, 120.0), Vec2::new(0.0, 120.0));
+        let (a, b) = separate_pair(Vec2::new(0.0, 120.0), Vec2::new(0.0, 120.0), &COVER);
         assert!(
             (b.distance(a) - 2.0 * GUNNER_RADIUS).abs() < 1e-3,
             "{a} {b}"
@@ -346,12 +353,13 @@ mod tests {
 
         // A gunner pinned against the right border wall is never pushed past it.
         let edge = ARENA_HALF_WIDTH - GUNNER_RADIUS;
-        let (left, right) = separate_pair(Vec2::new(edge - 4.0, 120.0), Vec2::new(edge, 120.0));
+        let (left, right) =
+            separate_pair(Vec2::new(edge - 4.0, 120.0), Vec2::new(edge, 120.0), &COVER);
         assert!(right.x <= edge + 1e-3, "{right}");
         assert!(left.x < right.x);
 
         // Single-sided separation stops a predicted gunner at 2 * GUNNER_RADIUS.
-        let pushed = push_out_of_gunner(Vec2::new(10.0, 120.0), Vec2::new(0.0, 120.0));
+        let pushed = push_out_of_gunner(Vec2::new(10.0, 120.0), Vec2::new(0.0, 120.0), &COVER);
         assert!(
             (pushed.distance(Vec2::new(0.0, 120.0)) - 2.0 * GUNNER_RADIUS).abs() < 1e-3,
             "{pushed}"

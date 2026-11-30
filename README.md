@@ -76,7 +76,8 @@ that minigame's, and its **Defaults** button resets only those.
   `A` / `←` and `D` / `→` / left stick steer. `F3` draws the track's road edges, checkpoints
   and boost pads over the art.
 - **Shootout:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick aim,
-  left click / `Space` / right trigger fire.
+  left click / `Space` / right trigger fire. `F3` draws the arena's cover blocks and pickup spots
+  over the art.
 - **Pong Royale:** `W` / `S` / `↑` / `↓` / left stick move a paddle on the left or right side,
   `A` / `D` / `←` / `→` / left stick one on the bottom or top.
 - **Mimic:** no controls, just a microphone (the system's default input). Listen to the sound,
@@ -109,9 +110,9 @@ in `src/avatars.rs`, in the same order as the colours): a white `<name>.png` bod
 tints, and a `<name>_face.png` drawn over it as it is. All of them share `mouth.png`, which the
 game opens and closes, so leave room for it in the same place on every face.
 
-Each minigame also has a `thumbnail.png` (480×270) for its tile in the lobby, except racing,
-whose tile shows the picked track: `racing/<track>_thumbnail.png`. `assets/menu/gear.png` is the
-settings icon on the tiles.
+Each minigame also has a `thumbnail.png` (480×270) for its tile in the lobby, except racing and
+shootout, whose tiles show the picked track or arena: `racing/<track>_thumbnail.png` and
+`shootout/<arena>_thumbnail.png`. `assets/menu/gear.png` is the settings icon on the tiles.
 
 The placeholders come from `python3 tools/make_art.py`, which makes the thumbnails from the
 minigames' art, so replacing the art and running it again updates them. Run `cargo run -- art` to

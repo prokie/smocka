@@ -1,18 +1,18 @@
 //! Contested centre pickups: Triple Spread, Rapid Fire and Shield.
 //!
-//! The host spawns one pickup at a time on one of [`PICKUP_SPOTS`] around the middle cover block
-//! and replicates it to every peer. Walking onto a pickup collects it: Shield adds a hit point
-//! immediately, while Spread and Rapid Fire grant a timed [`GunnerBuff`] tracked by its expiry
-//! tick so it replicates once on collection with zero per-tick traffic.
+//! The host spawns one pickup at a time on one of the active arena's
+//! [`pickup_spots`](super::arena::ArenaLayout::pickup_spots) and replicates it to every peer.
+//! Walking onto a pickup collects it: Shield adds a hit point immediately, while Spread and Rapid
+//! Fire grant a timed [`GunnerBuff`] tracked by its expiry tick so it replicates once on collection
+//! with zero per-tick traffic.
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
-use super::config::{
-    BUFF_DURATION_TICKS, GUNNER_RADIUS, MAX_HITS_TO_KNOCK_OUT, PICKUP_RADIUS, PICKUP_SPOTS,
-};
+use super::arena::ArenaId;
+use super::config::{BUFF_DURATION_TICKS, GUNNER_RADIUS, MAX_HITS_TO_KNOCK_OUT, PICKUP_RADIUS};
 use super::gunner::{Gunner, GunnerState, Health};
 use super::round::ShootoutRules;
 use super::{PHASE, ShootoutSystems};
@@ -120,6 +120,7 @@ fn start_spawner(rules: Res<ShootoutRules>, mut commands: Commands) {
 fn tick_pickup_spawner(
     time: Res<Time>,
     rules: Res<ShootoutRules>,
+    arena: Option<Single<&ArenaId>>,
     mut spawner: ResMut<PickupSpawner>,
     existing: Query<(), With<Pickup>>,
     mut commands: Commands,
@@ -132,11 +133,16 @@ fn tick_pickup_spawner(
         return;
     }
 
+    let spots = arena
+        .map(|id| **id)
+        .unwrap_or_default()
+        .layout()
+        .pickup_spots;
     let mut rng = rand::rng();
-    let spot_index = pick_spot(spawner.last_spot, &mut rng);
+    let spot_index = pick_spot(spawner.last_spot, spots.len(), &mut rng);
     spawner.last_spot = Some(spot_index);
     let kind = PickupKind::ALL[rng.random_range(0..PickupKind::ALL.len())];
-    let position = PICKUP_SPOTS[spot_index];
+    let position = spots[spot_index];
     spawner.timer = Timer::new(rules.pickup_interval, TimerMode::Once);
 
     info!("Spawned {kind:?} pickup at {position}");
@@ -147,8 +153,7 @@ fn tick_pickup_spawner(
     ));
 }
 
-fn pick_spot(last: Option<usize>, rng: &mut impl rand::Rng) -> usize {
-    let count = PICKUP_SPOTS.len();
+fn pick_spot(last: Option<usize>, count: usize, rng: &mut impl rand::Rng) -> usize {
     if let Some(prev) = last
         && count > 1
     {

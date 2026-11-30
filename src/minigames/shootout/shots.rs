@@ -19,6 +19,7 @@ use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::{server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
+use super::arena::ArenaId;
 use super::config::{
     FIRE_COOLDOWN_TICKS, MUZZLE_OFFSET, PAINT_BALL_BOUNCES, PAINT_BALL_SPEED,
     RAPID_FIRE_COOLDOWN_TICKS, SPREAD_ANGLE,
@@ -320,10 +321,12 @@ type RemoteShotReceivers<'w, 's> = Query<
 /// to where the host's timeline currently has them so lagged shots don't appear late.
 fn receive_shots(
     fixed: Res<Time<Fixed>>,
+    arena: Option<Single<&ArenaId>>,
     mut receivers: RemoteShotReceivers,
     mut commands: Commands,
 ) {
     let dt = fixed.timestep().as_secs_f32();
+    let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
     for (mut receiver, remote_timeline) in &mut receivers {
         let host_tick = remote_timeline.map(|timeline| timeline.tick());
         for shot in receiver.receive() {
@@ -332,10 +335,12 @@ fn receive_shots(
             }
             let velocity = Vec2::from_angle(shot.angle) * PAINT_BALL_SPEED;
             let (position, velocity, bounces_left) = match host_tick {
-                Some(now) => match catch_up_shot(shot.origin, velocity, shot.tick, now, dt) {
-                    Some(state) => state,
-                    None => continue,
-                },
+                Some(now) => {
+                    match catch_up_shot(shot.origin, velocity, shot.tick, now, dt, cover) {
+                        Some(state) => state,
+                        None => continue,
+                    }
+                }
                 None => (shot.origin, velocity, PAINT_BALL_BOUNCES),
             };
             spawn_paint_ball(
@@ -358,6 +363,7 @@ fn receive_shots(
 fn step_paint_balls(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
+    arena: Option<Single<&ArenaId>>,
     mut director: Option<ResMut<ShootoutDirector>>,
     mut balls: Query<(Entity, &mut PaintBall, &mut PaintBallPosition)>,
     mut gunners: Query<(Entity, &Gunner, &GunnerState, &mut Health)>,
@@ -365,12 +371,14 @@ fn step_paint_balls(
 ) {
     let dt = time.delta_secs();
     let tick = timeline.tick();
+    let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
     for (ball_entity, mut ball, mut position) in &mut balls {
         let start = position.0;
         let end = start + ball.velocity * dt;
         let hit = check_ball_step(
             start,
             end,
+            cover,
             gunners
                 .iter()
                 .filter(|(_, gunner, _, health)| health.remaining > 0 && can_hit(&ball, gunner))
@@ -388,7 +396,7 @@ fn step_paint_balls(
                     ball.velocity = reflect(ball.velocity, impact.normal);
                     let nudged = hit_pos + impact.normal * 0.05;
                     let after_bounce = nudged + ball.velocity * ((1.0 - impact.t) * dt);
-                    position.0 = if wall_hit(nudged, after_bounce).is_none() {
+                    position.0 = if wall_hit(nudged, after_bounce, cover).is_none() {
                         after_bounce
                     } else {
                         nudged

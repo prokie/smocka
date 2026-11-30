@@ -1,6 +1,7 @@
 //! Shootout: a top-down free-for-all or team battle in an arena with cover. Players walk, aim and
 //! shoot dodgeable paint balls until one gunner — or one team — is left standing.
 
+pub mod arena;
 pub mod config;
 pub mod gunner;
 pub mod movement;
@@ -19,10 +20,11 @@ pub use visuals::ShootoutVisualsPlugin;
 use bevy::prelude::*;
 
 use super::countdown::has_started;
-use super::settings::{Setting, SettingId};
+use super::settings::{Setting, SettingId, SettingValues};
 use super::{Minigame, MinigameInfo};
 use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
+use arena::ArenaId;
 use config::{HITS_TO_KNOCK_OUT, MAX_HITS_TO_KNOCK_OUT, MIN_HITS_TO_KNOCK_OUT, SPAWNS};
 use team::ShootoutMode;
 
@@ -35,7 +37,8 @@ pub const INFO: MinigameInfo = MinigameInfo {
     name: "Shootout",
     min_players: 2,
     max_players: SPAWNS.len(),
-    thumbnail: "minigames/shootout/thumbnail.png",
+    // The default arena's: see `thumbnail`.
+    thumbnail: arena::CLASSIC.thumbnail,
     settings: &[
         Setting {
             name: "Hits to knock out",
@@ -50,6 +53,13 @@ pub const INFO: MinigameInfo = MinigameInfo {
             max: ShootoutMode::ALL.len() as u32 - 1,
             default: ShootoutMode::FreeForAll as u32,
             labels: &ShootoutMode::NAMES,
+        },
+        Setting {
+            name: "Arena",
+            min: 0,
+            max: ArenaId::ALL.len() as u32 - 1,
+            default: ArenaId::Classic as u32,
+            labels: &ArenaId::NAMES,
         },
     ],
     controls: &[
@@ -82,6 +92,18 @@ pub const HITS_TO_KNOCK_OUT_SETTING: SettingId = SettingId::new(Minigame::Shooto
 /// Whether Shootout is free-for-all or team mode, picked by the host (see
 /// [`ShootoutMode::from_setting`]).
 pub const MODE_SETTING: SettingId = SettingId::new(Minigame::Shootout, 1);
+
+/// Which arena layout the shootout is played on, picked by the host: an index in [`ArenaId::ALL`]
+/// (see [`ArenaId::from_setting`]).
+pub const ARENA_SETTING: SettingId = SettingId::new(Minigame::Shootout, 2);
+
+/// Shootout's picture on its lobby tile and setup screen with `settings` picked: the picked
+/// arena's preview.
+pub fn thumbnail(settings: &SettingValues) -> &'static str {
+    ArenaId::from_setting(settings.get(ARENA_SETTING))
+        .layout()
+        .thumbnail
+}
 
 /// The order the shootout's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]

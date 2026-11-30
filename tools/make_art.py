@@ -132,27 +132,29 @@ PADDLE_WIDTH: Final[float] = 8.0  # PADDLE_WIDTH
 PADDLE_HEIGHT: Final[float] = 48.0  # PADDLE_HEIGHT
 BALL_SIZE: Final[float] = 8.0  # BALL_SIZE
 
-# Keep in step with minigames::shootout::config.
+# Keep in step with minigames::shootout::config and minigames::shootout::arena.
 SHOOTOUT_W: Final[float] = 1.5 * VIEW_W  # ARENA_WIDTH
 SHOOTOUT_H: Final[float] = 1.5 * VIEW_H  # ARENA_HEIGHT
 SHOOTOUT_BORDER: Final[float] = 8.0  # BORDER
 GUNNER_RADIUS: Final[float] = 8.0  # GUNNER_RADIUS
 PAINT_BALL_RADIUS: Final[float] = 3.0  # PAINT_BALL_RADIUS
 PICKUP_RADIUS: Final[float] = 8.0  # PICKUP_RADIUS
-# COVER: (centre x, centre y, width, height) of each block.
-SHOOTOUT_COVER: Final[list[tuple[float, float, float, float]]] = [
-    (0.0, 0.0, 52.0, 52.0),
-    (-170.0, 95.0, 92.0, 16.0),
-    (170.0, 95.0, 92.0, 16.0),
-    (-170.0, -95.0, 92.0, 16.0),
-    (170.0, -95.0, 92.0, 16.0),
-    (-270.0, 0.0, 16.0, 84.0),
-    (270.0, 0.0, 16.0, 84.0),
-    (-350.0, 155.0, 84.0, 16.0),
-    (350.0, 155.0, 84.0, 16.0),
-    (-350.0, -155.0, 84.0, 16.0),
-    (350.0, -155.0, 84.0, 16.0),
-]
+
+
+@dataclass(frozen=True)
+class ShootoutArena:
+    """Keep in step with minigames::shootout::arena::ArenaLayout."""
+
+    name: str  # the art's file name, in assets/minigames/shootout/
+    cover: list[tuple[float, float, float, float]]
+    floor_a: RGBA
+    floor_b: RGBA
+    floor_line: RGBA
+    wall: RGBA
+    wall_top: RGBA
+    accent: RGBA
+
+
 # SPAWNS, the first four.
 SHOOTOUT_SPAWNS: Final[list[tuple[float, float]]] = [
     (-420.0, 215.0),
@@ -690,10 +692,105 @@ def draw_ball() -> None:
 
 # Shootout
 
+# Keep in step with minigames::shootout::arena: CLASSIC, PILLARS, BUNKERS, CROSSROADS.
+SHOOTOUT_ARENAS: Final[list[ShootoutArena]] = [
+    ShootoutArena(
+        name="classic",
+        cover=[
+            (0.0, 0.0, 52.0, 52.0),
+            (-170.0, 95.0, 92.0, 16.0),
+            (170.0, 95.0, 92.0, 16.0),
+            (-170.0, -95.0, 92.0, 16.0),
+            (170.0, -95.0, 92.0, 16.0),
+            (-270.0, 0.0, 16.0, 84.0),
+            (270.0, 0.0, 16.0, 84.0),
+            (-350.0, 155.0, 84.0, 16.0),
+            (350.0, 155.0, 84.0, 16.0),
+            (-350.0, -155.0, 84.0, 16.0),
+            (350.0, -155.0, 84.0, 16.0),
+        ],
+        floor_a=FLOOR_A,
+        floor_b=FLOOR_B,
+        floor_line=FLOOR_LINE,
+        wall=WALL,
+        wall_top=WALL_TOP,
+        accent=(78, 73, 68, 255),
+    ),
+    ShootoutArena(
+        name="pillars",
+        cover=[
+            (-92.0, 64.0, 34.0, 34.0),
+            (92.0, 64.0, 34.0, 34.0),
+            (-92.0, -64.0, 34.0, 34.0),
+            (92.0, -64.0, 34.0, 34.0),
+            (-240.0, 0.0, 38.0, 38.0),
+            (240.0, 0.0, 38.0, 38.0),
+            (0.0, 150.0, 38.0, 38.0),
+            (0.0, -150.0, 38.0, 38.0),
+            (-295.0, 135.0, 40.0, 40.0),
+            (295.0, 135.0, 40.0, 40.0),
+            (-295.0, -135.0, 40.0, 40.0),
+            (295.0, -135.0, 40.0, 40.0),
+        ],
+        floor_a=(46, 62, 66, 255),
+        floor_b=(50, 67, 71, 255),
+        floor_line=(38, 52, 56, 255),
+        wall=(92, 116, 120, 255),
+        wall_top=(120, 146, 150, 255),
+        accent=(64, 86, 91, 255),
+    ),
+    ShootoutArena(
+        name="bunkers",
+        cover=[
+            (-52.0, 0.0, 16.0, 76.0),
+            (52.0, 0.0, 16.0, 76.0),
+            (-245.0, 130.0, 110.0, 16.0),
+            (245.0, 130.0, 110.0, 16.0),
+            (-245.0, -130.0, 110.0, 16.0),
+            (245.0, -130.0, 110.0, 16.0),
+            (-198.0, 90.0, 16.0, 80.0),
+            (198.0, 90.0, 16.0, 80.0),
+            (-198.0, -90.0, 16.0, 80.0),
+            (198.0, -90.0, 16.0, 80.0),
+            (-330.0, 0.0, 16.0, 72.0),
+            (330.0, 0.0, 16.0, 72.0),
+        ],
+        floor_a=(68, 56, 46, 255),
+        floor_b=(73, 60, 49, 255),
+        floor_line=(58, 47, 38, 255),
+        wall=(96, 108, 86, 255),
+        wall_top=(122, 136, 110, 255),
+        accent=(86, 72, 58, 255),
+    ),
+    ShootoutArena(
+        name="crossroads",
+        cover=[
+            (-195.0, 0.0, 170.0, 18.0),
+            (195.0, 0.0, 170.0, 18.0),
+            (0.0, 125.0, 18.0, 90.0),
+            (0.0, -125.0, 18.0, 90.0),
+            (-245.0, 135.0, 68.0, 22.0),
+            (245.0, 135.0, 68.0, 22.0),
+            (-245.0, -135.0, 68.0, 22.0),
+            (245.0, -135.0, 68.0, 22.0),
+            (-375.0, 110.0, 22.0, 64.0),
+            (375.0, 110.0, 22.0, 64.0),
+            (-375.0, -110.0, 22.0, 64.0),
+            (375.0, -110.0, 22.0, 64.0),
+        ],
+        floor_a=(48, 52, 68, 255),
+        floor_b=(53, 57, 74, 255),
+        floor_line=(40, 44, 58, 255),
+        wall=(96, 106, 132, 255),
+        wall_top=(124, 136, 164, 255),
+        accent=(68, 74, 96, 255),
+    ),
+]
 
-def draw_shootout_arena() -> None:
-    """A tiled floor, the border wall, and the cover blocks, all seen from above."""
-    canvas = Canvas(SHOOTOUT_W, SHOOTOUT_H, WALL)
+
+def draw_shootout_arena(arena: ShootoutArena) -> None:
+    """A tiled floor, subtle court markings, the border wall, and cover blocks seen from above."""
+    canvas = Canvas(SHOOTOUT_W, SHOOTOUT_H, arena.wall)
     half_w, half_h = SHOOTOUT_W / 2 - SHOOTOUT_BORDER, SHOOTOUT_H / 2 - SHOOTOUT_BORDER
     tile = 32.0
     columns, rows = math.ceil(2 * half_w / tile), math.ceil(2 * half_h / tile)
@@ -701,35 +798,64 @@ def draw_shootout_arena() -> None:
         for row in range(rows):
             x0, y0 = -half_w + column * tile, -half_h + row * tile
             x1, y1 = min(x0 + tile, half_w), min(y0 + tile, half_h)
-            canvas.rect(x0, y0, x1, y1, (FLOOR_A, FLOOR_B)[(column + row) % 2])
+            canvas.rect(x0, y0, x1, y1, (arena.floor_a, arena.floor_b)[(column + row) % 2])
     for column in range(1, columns):
         x = -half_w + column * tile
-        canvas.line(x, -half_h, x, half_h, FLOOR_LINE, 0.6)
+        canvas.line(x, -half_h, x, half_h, arena.floor_line, 0.6)
     for row in range(1, rows):
         y = -half_h + row * tile
-        canvas.line(-half_w, y, half_w, y, FLOOR_LINE, 0.6)
+        canvas.line(-half_w, y, half_w, y, arena.floor_line, 0.6)
+
+    # Subtle centre court markings tailored to each layout.
+    if arena.name == "pillars":
+        canvas.ellipse(-56.0, -56.0, 56.0, 56.0, None, arena.accent, 1.4)
+        canvas.ellipse(-10.0, -10.0, 10.0, 10.0, arena.accent, arena.accent, 0.5)
+    elif arena.name == "bunkers":
+        canvas.rect(-44.0, -52.0, 44.0, 52.0, None, outline=arena.accent, width=1.4)
+    elif arena.name == "crossroads":
+        canvas.rect(-92.0, -72.0, 92.0, 72.0, None, outline=arena.accent, width=1.4)
+        canvas.line(-72.0, 0.0, 72.0, 0.0, arena.accent, 1.2)
+        canvas.line(0.0, -52.0, 0.0, 52.0, arena.accent, 1.2)
+
     # The border wall's inner edge, lit from above.
-    canvas.rect(-half_w, -half_h, half_w, half_h, None, outline=WALL_TOP, width=1.5)
-    for x, y, width, height in SHOOTOUT_COVER:
+    canvas.rect(-half_w, -half_h, half_w, half_h, None, outline=arena.wall_top, width=1.5)
+    # Draw outlines first, then wall bodies and raised tops, so adjoining L-bunkers fuse cleanly.
+    for x, y, width, height in arena.cover:
         canvas.rect(
             x - width / 2,
             y - height / 2,
             x + width / 2,
             y + height / 2,
-            WALL,
+            arena.wall,
             radius=2.0,
             outline=OUTLINE,
             width=1.0,
         )
+    for x, y, width, height in arena.cover:
+        canvas.rect(
+            x - width / 2 + 0.8,
+            y - height / 2 + 0.8,
+            x + width / 2 - 0.8,
+            y + height / 2 - 0.8,
+            arena.wall,
+            radius=1.8,
+        )
+    for x, y, width, height in arena.cover:
         canvas.rect(
             x - width / 2 + 2.5,
             y - height / 2 + 2.5,
             x + width / 2 - 2.5,
             y + height / 2 - 2.5,
-            WALL_TOP,
+            arena.wall_top,
             radius=1.5,
         )
-    canvas.save(ASSETS / "shootout/arena.png")
+    canvas.save(ASSETS / f"shootout/{arena.name}.png")
+
+
+def draw_shootout_arenas() -> None:
+    """Draw every Shootout arena layout."""
+    for arena in SHOOTOUT_ARENAS:
+        draw_shootout_arena(arena)
 
 
 def draw_gunner() -> None:
@@ -905,15 +1031,16 @@ def draw_racing_thumbnails() -> None:
         save_thumbnail(base, folder / f"{track.name}_thumbnail.png")
 
 
-def draw_shootout_thumbnail() -> None:
-    """Needs shootout/arena.png and gunner.png. Four gunners, at their spawns, aiming in."""
+def draw_shootout_thumbnails() -> None:
+    """Needs each shootout/<arena>.png and gunner.png. Four gunners, at their spawns, aiming in."""
     folder = ASSETS / "shootout"
-    base = Image.open(folder / "arena.png").convert("RGBA")
     gunner = Image.open(folder / "gunner.png").convert("RGBA")
     scale = THUMBNAIL_SPRITE_SCALE * (SHOOTOUT_W / VIEW_W)
-    for (x, y), tint in zip(SHOOTOUT_SPAWNS, PLAYER_TINTS):
-        place(base, tinted(gunner, tint), x, y, math.degrees(math.atan2(-y, -x)), scale=scale)
-    save_thumbnail(base, folder / "thumbnail.png")
+    for arena in SHOOTOUT_ARENAS:
+        base = Image.open(folder / f"{arena.name}.png").convert("RGBA")
+        for (x, y), tint in zip(SHOOTOUT_SPAWNS, PLAYER_TINTS):
+            place(base, tinted(gunner, tint), x, y, math.degrees(math.atan2(-y, -x)), scale=scale)
+        save_thumbnail(base, folder / f"{arena.name}_thumbnail.png")
 
 
 # Sumo
@@ -1710,7 +1837,7 @@ def main() -> None:
     draw_paddle()
     draw_paddle_shapes()
     draw_ball()
-    draw_shootout_arena()
+    draw_shootout_arenas()
     draw_gunner()
     draw_paint_ball()
     draw_paint_splat()
@@ -1727,7 +1854,7 @@ def main() -> None:
     draw_pong_thumbnail()
     draw_royale_thumbnail()
     draw_racing_thumbnails()
-    draw_shootout_thumbnail()
+    draw_shootout_thumbnails()
     draw_sumo_thumbnail()
     draw_mimic_thumbnail()
     draw_gear()

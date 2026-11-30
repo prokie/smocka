@@ -7,8 +7,7 @@ use bevy::math::{Rect, Vec2};
 use lightyear::prelude::Tick;
 
 use crate::minigames::shootout::config::{
-    ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, COVER, GUNNER_RADIUS, PAINT_BALL_BOUNCES,
-    PAINT_BALL_RADIUS,
+    ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, GUNNER_RADIUS, PAINT_BALL_BOUNCES, PAINT_BALL_RADIUS,
 };
 
 /// Where and at what surface normal a paint ball hit the border wall or a cover block.
@@ -43,6 +42,7 @@ pub fn catch_up_shot(
     shot_tick: Tick,
     host_tick: Tick,
     dt: f32,
+    cover: &[Rect],
 ) -> Option<(Vec2, Vec2, u8)> {
     let mut remaining = (host_tick - shot_tick).max(0) as f32 * dt;
     let mut position = origin;
@@ -50,7 +50,7 @@ pub fn catch_up_shot(
     let mut bounces_left = PAINT_BALL_BOUNCES;
     while remaining > 0.0 {
         let target = position + velocity * remaining;
-        match wall_hit(position, target) {
+        match wall_hit(position, target, cover) {
             Some(impact) if impact.t > 0.0 && bounces_left > 0 => {
                 bounces_left -= 1;
                 position = position.lerp(target, impact.t) + impact.normal * 0.05;
@@ -65,15 +65,16 @@ pub fn catch_up_shot(
 }
 
 /// The earliest thing a paint ball moving from `start` to `end` hits: the border wall, any
-/// [`COVER`] block, or one of `gunners` (each given as `(id, position)`). Comparing the hit
+/// block in `cover`, or one of `gunners` (each given as `(id, position)`). Comparing the hit
 /// fractions guarantees cover blocks shots aimed at a gunner behind them, and that the front
 /// gunner takes the hit if two line up.
 pub fn check_ball_step<T: Copy>(
     start: Vec2,
     end: Vec2,
+    cover: &[Rect],
     gunners: impl IntoIterator<Item = (T, Vec2)>,
 ) -> Option<BallHit<T>> {
-    let wall = wall_hit(start, end);
+    let wall = wall_hit(start, end, cover);
     let hit_radius = GUNNER_RADIUS + PAINT_BALL_RADIUS;
     let gunner = gunners
         .into_iter()
@@ -97,8 +98,8 @@ pub fn check_ball_step<T: Copy>(
 }
 
 /// Earliest [`WallImpact`] where a paint ball moving from `start` to `end` touches the border
-/// wall or any [`COVER`] block.
-pub fn wall_hit(start: Vec2, end: Vec2) -> Option<WallImpact> {
+/// wall or any block in `cover`.
+pub fn wall_hit(start: Vec2, end: Vec2, cover: &[Rect]) -> Option<WallImpact> {
     let playable = Rect::from_center_half_size(
         Vec2::ZERO,
         Vec2::new(
@@ -107,12 +108,12 @@ pub fn wall_hit(start: Vec2, end: Vec2) -> Option<WallImpact> {
         ),
     );
     let border = segment_exits_rect(start, end, playable);
-    let cover = COVER
-        .into_iter()
+    let cover_hits = cover
+        .iter()
         .filter_map(|block| segment_hits_rect(start, end, block.inflate(PAINT_BALL_RADIUS)));
     border
         .into_iter()
-        .chain(cover)
+        .chain(cover_hits)
         .min_by(|a, b| a.t.total_cmp(&b.t))
 }
 
@@ -250,6 +251,7 @@ mod tests {
         let hit = check_ball_step(
             Vec2::new(-100.0, 120.0),
             Vec2::new(100.0, 120.0),
+            &COVER,
             [(1u32, Vec2::new(0.0, 120.0))],
         );
         let expected_t = (100.0 - (GUNNER_RADIUS + PAINT_BALL_RADIUS)) / 200.0;
@@ -261,10 +263,11 @@ mod tests {
 
     #[test]
     fn cover_stops_a_shot_before_it_reaches_a_gunner_behind_it() {
-        // Middle cover block is centred on (0, 0), 48×48; gunner hides behind it at (60, 0).
+        // Middle cover block is centred on (0, 0), 52×52; gunner hides behind it at (60, 0).
         let hit = check_ball_step(
             Vec2::new(-60.0, 0.0),
             Vec2::new(100.0, 0.0),
+            &COVER,
             [(1u32, Vec2::new(60.0, 0.0))],
         );
         assert!(matches!(hit, Some(BallHit::Wall(_))), "{hit:?}");
@@ -275,6 +278,7 @@ mod tests {
         let hit = check_ball_step(
             Vec2::new(-100.0, 120.0),
             Vec2::new(100.0, 120.0),
+            &COVER,
             [
                 (2u32, Vec2::new(40.0, 120.0)),
                 (1u32, Vec2::new(-20.0, 120.0)),
@@ -292,6 +296,7 @@ mod tests {
         let hit = check_ball_step(
             Vec2::new(edge - 5.0, 120.0),
             Vec2::new(edge + 15.0, 120.0),
+            &COVER,
             std::iter::empty::<(u32, Vec2)>(),
         );
         match hit {
@@ -309,6 +314,7 @@ mod tests {
         let hit = check_ball_step(
             block.center(),
             block.center() + Vec2::new(10.0, 0.0),
+            &COVER,
             std::iter::empty::<(u32, Vec2)>(),
         );
         assert!(
@@ -373,17 +379,17 @@ mod tests {
 
         // No delay or slightly early estimate leaves the ball at its origin.
         assert_eq!(
-            catch_up_shot(origin, velocity, Tick(50), Tick(50), dt),
+            catch_up_shot(origin, velocity, Tick(50), Tick(50), dt, &COVER),
             Some((origin, velocity, PAINT_BALL_BOUNCES))
         );
         assert_eq!(
-            catch_up_shot(origin, velocity, Tick(50), Tick(48), dt),
+            catch_up_shot(origin, velocity, Tick(50), Tick(48), dt, &COVER),
             Some((origin, velocity, PAINT_BALL_BOUNCES))
         );
 
         // 8 ticks behind advances 8 ticks along its line.
         let (caught_up, caught_vel, bounces) =
-            catch_up_shot(origin, velocity, Tick(50), Tick(58), dt).unwrap();
+            catch_up_shot(origin, velocity, Tick(50), Tick(58), dt, &COVER).unwrap();
         assert!(
             caught_up.distance(origin + velocity * (8.0 * dt)) < 1e-4,
             "{caught_up}"
@@ -392,15 +398,29 @@ mod tests {
         assert_eq!(bounces, PAINT_BALL_BOUNCES);
 
         // A shot fired into the centre cover bounces back with 0 bounces left.
-        let (pos, vel, bounces) =
-            catch_up_shot(Vec2::new(-40.0, 0.0), velocity, Tick(50), Tick(60), dt).unwrap();
+        let (pos, vel, bounces) = catch_up_shot(
+            Vec2::new(-40.0, 0.0),
+            velocity,
+            Tick(50),
+            Tick(60),
+            dt,
+            &COVER,
+        )
+        .unwrap();
         assert!(vel.x < 0.0, "expected reflection: {vel}");
         assert_eq!(bounces, 0);
         assert!(pos.x < -27.0, "{pos}");
 
         // After enough time to hit a second wall (the left cover block at x = -260), it splats.
         assert_eq!(
-            catch_up_shot(Vec2::new(-40.0, 0.0), velocity, Tick(50), Tick(180), dt),
+            catch_up_shot(
+                Vec2::new(-40.0, 0.0),
+                velocity,
+                Tick(50),
+                Tick(180),
+                dt,
+                &COVER
+            ),
             None
         );
     }
