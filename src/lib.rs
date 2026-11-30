@@ -4,6 +4,7 @@ pub mod avatars;
 pub mod camera;
 pub mod config;
 pub mod controls;
+pub mod emotes;
 pub mod menu;
 pub mod minigames;
 pub mod network;
@@ -34,6 +35,7 @@ impl Plugin for SmockaPlugin {
             // Before the minigames, which register their input contexts with it.
             controls::ControlsPlugin,
             minigames::MinigamesPlugin,
+            emotes::EmotesPlugin,
         ));
     }
 }

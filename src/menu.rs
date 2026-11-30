@@ -2,6 +2,7 @@
 
 mod background;
 mod controls;
+mod emotes;
 mod lobby;
 mod main_menu;
 mod minigame_settings;
@@ -31,6 +32,7 @@ use bevy::window::WindowCloseRequested;
 use crate::app_state::AppState;
 use crate::config::network::HOST_ADDR;
 use crate::controls::{ControlAction, Controls};
+use crate::emotes::{Emote, SendEmote};
 use crate::minigames::Minigame;
 use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
 use crate::minigames::settings::{ChangeSetting, SettingId};
@@ -99,6 +101,8 @@ pub enum MenuButton {
     ToggleUpdateChecks,
     /// Copy the current relay room code to the system clipboard.
     CopyRoomCode,
+    /// Send a quick emote from the in-session corner emote bar.
+    Emote(Emote),
 }
 
 /// All local UI. Needs a renderer, so headless tests leave it out.
@@ -120,7 +124,10 @@ impl Plugin for MenuPlugin {
         app.insert_resource(UpdateSettings::load());
         app.init_resource::<UpdateState>();
         app.add_systems(PreStartup, use_ui_font);
-        app.add_systems(Startup, sound::load_volume_check);
+        app.add_systems(
+            Startup,
+            (sound::load_volume_check, emotes::load_emote_assets),
+        );
         app.init_resource::<main_menu::NameEdited>();
         app.add_systems(
             OnEnter(AppState::MainMenu),
@@ -142,6 +149,7 @@ impl Plugin for MenuPlugin {
             (
                 spawn_menu_hint,
                 notices::spawn_notice_area,
+                emotes::spawn_emote_hud,
                 watching::spawn_watching_text,
                 standings::spawn_standings_overlay,
             ),
@@ -176,6 +184,7 @@ impl Plugin for MenuPlugin {
         app.add_observer(on_menu_button);
         app.add_observer(lobby::on_swatch);
         app.add_observer(notices::notice_player_left);
+        app.add_observer(emotes::on_emote_received);
         app.add_systems(
             Update,
             (
@@ -275,10 +284,19 @@ impl Plugin for MenuPlugin {
                 (
                     watching::update_watching_text,
                     standings::update_standings_overlay,
+                    emotes::send_emote_on_input,
+                    emotes::sync_emote_bar_visibility,
+                    emotes::expire_hud_emote_pills,
                 )
                     .run_if(in_state(AppState::InSession)),
                 close_session.run_if(on_message::<WindowCloseRequested>),
             ),
+        );
+        app.add_systems(
+            PostUpdate,
+            emotes::animate_world_bubbles
+                .before(TransformSystems::Propagate)
+                .run_if(in_state(AppState::InSession)),
         );
         app.add_systems(
             Update,
@@ -421,6 +439,7 @@ fn on_menu_button(
                 }
             }
         }
+        MenuButton::Emote(emote) => commands.queue(SendEmote(*emote)),
     }
 }
 

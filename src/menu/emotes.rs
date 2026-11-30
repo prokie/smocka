@@ -1,0 +1,549 @@
+//! Quick-emote input, world-space speech bubbles, HUD emote feed, clickable lobby keybar and
+//! pop sound.
+//!
+//! During a minigame, an emote from a player who has an active entity on the field (car, gunner,
+//! paddle or rammer) pops in a bouncy speech bubble right above them and follows them smoothly.
+//! Everywhere else (lobby, setup, waiting screens, Mimic, or spectators / knocked-out players
+//! during a minigame) the emote appears as a compact pill in the top-right HUD feed.
+
+use std::f32::consts::TAU;
+use std::time::Duration;
+
+use bevy::ecs::system::SystemParam;
+use bevy::input_focus::InputFocus;
+use bevy::picking::Pickable;
+use bevy::picking::hover::Hovered;
+use bevy::prelude::*;
+use bevy::text::EditableText;
+use bevy::ui_widgets::Button;
+use lightyear::prelude::PeerId;
+
+use super::MenuButton;
+use super::controls::ControlsScreen;
+use super::minigame_settings::MinigameSettingsScreen;
+use super::notices::NOTICE_BACKGROUND;
+use super::session_menu::SessionMenuScreen;
+use super::sound::SoundScreen;
+use super::widgets::{BUTTON_COLOR, HINT_COLOR, label};
+use crate::app_state::AppState;
+use crate::emotes::{BUBBLE_IMAGE, EMOTE_SOUND, Emote, EmoteReceived, SendEmote};
+use crate::minigames::Minigame;
+use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
+use crate::minigames::racing::car::Car;
+use crate::minigames::shootout::gunner::Gunner;
+use crate::minigames::sumo::car::SumoCar;
+use crate::minigames::two_player_pong::paddles::Paddle as PongPaddle;
+use crate::players::player_color;
+use crate::session::SessionPhase;
+use crate::sound::play_varied_sound;
+
+/// How long a world-space speech bubble stays visible before despawning.
+const WORLD_BUBBLE_DURATION: Duration = Duration::from_millis(2350);
+/// How long a HUD emote pill stays visible before despawning.
+const HUD_PILL_DURATION: Duration = Duration::from_millis(2600);
+/// Maximum simultaneous HUD emote pills in the top-right feed.
+const MAX_HUD_PILLS: usize = 4;
+
+/// Size of the speech bubble and emote icon in world units (640×360 virtual screen).
+const WORLD_BUBBLE_SIZE: f32 = 28.0;
+const WORLD_ICON_SIZE: f32 = 17.5;
+/// Vertical offset above the player's entity, in world units.
+const WORLD_BUBBLE_OFFSET_Y: f32 = 24.0;
+/// Gentle float bob amplitude, in world units.
+const WORLD_BOB_AMPLITUDE: f32 = 1.6;
+/// Drawn well above cars, gunners, paddles, health bars and sudden-death borders.
+const WORLD_BUBBLE_Z: f32 = 10.0;
+
+/// Pop-in duration and fade-out duration for world bubbles, in seconds.
+const POP_IN_SECS: f32 = 0.18;
+const FADE_OUT_SECS: f32 = 0.30;
+
+/// Gentle volume for the emote pop effect.
+const EMOTE_SOUND_VOLUME: f32 = 0.35;
+
+/// Preloaded emote icons, speech bubble and pop sound.
+#[derive(Resource)]
+pub(super) struct EmoteAssets {
+    bubble: Handle<Image>,
+    icons: [Handle<Image>; 4],
+    sound: Handle<AudioSource>,
+}
+
+impl EmoteAssets {
+    fn icon(&self, emote: Emote) -> Handle<Image> {
+        self.icons[emote as usize].clone()
+    }
+}
+
+/// Top-right container where HUD emote pills stack cleanly (below single-line corner HUDs).
+#[derive(Component)]
+pub struct EmoteFeedArea;
+
+/// One emote pill in [`EmoteFeedArea`], despawned when its timer finishes.
+#[derive(Component)]
+pub struct HudEmotePill(Timer);
+
+/// Bottom-right compact clickable emote keybar (`1`–`4`), hidden during gameplay so it never
+/// overlaps minigame HUDs such as Racing's minimap.
+#[derive(Component)]
+pub struct EmoteBar;
+
+/// A world-space speech bubble floating above `target` (or drifting gently upward from its last
+/// position if `target` despawns mid-bubble).
+#[derive(Component)]
+pub struct WorldEmoteBubble {
+    player: PeerId,
+    target: Entity,
+    last_pos: Vec2,
+    elapsed: f32,
+    duration: f32,
+}
+
+/// Marker on the emote icon child sprite inside a [`WorldEmoteBubble`], so its alpha fades in lockstep.
+#[derive(Component)]
+pub(super) struct WorldEmoteIcon;
+
+/// Preload emote textures and sound once on startup.
+pub(super) fn load_emote_assets(assets: Res<AssetServer>, mut commands: Commands) {
+    commands.insert_resource(EmoteAssets {
+        bubble: assets.load(BUBBLE_IMAGE),
+        icons: Emote::ALL.map(|emote| assets.load(emote.image())),
+        sound: assets.load(EMOTE_SOUND),
+    });
+}
+
+/// Spawn the in-session HUD emote feed and the compact bottom-right emote keybar.
+pub(super) fn spawn_emote_hud(assets: Option<Res<EmoteAssets>>, mut commands: Commands) {
+    commands.spawn((
+        EmoteFeedArea,
+        DespawnOnExit(AppState::InSession),
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(56),
+            right: px(14),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::FlexEnd,
+            row_gap: px(6),
+            ..default()
+        },
+    ));
+
+    let Some(assets) = assets else {
+        return;
+    };
+
+    commands
+        .spawn((
+            EmoteBar,
+            DespawnOnExit(AppState::InSession),
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                right: px(12),
+                bottom: px(8),
+                flex_direction: FlexDirection::Row,
+                align_items: AlignItems::Center,
+                column_gap: px(6),
+                ..default()
+            },
+        ))
+        .with_children(|bar| {
+            for emote in Emote::ALL {
+                bar.spawn((
+                    MenuButton::Emote(emote),
+                    Button,
+                    Hovered::default(),
+                    Node {
+                        padding: UiRect::axes(px(7), px(4)),
+                        column_gap: px(5),
+                        align_items: AlignItems::Center,
+                        border_radius: BorderRadius::all(px(6)),
+                        ..default()
+                    },
+                    BackgroundColor(BUTTON_COLOR),
+                    children![
+                        label(emote.key_label(), 13.0, HINT_COLOR),
+                        (
+                            Pickable::IGNORE,
+                            ImageNode::new(assets.icon(emote)),
+                            Node {
+                                width: px(20),
+                                height: px(20),
+                                ..default()
+                            },
+                        ),
+                    ],
+                ));
+            }
+        });
+}
+
+/// Show the bottom-right clickable emote bar on menu/waiting screens and hide it during active
+/// minigames (where keys `1`–`4` and D-pad still work without cluttering gameplay corners).
+pub(super) fn sync_emote_bar_visibility(
+    phase: Option<Res<State<SessionPhase>>>,
+    mut bars: Query<&mut Node, With<EmoteBar>>,
+) {
+    let playing = phase.is_some_and(|phase| phase.get().is_minigame());
+    let expected = if playing {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut node in &mut bars {
+        if node.display != expected {
+            node.display = expected;
+        }
+    }
+}
+
+/// Maps keyboard `1`–`4` (and numpad `1`–`4`) or gamepad D-pad presses to an [`Emote`].
+pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> Option<Emote> {
+    const KEY_MAP: [([KeyCode; 2], Emote); 4] = [
+        ([KeyCode::Digit1, KeyCode::Numpad1], Emote::Haha),
+        ([KeyCode::Digit2, KeyCode::Numpad2], Emote::Nice),
+        ([KeyCode::Digit3, KeyCode::Numpad3], Emote::Whoa),
+        ([KeyCode::Digit4, KeyCode::Numpad4], Emote::Salt),
+    ];
+    for (codes, emote) in KEY_MAP {
+        if keys.any_just_pressed(codes) {
+            return Some(emote);
+        }
+    }
+    const PAD_MAP: [(GamepadButton, Emote); 4] = [
+        (GamepadButton::DPadUp, Emote::Haha),
+        (GamepadButton::DPadRight, Emote::Nice),
+        (GamepadButton::DPadDown, Emote::Whoa),
+        (GamepadButton::DPadLeft, Emote::Salt),
+    ];
+    for gamepad in gamepads {
+        for (button, emote) in PAD_MAP {
+            if gamepad.just_pressed(button) {
+                return Some(emote);
+            }
+        }
+    }
+    None
+}
+
+/// Modal overlays that suppress quick-emote hotkeys while open.
+#[derive(SystemParam)]
+pub(super) struct EmoteBlockers<'w, 's> {
+    session_menu: Query<'w, 's, (), With<SessionMenuScreen>>,
+    controls: Query<'w, 's, (), With<ControlsScreen>>,
+    sound: Query<'w, 's, (), With<SoundScreen>>,
+    settings: Query<'w, 's, (), With<MinigameSettingsScreen>>,
+    text_fields: Query<'w, 's, (), With<EditableText>>,
+    focus: Option<Res<'w, InputFocus>>,
+}
+
+impl EmoteBlockers<'_, '_> {
+    fn blocked(&self) -> bool {
+        !self.session_menu.is_empty()
+            || !self.controls.is_empty()
+            || !self.sound.is_empty()
+            || !self.settings.is_empty()
+            || self
+                .focus
+                .as_ref()
+                .and_then(|focus| focus.get())
+                .is_some_and(|entity| self.text_fields.contains(entity))
+    }
+}
+
+/// Sends a quick emote whenever the player presses `1`–`4` or a D-pad direction during a session.
+pub(super) fn send_emote_on_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    blockers: EmoteBlockers,
+    mut commands: Commands,
+) {
+    if blockers.blocked() {
+        return;
+    }
+    if let Some(emote) = pressed_emote(&keys, &gamepads) {
+        commands.queue(SendEmote(emote));
+    }
+}
+
+/// Active player-owned world entities across every action minigame, for anchoring speech bubbles.
+#[derive(SystemParam)]
+pub(super) struct MinigameTargets<'w, 's> {
+    cars: Query<'w, 's, (Entity, &'static Car, &'static Transform), With<Sprite>>,
+    gunners: Query<'w, 's, (Entity, &'static Gunner, &'static Transform), With<Sprite>>,
+    sumo_cars: Query<'w, 's, (Entity, &'static SumoCar, &'static Transform), With<Sprite>>,
+    pong_paddles: Query<'w, 's, (Entity, &'static PongPaddle, &'static Transform), With<Sprite>>,
+    royale_paddles:
+        Query<'w, 's, (Entity, &'static RoyalePaddle, &'static Transform), With<Sprite>>,
+}
+
+impl MinigameTargets<'_, '_> {
+    fn find(&self, player: PeerId) -> Option<(Entity, Vec2)> {
+        for (entity, car, transform) in &self.cars {
+            if car.owner == player {
+                return Some((entity, transform.translation.truncate()));
+            }
+        }
+        for (entity, gunner, transform) in &self.gunners {
+            if gunner.owner == player {
+                return Some((entity, transform.translation.truncate()));
+            }
+        }
+        for (entity, car, transform) in &self.sumo_cars {
+            if car.owner == player {
+                return Some((entity, transform.translation.truncate()));
+            }
+        }
+        for (entity, paddle, transform) in &self.pong_paddles {
+            if paddle.owner == player {
+                return Some((entity, transform.translation.truncate()));
+            }
+        }
+        for (entity, paddle, transform) in &self.royale_paddles {
+            if paddle.owner == player {
+                return Some((entity, transform.translation.truncate()));
+            }
+        }
+        None
+    }
+}
+
+/// Observer: displays an incoming [`EmoteReceived`] either above the player's minigame entity or
+/// in the top-right HUD feed, and plays the soft pop sound (except during Mimic).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn on_emote_received(
+    trigger: On<EmoteReceived>,
+    assets: Option<Res<EmoteAssets>>,
+    phase: Option<Res<State<SessionPhase>>>,
+    targets: MinigameTargets,
+    existing_bubbles: Query<(Entity, &WorldEmoteBubble)>,
+    feed_areas: Query<(Entity, Option<&Children>), With<EmoteFeedArea>>,
+    mut commands: Commands,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let event = trigger.event();
+    let current_phase = phase.as_ref().map(|state| *state.get());
+
+    // Keep Mimic's audio completely clean so emotes never bleed into microphone recordings.
+    if current_phase != Some(SessionPhase::Playing(Minigame::Mimic)) {
+        play_varied_sound(&mut commands, &assets.sound, EMOTE_SOUND_VOLUME);
+    }
+
+    if let Some(current_phase) = current_phase
+        && current_phase.is_minigame()
+        && let Some((target, pos)) = targets.find(event.player)
+    {
+        for (entity, bubble) in &existing_bubbles {
+            if bubble.player == event.player {
+                commands.entity(entity).despawn();
+            }
+        }
+        commands.spawn((
+            WorldEmoteBubble {
+                player: event.player,
+                target,
+                last_pos: pos,
+                elapsed: 0.0,
+                duration: WORLD_BUBBLE_DURATION.as_secs_f32(),
+            },
+            DespawnOnExit(current_phase),
+            Sprite {
+                custom_size: Some(Vec2::splat(WORLD_BUBBLE_SIZE)),
+                ..Sprite::from_image(assets.bubble.clone())
+            },
+            Transform::from_xyz(pos.x, pos.y + WORLD_BUBBLE_OFFSET_Y, WORLD_BUBBLE_Z)
+                .with_scale(Vec3::splat(0.2)),
+            children![(
+                WorldEmoteIcon,
+                Sprite {
+                    custom_size: Some(Vec2::splat(WORLD_ICON_SIZE)),
+                    ..Sprite::from_image(assets.icon(event.emote))
+                },
+                Transform::from_xyz(0.0, 1.8, 0.1),
+            )],
+        ));
+        return;
+    }
+
+    for (area, children) in &feed_areas {
+        if let Some(children) = children
+            && children.len() >= MAX_HUD_PILLS
+        {
+            let overflow = children.len() + 1 - MAX_HUD_PILLS;
+            for oldest in children.iter().take(overflow) {
+                commands.entity(oldest).despawn();
+            }
+        }
+        commands.entity(area).with_child(hud_emote_pill(
+            event.name.clone(),
+            event.color,
+            assets.icon(event.emote),
+        ));
+    }
+}
+
+fn hud_emote_pill(name: String, color: u8, icon: Handle<Image>) -> impl Bundle {
+    let accent = player_color(color);
+    (
+        HudEmotePill(Timer::new(HUD_PILL_DURATION, TimerMode::Once)),
+        Pickable::IGNORE,
+        Node {
+            padding: UiRect::axes(px(12), px(6)),
+            column_gap: px(8),
+            align_items: AlignItems::Center,
+            border: UiRect::left(px(3)),
+            border_radius: BorderRadius::all(px(6)),
+            ..default()
+        },
+        BackgroundColor(NOTICE_BACKGROUND),
+        BorderColor::all(accent),
+        children![
+            (
+                Pickable::IGNORE,
+                Node {
+                    width: px(10),
+                    height: px(10),
+                    border_radius: BorderRadius::MAX,
+                    ..default()
+                },
+                BackgroundColor(accent),
+            ),
+            (Pickable::IGNORE, label(name, 16.0, Color::WHITE)),
+            (
+                Pickable::IGNORE,
+                ImageNode::new(icon),
+                Node {
+                    width: px(26),
+                    height: px(26),
+                    ..default()
+                },
+            ),
+        ],
+    )
+}
+
+/// Computes `(scale, alpha, bob_y)` for a world speech bubble at `elapsed` out of `duration`.
+pub fn bubble_animation(elapsed: f32, duration: f32) -> (f32, f32, f32) {
+    let scale = if elapsed < POP_IN_SECS {
+        let t = (elapsed / POP_IN_SECS).clamp(0.0, 1.0);
+        // Overshoot bounce up to ~1.16, settling cleanly at 1.0.
+        let eased = 1.0 - (1.0 - t).powi(3);
+        let bounce = (t * std::f32::consts::PI).sin() * 0.18;
+        0.2 + 0.8 * eased + bounce
+    } else if elapsed > duration - FADE_OUT_SECS {
+        ((duration - elapsed) / FADE_OUT_SECS).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let alpha = if elapsed > duration - FADE_OUT_SECS {
+        ((duration - elapsed) / FADE_OUT_SECS).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let bob_y = (elapsed * TAU * 0.9).sin() * WORLD_BOB_AMPLITUDE;
+    (scale.max(0.0), alpha, bob_y)
+}
+
+/// Follows each bubble's target entity in `PostUpdate` (before transform propagation), applies the
+/// bouncy pop/bob/fade animation, and despawns expired bubbles.
+pub(super) fn animate_world_bubbles(
+    time: Res<Time>,
+    targets: Query<&Transform, Without<WorldEmoteBubble>>,
+    mut bubbles: Query<(
+        Entity,
+        &mut WorldEmoteBubble,
+        &mut Transform,
+        &mut Sprite,
+        Option<&Children>,
+    )>,
+    mut icons: Query<&mut Sprite, (With<WorldEmoteIcon>, Without<WorldEmoteBubble>)>,
+    mut commands: Commands,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut bubble, mut transform, mut sprite, children) in &mut bubbles {
+        bubble.elapsed += dt;
+        if bubble.elapsed >= bubble.duration {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        if let Ok(target_transform) = targets.get(bubble.target) {
+            bubble.last_pos = target_transform.translation.truncate();
+        } else {
+            // If the target was knocked out mid-bubble, drift gently upward as it finishes.
+            bubble.last_pos.y += 12.0 * dt;
+        }
+        let (scale, alpha, bob_y) = bubble_animation(bubble.elapsed, bubble.duration);
+        transform.translation.x = bubble.last_pos.x;
+        transform.translation.y = bubble.last_pos.y + WORLD_BUBBLE_OFFSET_Y + bob_y;
+        transform.translation.z = WORLD_BUBBLE_Z;
+        transform.scale = Vec3::splat(scale);
+        sprite.color = Color::WHITE.with_alpha(alpha);
+        if let Some(children) = children {
+            for child in children.iter() {
+                if let Ok(mut icon_sprite) = icons.get_mut(child) {
+                    icon_sprite.color = Color::WHITE.with_alpha(alpha);
+                }
+            }
+        }
+    }
+}
+
+/// Expires HUD emote pills once their timer finishes.
+pub(super) fn expire_hud_emote_pills(
+    time: Res<Time>,
+    mut pills: Query<(Entity, &mut HudEmotePill)>,
+    mut commands: Commands,
+) {
+    for (entity, mut pill) in &mut pills {
+        if pill.0.tick(time.delta()).is_finished() {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+
+    use super::{FADE_OUT_SECS, POP_IN_SECS, bubble_animation, pressed_emote};
+    use crate::emotes::Emote;
+
+    #[test]
+    fn bubble_animation_pops_in_holds_and_fades_out() {
+        let (start_scale, start_alpha, _) = bubble_animation(0.0, 2.0);
+        assert!(start_scale < 0.3 && (start_alpha - 1.0).abs() < 1e-4);
+
+        let (mid_pop_scale, _, _) = bubble_animation(POP_IN_SECS * 0.6, 2.0);
+        assert!(mid_pop_scale > 0.85, "expected lively pop: {mid_pop_scale}");
+
+        let (hold_scale, hold_alpha, _) = bubble_animation(1.0, 2.0);
+        assert!((hold_scale - 1.0).abs() < 1e-4);
+        assert!((hold_alpha - 1.0).abs() < 1e-4);
+
+        let (end_scale, end_alpha, _) = bubble_animation(2.0 - FADE_OUT_SECS * 0.5, 2.0);
+        assert!(end_scale < 0.6 && end_alpha < 0.6);
+    }
+
+    #[test]
+    fn number_keys_map_to_the_four_emotes() {
+        let mut world = World::new();
+        for (key, expected) in [
+            (KeyCode::Digit1, Emote::Haha),
+            (KeyCode::Digit2, Emote::Nice),
+            (KeyCode::Digit3, Emote::Whoa),
+            (KeyCode::Digit4, Emote::Salt),
+            (KeyCode::Numpad3, Emote::Whoa),
+        ] {
+            let mut keys = ButtonInput::<KeyCode>::default();
+            keys.press(key);
+            let mut gamepads = world.query::<&Gamepad>();
+            assert_eq!(
+                pressed_emote(&keys, &gamepads.query(&world)),
+                Some(expected)
+            );
+        }
+    }
+}

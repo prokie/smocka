@@ -89,7 +89,9 @@ that minigame's, and its **Defaults** button resets only those.
   along, but score nothing. If your attempts come out silent, check that the game (or the terminal
   it was started from) is allowed to use the microphone.
 - **Session:** Hold `Tab` (or gamepad Back) during a minigame, tournament wait, or results screen
-  to view the current standings. Press `Space`, `Enter`, or gamepad `A` on waiting screens to vote
+  to view the current standings. Press `1`–`4` (or gamepad D-pad) at any time in a session — or
+  click the corner emote bar between minigames — to pop a quick emote over your character or on
+  the HUD. Press `Space`, `Enter`, or gamepad `A` on waiting screens to vote
   to skip (moves on once everyone agrees). `Esc` leaves the session, except for the host outside
   the lobby: it takes everyone back to the lobby, ending the minigame or party.
 

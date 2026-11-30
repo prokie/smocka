@@ -3,6 +3,7 @@
 
 mod app_state;
 mod common;
+mod emotes;
 mod lobby;
 mod mimic;
 mod network;

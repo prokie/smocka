@@ -54,8 +54,8 @@ every peer can work it out the same way from what it already has.
       decided before the end.
 - [ ] **Comeback help**: last place starts at the front of the racing grid, or gets an extra hit
       point in Shootout.
-- [ ] **Reactions**: keys 1–4 show a small emoji over your player and on spectators' screens.
-      Cheap to send, and in a party game the joking around matters as much as the game.
+- [x] **Reactions**: keys 1–4 show a small emoji over your player and on spectators' screens.
+      (Done: see `emotes.rs` and `menu/emotes.rs`.)
 - [ ] **Awards on the party-over screen**: "Most bumps", "Sharpshooter", "Longest rally". The host
       can count these as the games happen.
 

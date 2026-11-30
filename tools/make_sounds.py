@@ -513,6 +513,11 @@ def menu_sounds() -> dict[str, Signal]:
     return {
         # Played at the new volume when the player changes it on the Sound screen.
         "volume_check": tone(A5, 0.15, 0.06, SOFT, bright_decay=0.025),
+        # Soft two-note bubble pop when a player sends a quick emote.
+        "emote": mix(
+            tone(G5, 0.085, 0.032, SOFT, glide=1.32, bright_decay=0.018),
+            at(0.03, scaled(0.7, tone(C6, 0.07, 0.028, SOFT, glide=1.12))),
+        ),
     }
 
 

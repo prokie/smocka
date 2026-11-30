@@ -200,6 +200,7 @@ FLAME_INNER: Final[RGBA] = (255, 228, 112, 255)
 
 ASSETS: Final[Path] = Path("assets/minigames")
 MENU_ASSETS: Final[Path] = Path("assets/menu")
+EMOTE_ASSETS: Final[Path] = Path("assets/emotes")
 
 # A minigame's tile in the lobby shows a 16:9 thumbnail, made from its art at a quarter of 1080p.
 THUMBNAIL_SIZE: Final[tuple[int, int]] = (480, 270)
@@ -1824,6 +1825,128 @@ def draw_frond() -> None:
     canvas.save(MENU_ASSETS / "frond.png")
 
 
+def draw_emotes() -> None:
+    """Flat-stylized quick-emote icons (haha, nice, whoa, salt) and a world speech bubble."""
+    EMOTE_ASSETS.mkdir(parents=True, exist_ok=True)
+    size = 24.0
+
+    # Speech bubble (white body with tail so any emote reads clearly over arenas).
+    bubble = Canvas(34.0, 34.0)
+    tail = [(-4.2, -9.5), (0.0, -15.5), (4.2, -9.5)]
+    bubble.polygon(tail, WHITE, OUTLINE, 1.3)
+    bubble.rect(-14.5, -10.5, 14.5, 15.0, WHITE, radius=6.5, outline=OUTLINE, width=1.3)
+    # Paint over the inner seam where the tail meets the bubble.
+    bubble.polygon([(-3.2, -9.0), (0.0, -13.8), (3.2, -9.0)], WHITE)
+    bubble.rect(-13.2, -9.2, 13.2, 13.7, WHITE, radius=5.4)
+    bubble.save(EMOTE_ASSETS / "bubble.png")
+
+    # 1. Haha: warm yellow laughing face with squinted > < eyes, rosy cheeks and big grin.
+    haha = Canvas(size, size)
+    haha_yellow: RGBA = (255, 212, 68, 255)
+    haha_hi: RGBA = (255, 232, 132, 255)
+    cheek: RGBA = (255, 132, 128, 175)
+    mouth_dark: RGBA = (82, 34, 38, 255)
+    tongue: RGBA = (242, 102, 114, 255)
+    haha.ellipse(-10.2, -10.2, 10.2, 10.2, haha_yellow, OUTLINE, 1.2)
+    haha.ellipse(-7.4, 3.2, 1.2, 8.2, haha_hi, haha_hi, 0.1)
+    # Cheeks
+    haha.ellipse(-8.0, -2.5, -4.6, 0.2, cheek, cheek, 0.0)
+    haha.ellipse(4.6, -2.5, 8.0, 0.2, cheek, cheek, 0.0)
+    # > < laughing eyes
+    haha.line(-6.2, 3.8, -2.8, 2.0, OUTLINE, 1.3)
+    haha.line(-6.2, 0.2, -2.8, 2.0, OUTLINE, 1.3)
+    haha.line(6.2, 3.8, 2.8, 2.0, OUTLINE, 1.3)
+    haha.line(6.2, 0.2, 2.8, 2.0, OUTLINE, 1.3)
+    # Big D-shaped open laugh mouth
+    haha.draw.chord(
+        haha.box(-6.0, -7.2, 6.0, 1.2),
+        start=0,
+        end=180,
+        fill=mouth_dark,
+        outline=OUTLINE,
+        width=round(0.9 * haha.scale),
+    )
+    haha.draw.chord(
+        haha.box(-3.6, -7.0, 3.6, -2.2),
+        start=0,
+        end=180,
+        fill=tongue,
+    )
+    haha.save(EMOTE_ASSETS / "haha.png")
+
+    # 2. Nice: bold golden thumbs-up with mint cuff and sparkle.
+    nice = Canvas(size, size)
+    hand_gold: RGBA = (255, 214, 86, 255)
+    hand_shade: RGBA = (228, 172, 46, 255)
+    cuff_mint: RGBA = (74, 198, 168, 255)
+    sparkle: RGBA = (255, 244, 152, 255)
+    # Outlined silhouette first: fist + rounded raised thumb
+    nice.rect(-3.6, -8.2, 8.8, 2.0, hand_gold, radius=3.0, outline=OUTLINE, width=1.15)
+    nice.rect(-1.8, 0.2, 3.2, 9.6, hand_gold, radius=2.4, outline=OUTLINE, width=1.15)
+    # Fill seamlessly over the thumb-to-fist seam
+    nice.rect(-2.4, -7.0, 7.6, 0.9, hand_gold, radius=2.2)
+    nice.rect(-0.8, -0.8, 2.2, 8.5, hand_gold, radius=1.6)
+    # Subtle finger ridges on right side
+    for y in (-1.2, -4.4):
+        nice.line(3.6, y, 7.5, y, hand_shade, 0.9)
+    # Teal wrist cuff
+    nice.rect(-10.2, -8.4, -3.2, 2.2, cuff_mint, radius=1.8, outline=OUTLINE, width=1.15)
+    nice.ellipse(-8.0, -6.4, -5.6, -4.0, WHITE, OUTLINE, 0.65)
+    # Little sparkle star top-right
+    nice.line(7.4, 5.2, 7.4, 9.6, sparkle, 1.15)
+    nice.line(5.2, 7.4, 9.6, 7.4, sparkle, 1.15)
+    nice.save(EMOTE_ASSETS / "nice.png")
+
+    # 3. Whoa: wide-eyed shocked O-face with cyan sweat drop.
+    whoa = Canvas(size, size)
+    whoa_yellow: RGBA = (255, 220, 96, 255)
+    sweat: RGBA = (92, 206, 255, 255)
+    whoa.ellipse(-10.0, -10.0, 10.0, 10.0, whoa_yellow, OUTLINE, 1.2)
+    # Big wide eyes
+    whoa.ellipse(-6.8, 0.0, -1.6, 5.4, WHITE, OUTLINE, 0.9)
+    whoa.ellipse(1.6, 0.0, 6.8, 5.4, WHITE, OUTLINE, 0.9)
+    whoa.ellipse(-5.0, 1.8, -3.2, 3.6, OUTLINE, OUTLINE, 0.1)
+    whoa.ellipse(3.2, 1.8, 5.0, 3.6, OUTLINE, OUTLINE, 0.1)
+    # Raised brows
+    whoa.line(-6.6, 6.8, -2.4, 7.5, OUTLINE, 1.0)
+    whoa.line(2.4, 7.5, 6.6, 6.8, OUTLINE, 1.0)
+    # Surprised O mouth
+    whoa.ellipse(-2.8, -7.2, 2.8, -1.4, mouth_dark, OUTLINE, 1.0)
+    # Cyan sweat drop on right temple
+    whoa.polygon([(8.4, 8.8), (6.4, 4.4), (10.4, 4.4)], sweat, OUTLINE, 0.75)
+    whoa.ellipse(6.4, 2.4, 10.4, 6.0, sweat, OUTLINE, 0.75)
+    whoa.polygon([(8.4, 7.6), (7.1, 4.5), (9.7, 4.5)], sweat)
+    whoa.save(EMOTE_ASSETS / "whoa.png")
+
+    # 4. Salt: spicy coral-red grumpy face with furrowed brows and steam puff.
+    salt = Canvas(size, size)
+    salt_red: RGBA = (244, 96, 84, 255)
+    salt_hi: RGBA = (255, 138, 122, 255)
+    steam: RGBA = (242, 246, 252, 255)
+    salt.ellipse(-10.0, -10.0, 10.0, 10.0, salt_red, OUTLINE, 1.2)
+    salt.ellipse(-7.2, 2.8, 0.6, 7.6, salt_hi, salt_hi, 0.1)
+    # Slanted angry eyes + heavy brows
+    salt.ellipse(-5.8, -0.4, -2.4, 2.8, WHITE, OUTLINE, 0.85)
+    salt.ellipse(2.4, -0.4, 5.8, 2.8, WHITE, OUTLINE, 0.85)
+    salt.ellipse(-4.6, 0.4, -3.0, 2.0, OUTLINE, OUTLINE, 0.1)
+    salt.ellipse(3.0, 0.4, 4.6, 2.0, OUTLINE, OUTLINE, 0.1)
+    salt.line(-7.2, 4.8, -1.6, 2.0, OUTLINE, 1.5)
+    salt.line(7.2, 4.8, 1.6, 2.0, OUTLINE, 1.5)
+    # Grumpy frown
+    salt.draw.arc(
+        salt.box(-5.2, -8.8, 5.2, -2.6),
+        start=200,
+        end=340,
+        fill=OUTLINE,
+        width=round(1.35 * salt.scale),
+    )
+    # Little white steam puff top-right
+    salt.ellipse(5.8, 5.8, 10.4, 10.4, steam, OUTLINE, 0.8)
+    salt.ellipse(3.8, 7.2, 7.6, 11.0, steam, OUTLINE, 0.8)
+    salt.ellipse(6.2, 6.4, 9.8, 9.8, steam, steam, 0.0)
+    salt.save(EMOTE_ASSETS / "salt.png")
+
+
 def main() -> None:
     for track in TRACKS:
         draw_track(track)
@@ -1860,6 +1983,7 @@ def main() -> None:
     draw_gear()
     draw_leaf()
     draw_frond()
+    draw_emotes()
 
 
 if __name__ == "__main__":
