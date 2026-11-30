@@ -56,8 +56,8 @@ every peer can work it out the same way from what it already has.
       point in Shootout.
 - [x] **Reactions**: keys 1–4 show a small emoji over your player and on spectators' screens.
       (Done: see `emotes.rs` and `menu/emotes.rs`.)
-- [ ] **Awards on the party-over screen**: "Most bumps", "Sharpshooter", "Longest rally". The host
-      can count these as the games happen.
+- [x] **Awards on the party-over screen**: "Most bumps", "Sharpshooter", "Opera Star", etc.
+      (Done: see `party/awards.rs` and `menu/party.rs`.)
 
 ## New minigames that reuse what's built
 

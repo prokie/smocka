@@ -2,13 +2,17 @@
 
 use bevy::prelude::*;
 
+use super::notices::NOTICE_BACKGROUND;
 use super::standings::StandingsList;
-use super::widgets::{HINT_COLOR, countdown, label, screen, skip_hint};
+use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows_with, skip_hint};
 use crate::config::party::{NEXT_ROUND_DURATION, WINNER_DURATION};
-use crate::party::{Party, party_winners, winners_line};
-use crate::players::Player;
+use crate::party::{Party, PartyAward, party_winners, winners_line};
+use crate::players::{Player, player_color};
 use crate::session::SessionPhase;
 use crate::standings::Points;
+
+/// Warm gold title colour for superlative award cards on the party-over screen.
+const AWARD_TITLE_COLOR: Color = Color::srgb(1.0, 0.85, 0.35);
 
 /// The next-round screen's lines that show the party.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +26,15 @@ pub enum NextRoundLine {
 /// The headline of the party's last screen: "Ada wins the party!".
 #[derive(Component)]
 pub struct WinnerLine;
+
+/// Section wrapping the superlative award cards on the party-over screen (hidden when none were
+/// earned).
+#[derive(Component)]
+pub struct PartyAwardsSection;
+
+/// Horizontal row of [`PartyAward`] cards inside [`PartyAwardsSection`].
+#[derive(Component)]
+pub struct PartyAwardsList;
 
 fn standings_list() -> impl Bundle {
     (
@@ -83,16 +96,90 @@ pub(super) fn spawn_party_over_screen(mut commands: Commands) {
             (WinnerLine, label("", 48.0, Color::WHITE)),
             label("Final standings", 20.0, HINT_COLOR),
             standings_list(),
+            (
+                PartyAwardsSection,
+                Node {
+                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(10),
+                    margin: UiRect::top(px(8)),
+                    max_width: percent(92),
+                    ..default()
+                },
+                children![
+                    label("Awards", 20.0, HINT_COLOR),
+                    (
+                        PartyAwardsList,
+                        Node {
+                            flex_direction: FlexDirection::Row,
+                            flex_wrap: FlexWrap::Wrap,
+                            justify_content: JustifyContent::Center,
+                            column_gap: px(12),
+                            row_gap: px(10),
+                            ..default()
+                        },
+                    ),
+                ],
+            ),
             countdown(WINNER_DURATION, "Back to the lobby in"),
             skip_hint(),
         ],
     ));
 }
 
-/// Name the winners, in the winner's colour if there's only one.
+fn award_card(award: &PartyAward) -> impl Bundle {
+    let accent = player_color(award.color);
+    (
+        Node {
+            min_width: px(190),
+            padding: UiRect::axes(px(16), px(10)),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(4),
+            border: UiRect::top(px(3)),
+            border_radius: BorderRadius::all(px(8)),
+            ..default()
+        },
+        BackgroundColor(NOTICE_BACKGROUND),
+        BorderColor::all(accent),
+        children![
+            label(award.title.clone(), 18.0, AWARD_TITLE_COLOR),
+            (
+                Node {
+                    column_gap: px(8),
+                    align_items: AlignItems::Center,
+                    ..default()
+                },
+                children![
+                    (
+                        Node {
+                            width: px(12),
+                            height: px(12),
+                            border_radius: BorderRadius::all(px(3)),
+                            ..default()
+                        },
+                        BackgroundColor(accent),
+                    ),
+                    label(award.name.clone(), 17.0, Color::WHITE),
+                ],
+            ),
+            label(award.detail.clone(), 14.0, HINT_COLOR),
+        ],
+    )
+}
+
+/// Name the winners (in the winner's colour if there's only one) and populate the superlative
+/// award cards once [`Party::awards`] arrives from the host.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_party_over_screen(
     players: Query<(&Player, &Points)>,
+    party: Option<Single<&Party>>,
     line: Single<(&mut Text, &mut TextColor), With<WinnerLine>>,
+    mut section: Single<&mut Node, With<PartyAwardsSection>>,
+    list: Single<Entity, With<PartyAwardsList>>,
+    mut shown_awards: Local<ShownRows<PartyAward>>,
+    mut commands: Commands,
 ) {
     let winners = party_winners(
         players
@@ -109,6 +196,25 @@ pub(super) fn update_party_over_screen(
         text.0 = shown;
     }
     text_color.set_if_neq(TextColor(color));
+
+    let awards = party.map_or_else(Vec::new, |party| party.awards.clone());
+    let expected_display = if awards.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    if section.display != expected_display {
+        section.display = expected_display;
+    }
+    show_rows_with(
+        *list,
+        awards,
+        &mut shown_awards,
+        &mut commands,
+        |parent, award| {
+            parent.with_child(award_card(award));
+        },
+    );
 }
 
 #[cfg(test)]

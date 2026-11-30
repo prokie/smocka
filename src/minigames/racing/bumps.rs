@@ -15,6 +15,7 @@ use super::car::{Car, CarState, in_bounds};
 use super::config::{BOOST_MAX_SPEED, BUMP_RESTITUTION, CAR_LENGTH, CAR_WIDTH, MAX_REVERSE_SPEED};
 use super::track::TrackId;
 use crate::config::network::TICK_RATE;
+use crate::party::PartyStats;
 
 // A car's outline is a capsule along its length, so it must be longer than it is wide.
 const _: () = assert!(CAR_LENGTH > CAR_WIDTH);
@@ -174,6 +175,7 @@ fn closest_points((p1, q1): (Vec2, Vec2), (p2, q2): (Vec2, Vec2)) -> (Vec2, Vec2
 fn bump_cars(
     rollback: Option<Res<Rollback>>,
     track: Option<Single<&TrackId>>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     mut cars: Query<(Entity, &Car, &mut CarState), Without<Interpolated>>,
     mut touching: Local<Vec<(Entity, Entity)>>,
     mut commands: Commands,
@@ -210,6 +212,9 @@ fn bump_cars(
                 commands.trigger(CarsBumped {
                     impact: bump.impact,
                 });
+                if let Some(stats) = party_stats.as_deref_mut() {
+                    stats.record_bump(car_a.owner, car_b.owner);
+                }
             }
             now_touching.push((first, second));
         }

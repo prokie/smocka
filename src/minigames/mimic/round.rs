@@ -24,6 +24,7 @@ use super::{PHASE, ROUNDS_SETTING};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use crate::minigames::settings::MinigameSettings;
 use crate::network::is_host;
+use crate::party::PartyStats;
 use crate::players::{Player, local_peer_id};
 
 /// Host only: timings for the next game of Mimic. The defaults are the real game's; tests
@@ -600,9 +601,11 @@ fn accept_attempt(
 
 /// Host only: move the round through its stages, score the attempts once they're in, and end the
 /// game after the last round (or if fewer than two players are left).
+#[allow(clippy::too_many_arguments)]
 fn advance_round(
     time: Res<Time>,
     rules: Res<MimicRules>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     participants: Single<&Participants>,
     players: Query<&Player>,
     mut round: Single<&mut MimicRound>,
@@ -686,6 +689,11 @@ fn advance_round(
                 );
             }
             round.scores = score_attempts(&round, &director, &present, &players);
+            if let Some(stats) = party_stats.as_deref_mut() {
+                for score in &round.scores {
+                    stats.record_mimic_score(score.player, score.similarity.score);
+                }
+            }
             let secs =
                 round.lead_in + playback_secs(round.clip_secs, &rules) + rules.reveal.as_secs_f32();
             enter(&mut round, &mut director, MimicStage::Original, secs);

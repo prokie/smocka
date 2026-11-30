@@ -11,6 +11,7 @@ use super::config::{
 };
 use super::{PHASE, SumoSystems};
 use crate::config::network::TICK_RATE;
+use crate::party::PartyStats;
 
 const _: () = assert!(CAR_LENGTH > CAR_WIDTH);
 const _: () = assert!(2.0 * MAX_SPEED as f64 / TICK_RATE < CAR_WIDTH as f64);
@@ -161,6 +162,7 @@ fn closest_points((p1, q1): (Vec2, Vec2), (p2, q2): (Vec2, Vec2)) -> (Vec2, Vec2
 
 fn bump_cars(
     rollback: Option<Res<Rollback>>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     mut cars: Query<(Entity, &SumoCar, &mut SumoCarState), Without<Interpolated>>,
     mut touching: Local<Vec<(Entity, Entity)>>,
     mut commands: Commands,
@@ -198,6 +200,9 @@ fn bump_cars(
                     impact: result.impact,
                     position: result.point,
                 });
+                if let Some(stats) = party_stats.as_deref_mut() {
+                    stats.record_bump(car_a.owner, car_b.owner);
+                }
             }
         }
     }

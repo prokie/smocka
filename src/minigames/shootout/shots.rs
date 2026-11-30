@@ -32,6 +32,7 @@ use super::team::Team;
 use super::{PHASE, ShootoutSystems};
 use crate::minigames::smoothing::PreviousTick;
 use crate::network::is_host;
+use crate::party::PartyStats;
 
 /// The channel shootout shots travel on: reliable and unordered, since each shot carries its own
 /// starting tick and flies independently.
@@ -225,6 +226,7 @@ type HostGunner<'w> = (
 /// broadcast [`ShotFired`] to every remote client other than the shooter.
 fn fire_gunners_host(
     timeline: Res<LocalTimeline>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     mut gunners: Query<HostGunner>,
     mut links: RemoteShotLinks,
     mut commands: Commands,
@@ -241,6 +243,9 @@ fn fire_gunners_host(
         for &offset in shot_angle_offsets(active_buff) {
             let angle = normalize_angle(state.aim + offset);
             let velocity = Vec2::from_angle(angle) * PAINT_BALL_SPEED;
+            if let Some(stats) = party_stats.as_deref_mut() {
+                stats.record_shot_fired(gunner.owner);
+            }
             spawn_paint_ball(
                 &mut commands,
                 gunner.owner,
@@ -360,10 +365,12 @@ fn receive_shots(
 /// Move every paint ball along its line and check the stretch it covered against the walls,
 /// cover and other gunners. A ball ricochets off walls up to [`PAINT_BALL_BOUNCES`] times before
 /// splatting. Only the host's authoritative balls reduce [`Health`] and knock gunners out.
+#[allow(clippy::too_many_arguments)]
 fn step_paint_balls(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
     arena: Option<Single<&ArenaId>>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     mut director: Option<ResMut<ShootoutDirector>>,
     mut balls: Query<(Entity, &mut PaintBall, &mut PaintBallPosition)>,
     mut gunners: Query<(Entity, &Gunner, &GunnerState, &mut Health)>,
@@ -415,7 +422,7 @@ fn step_paint_balls(
                     && let Ok((_, gunner, _, mut health)) = gunners.get_mut(target)
                 {
                     let source = format!("{:?}", ball.shooter);
-                    apply_damage(
+                    let knocked_out = apply_damage(
                         director.as_deref_mut(),
                         &mut commands,
                         target,
@@ -424,6 +431,9 @@ fn step_paint_balls(
                         tick,
                         &source,
                     );
+                    if let Some(stats) = party_stats.as_deref_mut() {
+                        stats.record_shot_hit(ball.shooter, knocked_out);
+                    }
                 }
             }
             None => {

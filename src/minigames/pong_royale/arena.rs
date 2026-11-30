@@ -134,6 +134,8 @@ impl Sides {
 pub struct Step {
     pub position: Vec2,
     pub velocity: Vec2,
+    /// The side whose paddle deflected the ball this tick, if any.
+    pub hit_paddle: Option<Side>,
     /// The side whose goal the ball went into this tick, if it did.
     pub goal: Option<Side>,
 }
@@ -153,12 +155,14 @@ pub fn step_ball(position: Vec2, velocity: Vec2, sides: &Sides, dt: f32) -> Step
     for corner in CORNERS {
         (position, velocity) = bounce_off_block(corner, position, velocity);
     }
+    let mut hit_paddle = None;
     for side in Side::ALL {
         if let Some((along, shape)) = sides.paddle(side)
             && hits_paddle_shaped(side, along, shape, previous, position, velocity)
         {
             velocity = bounce_off_paddle_shaped(side, along, shape, position, velocity);
             velocity = (velocity * BALL_HIT_SPEEDUP).clamp_length_max(BALL_MAX_SPEED);
+            hit_paddle = Some(side);
         }
     }
     let goal = Side::ALL
@@ -167,6 +171,7 @@ pub fn step_ball(position: Vec2, velocity: Vec2, sides: &Sides, dt: f32) -> Step
     Step {
         position,
         velocity,
+        hit_paddle,
         goal,
     }
 }

@@ -19,6 +19,7 @@ use super::{PHASE, SumoSystems};
 use crate::minigames::countdown::StartTick;
 use crate::minigames::outcome::Participants;
 use crate::network::is_host;
+use crate::party::PartyStats;
 use crate::players::Player;
 use crate::session::SessionPhase;
 
@@ -214,6 +215,7 @@ fn drive_cars(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
     rollback: Option<Res<Rollback>>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     start: Option<Single<&StartTick>>,
     mut cars: Query<SimulatedCar, Without<Interpolated>>,
     mut commands: Commands,
@@ -237,6 +239,9 @@ fn drive_cars(
                 heading: next.heading,
                 color: car.color,
             });
+            if let Some(stats) = party_stats.as_deref_mut() {
+                stats.record_dash(car.owner);
+            }
         }
         state.set_if_neq(next);
     }

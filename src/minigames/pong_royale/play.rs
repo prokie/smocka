@@ -14,7 +14,7 @@ use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Pla
 use crate::minigames::pong_paddle::{PaddleShape, PlayerPaddleShape};
 use crate::minigames::settings::MinigameSettings;
 use crate::network::is_host;
-use crate::party::Party;
+use crate::party::{Party, PartyStats};
 use crate::players::{Player, local_peer_id};
 
 /// Marks the ball.
@@ -207,6 +207,7 @@ type PaddleState = (
 /// centre, to them if they're still in, or else to someone who is.
 fn move_ball(
     time: Res<Time>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     mut balls: Query<(&mut BallPosition, &mut BallVelocity), With<Ball>>,
     mut paddles: Query<PaddleState>,
     walls: Query<&Wall>,
@@ -221,6 +222,14 @@ fn move_ball(
         let step = step_ball(position.0, velocity.0, &sides, time.delta_secs());
         position.0 = step.position;
         velocity.0 = step.velocity;
+        if let Some(hit_side) = step.hit_paddle
+            && let Some(stats) = party_stats.as_deref_mut()
+            && let Some((_, paddle, _, _)) = paddles
+                .iter()
+                .find(|(_, paddle, _, _)| paddle.side == hit_side)
+        {
+            stats.record_paddle_save(paddle.owner);
+        }
         let Some(side) = step.goal else {
             continue;
         };

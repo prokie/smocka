@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use smocka::config::party::ROUNDS;
 use smocka::minigames::Minigame;
 use smocka::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
-use smocka::party::{ChangeRounds, Party, PartyRounds, PartyRules, StartParty};
+use smocka::party::{ChangeRounds, Party, PartyRounds, PartyRules, PartyStats, StartParty};
 use smocka::players::Player;
 use smocka::session::{ReturnToLobby, SessionPhase, SessionRules};
 use smocka::standings::Points;
@@ -305,4 +305,57 @@ fn only_the_host_starts_a_party_and_joiners_see_its_rounds() {
     });
     assert!(party(&mut host).is_none());
     assert_eq!(host.phase(), Some(SessionPhase::Lobby));
+}
+
+#[test]
+fn party_over_awards_track_stats_and_replicate_to_joiners() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        2,
+        &[Minigame::Racing, Minigame::Shootout],
+        Duration::ZERO,
+        Duration::from_secs(2),
+    );
+
+    StartParty.apply(host.0.world_mut());
+    for round in 1..=2 {
+        update_until(&mut [&mut host, &mut client], |apps| {
+            playing_round(apps[0], round)
+        });
+        if round == 1 {
+            // Simulate in-party gameplay highlights on the host.
+            let ids: Vec<_> = {
+                let world = host.0.world_mut();
+                world
+                    .query::<&Player>()
+                    .iter(world)
+                    .map(|p| (p.number, p.id))
+                    .collect()
+            };
+            let p1 = ids.iter().find(|(n, _)| *n == 1).unwrap().1;
+            let p2 = ids.iter().find(|(n, _)| *n == 2).unwrap().1;
+            let mut stats = host.0.world_mut().resource_mut::<PartyStats>();
+            for _ in 0..5 {
+                stats.record_bump(p1, p2);
+            }
+            stats.record_mimic_score(p2, 91);
+        }
+        win(&mut host);
+    }
+
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::PartyOver)
+                && party(app).is_some_and(|p| !p.awards.is_empty())
+        })
+    });
+
+    let host_awards = party(&mut host).unwrap().awards;
+    let client_awards = party(&mut client).unwrap().awards;
+    assert_eq!(host_awards, client_awards);
+    let titles: Vec<&str> = host_awards.iter().map(|a| a.title.as_str()).collect();
+    assert!(titles.contains(&"Bully"), "{titles:?}");
+    assert!(titles.contains(&"Opera Star"), "{titles:?}");
+    assert!(titles.contains(&"Clutch Finisher"), "{titles:?}");
 }

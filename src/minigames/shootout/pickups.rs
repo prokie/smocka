@@ -17,6 +17,7 @@ use super::gunner::{Gunner, GunnerState, Health};
 use super::round::ShootoutRules;
 use super::{PHASE, ShootoutSystems};
 use crate::network::is_host;
+use crate::party::PartyStats;
 
 /// Which power-up a [`Pickup`] grants when collected.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +169,7 @@ fn pick_spot(last: Option<usize>, count: usize, rng: &mut impl rand::Rng) -> usi
 fn collect_pickups(
     timeline: Res<LocalTimeline>,
     rules: Res<ShootoutRules>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     mut spawner: ResMut<PickupSpawner>,
     pickups: Query<(Entity, &Pickup)>,
     mut gunners: Query<(Entity, &Gunner, &GunnerState, &mut Health, &mut GunnerBuff)>,
@@ -194,6 +196,9 @@ fn collect_pickups(
             && let Ok((_, gunner, _, mut health, mut buff)) = gunners.get_mut(collector)
         {
             apply_pickup(pickup.kind, &mut health, &mut buff, tick);
+            if let Some(stats) = party_stats.as_deref_mut() {
+                stats.record_pickup(gunner.owner);
+            }
             info!(
                 "{} ({:?}) picked up {:?} (hp {}/{})",
                 gunner.name, gunner.owner, pickup.kind, health.remaining, health.max

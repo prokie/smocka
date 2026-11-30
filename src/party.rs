@@ -7,6 +7,10 @@
 //! won, and everyone goes back to the lobby. A minigame that can't go on (a player left) is played
 //! again with a new pick; with fewer than two players left, the party ends.
 
+pub mod awards;
+
+pub use awards::{PartyAward, PartyStats};
+
 use std::time::Duration;
 
 use bevy::prelude::*;
@@ -18,7 +22,9 @@ use serde::{Deserialize, Serialize};
 use crate::app_state::AppState;
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS, NEXT_ROUND_DURATION, ROUNDS, WINNER_DURATION};
 use crate::config::session::MIN_PLAYERS;
+use crate::emotes::EmoteReceived;
 use crate::minigames::Minigame;
+use crate::minigames::outcome::MinigameResult;
 use crate::network::is_host;
 use crate::players::Player;
 use crate::session::{CurrentPhase, MoveOnAfter, SessionPhase, Then, can_start};
@@ -37,6 +43,8 @@ pub struct Party {
     pub next: Option<Minigame>,
     /// The minigame of the last round played, so it isn't picked twice in a row.
     pub last: Option<Minigame>,
+    /// Superlative badges handed out when the party finishes (empty until [`SessionPhase::PartyOver`]).
+    pub awards: Vec<PartyAward>,
 }
 
 impl Party {
@@ -47,6 +55,7 @@ impl Party {
             played: 0,
             next: None,
             last: None,
+            awards: Vec::new(),
         }
     }
 
@@ -150,6 +159,7 @@ impl Command for StartParty {
         }
         let rounds = world.resource::<PartyRules>().rounds;
         info!("Starting a party of {rounds} rounds for {players} players");
+        world.insert_resource(PartyStats::default());
         world.spawn((
             Name::from("Party"),
             Party::new(rounds),
@@ -211,6 +221,7 @@ impl Plugin for PartyPlugin {
         app.component::<PartyRounds>().replicate();
         app.init_resource::<PartyRules>();
         app.add_observer(spawn_party_rounds);
+        app.add_observer(record_party_emote);
         app.add_systems(Update, publish_party_rounds.run_if(is_host));
         app.add_systems(
             OnEnter(SessionPhase::NextRound),
@@ -218,6 +229,8 @@ impl Plugin for PartyPlugin {
         );
         app.add_systems(OnEnter(SessionPhase::Results), count_round.run_if(is_host));
         app.add_systems(OnEnter(SessionPhase::PartyOver), end_party.run_if(is_host));
+        app.add_systems(OnEnter(SessionPhase::Lobby), clear_party_stats);
+        app.add_systems(OnEnter(AppState::MainMenu), clear_party_stats);
     }
 }
 
@@ -277,18 +290,46 @@ fn start_round(
     });
 }
 
-/// Host only: a minigame was played to the end, so its round counts.
-fn count_round(party: Option<Single<&mut Party>>) {
+/// Host only: a minigame was played to the end, so its round counts and its placements feed into
+/// [`PartyStats`].
+fn count_round(
+    party: Option<Single<&mut Party>>,
+    result: Option<Single<&MinigameResult>>,
+    mut stats: Option<ResMut<PartyStats>>,
+) {
     let Some(mut party) = party.map(Single::into_inner) else {
         return;
     };
     party.played += 1;
     party.last = party.next.take();
+    if let (Some(result), Some(stats)) = (result, stats.as_deref_mut()) {
+        stats.record_round(&result, party.is_over());
+    }
     info!("Party round {} of {} played", party.played, party.rounds);
 }
 
-/// Host only: announce the winner, then go back to the lobby after a while.
-fn end_party(rules: Res<PartyRules>, players: Query<(&Player, &Points)>, mut commands: Commands) {
+/// Host only: count quick emotes sent while a party is running.
+fn record_party_emote(trigger: On<EmoteReceived>, mut stats: Option<ResMut<PartyStats>>) {
+    if let Some(stats) = stats.as_deref_mut() {
+        let event = trigger.event();
+        stats.record_emote(event.player, event.emote);
+    }
+}
+
+fn clear_party_stats(mut commands: Commands) {
+    commands.remove_resource::<PartyStats>();
+}
+
+/// Host only: announce the winner, hand out superlative awards on [`Party::awards`], then go back
+/// to the lobby after a while.
+fn end_party(
+    rules: Res<PartyRules>,
+    players: Query<(&Player, &Points)>,
+    party: Option<Single<&mut Party>>,
+    stats: Option<Res<PartyStats>>,
+    mut commands: Commands,
+) {
+    let all_players: Vec<Player> = players.iter().map(|(player, _)| player.clone()).collect();
     let winners = party_winners(
         players
             .iter()
@@ -299,6 +340,17 @@ fn end_party(rules: Res<PartyRules>, players: Query<(&Player, &Points)>, mut com
         .map(|(_, points)| points.total)
         .max()
         .unwrap_or(0);
+    if let (Some(mut party), Some(stats)) = (party.map(Single::into_inner), stats) {
+        let awards = stats.pick_awards(&all_players);
+        if !awards.is_empty() {
+            let summary: Vec<String> = awards
+                .iter()
+                .map(|a| format!("{} -> {} ({})", a.title, a.name, a.detail))
+                .collect();
+            info!("Party awards: {}", summary.join(", "));
+        }
+        party.awards = awards;
+    }
     info!("Party over: {} ({points} points)", winners_line(&winners));
     commands.queue(MoveOnAfter {
         during: SessionPhase::PartyOver,

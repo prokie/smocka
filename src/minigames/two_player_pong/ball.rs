@@ -12,6 +12,7 @@ use super::config::{
 use super::paddles::{Paddle, PaddlePosition, Side};
 use crate::minigames::pong_paddle::PaddleShape;
 use crate::network::is_host;
+use crate::party::PartyStats;
 use crate::players::local_peer_id;
 
 /// Marker for the Pong ball.
@@ -82,15 +83,26 @@ fn spawn_ball(mut commands: Commands, host: Query<&LocalId, (With<Client>, With<
 
 fn move_ball(
     time: Res<Time>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     mut balls: Query<(&mut BallPosition, &mut BallVelocity)>,
     paddles: Query<(&Paddle, &PaddlePosition)>,
 ) {
-    let paddles = paddles
+    let paddles: Vec<(PeerId, Vec2, PaddleShape)> = paddles
         .iter()
-        .map(|(paddle, position)| (position.0, paddle.shape));
+        .map(|(paddle, position)| (paddle.owner, position.0, paddle.shape))
+        .collect();
     for (mut position, mut velocity) in &mut balls {
-        (position.0, velocity.0) =
-            step_ball_shaped(position.0, velocity.0, paddles.clone(), time.delta_secs());
+        let (next_pos, next_vel, hit_owner) = step_ball_shaped(
+            position.0,
+            velocity.0,
+            paddles.iter().copied(),
+            time.delta_secs(),
+        );
+        position.0 = next_pos;
+        velocity.0 = next_vel;
+        if let (Some(owner), Some(stats)) = (hit_owner, party_stats.as_deref_mut()) {
+            stats.record_paddle_save(owner);
+        }
     }
 }
 
@@ -105,24 +117,27 @@ pub fn serve_velocity(side: Side, rng: &mut impl RngExt) -> Vec2 {
     ) * BALL_SERVE_SPEED
 }
 
-/// The ball's next position and velocity after moving for `dt` seconds past shaped `paddles`.
+/// The ball's next position, velocity, and (if it bounced off a paddle) that paddle's owner after
+/// moving for `dt` seconds past shaped `paddles`.
 fn step_ball_shaped(
     position: Vec2,
     velocity: Vec2,
-    paddles: impl IntoIterator<Item = (Vec2, PaddleShape)>,
+    paddles: impl IntoIterator<Item = (PeerId, Vec2, PaddleShape)>,
     dt: f32,
-) -> (Vec2, Vec2) {
+) -> (Vec2, Vec2, Option<PeerId>) {
     let previous = position;
     let (position, mut velocity) = bounce_off_walls(position + velocity * dt, velocity);
 
-    if let Some((paddle, shape)) = paddles.into_iter().find(|&(paddle, shape)| {
+    let mut hit_owner = None;
+    if let Some((owner, paddle, shape)) = paddles.into_iter().find(|&(_, paddle, shape)| {
         hits_paddle_with_shape(previous, position, velocity, paddle, shape)
     }) {
         velocity = bounce_off_paddle_with_shape(position, velocity, paddle, shape);
         velocity = (velocity * BALL_HIT_SPEEDUP).clamp_length_max(BALL_MAX_SPEED);
+        hit_owner = Some(owner);
     }
 
-    (position, velocity)
+    (position, velocity, hit_owner)
 }
 
 #[cfg(test)]
@@ -132,14 +147,15 @@ fn step_ball(
     paddles: impl IntoIterator<Item = Vec2>,
     dt: f32,
 ) -> (Vec2, Vec2) {
-    step_ball_shaped(
+    let (pos, vel, _) = step_ball_shaped(
         position,
         velocity,
         paddles
             .into_iter()
-            .map(|paddle| (paddle, PaddleShape::Classic)),
+            .map(|paddle| (PeerId::Local(0), paddle, PaddleShape::Classic)),
         dt,
-    )
+    );
+    (pos, vel)
 }
 
 #[cfg(test)]

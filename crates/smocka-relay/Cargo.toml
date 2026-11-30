@@ -1,6 +1,6 @@
 [package]
 name = "smocka-relay"
-version = "0.1.9"
+version = "0.2.2"
 edition = "2024"
 license = "MIT"
 description = "Lightweight UDP room-code relay server and shared wire protocol for Smocka."
