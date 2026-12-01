@@ -31,12 +31,21 @@ dev = ["bevy/file_watcher"]
 smocka-relay = { path = "crates/smocka-relay" }
 bevy = { version = "0.20.1", default-features = false, features = [
     "2d",
+    "bevy_pbr",
+    "bevy_light",
+    "tonemapping_luts",
+    "zstd_rust",
     "ui",
     "serialize",
     "bevy_audio",
     "wav",
     "vorbis",
     "system_clipboard",
+] }
+avian3d = { version = "0.8.0", default-features = false, features = [
+    "3d",
+    "parry-f32",
+    "serialize",
 ] }
 bevy_enhanced_input = { version = "0.27.2", default-features = false, features = [
     "serialize",
@@ -49,6 +58,7 @@ lightyear = { version = "0.31.0", features = [
     "prediction",
     "interpolation",
     "input_native",
+    "avian3d",
     "udp",
     "netcode",
 ] }

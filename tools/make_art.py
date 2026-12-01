@@ -1632,6 +1632,68 @@ def draw_mimic_thumbnail() -> None:
     save_thumbnail(base, folder / "thumbnail.png")
 
 
+def draw_shooter3d_thumbnail() -> None:
+    """First-person view of a bright 3D paint-ball arena: raised platforms, cover blocks, a
+    capsule opponent and a crosshair in the middle."""
+    sky: RGBA = (128, 194, 242, 255)
+    horizon: RGBA = (182, 224, 250, 255)
+    floor: RGBA = (212, 218, 224, 255)
+    grid: RGBA = (186, 196, 206, 255)
+    wall_light: RGBA = (140, 152, 168, 255)
+    wall_dark: RGBA = (106, 118, 134, 255)
+    cover_top: RGBA = (232, 168, 76, 255)
+    cover_front: RGBA = (206, 134, 48, 255)
+    cover_side: RGBA = (172, 108, 34, 255)
+    plat_top: RGBA = (114, 178, 156, 255)
+    plat_front: RGBA = (82, 142, 124, 255)
+    visor: RGBA = (36, 42, 54, 255)
+
+    canvas = Canvas(VIEW_W, VIEW_H, sky, supersample=2)
+    # Soft horizon band & perspective arena floor.
+    canvas.rect(-320.0, 16.0, 320.0, 74.0, horizon)
+    canvas.rect(-320.0, -180.0, 320.0, 18.0, floor)
+    # Back wall & angled side walls.
+    canvas.rect(-230.0, 18.0, 230.0, 96.0, wall_light, outline=OUTLINE, width=2.0)
+    canvas.polygon([(-320.0, -40.0), (-230.0, 18.0), (-230.0, 96.0), (-320.0, 152.0)], wall_dark, OUTLINE, 2.0)
+    canvas.polygon([(320.0, -40.0), (230.0, 18.0), (230.0, 96.0), (320.0, 152.0)], wall_dark, OUTLINE, 2.0)
+    # Floor perspective grid lines.
+    for x in (-180.0, -110.0, -40.0, 40.0, 110.0, 180.0):
+        canvas.line(x, 18.0, x * 2.1, -180.0, grid, 1.5)
+    for y in (-10.0, -48.0, -98.0, -152.0):
+        canvas.line(-320.0, y, 320.0, y, grid, 1.5)
+    # Raised platform + ramp on the left.
+    canvas.polygon([(-290.0, -56.0), (-150.0, -16.0), (-150.0, 38.0), (-290.0, 62.0)], plat_front, OUTLINE, 2.0)
+    canvas.polygon([(-290.0, 62.0), (-150.0, 38.0), (-106.0, 52.0), (-230.0, 74.0)], plat_top, OUTLINE, 2.0)
+    canvas.polygon([(-150.0, -16.0), (-72.0, -16.0), (-150.0, 38.0)], plat_top, OUTLINE, 2.0)
+    # Cover block on the right.
+    canvas.polygon([(110.0, -76.0), (222.0, -76.0), (222.0, 24.0), (110.0, 24.0)], cover_front, OUTLINE, 2.0)
+    canvas.polygon([(222.0, -76.0), (266.0, -50.0), (266.0, 44.0), (222.0, 24.0)], cover_side, OUTLINE, 2.0)
+    canvas.polygon([(110.0, 24.0), (222.0, 24.0), (266.0, 44.0), (156.0, 44.0)], cover_top, OUTLINE, 2.0)
+    # Capsule opponent in the mid-ground.
+    body_color: RGBA = (232, 78, 92, 255)
+    canvas.rect(-26.0, -34.0, 26.0, 56.0, body_color, radius=24.0, outline=OUTLINE, width=2.4)
+    canvas.rect(-18.0, 18.0, 18.0, 36.0, visor, radius=6.0, outline=OUTLINE, width=1.6)
+    # Flying paint ball + splat on the right cover block.
+    paint: RGBA = (66, 178, 255, 255)
+    canvas.ellipse(152.0, -34.0, 188.0, 2.0, paint, OUTLINE, 1.8)
+    canvas.ellipse(144.0, -20.0, 158.0, -6.0, paint, paint, 0.0)
+    canvas.ellipse(180.0, -40.0, 194.0, -26.0, paint, paint, 0.0)
+    canvas.ellipse(54.0, -18.0, 76.0, 4.0, paint, OUTLINE, 2.0)
+    # Centre crosshair.
+    for x0, y0, x1, y1 in (
+        (-22.0, 0.0, -8.0, 0.0),
+        (8.0, 0.0, 22.0, 0.0),
+        (0.0, -22.0, 0.0, -8.0),
+        (0.0, 8.0, 0.0, 22.0),
+    ):
+        canvas.line(x0, y0, x1, y1, OUTLINE, 4.6)
+        canvas.line(x0, y0, x1, y1, WHITE, 2.2)
+
+    folder = ASSETS / "shooter3d"
+    folder.mkdir(parents=True, exist_ok=True)
+    save_thumbnail(canvas.image, folder / "thumbnail.png")
+
+
 # Avatars
 
 AVATAR_ASSETS: Final[Path] = Path("assets/avatars")
@@ -2058,6 +2120,7 @@ def main() -> None:
     draw_shootout_thumbnails()
     draw_sumo_thumbnail()
     draw_mimic_thumbnail()
+    draw_shooter3d_thumbnail()
     draw_gear()
     draw_leaf()
     draw_frond()

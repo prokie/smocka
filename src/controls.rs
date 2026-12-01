@@ -59,6 +59,8 @@ pub enum Verb {
     Fire,
     /// Short forward burst / ram dash.
     Dash,
+    /// Jump.
+    Jump,
 }
 
 impl Verb {
@@ -143,6 +145,7 @@ impl Verb {
                     ]
                 }
             }
+            Verb::Jump => const { &[key(KeyCode::Space), Control::Button(GamepadButton::South)] },
         }
     }
 }
@@ -547,6 +550,11 @@ pub mod actions {
     #[derive(InputAction)]
     #[action_output(bool)]
     pub struct Dash;
+
+    /// Action for [`Verb::Jump`](super::Verb::Jump).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Jump;
 }
 
 /// Local only: the active minigame's [`Controls`], read by that minigame's input buffer each tick.
@@ -643,6 +651,7 @@ fn spawn_verb_action(commands: &mut Commands, context: Entity, verb: Verb, contr
         }
         Verb::Fire => spawn_action::<MinigameControls, actions::Fire>(commands, context, controls),
         Verb::Dash => spawn_action::<MinigameControls, actions::Dash>(commands, context, controls),
+        Verb::Jump => spawn_action::<MinigameControls, actions::Jump>(commands, context, controls),
     }
 }
 
@@ -1039,5 +1048,22 @@ mod tests {
             .set(SessionPhase::Playing(Minigame::Mimic));
         app.update();
         assert_eq!(contexts(&mut app), 0);
+    }
+
+    #[test]
+    fn jump_defaults_to_space_and_gamepad_south_without_clashing_with_fire() {
+        assert_eq!(
+            Verb::Jump.default_controls(),
+            [
+                Control::Key(KeyCode::Space),
+                Control::Button(GamepadButton::South),
+            ]
+        );
+        for control in Verb::Jump.default_controls() {
+            assert!(
+                !Verb::Fire.default_controls().contains(control),
+                "Jump and Fire clash on {control:?}"
+            );
+        }
     }
 }
