@@ -1,6 +1,7 @@
-# Pushing a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) builds the game for
-# Linux, Windows and macOS and attaches a zip for each to a GitHub Release. The tag must match the
-# version in Cargo.toml, because that version decides who can play together (see PROTOCOL_ID).
+# Pushing a version tag (e.g. `git tag v0.2.0 && git push origin v0.2.0`) builds single-file
+# executables for Linux, Windows and macOS (with all art and sound embedded) and attaches them to a
+# GitHub Release. The tag must match the version in Cargo.toml, because that version decides who can
+# play together (see PROTOCOL_ID).
 name: Release
 
 on:
@@ -23,14 +24,17 @@ jobs:
             target: x86_64-unknown-linux-gnu
             platform: linux-x86_64
             binary: smocka
+            ext: ""
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             platform: windows-x86_64
             binary: smocka.exe
+            ext: ".exe"
           - os: macos-latest
             target: aarch64-apple-darwin
             platform: macos-arm64
             binary: smocka
+            ext: ""
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -62,24 +66,17 @@ jobs:
       - name: Build
         run: cargo build --release --locked --no-default-features --target ${{ matrix.target }}
 
-      # The game looks for `assets/` next to its executable.
+      # Single-file release: all art and sound are embedded in the executable at compile time.
       - name: Package
         shell: bash
         run: |
-          dir="smocka-$GITHUB_REF_NAME-${{ matrix.platform }}"
-          mkdir "$dir"
-          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "$dir/"
-          cp -r assets "$dir/"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            7z a "$dir.zip" "$dir"
-          else
-            zip -r "$dir.zip" "$dir"
-          fi
+          out="smocka-$GITHUB_REF_NAME-${{ matrix.platform }}${{ matrix.ext }}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.binary }}" "$out"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}
-          path: smocka-*.zip
+          path: smocka-*
 
   build-relay:
     runs-on: ubuntu-24.04
@@ -136,17 +133,17 @@ jobs:
           {
             echo "## Download"
             echo
-            echo "Unzip, then run \`smocka\` (\`smocka.exe\` on Windows) with the \`assets\` folder next to it."
+            echo "Download the file for your system and run it — all art and sound are built in."
             echo "Everyone in a game needs this same version."
             echo
             echo "| System | Download |"
             echo "| --- | --- |"
-            echo "| Windows (x86-64) | [smocka-$tag-windows-x86_64.zip]($base/smocka-$tag-windows-x86_64.zip) |"
-            echo "| macOS (Apple Silicon) | [smocka-$tag-macos-arm64.zip]($base/smocka-$tag-macos-arm64.zip) |"
-            echo "| Linux (x86-64) | [smocka-$tag-linux-x86_64.zip]($base/smocka-$tag-linux-x86_64.zip) |"
+            echo "| Windows (x86-64) | [smocka-$tag-windows-x86_64.exe]($base/smocka-$tag-windows-x86_64.exe) |"
+            echo "| macOS (Apple Silicon) | [smocka-$tag-macos-arm64]($base/smocka-$tag-macos-arm64) |"
+            echo "| Linux (x86-64) | [smocka-$tag-linux-x86_64]($base/smocka-$tag-linux-x86_64) |"
             echo "| Relay server (Linux x86-64) | [smocka-relay-$tag-linux-x86_64.zip]($base/smocka-relay-$tag-linux-x86_64.zip) |"
             echo
-            echo "macOS blocks apps from unidentified developers: right-click \`smocka\` and choose **Open** the first time."
+            echo "On Linux and macOS, mark the downloaded file executable (\`chmod +x smocka-*\`). macOS also blocks apps from unidentified developers: right-click the file and choose **Open** the first time."
             echo
             git cliff --latest --strip all
             previous=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)
@@ -159,7 +156,7 @@ jobs:
 
       - name: Create the release
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/*.zip \
+          gh release create "$GITHUB_REF_NAME" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Smocka $GITHUB_REF_NAME" \
             --notes-file notes.md

@@ -5,6 +5,8 @@ pub mod avatars;
 pub mod camera;
 pub mod config;
 pub mod controls;
+#[cfg(not(feature = "dev"))]
+pub mod embedded_assets;
 pub mod emotes;
 pub mod menu;
 pub mod minigames;

@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+#[cfg(feature = "dev")]
 use bevy::asset::io::file::FileAssetReader;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -354,13 +355,24 @@ fn stop_recording(voice: Option<ResMut<VoiceInput>>) {
     }
 }
 
-/// Read clip `clip`'s WAV file from the assets folder, for the host to score attempts against.
+/// Read clip `clip`'s WAV file (from `assets/` on disk in `dev` builds, or from the embedded
+/// assets table in single-file release builds), for the host to score attempts against.
+#[cfg(feature = "dev")]
 pub fn load_clip(clip: &Clip) -> Result<VoiceClip, String> {
     let path = FileAssetReader::get_base_path()
         .join("assets")
         .join(clip.file);
     let bytes = std::fs::read(&path).map_err(|err| format!("{}: {err}", path.display()))?;
     VoiceClip::from_wav(&bytes).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// Read clip `clip`'s WAV file from the compile-time embedded assets, for the host to score
+/// attempts against.
+#[cfg(not(feature = "dev"))]
+pub fn load_clip(clip: &Clip) -> Result<VoiceClip, String> {
+    let bytes = crate::embedded_assets::get(clip.file)
+        .ok_or_else(|| format!("embedded asset missing: {}", clip.file))?;
+    VoiceClip::from_wav(bytes).map_err(|err| format!("{}: {err}", clip.file))
 }
 
 /// Every clip, in a random order.

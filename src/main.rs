@@ -138,6 +138,10 @@ fn main() {
     }
 
     let mut app = App::new();
+    // Single-file release builds (`--no-default-features`) read all art and sound straight from
+    // the executable instead of a sibling `assets/` folder. Must run before `DefaultPlugins`.
+    #[cfg(not(feature = "dev"))]
+    smocka::embedded_assets::register_default_source(&mut app);
     app.add_plugins((
         // Smooth filtering for the 1080p art (see `config::display::ART_SCALE`).
         DefaultPlugins.set(ImagePlugin::default_linear()),

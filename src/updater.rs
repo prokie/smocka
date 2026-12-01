@@ -1,11 +1,11 @@
-//! Checking GitHub Releases for newer versions of Smocka, downloading this platform's release zip,
-//! swapping both the executable and the `assets` folder, and restarting into the new build.
+//! Checking GitHub Releases for newer versions of Smocka, downloading this platform's single-file
+//! executable, replacing the running binary in place, and restarting into the new build.
 //!
 //! All network and disk work runs on Bevy's [`IoTaskPool`] so the main menu never stalls. Headless
 //! tests never add [`MenuPlugin`](crate::menu::MenuPlugin), so they never contact GitHub.
 
 use std::fs;
-use std::io::{self, Cursor};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::time::Duration;
@@ -22,47 +22,45 @@ const GITHUB_REPO: &str = "prokie/smocka";
 const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/prokie/smocka/releases/latest";
 /// Timeout for the background "is there a newer release?" check.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
-/// Timeout for downloading a release zip once the player clicks Update.
+/// Timeout for downloading a release binary once the player clicks Update.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
-/// Maximum release zip size accepted before aborting the download (200 MiB).
-const MAX_ZIP_BYTES: u64 = 200 * 1024 * 1024;
+/// Maximum release binary size accepted before aborting the download (200 MiB).
+const MAX_BINARY_BYTES: u64 = 200 * 1024 * 1024;
 /// Maximum JSON response size accepted from GitHub's releases API (2 MiB).
 const MAX_METADATA_BYTES: u64 = 2 * 1024 * 1024;
-/// Temporary directory next to the executable where a downloaded archive is unpacked before swap.
-const STAGING_DIR_NAME: &str = ".smocka-update-staging";
-/// Backup directory name used while swapping `assets/` so a failed rename can roll back.
-const ASSETS_BACKUP_NAME: &str = ".smocka-assets-old";
+/// Temporary filename next to the executable where the downloaded binary is staged before swap.
+const STAGING_FILE_NAME: &str = ".smocka-update-tmp";
 
 /// A release target matching `.github/workflows/release.yml`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Platform {
-    /// Suffix used in release zip filenames: `smocka-<tag>-<slug>.zip`.
+    /// Suffix used in release filenames: `smocka-<tag>-<slug><extension>`.
     pub slug: &'static str,
-    /// Executable filename inside the zip.
-    pub binary: &'static str,
+    /// File extension of the release executable (`".exe"` on Windows, `""` on Unix).
+    pub extension: &'static str,
 }
 
-/// The platform this binary was built for, or `None` on targets without prebuilt release zips.
+/// The platform this binary was built for, or `None` on targets without prebuilt releases.
 pub const fn current_platform() -> Option<Platform> {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         Some(Platform {
             slug: "linux-x86_64",
-            binary: "smocka",
+            extension: "",
         })
     }
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
     {
         Some(Platform {
             slug: "windows-x86_64",
-            binary: "smocka.exe",
+            extension: ".exe",
         })
     }
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         Some(Platform {
             slug: "macos-arm64",
-            binary: "smocka",
+            extension: "",
         })
     }
     #[cfg(not(any(
@@ -75,9 +73,9 @@ pub const fn current_platform() -> Option<Platform> {
     }
 }
 
-/// Expected GitHub Release zip filename for `tag` (e.g. `"v0.2.0"`) on `platform`.
+/// Expected GitHub Release executable filename for `tag` (e.g. `"v0.2.3"`) on `platform`.
 pub fn asset_name(tag: &str, platform: Platform) -> String {
-    format!("smocka-{tag}-{}.zip", platform.slug)
+    format!("smocka-{tag}-{}{}", platform.slug, platform.extension)
 }
 
 /// A `MAJOR.MINOR.PATCH` release version.
@@ -117,14 +115,14 @@ impl std::fmt::Display for Version {
     }
 }
 
-/// Metadata for a newer release that has a zip matching [`current_platform`].
+/// Metadata for a newer release that has a standalone executable matching [`current_platform`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
-    /// Git tag on GitHub, e.g. `"v0.2.0"`.
+    /// Git tag on GitHub, e.g. `"v0.2.3"`.
     pub tag: String,
     /// Parsed version matching [`Self::tag`].
     pub version: Version,
-    /// HTTPS URL for this platform's release zip.
+    /// HTTPS URL for this platform's release executable.
     pub download_url: String,
 }
 
@@ -213,7 +211,7 @@ impl Command for CheckForUpdate {
             return;
         }
         let Some(platform) = current_platform() else {
-            debug!("Skipping update check: no prebuilt release zip for this platform");
+            debug!("Skipping update check: no prebuilt release for this platform");
             if let Some(mut state) = world.get_resource_mut::<UpdateState>() {
                 *state = UpdateState::UpToDate;
             }
@@ -254,10 +252,10 @@ impl Command for StartUpdate {
             warn!("Can't start an update: no release is ready to install");
             return;
         };
-        let Some(platform) = current_platform() else {
-            warn!("Can't start an update: no prebuilt release zip for this platform");
+        if current_platform().is_none() {
+            warn!("Can't start an update: no prebuilt release for this platform");
             return;
-        };
+        }
         info!(
             "Starting update from {VERSION} to {} ({})",
             release.tag, release.download_url
@@ -266,7 +264,7 @@ impl Command for StartUpdate {
             *state = UpdateState::Installing(release.clone());
         }
         let target = release.clone();
-        let task = IoTaskPool::get().spawn(async move { install_release(&target, platform) });
+        let task = IoTaskPool::get().spawn(async move { install_release(&target) });
         world.insert_resource(UpdateInstallTask { release, task });
     }
 }
@@ -411,7 +409,7 @@ struct GithubAsset {
 }
 
 /// Parse GitHub's `releases/latest` JSON body and return [`ReleaseInfo`] if it is a stable release
-/// strictly newer than `current_version` with a zip for `platform`.
+/// strictly newer than `current_version` with a standalone binary for `platform`.
 pub fn parse_latest_release(
     json: &str,
     current_version: &str,
@@ -482,7 +480,7 @@ fn fetch_latest_release(
     parse_latest_release(&body, current_version, platform)
 }
 
-fn download_zip(url: &str) -> Result<Vec<u8>, String> {
+fn download_binary(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("refusing non-HTTPS download URL".into());
     }
@@ -494,14 +492,14 @@ fn download_zip(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| format!("download failed: {error}"))?
         .body_mut()
         .with_config()
-        .limit(MAX_ZIP_BYTES)
+        .limit(MAX_BINARY_BYTES)
         .read_to_vec()
-        .map_err(|error| format!("couldn't read update archive: {error}"))
+        .map_err(|error| format!("couldn't read update binary: {error}"))
 }
 
-/// Download `release`'s zip, replace the running executable and the sibling `assets/` directory,
-/// and return the path to the updated executable to relaunch.
-fn install_release(release: &ReleaseInfo, platform: Platform) -> Result<PathBuf, String> {
+/// Download `release`'s standalone executable, replace the running binary in place, and return the
+/// path to the updated executable to relaunch.
+fn install_release(release: &ReleaseInfo) -> Result<PathBuf, String> {
     // Capture the executable path *before* replacing it: on Linux `current_exe()` can append
     // " (deleted)" once the running binary has been unlinked.
     let current_exe = std::env::current_exe()
@@ -509,110 +507,45 @@ fn install_release(release: &ReleaseInfo, platform: Platform) -> Result<PathBuf,
     let install_dir = current_exe
         .parent()
         .ok_or_else(|| "executable has no parent directory".to_string())?;
-    let zip_bytes = download_zip(&release.download_url)?;
-    install_release_from_zip(&zip_bytes, install_dir, platform, |staged_binary| {
+    let binary_bytes = download_binary(&release.download_url)?;
+    install_release_binary(&binary_bytes, install_dir, |staged_binary| {
         self_replace::self_replace(staged_binary)
             .map_err(|error| format!("couldn't replace executable: {error}"))
     })?;
     Ok(current_exe)
 }
 
-/// Unpack `zip_bytes` into a staging folder inside `install_dir`, run `replace_binary` on the
-/// unpacked executable, swap the `assets/` directory, and clean up the staging folder.
-///
-/// Replacing the binary happens *before* swapping `assets/` so a permission/locking failure on the
-/// executable leaves the existing installation untouched.
-pub fn install_release_from_zip(
-    zip_bytes: &[u8],
+/// Stage `binary_bytes` next to the running executable in `install_dir`, mark it executable, run
+/// `replace_binary`, and clean up the staging file on both success and failure.
+pub fn install_release_binary(
+    binary_bytes: &[u8],
     install_dir: &Path,
-    platform: Platform,
     replace_binary: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    let staging_dir = install_dir.join(STAGING_DIR_NAME);
+    if binary_bytes.is_empty() {
+        return Err("downloaded update binary is empty".into());
+    }
+    let staged_binary = install_dir.join(STAGING_FILE_NAME);
     let result = (|| {
-        extract_zip_to(zip_bytes, &staging_dir)?;
-        let (staged_binary, staged_assets) = locate_payload(&staging_dir, platform.binary)?;
+        fs::write(&staged_binary, binary_bytes).map_err(|error| {
+            format!(
+                "couldn't write staged update {}: {error}",
+                staged_binary.display()
+            )
+        })?;
         ensure_executable(&staged_binary)?;
         replace_binary(&staged_binary)?;
-        swap_assets(&staged_assets, &install_dir.join("assets"))?;
         Ok(())
     })();
-    if let Err(error) = fs::remove_dir_all(&staging_dir)
+    if let Err(error) = fs::remove_file(&staged_binary)
         && error.kind() != io::ErrorKind::NotFound
     {
         warn!(
-            "Couldn't remove update staging folder {}: {error}",
-            staging_dir.display()
+            "Couldn't remove update staging file {}: {error}",
+            staged_binary.display()
         );
     }
     result
-}
-
-/// Safely unpack `zip_bytes` into a fresh `staging_dir`, rejecting path traversal and symlinks.
-fn extract_zip_to(zip_bytes: &[u8], staging_dir: &Path) -> Result<(), String> {
-    if staging_dir.exists() {
-        fs::remove_dir_all(staging_dir)
-            .map_err(|error| format!("couldn't clean staging folder: {error}"))?;
-    }
-    fs::create_dir_all(staging_dir)
-        .map_err(|error| format!("couldn't create staging folder: {error}"))?;
-    let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes))
-        .map_err(|error| format!("invalid update zip: {error}"))?;
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|error| format!("couldn't read zip entry: {error}"))?;
-        let entry_name = entry
-            .name()
-            .map(std::borrow::Cow::into_owned)
-            .unwrap_or_else(|_| format!("entry #{index}"));
-        if entry.is_symlink() {
-            return Err(format!("refusing symlink in update zip: {entry_name}"));
-        }
-        let Some(relative) = entry.enclosed_name() else {
-            return Err(format!("unsafe path in update zip: {entry_name}"));
-        };
-        let out_path = staging_dir.join(relative);
-        if entry.is_dir() {
-            fs::create_dir_all(&out_path)
-                .map_err(|error| format!("couldn't create {}: {error}", out_path.display()))?;
-        } else {
-            if let Some(parent) = out_path.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|error| format!("couldn't create {}: {error}", parent.display()))?;
-            }
-            let mut file = fs::File::create(&out_path)
-                .map_err(|error| format!("couldn't create {}: {error}", out_path.display()))?;
-            io::copy(&mut entry, &mut file)
-                .map_err(|error| format!("couldn't unpack {}: {error}", out_path.display()))?;
-        }
-    }
-    Ok(())
-}
-
-/// Find `(binary, assets_dir)` inside `staging_dir`, whether packed under one top-level folder
-/// (`smocka-vX-<platform>/`, as `release.yml` creates) or directly in `staging_dir`.
-fn locate_payload(staging_dir: &Path, binary_name: &str) -> Result<(PathBuf, PathBuf), String> {
-    let direct = (staging_dir.join(binary_name), staging_dir.join("assets"));
-    if direct.0.is_file() && direct.1.is_dir() {
-        return Ok(direct);
-    }
-    let mut top_dirs = fs::read_dir(staging_dir)
-        .map_err(|error| format!("couldn't inspect staging folder: {error}"))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir());
-    if let Some(root) = top_dirs.next()
-        && top_dirs.next().is_none()
-    {
-        let nested = (root.join(binary_name), root.join("assets"));
-        if nested.0.is_file() && nested.1.is_dir() {
-            return Ok(nested);
-        }
-    }
-    Err(format!(
-        "update zip is missing {binary_name} or the assets folder"
-    ))
 }
 
 #[cfg(unix)]
@@ -631,59 +564,27 @@ fn ensure_executable(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Replace `target_assets` with `staged_assets`, rolling back if the rename fails partway through.
-fn swap_assets(staged_assets: &Path, target_assets: &Path) -> Result<(), String> {
-    let parent = target_assets
-        .parent()
-        .ok_or_else(|| "assets path has no parent directory".to_string())?;
-    let backup = parent.join(ASSETS_BACKUP_NAME);
-    if backup.exists() {
-        fs::remove_dir_all(&backup)
-            .map_err(|error| format!("couldn't clear old assets backup: {error}"))?;
-    }
-    let had_existing = target_assets.exists();
-    if had_existing {
-        fs::rename(target_assets, &backup)
-            .map_err(|error| format!("couldn't move existing assets aside: {error}"))?;
-    }
-    if let Err(error) = fs::rename(staged_assets, target_assets) {
-        if had_existing && let Err(restore_error) = fs::rename(&backup, target_assets) {
-            error!("Couldn't restore previous assets after failed update: {restore_error}");
-        }
-        return Err(format!("couldn't put updated assets in place: {error}"));
-    }
-    if had_existing && let Err(error) = fs::remove_dir_all(&backup) {
-        warn!(
-            "Couldn't remove previous assets backup {}: {error}",
-            backup.display()
-        );
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::io::{Cursor, Write};
     use std::path::PathBuf;
     use std::time::Duration;
 
     use bevy::prelude::*;
-    use zip::write::SimpleFileOptions;
 
     use super::{
-        Platform, ReleaseInfo, STAGING_DIR_NAME, ToggleUpdateChecks, UpdateSettings, UpdateState,
-        Version, asset_name, http_agent, install_release_from_zip, parse_latest_release,
+        Platform, ReleaseInfo, STAGING_FILE_NAME, ToggleUpdateChecks, UpdateSettings, UpdateState,
+        Version, asset_name, http_agent, install_release_binary, parse_latest_release,
     };
 
     const LINUX: Platform = Platform {
         slug: "linux-x86_64",
-        binary: "smocka",
+        extension: "",
     };
 
     const WINDOWS: Platform = Platform {
         slug: "windows-x86_64",
-        binary: "smocka.exe",
+        extension: ".exe",
     };
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -692,20 +593,6 @@ mod tests {
         fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    fn build_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut cursor = Cursor::new(Vec::new());
-        {
-            let mut writer = zip::ZipWriter::new(&mut cursor);
-            let options = SimpleFileOptions::default();
-            for (name, bytes) in entries {
-                writer.start_file(*name, options).unwrap();
-                writer.write_all(bytes).unwrap();
-            }
-            writer.finish().unwrap();
-        }
-        cursor.into_inner()
     }
 
     #[test]
@@ -727,39 +614,39 @@ mod tests {
     }
 
     #[test]
-    fn parses_newer_release_and_picks_this_platforms_zip() {
+    fn parses_newer_release_and_picks_this_platforms_binary() {
         let json = r#"{
-            "tag_name": "v0.2.0",
+            "tag_name": "v0.3.0",
             "draft": false,
             "prerelease": false,
             "assets": [
                 {
-                    "name": "smocka-v0.2.0-linux-x86_64.zip",
-                    "browser_download_url": "https://github.com/prokie/smocka/releases/download/v0.2.0/smocka-v0.2.0-linux-x86_64.zip"
+                    "name": "smocka-v0.3.0-linux-x86_64",
+                    "browser_download_url": "https://github.com/prokie/smocka/releases/download/v0.3.0/smocka-v0.3.0-linux-x86_64"
                 },
                 {
-                    "name": "smocka-v0.2.0-windows-x86_64.zip",
-                    "browser_download_url": "https://github.com/prokie/smocka/releases/download/v0.2.0/smocka-v0.2.0-windows-x86_64.zip"
+                    "name": "smocka-v0.3.0-windows-x86_64.exe",
+                    "browser_download_url": "https://github.com/prokie/smocka/releases/download/v0.3.0/smocka-v0.3.0-windows-x86_64.exe"
                 }
             ]
         }"#;
-        let linux = parse_latest_release(json, "0.1.7", LINUX).unwrap().unwrap();
-        assert_eq!(linux.tag, "v0.2.0");
-        assert_eq!(linux.version.to_string(), "0.2.0");
-        assert!(linux.download_url.ends_with(&asset_name("v0.2.0", LINUX)));
+        let linux = parse_latest_release(json, "0.2.2", LINUX).unwrap().unwrap();
+        assert_eq!(linux.tag, "v0.3.0");
+        assert_eq!(linux.version.to_string(), "0.3.0");
+        assert!(linux.download_url.ends_with(&asset_name("v0.3.0", LINUX)));
 
-        let windows = parse_latest_release(json, "0.1.7", WINDOWS)
+        let windows = parse_latest_release(json, "0.2.2", WINDOWS)
             .unwrap()
             .unwrap();
         assert!(
             windows
                 .download_url
-                .ends_with(&asset_name("v0.2.0", WINDOWS))
+                .ends_with(&asset_name("v0.3.0", WINDOWS))
         );
 
         // Same or newer local version: no update.
-        assert_eq!(parse_latest_release(json, "0.2.0", LINUX).unwrap(), None);
         assert_eq!(parse_latest_release(json, "0.3.0", LINUX).unwrap(), None);
+        assert_eq!(parse_latest_release(json, "0.4.0", LINUX).unwrap(), None);
     }
 
     #[test]
@@ -769,53 +656,44 @@ mod tests {
             "draft": false,
             "prerelease": true,
             "assets": [{
-                "name": "smocka-v0.3.0-linux-x86_64.zip",
-                "browser_download_url": "https://example.com/smocka.zip"
+                "name": "smocka-v0.3.0-linux-x86_64",
+                "browser_download_url": "https://example.com/smocka"
             }]
         }"#;
         assert_eq!(
-            parse_latest_release(prerelease, "0.1.7", LINUX).unwrap(),
+            parse_latest_release(prerelease, "0.2.2", LINUX).unwrap(),
             None
         );
 
         let missing_platform = r#"{
             "tag_name": "v0.3.0",
             "assets": [{
-                "name": "smocka-v0.3.0-windows-x86_64.zip",
-                "browser_download_url": "https://example.com/smocka.zip"
+                "name": "smocka-v0.3.0-windows-x86_64.exe",
+                "browser_download_url": "https://example.com/smocka.exe"
             }]
         }"#;
         assert_eq!(
-            parse_latest_release(missing_platform, "0.1.7", LINUX).unwrap(),
+            parse_latest_release(missing_platform, "0.2.2", LINUX).unwrap(),
             None
         );
 
         let insecure_url = r#"{
             "tag_name": "v0.3.0",
             "assets": [{
-                "name": "smocka-v0.3.0-linux-x86_64.zip",
-                "browser_download_url": "http://example.com/smocka.zip"
+                "name": "smocka-v0.3.0-linux-x86_64",
+                "browser_download_url": "http://example.com/smocka"
             }]
         }"#;
-        assert!(parse_latest_release(insecure_url, "0.1.7", LINUX).is_err());
+        assert!(parse_latest_release(insecure_url, "0.2.2", LINUX).is_err());
     }
 
     #[test]
-    fn installs_new_binary_and_replaces_assets_from_release_zip() {
+    fn installs_new_single_file_binary_and_cleans_up_staging() {
         let dir = temp_dir("install");
-        fs::create_dir_all(dir.join("assets/old_folder")).unwrap();
-        fs::write(dir.join("assets/old_folder/stale.txt"), b"old").unwrap();
-        fs::write(dir.join("smocka"), b"old-binary").unwrap();
-
-        let zip_bytes = build_zip(&[
-            ("smocka-v0.2.0-linux-x86_64/smocka", b"new-binary"),
-            (
-                "smocka-v0.2.0-linux-x86_64/assets/menu/gear.png",
-                b"new-gear",
-            ),
-        ]);
         let installed_bin = dir.join("smocka");
-        install_release_from_zip(&zip_bytes, &dir, LINUX, |staged| {
+        fs::write(&installed_bin, b"old-binary").unwrap();
+
+        install_release_binary(b"new-binary", &dir, |staged| {
             fs::copy(staged, &installed_bin)
                 .map(|_| ())
                 .map_err(|e| e.to_string())
@@ -823,40 +701,30 @@ mod tests {
         .unwrap();
 
         assert_eq!(fs::read(&installed_bin).unwrap(), b"new-binary");
-        assert_eq!(
-            fs::read(dir.join("assets/menu/gear.png")).unwrap(),
-            b"new-gear"
-        );
-        assert!(!dir.join("assets/old_folder").exists());
-        assert!(!dir.join(STAGING_DIR_NAME).exists());
+        assert!(!dir.join(STAGING_FILE_NAME).exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn failed_binary_replace_leaves_existing_assets_untouched() {
+    fn failed_binary_replace_leaves_existing_binary_and_cleans_up_staging() {
         let dir = temp_dir("rollback");
-        fs::create_dir_all(dir.join("assets")).unwrap();
-        fs::write(dir.join("assets/keep.txt"), b"original").unwrap();
+        let installed_bin = dir.join("smocka");
+        fs::write(&installed_bin, b"old-binary").unwrap();
 
-        let zip_bytes = build_zip(&[
-            ("smocka-v0.2.0-linux-x86_64/smocka", b"new-binary"),
-            ("smocka-v0.2.0-linux-x86_64/assets/keep.txt", b"replaced"),
-        ]);
         let result =
-            install_release_from_zip(&zip_bytes, &dir, LINUX, |_| Err("permission denied".into()));
+            install_release_binary(b"new-binary", &dir, |_| Err("permission denied".into()));
         assert!(result.is_err());
-        assert_eq!(fs::read(dir.join("assets/keep.txt")).unwrap(), b"original");
-        assert!(!dir.join(STAGING_DIR_NAME).exists());
+        assert_eq!(fs::read(&installed_bin).unwrap(), b"old-binary");
+        assert!(!dir.join(STAGING_FILE_NAME).exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
-    fn rejects_zip_with_path_traversal() {
-        let dir = temp_dir("zipslip");
-        let zip_bytes = build_zip(&[("../evil.txt", b"bad")]);
-        let result = install_release_from_zip(&zip_bytes, &dir, LINUX, |_| Ok(()));
+    fn rejects_empty_downloaded_binary() {
+        let dir = temp_dir("empty");
+        let result = install_release_binary(b"", &dir, |_| Ok(()));
         assert!(result.is_err());
-        assert!(!dir.parent().unwrap().join("evil.txt").exists());
+        assert!(!dir.join(STAGING_FILE_NAME).exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -868,9 +736,9 @@ mod tests {
     #[test]
     fn turning_off_update_checks_clears_available_update_without_cancelling_install() {
         let release = ReleaseInfo {
-            tag: "v0.2.0".into(),
-            version: Version::parse("0.2.0").unwrap(),
-            download_url: "https://example.com/smocka.zip".into(),
+            tag: "v0.3.0".into(),
+            version: Version::parse("0.3.0").unwrap(),
+            download_url: "https://example.com/smocka".into(),
         };
         let mut world = World::new();
         world.insert_resource(UpdateSettings {
