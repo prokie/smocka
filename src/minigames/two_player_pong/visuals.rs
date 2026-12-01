@@ -12,9 +12,10 @@ use super::sounds::PongSoundsPlugin;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{ART_SCALE, VIEW_HEIGHT, VIEW_WIDTH};
 use crate::config::network::TICK_RATE;
+use crate::minigames::paddle_skin::{PlayerPaddleSkin, skin_art_sprite, skin_of};
 use crate::minigames::pong_paddle::{PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
-use crate::players::player_color;
+use crate::players::{Player, player_color};
 
 const ARENA_IMAGE: &str = "minigames/two_player_pong/arena.png";
 const BALL_IMAGE: &str = "minigames/two_player_pong/ball.png";
@@ -97,24 +98,33 @@ fn spawn_arena(assets: Res<AssetServer>, mut commands: Commands) {
     ));
 }
 
+/// Draw a paddle in its owner's [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin): the
+/// colour layer on the paddle itself, and the skin's art, if any, as a child in front of it.
 fn add_paddle_sprite(
     trigger: On<Add<Paddle>>,
     paddles: Query<&Paddle>,
+    players: Query<(&Player, &PlayerPaddleSkin)>,
     assets: Res<AssetServer>,
     mut commands: Commands,
 ) {
     let Ok(paddle) = paddles.get(trigger.entity) else {
         return;
     };
-    commands.entity(trigger.entity).insert((
+    let skin = skin_of(paddle.owner, &players);
+    let flip_x = paddle.side == Side::Right;
+    let mut entity = commands.entity(trigger.entity);
+    entity.insert((
         Sprite {
             color: player_color(paddle.color),
             custom_size: Some(Vec2::new(PADDLE_SPRITE_WIDTH, PADDLE_SPRITE_HEIGHT)),
-            flip_x: paddle.side == Side::Right,
-            ..Sprite::from_image(assets.load(paddle.shape.image()))
+            flip_x,
+            ..Sprite::from_image(assets.load(skin.color_layer(paddle.shape)))
         },
         Transform::from_xyz(paddle.side.x_pos(), 0.0, PADDLE_Z),
     ));
+    if let Some(art) = skin.art(paddle.shape) {
+        entity.with_child(skin_art_sprite(assets.load(art), flip_x));
+    }
 }
 
 /// Draw each paddle between its last two ticks (see [`smoothing`](crate::minigames::smoothing)).

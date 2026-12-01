@@ -33,6 +33,7 @@ use crate::config::network::HOST_ADDR;
 use crate::controls::{ControlAction, Controls};
 use crate::emotes::{Emote, SendEmote};
 use crate::minigames::Minigame;
+use crate::minigames::paddle_skin::{PaddleSkin, PickPaddleSkin};
 use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
 use crate::minigames::settings::{ChangeSetting, SettingId};
 use crate::minigames::shootout::team::{PickShootoutTeam, TeamPick};
@@ -63,6 +64,8 @@ pub enum MenuButton {
     Start(Minigame),
     /// Pick this player's Pong / Pong Royale paddle shape on the setup screen.
     PickPaddleShape(PaddleShape),
+    /// Pick this player's Pong / Pong Royale paddle skin on the setup screen.
+    PickPaddleSkin(PaddleSkin),
     /// Pick this player's Shootout team on the setup screen.
     PickShootoutTeam(TeamPick),
     StartParty,
@@ -280,6 +283,7 @@ fn on_menu_button(
         MenuButton::OpenSetup(game) => commands.queue(OpenMinigameSetup(*game)),
         MenuButton::Start(game) => commands.queue(StartMinigame(*game)),
         MenuButton::PickPaddleShape(shape) => commands.queue(PickPaddleShape(*shape)),
+        MenuButton::PickPaddleSkin(skin) => commands.queue(PickPaddleSkin(*skin)),
         MenuButton::PickShootoutTeam(pick) => commands.queue(PickShootoutTeam(*pick)),
         MenuButton::StartParty => commands.queue(StartParty),
         MenuButton::ChangeRounds(change) => commands.queue(ChangeRounds(*change)),

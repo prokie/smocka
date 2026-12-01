@@ -5,6 +5,7 @@
 pub mod countdown;
 pub mod mimic;
 pub mod outcome;
+pub mod paddle_skin;
 pub mod pong_paddle;
 pub mod pong_royale;
 pub mod racing;
@@ -111,6 +112,7 @@ impl Plugin for MinigamesPlugin {
             settings::SettingsPlugin,
             countdown::CountdownPlugin,
             pong_paddle::PongPaddlePlugin,
+            paddle_skin::PaddleSkinPlugin,
             two_player_pong::TwoPlayerPongPlugin,
             racing::RacingPlugin,
             shootout::ShootoutPlugin,
