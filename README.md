@@ -4,19 +4,19 @@ A multiplayer party game, built with [Bevy](https://bevyengine.org/) and [Lighty
 
 ## Download and play
 
-Download the zip for your system from the
-[Releases page](https://github.com/prokie/smocka/releases), unzip it, and run `smocka`
-(`smocka.exe` on Windows). Keep the `assets` folder next to it.
+Download the single-file executable for your system from the
+[Releases page](https://github.com/prokie/smocka/releases) and run it — all art and sound are
+built in, with nothing to unzip.
 
 - **Everyone needs the same version.** The main menu shows it under the title and checks GitHub
   Releases in the background for a newer build. When one is available, an **Update to vX** button
-  downloads this system's zip, replaces the game and its `assets` folder, and restarts. You can
+  downloads this system's build, replaces the executable in place, and restarts. You can
   turn off automatic update checks with the **Update check** toggle in the bottom-right corner of
   the main menu. A player on another version can't join: their join times out.
 - The builds aren't signed, so the first launch shows a warning. On **Windows**, click
-  *More info → Run anyway*. On **macOS**, right-click `smocka` and choose *Open* (or run
-  `xattr -dr com.apple.quarantine smocka` in the unzipped folder). The macOS build is for Apple
-  Silicon.
+  *More info → Run anyway*. On **Linux**, mark the file executable (`chmod +x smocka-*`). On
+  **macOS**, mark it executable and right-click → *Open* (or run
+  `xattr -dr com.apple.quarantine smocka-*`). The macOS build is for Apple Silicon.
 - **Same network** (home Wi-Fi or LAN): join with the host's local address, such as
   `192.168.1.10`.
 - **Over the internet:** the host's lobby shows a 4-letter **room code** (with a *Copy* button).
