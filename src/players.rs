@@ -6,6 +6,7 @@ use lightyear::prelude::{server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
+use crate::minigames::paddle_skin::PlayerPaddleSkin;
 use crate::minigames::pong_paddle::PlayerPaddleShape;
 use crate::minigames::shootout::team::PlayerShootoutTeam;
 use crate::network::is_host;
@@ -207,6 +208,7 @@ fn spawn_player(
     commands.spawn((
         player,
         PlayerPaddleShape::default(),
+        PlayerPaddleSkin::default(),
         PlayerShootoutTeam::default(),
         // Usually removed when its client disconnects; this also covers the host leaving.
         DespawnOnEnter(AppState::MainMenu),

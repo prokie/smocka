@@ -3,7 +3,8 @@
 //!
 //! Every minigame gets this screen: the host can tweak its settings here (with joiners seeing the
 //! live values), everyone sees who is in the session, for Pong and Pong Royale every player picks
-//! their [`PaddleShape`], and for Shootout in team mode every player picks their [`TeamPick`].
+//! their [`PaddleShape`] and [`PaddleSkin`], and for Shootout in team mode every player picks their
+//! [`TeamPick`].
 
 use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
@@ -21,6 +22,7 @@ use super::widgets::{
     text_slot_width, wide_menu_button,
 };
 use crate::minigames::Minigame;
+use crate::minigames::paddle_skin::{PaddleSkin, PlayerPaddleSkin};
 use crate::minigames::pong_paddle::{
     PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH, PaddleShape, PlayerPaddleShape,
 };
@@ -46,7 +48,7 @@ impl Plugin for SetupMenuPlugin {
             (
                 update_setup_settings,
                 update_setup_players,
-                update_paddle_shape_cards,
+                update_paddle_cards,
                 update_shootout_team_cards,
                 update_setup_hint,
                 super::lobby::update_thumbnails,
@@ -56,7 +58,7 @@ impl Plugin for SetupMenuPlugin {
     }
 }
 
-/// Width and height of one paddle shape choice card, in pixels.
+/// Width and height of one paddle shape or skin choice card, in pixels.
 const SHAPE_CARD_WIDTH: f32 = 216.0;
 const SHAPE_CARD_HEIGHT: f32 = 96.0;
 const SHAPE_PREVIEW_SCALE: f32 = 1.3;
@@ -76,9 +78,25 @@ pub(super) struct SetupPlayerList;
 #[derive(Component, Debug, Clone, Copy)]
 pub(super) struct PaddleShapeCard(pub PaddleShape);
 
-/// The paddle sprite preview inside a [`PaddleShapeCard`], tinted with this player's colour.
+/// A clickable card picking a [`PaddleSkin`] on the setup screen.
 #[derive(Component, Debug, Clone, Copy)]
-pub(super) struct PaddleShapePreview;
+pub(super) struct PaddleSkinCard(pub PaddleSkin);
+
+/// A paddle drawn on a [`PaddleShapeCard`] or [`PaddleSkinCard`] in this player's colour: the
+/// [colour layer](PaddleSkin::color_layer) on this node, and the skin's art, if any, on a
+/// [`PaddlePreviewArt`] child in front of it. A `None` shape or skin follows this player's pick,
+/// so shape cards show the picked skin and skin cards the picked shape.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct PaddlePreview {
+    shape: Option<PaddleShape>,
+    skin: Option<PaddleSkin>,
+    /// The shape and skin the images show now; `None` until [`update_paddle_cards`] loads them.
+    shown: Option<(PaddleShape, PaddleSkin)>,
+}
+
+/// The skin art layer of a [`PaddlePreview`]. Hidden for skins without art.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct PaddlePreviewArt;
 
 /// Wrapper holding Shootout's thumbnail on the setup screen (shown in free-for-all mode).
 #[derive(Component, Debug)]
@@ -283,20 +301,32 @@ fn spawn_setup_screen_for(
         commands
             .entity(right)
             .with_child(label("Your paddle", 20.0, HINT_COLOR));
-        let grid = commands
-            .spawn(Node {
-                display: Display::Grid,
-                grid_template_columns: RepeatedGridTrack::px(2, SHAPE_CARD_WIDTH),
-                column_gap: px(12),
-                row_gap: px(12),
-                ..default()
-            })
-            .id();
+        let grid = commands.spawn(paddle_card_grid()).id();
         for shape in PaddleShape::ALL {
-            let card = spawn_shape_card(shape, image(shape.image()), commands);
+            let card = spawn_paddle_card(
+                (PaddleShapeCard(shape), MenuButton::PickPaddleShape(shape)),
+                paddle_preview(Some(shape), None, image(shape.image())),
+                (shape.name(), shape.summary()),
+                commands,
+            );
             commands.entity(grid).add_child(card);
         }
         commands.entity(right).add_child(grid);
+        commands
+            .entity(right)
+            .with_child(label("Style", 20.0, HINT_COLOR));
+        let skins = commands.spawn(paddle_card_grid()).id();
+        for skin in PaddleSkin::ALL {
+            let card = spawn_paddle_card(
+                (PaddleSkinCard(skin), MenuButton::PickPaddleSkin(skin)),
+                // update_paddle_cards swaps in this player's shape.
+                paddle_preview(None, Some(skin), image(PaddleShape::default().image())),
+                (skin.name(), skin.summary()),
+                commands,
+            );
+            commands.entity(skins).add_child(card);
+        }
+        commands.entity(right).add_child(skins);
     } else if has_team_pick(game) {
         let thumb_slot = commands
             .spawn((
@@ -378,11 +408,62 @@ fn spawn_setup_screen_for(
         .with_child((SetupHint, status_line("", HINT_COLOR)));
 }
 
-fn spawn_shape_card(shape: PaddleShape, image: Handle<Image>, commands: &mut Commands) -> Entity {
+/// Two columns of paddle cards.
+fn paddle_card_grid() -> Node {
+    Node {
+        display: Display::Grid,
+        grid_template_columns: RepeatedGridTrack::px(2, SHAPE_CARD_WIDTH),
+        column_gap: px(12),
+        row_gap: px(12),
+        ..default()
+    }
+}
+
+/// A paddle drawn on a setup screen card (see [`PaddlePreview`]), starting out as `image` until
+/// [`update_paddle_cards`] loads the right layers.
+fn paddle_preview(
+    shape: Option<PaddleShape>,
+    skin: Option<PaddleSkin>,
+    image: Handle<Image>,
+) -> impl Bundle {
+    (
+        PaddlePreview {
+            shape,
+            skin,
+            shown: None,
+        },
+        ImageNode::new(image),
+        Node {
+            width: px(PADDLE_SPRITE_WIDTH * SHAPE_PREVIEW_SCALE),
+            height: px(PADDLE_SPRITE_HEIGHT * SHAPE_PREVIEW_SCALE),
+            flex_shrink: 0.0,
+            ..default()
+        },
+        children![(
+            PaddlePreviewArt,
+            ImageNode::default(),
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+        )],
+    )
+}
+
+/// A clickable card with a paddle `preview`, a name and a one-line summary. `card` holds the
+/// card's marker and the [`MenuButton`] it presses.
+fn spawn_paddle_card(
+    card: impl Bundle,
+    preview: impl Bundle,
+    (name, summary): (&'static str, &'static str),
+    commands: &mut Commands,
+) -> Entity {
     commands
         .spawn((
-            PaddleShapeCard(shape),
-            MenuButton::PickPaddleShape(shape),
+            card,
             Button,
             Hovered::default(),
             TabIndex(0),
@@ -399,16 +480,7 @@ fn spawn_shape_card(shape: PaddleShape, image: Handle<Image>, commands: &mut Com
             BackgroundColor(BUTTON_COLOR),
             BorderColor::all(Color::NONE),
             children![
-                (
-                    PaddleShapePreview,
-                    ImageNode::new(image),
-                    Node {
-                        width: px(PADDLE_SPRITE_WIDTH * SHAPE_PREVIEW_SCALE),
-                        height: px(PADDLE_SPRITE_HEIGHT * SHAPE_PREVIEW_SCALE),
-                        flex_shrink: 0.0,
-                        ..default()
-                    },
-                ),
+                preview,
                 (
                     Node {
                         flex_direction: FlexDirection::Column,
@@ -416,8 +488,8 @@ fn spawn_shape_card(shape: PaddleShape, image: Handle<Image>, commands: &mut Com
                         ..default()
                     },
                     children![
-                        label(shape.name(), 20.0, Color::WHITE),
-                        label(shape.summary(), 13.0, HINT_COLOR),
+                        label(name, 20.0, Color::WHITE),
+                        label(summary, 13.0, HINT_COLOR),
                     ],
                 ),
             ],
@@ -603,31 +675,70 @@ pub(super) fn update_setup_players(
     );
 }
 
-/// Highlight this player's picked paddle shape card and tint every preview in their colour.
-pub(super) fn update_paddle_shape_cards(
-    players: Query<(&Player, Option<&PlayerPaddleShape>)>,
+/// The art layers of every [`PaddlePreview`].
+type PreviewArt<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut ImageNode, &'static mut Visibility),
+    (With<PaddlePreviewArt>, Without<PaddlePreview>),
+>;
+
+/// Highlight this player's picked paddle shape and skin cards, and draw every [`PaddlePreview`]
+/// in their colour, with their picks.
+pub(super) fn update_paddle_cards(
+    players: Query<(
+        &Player,
+        Option<&PlayerPaddleShape>,
+        Option<&PlayerPaddleSkin>,
+    )>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
-    mut cards: Query<(&PaddleShapeCard, &mut BorderColor)>,
-    mut previews: Query<&mut ImageNode, With<PaddleShapePreview>>,
+    assets: Res<AssetServer>,
+    mut shape_cards: Query<(&PaddleShapeCard, &mut BorderColor), Without<PaddleSkinCard>>,
+    mut skin_cards: Query<(&PaddleSkinCard, &mut BorderColor), Without<PaddleShapeCard>>,
+    mut previews: Query<(&mut PaddlePreview, &mut ImageNode, &Children)>,
+    mut art: PreviewArt,
 ) {
     let you = local_peer_id(&clients);
-    let local = you.and_then(|you| players.iter().find(|(player, _)| player.id == you));
-    let picked = local
-        .and_then(|(_, shape)| shape.map(|shape| shape.0))
+    let local = you.and_then(|you| players.iter().find(|(player, ..)| player.id == you));
+    let picked_shape = local
+        .and_then(|(_, shape, _)| shape.map(|shape| shape.0))
         .unwrap_or_default();
-    let tint = local.map_or(Color::WHITE, |(player, _)| player_color(player.color));
+    let picked_skin = local
+        .and_then(|(_, _, skin)| skin.map(|skin| skin.0))
+        .unwrap_or_default();
+    let tint = local.map_or(Color::WHITE, |(player, ..)| player_color(player.color));
 
-    for (PaddleShapeCard(shape), mut border) in &mut cards {
-        let outline = if *shape == picked {
-            Color::WHITE
-        } else {
-            Color::NONE
-        };
-        border.set_if_neq(BorderColor::all(outline));
+    let highlight =
+        |picked: bool| BorderColor::all(if picked { Color::WHITE } else { Color::NONE });
+    for (PaddleShapeCard(shape), mut border) in &mut shape_cards {
+        border.set_if_neq(highlight(*shape == picked_shape));
     }
-    for mut preview in &mut previews {
-        if preview.color != tint {
-            preview.color = tint;
+    for (PaddleSkinCard(skin), mut border) in &mut skin_cards {
+        border.set_if_neq(highlight(*skin == picked_skin));
+    }
+
+    for (mut preview, mut image, children) in &mut previews {
+        if image.color != tint {
+            image.color = tint;
+        }
+        let shape = preview.shape.unwrap_or(picked_shape);
+        let skin = preview.skin.unwrap_or(picked_skin);
+        if preview.shown == Some((shape, skin)) {
+            continue;
+        }
+        preview.shown = Some((shape, skin));
+        image.image = assets.load(skin.color_layer(shape));
+        for child in children.iter() {
+            let Ok((mut art_image, mut visibility)) = art.get_mut(child) else {
+                continue;
+            };
+            match skin.art(shape) {
+                Some(path) => {
+                    art_image.image = assets.load(path);
+                    *visibility = Visibility::Inherited;
+                }
+                None => *visibility = Visibility::Hidden,
+            }
         }
     }
 }

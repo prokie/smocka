@@ -399,3 +399,43 @@ fn a_moving_wedge_paddle_never_lets_an_incoming_ball_through() {
         ball_position(&mut host),
     );
 }
+
+#[test]
+fn players_pick_paddle_skins_on_the_setup_screen_and_everyone_sees_them() {
+    use smocka::minigames::paddle_skin::{PaddleSkin, PickPaddleSkin, PlayerPaddleSkin};
+    use smocka::players::Player;
+    use smocka::session::OpenMinigameSetup;
+
+    let (mut host, mut client, _) = connected_pair();
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| app.players() == 2)
+    });
+    OpenMinigameSetup(Minigame::TwoPlayerPong).apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Setup(Minigame::TwoPlayerPong)))
+    });
+
+    // The joiner's pick goes through the host; the host keeps the default.
+    PickPaddleSkin(PaddleSkin::Wood).apply(client.0.world_mut());
+    let picked = |app: &mut TestApp, is_owner: fn(PeerId) -> bool| -> Option<PaddleSkin> {
+        let world = app.0.world_mut();
+        world
+            .query::<(&Player, &PlayerPaddleSkin)>()
+            .iter(world)
+            .find(|(player, _)| is_owner(player.id))
+            .map(|(_, skin)| skin.0)
+    };
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            picked(app, hosts) == Some(PaddleSkin::Plain)
+                && picked(app, joiners) == Some(PaddleSkin::Wood)
+        })
+    });
+
+    PickPaddleSkin(PaddleSkin::Wood).apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| picked(app, hosts) == Some(PaddleSkin::Wood))
+    });
+}

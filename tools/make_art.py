@@ -605,21 +605,6 @@ def draw_paddle() -> None:
     canvas = Canvas(PADDLE_WIDTH, PADDLE_HEIGHT)
     half_w, half_h = PADDLE_WIDTH / 2, PADDLE_HEIGHT / 2
     canvas.rect(
-        -half_w + 0.3, -half_h + 0.3, half_w - 0.3, half_h - 0.3, WHITE, radius=3.0, outline=OUTLINE, width=0.9
-    )
-    canvas.rect(-1.0, -half_h + 5, 1.0, half_h - 5, LIGHT, radius=1.0)
-    canvas.save(ASSETS / "two_player_pong/paddle.png")
-
-
-def draw_paddle_shapes() -> None:
-    """Four upright, right-facing (+x) paddle silhouettes on a shared 16x56 world-unit canvas
-    (matching minigames::pong_paddle), tinted per player in the game."""
-    w, h = 16.0, 56.0
-    half_w, half_h = PADDLE_WIDTH / 2, PADDLE_HEIGHT / 2
-
-    # Classic: flat rectangle centred at (0, 0).
-    classic = Canvas(w, h)
-    classic.rect(
         -half_w + 0.3,
         -half_h + 0.3,
         half_w - 0.3,
@@ -629,20 +614,82 @@ def draw_paddle_shapes() -> None:
         outline=OUTLINE,
         width=0.9,
     )
+    canvas.rect(-1.0, -half_h + 5, 1.0, half_h - 5, LIGHT, radius=1.0)
+    canvas.save(ASSETS / "two_player_pong/paddle.png")
+
+
+PADDLE_SHAPES: Final[tuple[str, ...]] = ("classic", "bumper", "wedge", "split")  # PaddleShape
+# Every paddle shape's sprite canvas, in world units: pong_paddle::PADDLE_SPRITE_WIDTH / _HEIGHT.
+PADDLE_SPRITE_W: Final[float] = 16.0
+PADDLE_SPRITE_H: Final[float] = 56.0
+
+
+def paddle_silhouette(
+    canvas: Canvas,
+    shape: str,
+    fill: RGBA | None,
+    outline: RGBA | None = None,
+    width: float = 0.0,
+) -> None:
+    """The outline of a paddle shape (see draw_paddle_shapes), upright and facing +x."""
+    half_w, half_h = PADDLE_WIDTH / 2, PADDLE_HEIGHT / 2
+    if shape == "classic":
+        # Flat rectangle centred at (0, 0).
+        canvas.rect(
+            -half_w + 0.3,
+            -half_h + 0.3,
+            half_w - 0.3,
+            half_h - 0.3,
+            fill,
+            radius=3.0,
+            outline=outline,
+            width=width,
+        )
+    elif shape == "bumper":
+        # Convex curved front bulging +3 units toward +x at the centre.
+        steps = 28
+        pts: list[tuple[float, float]] = [canvas.point(-half_w + 0.4, -half_h + 0.4)]
+        for i in range(steps + 1):
+            u = -1.0 + 2.0 * (i / steps)
+            y = u * (half_h - 0.4)
+            x = (half_w - 0.3) + 3.0 * (1.0 - u * u)
+            pts.append(canvas.point(x, y))
+        pts.append(canvas.point(-half_w + 0.4, half_h - 0.4))
+        canvas.draw.polygon(pts, fill=fill, outline=outline, width=round(width * canvas.scale))
+    elif shape == "wedge":
+        # Angled chevron V-nose pointing +4 units into +x at the centre.
+        poly = [
+            canvas.point(-half_w + 0.4, -half_h + 0.4),
+            canvas.point(half_w - 0.3, -half_h + 0.4),
+            canvas.point(half_w + 3.7, 0.0),
+            canvas.point(half_w - 0.3, half_h - 0.4),
+            canvas.point(-half_w + 0.4, half_h - 0.4),
+        ]
+        canvas.draw.polygon(poly, fill=fill, outline=outline, width=round(width * canvas.scale))
+    elif shape == "split":
+        # Twin pads spanning [-28, -10] and [10, 28] with a 20-unit open centre gap.
+        for y0, y1 in SPLIT_PADS:
+            canvas.rect(-half_w + 0.3, y0, half_w - 0.3, y1, fill, radius=2.6, outline=outline, width=width)
+    else:
+        raise ValueError(f"unknown paddle shape {shape}")
+
+
+SPLIT_PADS: Final[tuple[tuple[float, float], ...]] = ((-27.7, -10.3), (10.3, 27.7))
+
+
+def draw_paddle_shapes() -> None:
+    """Four upright, right-facing (+x) paddle silhouettes on a shared 16x56 world-unit canvas
+    (matching minigames::pong_paddle), tinted per player in the game. They're also the Plain
+    paddle skin's colour layers (minigames::paddle_skin)."""
+    half_w, half_h = PADDLE_WIDTH / 2, PADDLE_HEIGHT / 2
+
+    classic = Canvas(PADDLE_SPRITE_W, PADDLE_SPRITE_H)
+    paddle_silhouette(classic, "classic", WHITE, OUTLINE, 0.9)
     classic.rect(-1.0, -half_h + 5, 1.0, half_h - 5, LIGHT, radius=1.0)
     classic.save(ASSETS / "two_player_pong/paddle_classic.png")
 
-    # Bumper: convex curved front bulging +3 units toward +x at the centre.
-    bumper = Canvas(w, h)
-    steps = 28
-    pts: list[tuple[float, float]] = [bumper.point(-half_w + 0.4, -half_h + 0.4)]
-    for i in range(steps + 1):
-        u = -1.0 + 2.0 * (i / steps)
-        y = u * (half_h - 0.4)
-        x = (half_w - 0.3) + 3.0 * (1.0 - u * u)
-        pts.append(bumper.point(x, y))
-    pts.append(bumper.point(-half_w + 0.4, half_h - 0.4))
-    bumper.draw.polygon(pts, fill=WHITE, outline=OUTLINE, width=round(0.9 * bumper.scale))
+    bumper = Canvas(PADDLE_SPRITE_W, PADDLE_SPRITE_H)
+    paddle_silhouette(bumper, "bumper", WHITE, OUTLINE, 0.9)
     # Inner curved highlight strip.
     highlight: list[tuple[float, float]] = []
     for i in range(17):
@@ -653,35 +700,60 @@ def draw_paddle_shapes() -> None:
     bumper.draw.line(highlight, fill=LIGHT, width=round(1.6 * bumper.scale))
     bumper.save(ASSETS / "two_player_pong/paddle_bumper.png")
 
-    # Wedge: angled chevron V-nose pointing +4 units into +x at the centre.
-    wedge = Canvas(w, h)
-    poly = [
-        wedge.point(-half_w + 0.4, -half_h + 0.4),
-        wedge.point(half_w - 0.3, -half_h + 0.4),
-        wedge.point(half_w + 3.7, 0.0),
-        wedge.point(half_w - 0.3, half_h - 0.4),
-        wedge.point(-half_w + 0.4, half_h - 0.4),
-    ]
-    wedge.draw.polygon(poly, fill=WHITE, outline=OUTLINE, width=round(0.9 * wedge.scale))
+    wedge = Canvas(PADDLE_SPRITE_W, PADDLE_SPRITE_H)
+    paddle_silhouette(wedge, "wedge", WHITE, OUTLINE, 0.9)
     wedge.line(half_w - 1.8, -half_h + 5.0, half_w + 1.4, 0.0, LIGHT, 1.5)
     wedge.line(half_w + 1.4, 0.0, half_w - 1.8, half_h - 5.0, LIGHT, 1.5)
     wedge.save(ASSETS / "two_player_pong/paddle_wedge.png")
 
-    # Split: twin pads spanning [-28, -10] and [10, 28] with a 20-unit open centre gap.
-    split = Canvas(w, h)
-    for y0, y1 in ((-27.7, -10.3), (10.3, 27.7)):
-        split.rect(
-            -half_w + 0.3,
-            y0,
-            half_w - 0.3,
-            y1,
-            WHITE,
-            radius=2.6,
-            outline=OUTLINE,
-            width=0.9,
-        )
+    split = Canvas(PADDLE_SPRITE_W, PADDLE_SPRITE_H)
+    paddle_silhouette(split, "split", WHITE, OUTLINE, 0.9)
+    for y0, y1 in SPLIT_PADS:
         split.rect(-1.0, y0 + 3.5, 1.0, y1 - 3.5, LIGHT, radius=0.9)
     split.save(ASSETS / "two_player_pong/paddle_split.png")
+
+
+WOOD: Final[RGBA] = (184, 128, 78, 255)
+WOOD_GRAIN: Final[RGBA] = (146, 96, 56, 255)
+WOOD_LIGHT: Final[RGBA] = (212, 160, 104, 255)
+# How far the Wood skin's caps, in the player's colour, reach in from each end of the paddle.
+WOOD_CAP: Final[float] = 7.0
+
+
+def draw_wood_skin() -> None:
+    """The Wood paddle skin (minigames::paddle_skin::PaddleSkin::Wood), the example for artists:
+    for each shape, `<shape>_color.png` (white, tinted with the player's colour in the game) and
+    `<shape>.png` (wood, drawn as it is on top, open at the ends so the colour shows there)."""
+    folder = ASSETS / "two_player_pong/skins/wood"
+    folder.mkdir(parents=True, exist_ok=True)
+    half_h = PADDLE_SPRITE_H / 2
+    for shape in PADDLE_SHAPES:
+        color = Canvas(PADDLE_SPRITE_W, PADDLE_SPRITE_H)
+        paddle_silhouette(color, shape, WHITE, OUTLINE, 0.9)
+        color.save(folder / f"{shape}_color.png")
+
+        # Wood across the whole canvas, cut to the paddle's outline below.
+        art = Canvas(PADDLE_SPRITE_W, PADDLE_SPRITE_H)
+        art.rect(-PADDLE_SPRITE_W / 2, -half_h, PADDLE_SPRITE_W / 2, half_h, WOOD)
+        for x, phase in ((-2.2, 0.0), (0.6, 1.7), (3.0, 3.1), (5.6, 0.9)):
+            grain = [art.point(x + 0.5 * math.sin(y / 4.0 + phase), y) for y in range(-28, 29)]
+            art.draw.line(grain, fill=WOOD_GRAIN, width=round(0.5 * art.scale))
+        art.line(-1.0, -half_h, -1.0, half_h, WOOD_LIGHT, 0.6)
+        for x, y in ((1.8, 9.0), (-0.8, -6.0)):
+            art.ellipse(x - 0.9, y - 1.6, x + 0.9, y + 1.6, WOOD_GRAIN, WOOD_GRAIN, 0.0)
+        # Dark seams where the wood meets the caps.
+        cap_at = PADDLE_HEIGHT / 2 + (4.0 if shape == "split" else 0.0) - WOOD_CAP
+        for y in (-cap_at, cap_at):
+            art.line(-PADDLE_SPRITE_W / 2, y, PADDLE_SPRITE_W / 2, y, OUTLINE, 0.7)
+
+        inside = Canvas(PADDLE_SPRITE_W, PADDLE_SPRITE_H)
+        paddle_silhouette(inside, shape, WHITE)
+        inside.rect(-PADDLE_SPRITE_W / 2, cap_at + 0.35, PADDLE_SPRITE_W / 2, half_h, (0, 0, 0, 0))
+        inside.rect(-PADDLE_SPRITE_W / 2, -half_h, PADDLE_SPRITE_W / 2, -cap_at - 0.35, (0, 0, 0, 0))
+        art.image.putalpha(ImageChops.multiply(art.image.getchannel("A"), inside.image.getchannel("A")))
+        art.draw = ImageDraw.Draw(art.image)
+        paddle_silhouette(art, shape, None, OUTLINE, 0.9)
+        art.save(folder / f"{shape}.png")
 
 
 def draw_ball() -> None:
@@ -1359,13 +1431,13 @@ def draw_sumo_fx() -> None:
     for i in range(spikes * 2):
         angle = math.pi * i / spikes
         pts_rim.append(
-            (math.cos(angle) * (6.4 if i % 2 == 0 else 3.1), math.sin(angle) * (6.4 if i % 2 == 0 else 3.1))
+            (math.cos(angle) * (6.4 if i % 2 == 0 else 3.1), math.sin(angle) * (6.4 if i % 2 == 0 else 3.1)),
         )
         pts_outer.append(
-            (math.cos(angle) * (5.6 if i % 2 == 0 else 2.6), math.sin(angle) * (5.6 if i % 2 == 0 else 2.6))
+            (math.cos(angle) * (5.6 if i % 2 == 0 else 2.6), math.sin(angle) * (5.6 if i % 2 == 0 else 2.6)),
         )
         pts_inner.append(
-            (math.cos(angle) * (3.6 if i % 2 == 0 else 1.7), math.sin(angle) * (3.6 if i % 2 == 0 else 1.7))
+            (math.cos(angle) * (3.6 if i % 2 == 0 else 1.7), math.sin(angle) * (3.6 if i % 2 == 0 else 1.7)),
         )
     spark.polygon(pts_rim, (214, 74, 34, 255))
     spark.polygon(pts_outer, SUMO_SPARK_OUTER)
@@ -1493,7 +1565,12 @@ def draw_mimic_backdrop() -> None:
             top_x = side * (half_w - step)
             canvas.line(top_x, half_h, side * (half_w - step * 0.55), 10.0, MIMIC_CURTAIN_FOLD, 2.4)
             canvas.line(
-                side * (half_w - step * 0.55), 10.0, side * (half_w - step * 0.75), -half_h, MIMIC_CURTAIN_FOLD, 2.4
+                side * (half_w - step * 0.55),
+                10.0,
+                side * (half_w - step * 0.75),
+                -half_h,
+                MIMIC_CURTAIN_FOLD,
+                2.4,
             )
         # The tie-back.
         canvas.ellipse(waist - 7.0, 4.0, waist + 7.0, 16.0, MIMIC_GOLD, OUTLINE, 1.2)
@@ -1959,6 +2036,7 @@ def main() -> None:
     draw_royale_arena()
     draw_paddle()
     draw_paddle_shapes()
+    draw_wood_skin()
     draw_ball()
     draw_shootout_arenas()
     draw_gunner()
