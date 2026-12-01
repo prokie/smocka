@@ -17,6 +17,8 @@ pub mod sumo;
 pub mod two_player_pong;
 
 use bevy::prelude::*;
+use lightyear::prelude::Controlled;
+use lightyear::prelude::input::native::InputMarker;
 use serde::{Deserialize, Serialize};
 
 use crate::controls::ControlInfo;
@@ -100,6 +102,24 @@ impl Minigame {
                 self.info().thumbnail
             }
         }
+    }
+}
+
+/// Gives [`InputMarker<I>`] to any [`Controlled`] entity that also has `M`, so Lightyear buffers
+/// this peer's input for it.
+///
+/// `Controlled` is used on entities across the app (lobby players, paddles, cars, gunners), so
+/// each minigame adds `mark_controlled::<ItsMarker, ItsInput>` as an observer to react only to its
+/// own.
+pub fn mark_controlled<M: Component, I: Default + Send + Sync + 'static>(
+    trigger: On<Add<Controlled>>,
+    entities: Query<(), With<M>>,
+    mut commands: Commands,
+) {
+    if entities.contains(trigger.entity) {
+        commands
+            .entity(trigger.entity)
+            .insert(InputMarker::<I>::default());
     }
 }
 
@@ -241,5 +261,27 @@ mod tests {
                 assert_ne!(a.info().name, b.info().name, "{a:?} and {b:?}");
             }
         }
+    }
+
+    #[test]
+    fn mark_controlled_inserts_input_marker_only_for_matching_entities() {
+        use bevy::prelude::*;
+        use lightyear::prelude::Controlled;
+        use lightyear::prelude::input::native::InputMarker;
+
+        #[derive(Component)]
+        struct Thing;
+        #[derive(Component)]
+        struct Other;
+        #[derive(Default)]
+        struct ThingInput;
+
+        let mut world = World::new();
+        world.add_observer(super::mark_controlled::<Thing, ThingInput>);
+
+        let thing = world.spawn((Thing, Controlled)).id();
+        let other = world.spawn((Other, Controlled)).id();
+        assert!(world.get::<InputMarker<ThingInput>>(thing).is_some());
+        assert!(world.get::<InputMarker<ThingInput>>(other).is_none());
     }
 }

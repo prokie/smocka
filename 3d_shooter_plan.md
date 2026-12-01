@@ -242,5 +242,3 @@ Everything in this step is local, nothing sent.
 - Third-person camera, headshots (a second, smaller box), weapon pickups (reuse Shootout's
   buffs), team mode (reuse `shootout/team.rs`), destructible cover, and models in place of
   capsules.
-- The generic input setup from `TODO.md` ([3/5]) would remove most of `shooter_input.rs`'s
-  wiring. Worth doing before step 2 if it's going to be done at all.

@@ -64,16 +64,6 @@ APIs noted below were checked against the Lightyear 0.31 / Bevy 0.20.1 sources i
       `TICK_RATE` covers more time with the same 20 ticks. Check a fix with
       `a_race_holds_up_over_an_average_connection` (`tests/integration/racing.rs`) set to
       `LagPreset::Poor`.
-- [ ] **[3/5] One generic input setup for every minigame.** The five `*_input.rs` files repeat the
-      same wiring: a context component, a `#[derive(InputAction)]` struct per action, a system
-      that (re)spawns the actions when the phase starts or `Controls` change, and a
-      `mark_controlled_*` observer. Now that each minigame lists its controls in
-      `MinigameInfo::controls`, `controls.rs` could have one `InputAction` type per `Verb` (one
-      match from `Verb` to `spawn_action`), a `MinigameControlsPlugin::<Ctx>::new(game, PHASE)`
-      that spawns them from `game.info().controls`, and a generic
-      `mark_controlled::<Marker, Input>` observer. Each file would keep only its input struct,
-      its buffer system and its Lightyear `InputPlugin`. *(Note: changes replicated registration
-      order; safe since `PROTOCOL_ID` comes from the version, but host and joiners must match.)*
 - [ ] **[3/5] Tournament matches at the same time.** Today matches run one after another, with
       everyone else watching (`"Watching: …"` and the bracket on the next-match screen). That's
       slow with many players: 8 players is 7 matches. Running them at once needs a match id on

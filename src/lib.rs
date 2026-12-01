@@ -35,7 +35,7 @@ impl Plugin for SmockaPlugin {
             standings::StandingsPlugin,
             tournament::TournamentPlugin,
             party::PartyPlugin,
-            // Before the minigames, which register their input contexts with it.
+            // Before the minigames, which read its input actions.
             controls::ControlsPlugin,
             minigames::MinigamesPlugin,
             emotes::EmotesPlugin,

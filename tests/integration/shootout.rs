@@ -191,7 +191,7 @@ fn nobody_walks_or_shoots_until_the_countdown_is_over() {
     // would move at once.
     hold(&mut client, KeyCode::KeyW);
     hold(&mut client, KeyCode::KeyA);
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     update_for(&mut [&mut host, &mut client], Duration::from_millis(800));
     for app in [&mut host, &mut client] {
         assert_eq!(position(app, joiners), Some(spawn));
@@ -330,8 +330,8 @@ fn firing_spawns_a_paint_ball_locally_for_the_shooter_and_on_other_peers() {
     );
     assert_eq!(balls_from(&mut client, joiners).len(), 1);
 
-    // Host fires with Space: joiner receives ShotFired and spawns a cosmetic ball for it.
-    hold(&mut host, KeyCode::Space);
+    // Host fires: joiner receives ShotFired and spawns a cosmetic ball for it.
+    hold_mouse(&mut host, MouseButton::Left);
     update_until(&mut [&mut host, &mut client], |apps| {
         !balls_from(apps[0], hosts).is_empty() && !balls_from(apps[1], hosts).is_empty()
     });
@@ -347,7 +347,7 @@ fn firing_spawns_a_paint_ball_locally_for_the_shooter_and_on_other_peers() {
 fn cover_blocks_shots_between_opposite_corners() {
     let (mut host, mut client) = shootout_pair();
     // Default spawns (-280, 140) and (280, -140) aim straight at (0, 0), through the middle cover.
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     update_for(&mut [&mut host, &mut client], Duration::from_millis(500));
     assert_eq!(health(&mut host, joiners), Some(HITS_TO_KNOCK_OUT));
     assert_eq!(health(&mut client, joiners), Some(HITS_TO_KNOCK_OUT));
@@ -482,7 +482,7 @@ fn the_host_picks_how_many_hits_knock_a_gunner_out_and_joiners_see_it() {
             }
         }
     }
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut()
             .all(|app| app.phase() == Some(SessionPhase::Results))
@@ -527,7 +527,7 @@ fn a_shootout_holds_up_over_an_average_connection_and_catches_up_incoming_shots(
         }
     }
 
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     // Wait until the joiner has spawned a cosmetic ball for the host's shot, and verify it was
     // caught up well past the host's barrel (over ~50 ms at 600 units/s it travels ~30 units).
     let mut first_joiner_ball_x = None;
@@ -592,7 +592,7 @@ fn a_bank_shot_ricochets_off_the_top_wall_and_hits_a_gunner_behind_cover() {
         }
     }
 
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut()
             .all(|app| health(app, joiners).is_some_and(|hp| hp < HITS_TO_KNOCK_OUT))
@@ -664,7 +664,7 @@ fn centre_pickups_spawn_replicate_and_apply_spread_and_shield_effects() {
     });
 
     // Firing once with Spread spawns three paint balls on both host and joiner.
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut().all(|app| balls_from(app, hosts).len() >= 3)
     });
@@ -846,7 +846,7 @@ fn team_mode_uses_team_colors_sides_and_passes_shots_through_teammates() {
         }
     }
 
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
         apps.iter_mut()
             .all(|app| app.phase() == Some(SessionPhase::Results))
@@ -928,7 +928,7 @@ fn team_shootout_keeps_going_after_one_teammate_falls_and_both_teammates_win_tog
             }
         }
     }
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
         apps.iter_mut()
             .all(|app| app.phase() == Some(SessionPhase::Results))
@@ -1010,7 +1010,7 @@ fn the_host_picks_which_arena_shootout_plays_on_and_joiners_use_its_cover() {
             }
         }
     }
-    hold(&mut host, KeyCode::Space);
+    hold_mouse(&mut host, MouseButton::Left);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut()
             .all(|app| app.phase() == Some(SessionPhase::Results))

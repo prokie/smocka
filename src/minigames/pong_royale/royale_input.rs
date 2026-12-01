@@ -2,7 +2,7 @@
 
 use bevy::ecs::entity::{EntityMapper, MapEntities};
 use bevy::prelude::*;
-use bevy_enhanced_input::prelude::{Action, InputAction, InputContextAppExt, TriggerState};
+use bevy_enhanced_input::prelude::{Action, TriggerState};
 use lightyear::input::client::InputSystems;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::arena::Side;
 use super::paddles::Paddle;
-use crate::controls::{ControlAction, Controls, Verb, fired, spawn_action};
-use crate::minigames::Minigame;
+use crate::controls::{actions, fired};
+use crate::minigames::mark_controlled;
 
 /// Which way a player is pushing, each -1, 0 or 1: `x` right, `y` up. A paddle on the left or
 /// right moves with `y`, one on the bottom or top with `x`, so players use whichever keys go
@@ -48,42 +48,11 @@ impl RoyaleInput {
     }
 }
 
-/// Local only: this player's Pong Royale [`Controls`], read into a [`RoyaleInput`] each tick.
-/// Spawned on every peer for the game; a spectator's is never read.
-#[derive(Component)]
-struct RoyaleControls;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct MoveUp;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct MoveDown;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct MoveLeft;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct MoveRight;
-
 /// Buffers this player's paddle input for the host.
 pub struct RoyaleInputPlugin;
 
 impl Plugin for RoyaleInputPlugin {
     fn build(&self, app: &mut App) {
-        app.add_input_context::<RoyaleControls>();
-        app.add_systems(OnEnter(PHASE), spawn_royale_controls);
-        app.add_systems(
-            Update,
-            spawn_royale_controls.run_if(
-                in_state(PHASE)
-                    .and_then(resource_changed::<Controls>)
-                    .and_then(not(resource_added::<Controls>)),
-            ),
-        );
         app.add_systems(
             FixedPreUpdate,
             buffer_royale_input
@@ -91,58 +60,19 @@ impl Plugin for RoyaleInputPlugin {
                 .run_if(in_state(PHASE)),
         );
         app.add_plugins(input::native::InputPlugin::<RoyaleInput>::default());
-
-        app.add_observer(mark_controlled_paddle);
+        app.add_observer(mark_controlled::<Paddle, RoyaleInput>);
     }
-}
-
-/// The game's [`RoyaleControls`], bound to this player's current [`Controls`]. Rebuilt if controls
-/// are changed mid-game.
-fn spawn_royale_controls(
-    controls: Res<Controls>,
-    existing: Query<Entity, With<RoyaleControls>>,
-    mut commands: Commands,
-) {
-    for entity in &existing {
-        commands.entity(entity).despawn();
-    }
-    let context = commands
-        .spawn((
-            Name::new("RoyaleControls"),
-            RoyaleControls,
-            DespawnOnExit(PHASE),
-        ))
-        .id();
-    let bound = |verb| controls.get(ControlAction::new(Minigame::PongRoyale, verb));
-    spawn_action::<RoyaleControls, MoveUp>(&mut commands, context, bound(Verb::Up));
-    spawn_action::<RoyaleControls, MoveDown>(&mut commands, context, bound(Verb::Down));
-    spawn_action::<RoyaleControls, MoveLeft>(&mut commands, context, bound(Verb::Left));
-    spawn_action::<RoyaleControls, MoveRight>(&mut commands, context, bound(Verb::Right));
 }
 
 /// Only this player's own paddle has an [`InputMarker`]; spectators skip this system.
 fn buffer_royale_input(
-    up: Single<&TriggerState, With<Action<MoveUp>>>,
-    down: Single<&TriggerState, With<Action<MoveDown>>>,
-    left: Single<&TriggerState, With<Action<MoveLeft>>>,
-    right: Single<&TriggerState, With<Action<MoveRight>>>,
+    up: Single<&TriggerState, With<Action<actions::Up>>>,
+    down: Single<&TriggerState, With<Action<actions::Down>>>,
+    left: Single<&TriggerState, With<Action<actions::Left>>>,
+    right: Single<&TriggerState, With<Action<actions::Right>>>,
     mut paddle: Single<&mut ActionState<RoyaleInput>, With<InputMarker<RoyaleInput>>>,
 ) {
     paddle.0 = RoyaleInput::from_actions(fired(&up), fired(&down), fired(&left), fired(&right));
-}
-
-fn mark_controlled_paddle(
-    trigger: On<Add<Controlled>>,
-    paddles: Query<(), With<Paddle>>,
-    mut commands: Commands,
-) {
-    // `Controlled` is used for other things too (the lobby player, for example), so only react to
-    // paddles.
-    if paddles.contains(trigger.entity) {
-        commands
-            .entity(trigger.entity)
-            .insert(InputMarker::<RoyaleInput>::default());
-    }
 }
 
 #[cfg(test)]

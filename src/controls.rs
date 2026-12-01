@@ -16,11 +16,15 @@ use std::collections::BTreeMap;
 
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
 use bevy::prelude::*;
-use bevy_enhanced_input::prelude::*;
+use bevy_enhanced_input::prelude::{
+    Action, ActionOf, Binding, BindingOf, Clamp, Down, EnhancedInputPlugin, InputAction,
+    InputContextAppExt, TriggerState,
+};
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::minigames::Minigame;
+use crate::session::SessionPhase;
 
 /// How far a gamepad trigger must be pressed, or a stick pushed, to count. Keys are either fully
 /// pressed or not.
@@ -60,7 +64,7 @@ pub enum Verb {
 impl Verb {
     /// What it's bound to until the player changes it: WASD and the arrow keys, mouse click for
     /// firing, and a gamepad's left stick and triggers.
-    pub const fn default_controls(self) -> [Control; SLOTS] {
+    pub const fn default_controls(self) -> &'static [Control] {
         const fn key(key: KeyCode) -> Control {
             Control::Key(key)
         }
@@ -68,46 +72,77 @@ impl Verb {
             Control::Stick { axis, positive }
         }
         match self {
-            Verb::Up => [
-                key(KeyCode::KeyW),
-                key(KeyCode::ArrowUp),
-                stick(GamepadAxis::LeftStickY, true),
-            ],
-            Verb::Down => [
-                key(KeyCode::KeyS),
-                key(KeyCode::ArrowDown),
-                stick(GamepadAxis::LeftStickY, false),
-            ],
-            Verb::Left => [
-                key(KeyCode::KeyA),
-                key(KeyCode::ArrowLeft),
-                stick(GamepadAxis::LeftStickX, false),
-            ],
-            Verb::Right => [
-                key(KeyCode::KeyD),
-                key(KeyCode::ArrowRight),
-                stick(GamepadAxis::LeftStickX, true),
-            ],
-            Verb::Throttle => [
-                key(KeyCode::KeyW),
-                key(KeyCode::ArrowUp),
-                Control::Button(GamepadButton::RightTrigger2),
-            ],
-            Verb::Brake => [
-                key(KeyCode::KeyS),
-                key(KeyCode::ArrowDown),
-                Control::Button(GamepadButton::LeftTrigger2),
-            ],
-            Verb::Fire => [
-                Control::Mouse(MouseButton::Left),
-                key(KeyCode::Space),
-                Control::Button(GamepadButton::RightTrigger2),
-            ],
-            Verb::Dash => [
-                key(KeyCode::Space),
-                key(KeyCode::ShiftLeft),
-                Control::Button(GamepadButton::South),
-            ],
+            Verb::Up => {
+                const {
+                    &[
+                        key(KeyCode::KeyW),
+                        key(KeyCode::ArrowUp),
+                        stick(GamepadAxis::LeftStickY, true),
+                    ]
+                }
+            }
+            Verb::Down => {
+                const {
+                    &[
+                        key(KeyCode::KeyS),
+                        key(KeyCode::ArrowDown),
+                        stick(GamepadAxis::LeftStickY, false),
+                    ]
+                }
+            }
+            Verb::Left => {
+                const {
+                    &[
+                        key(KeyCode::KeyA),
+                        key(KeyCode::ArrowLeft),
+                        stick(GamepadAxis::LeftStickX, false),
+                    ]
+                }
+            }
+            Verb::Right => {
+                const {
+                    &[
+                        key(KeyCode::KeyD),
+                        key(KeyCode::ArrowRight),
+                        stick(GamepadAxis::LeftStickX, true),
+                    ]
+                }
+            }
+            Verb::Throttle => {
+                const {
+                    &[
+                        key(KeyCode::KeyW),
+                        key(KeyCode::ArrowUp),
+                        Control::Button(GamepadButton::RightTrigger2),
+                    ]
+                }
+            }
+            Verb::Brake => {
+                const {
+                    &[
+                        key(KeyCode::KeyS),
+                        key(KeyCode::ArrowDown),
+                        Control::Button(GamepadButton::LeftTrigger2),
+                    ]
+                }
+            }
+            Verb::Fire => {
+                const {
+                    &[
+                        Control::Mouse(MouseButton::Left),
+                        Control::Button(GamepadButton::RightTrigger2),
+                    ]
+                }
+            }
+            Verb::Dash => {
+                const {
+                    &[
+                        key(KeyCode::Space),
+                        key(KeyCode::ShiftLeft),
+                        Control::Button(GamepadButton::South),
+                    ]
+                }
+            }
         }
     }
 }
@@ -467,14 +502,83 @@ impl Controls {
     }
 }
 
-/// Reads input with [`bevy_enhanced_input`] and keeps this player's [`Controls`]. Must be added
-/// before the minigames, which register their input contexts with it.
+/// One [`bevy_enhanced_input`] action per [`Verb`]. [`ControlsPlugin`] spawns the ones the active
+/// minigame lists in [`MinigameInfo::controls`](crate::minigames::MinigameInfo::controls) when it
+/// starts, and rebuilds them if [`Controls`] change mid-game.
+pub mod actions {
+    use bevy_enhanced_input::prelude::InputAction;
+
+    /// Action for [`Verb::Up`](super::Verb::Up).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Up;
+
+    /// Action for [`Verb::Down`](super::Verb::Down).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Down;
+
+    /// Action for [`Verb::Left`](super::Verb::Left).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Left;
+
+    /// Action for [`Verb::Right`](super::Verb::Right).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Right;
+
+    /// Action for [`Verb::Throttle`](super::Verb::Throttle).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Throttle;
+
+    /// Action for [`Verb::Brake`](super::Verb::Brake).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Brake;
+
+    /// Action for [`Verb::Fire`](super::Verb::Fire).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Fire;
+
+    /// Action for [`Verb::Dash`](super::Verb::Dash).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Dash;
+}
+
+/// Local only: the active minigame's [`Controls`], read by that minigame's input buffer each tick.
+/// Spawned on every peer while playing; a spectator's is never read.
+#[derive(Component)]
+struct MinigameControls;
+
+/// Reads input with [`bevy_enhanced_input`], keeps this player's [`Controls`], and spawns the
+/// active minigame's [`actions`] when it starts (rebuilding them if [`Controls`] change mid-game).
 pub struct ControlsPlugin;
 
 impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(EnhancedInputPlugin);
         app.init_resource::<Controls>();
+        app.add_input_context::<MinigameControls>();
+        for game in Minigame::ALL {
+            if !game.info().controls.is_empty() {
+                app.add_systems(
+                    OnEnter(SessionPhase::Playing(game)),
+                    spawn_minigame_controls,
+                );
+            }
+        }
+        app.add_systems(
+            Update,
+            spawn_minigame_controls.run_if(
+                in_playing_minigame
+                    .and_then(resource_changed::<Controls>)
+                    .and_then(not(resource_added::<Controls>)),
+            ),
+        );
         app.add_systems(
             PreUpdate,
             log_gamepad_connections.run_if(on_message::<GamepadConnectionEvent>),
@@ -482,10 +586,70 @@ impl Plugin for ControlsPlugin {
     }
 }
 
+fn in_playing_minigame(phase: Option<Res<State<SessionPhase>>>) -> bool {
+    matches!(
+        phase.as_deref().map(State::get),
+        Some(SessionPhase::Playing(game)) if !game.info().controls.is_empty()
+    )
+}
+
+/// The active minigame's [`MinigameControls`], bound to this player's current [`Controls`].
+/// Rebuilt if controls are changed mid-game.
+fn spawn_minigame_controls(
+    phase: Option<Res<State<SessionPhase>>>,
+    controls: Res<Controls>,
+    existing: Query<Entity, With<MinigameControls>>,
+    mut commands: Commands,
+) {
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+    let Some(&SessionPhase::Playing(game)) = phase.as_deref().map(State::get) else {
+        return;
+    };
+    if game.info().controls.is_empty() {
+        return;
+    }
+    let context = commands
+        .spawn((
+            Name::new("MinigameControls"),
+            MinigameControls,
+            DespawnOnExit(SessionPhase::Playing(game)),
+        ))
+        .id();
+    for control in game.info().controls {
+        spawn_verb_action(
+            &mut commands,
+            context,
+            control.verb,
+            controls.get(ControlAction::new(game, control.verb)),
+        );
+    }
+}
+
+fn spawn_verb_action(commands: &mut Commands, context: Entity, verb: Verb, controls: &[Control]) {
+    match verb {
+        Verb::Up => spawn_action::<MinigameControls, actions::Up>(commands, context, controls),
+        Verb::Down => spawn_action::<MinigameControls, actions::Down>(commands, context, controls),
+        Verb::Left => spawn_action::<MinigameControls, actions::Left>(commands, context, controls),
+        Verb::Right => {
+            spawn_action::<MinigameControls, actions::Right>(commands, context, controls);
+        }
+        Verb::Throttle => {
+            spawn_action::<MinigameControls, actions::Throttle>(commands, context, controls);
+        }
+        Verb::Brake => {
+            spawn_action::<MinigameControls, actions::Brake>(commands, context, controls);
+        }
+        Verb::Fire => spawn_action::<MinigameControls, actions::Fire>(commands, context, controls),
+        Verb::Dash => spawn_action::<MinigameControls, actions::Dash>(commands, context, controls),
+    }
+}
+
 /// Spawn an `A` action for the input context `context` (a `C`), bound to `controls`. Each binding
 /// only counts from [`ACTUATION`], so a resting trigger or stick doesn't, and a stick binding only
 /// counts in its own direction.
-pub fn spawn_action<C: Component, A: InputAction>(
+fn spawn_action<C: Component, A: InputAction>(
     commands: &mut Commands,
     context: Entity,
     controls: &[Control],
@@ -532,8 +696,13 @@ fn log_gamepad_connections(mut connections: MessageReader<GamepadConnectionEvent
 mod tests {
     use bevy::prelude::*;
 
-    use super::{Control, ControlAction, Controls, RESERVED_KEY, SLOTS, Verb};
+    use super::{
+        Control, ControlAction, Controls, ControlsPlugin, MinigameControls, RESERVED_KEY, SLOTS,
+        Verb, actions, fired,
+    };
+    use crate::app_state::AppState;
     use crate::minigames::Minigame;
+    use crate::session::SessionPhase;
 
     const W: Control = Control::Key(KeyCode::KeyW);
     const UP: Control = Control::Key(KeyCode::ArrowUp);
@@ -566,13 +735,16 @@ mod tests {
         let controls = Controls::default();
         for action in ControlAction::all() {
             let bound = controls.get(action);
-            assert_eq!(bound.len(), SLOTS, "{action:?}");
+            assert!((2..=SLOTS).contains(&bound.len()), "{action:?}");
             assert!(
                 matches!(bound[0], Control::Key(_) | Control::Mouse(_)),
                 "{action:?}"
             );
             assert!(
-                matches!(bound[2], Control::Button(_) | Control::Stick { .. }),
+                matches!(
+                    bound.last(),
+                    Some(Control::Button(_) | Control::Stick { .. })
+                ),
                 "{action:?}"
             );
         }
@@ -779,5 +951,93 @@ mod tests {
         for name in names {
             assert!(name.len() <= 12, "{name} won't fit on its button");
         }
+    }
+
+    #[test]
+    fn minigame_controls_spawn_rebuild_and_despawn_with_the_phase() {
+        use bevy_enhanced_input::prelude::{Action, TriggerState};
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::input::InputPlugin,
+            bevy::state::app::StatesPlugin,
+            ControlsPlugin,
+        ));
+        app.init_state::<AppState>();
+        app.add_sub_state::<SessionPhase>();
+        app.finish();
+        app.cleanup();
+        app.update();
+
+        // Outside a minigame, no context exists.
+        let contexts = |app: &mut App| {
+            app.world_mut()
+                .query_filtered::<(), With<MinigameControls>>()
+                .iter(app.world())
+                .count()
+        };
+        assert_eq!(contexts(&mut app), 0);
+
+        // Entering Pong spawns the context and its Up/Down actions.
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::InSession);
+        app.update();
+        app.world_mut()
+            .resource_mut::<NextState<SessionPhase>>()
+            .set(SessionPhase::Playing(Minigame::TwoPlayerPong));
+        app.update();
+        assert_eq!(contexts(&mut app), 1);
+
+        // Pressing the default Up key fires actions::Up.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.update();
+        let up_fired = |app: &mut App| {
+            let state = app
+                .world_mut()
+                .query_filtered::<&TriggerState, With<Action<actions::Up>>>()
+                .single(app.world())
+                .unwrap();
+            fired(state)
+        };
+        assert!(up_fired(&mut app));
+
+        // Rebinding Pong's Up to K mid-game rebuilds the context without duplicating it.
+        app.world_mut()
+            .resource_mut::<Controls>()
+            .bind(PADDLE_UP, 0, K);
+        app.update();
+        assert_eq!(contexts(&mut app), 1);
+        app.update();
+        assert!(!up_fired(&mut app), "W is no longer bound to Up");
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyK);
+        app.update();
+        assert!(up_fired(&mut app), "K now fires Up");
+
+        // Leaving the minigame despawns the context and its actions.
+        app.world_mut()
+            .resource_mut::<NextState<SessionPhase>>()
+            .set(SessionPhase::Results);
+        app.update();
+        assert_eq!(contexts(&mut app), 0);
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<(), With<Action<actions::Up>>>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+
+        // Mimic uses no controls, so entering it spawns no context.
+        app.world_mut()
+            .resource_mut::<NextState<SessionPhase>>()
+            .set(SessionPhase::Playing(Minigame::Mimic));
+        app.update();
+        assert_eq!(contexts(&mut app), 0);
     }
 }

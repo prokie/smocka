@@ -4,7 +4,7 @@ use bevy::ecs::entity::{EntityMapper, MapEntities};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy_enhanced_input::prelude::{Action, InputAction, InputContextAppExt, TriggerState};
+use bevy_enhanced_input::prelude::{Action, TriggerState};
 use lightyear::input::client::InputSystems;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::gunner::{Gunner, GunnerState, normalize_angle};
 use crate::camera::GameplayCamera;
-use crate::controls::{ControlAction, Controls, Verb, fired, spawn_action};
-use crate::minigames::Minigame;
+use crate::controls::{actions, fired};
+use crate::minigames::mark_controlled;
 
 /// How far the right stick must be pushed to aim (0 to 1). Smaller than
 /// [`ACTUATION`](crate::controls::ACTUATION) so aiming feels responsive, while ignoring drift at
@@ -153,47 +153,13 @@ pub fn right_stick<'a>(gamepads: impl IntoIterator<Item = &'a Gamepad>) -> Vec2 
         .unwrap_or(Vec2::ZERO)
 }
 
-/// Local only: this player's shootout [`Controls`], read into a [`ShootoutInput`] each tick.
-/// Spawned on every peer for the shootout; a spectator's is never read.
-#[derive(Component)]
-struct ShootoutControls;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct MoveUp;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct MoveDown;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct MoveLeft;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct MoveRight;
-
-#[derive(InputAction)]
-#[action_output(bool)]
-struct Fire;
-
 /// Buffers this player's input for the host. Nobody else predicts a player's gunner, so the host
 /// doesn't pass inputs on.
 pub struct ShootoutInputPlugin;
 
 impl Plugin for ShootoutInputPlugin {
     fn build(&self, app: &mut App) {
-        app.add_input_context::<ShootoutControls>();
-        app.add_systems(OnEnter(PHASE), spawn_shootout_controls);
-        app.add_systems(
-            Update,
-            spawn_shootout_controls.run_if(
-                in_state(PHASE)
-                    .and_then(resource_changed::<Controls>)
-                    .and_then(not(resource_added::<Controls>)),
-            ),
-        );
+        app.add_systems(OnEnter(PHASE), spawn_aim_tracker);
         app.add_systems(
             FixedPreUpdate,
             buffer_shootout_input
@@ -201,45 +167,27 @@ impl Plugin for ShootoutInputPlugin {
                 .run_if(in_state(PHASE)),
         );
         app.add_plugins(input::native::InputPlugin::<ShootoutInput>::default());
-
-        app.add_observer(mark_controlled_gunner);
+        app.add_observer(mark_controlled::<Gunner, ShootoutInput>);
     }
 }
 
-/// The shootout's [`ShootoutControls`], bound to this player's current [`Controls`]. Rebuilt if
-/// controls are changed mid-round.
-fn spawn_shootout_controls(
-    controls: Res<Controls>,
-    existing: Query<Entity, With<ShootoutControls>>,
-    mut commands: Commands,
-) {
-    for entity in &existing {
-        commands.entity(entity).despawn();
-    }
-    let context = commands
-        .spawn((
-            Name::new("ShootoutControls"),
-            ShootoutControls,
-            AimTracker::default(),
-            DespawnOnExit(PHASE),
-        ))
-        .id();
-    let bound = |verb| controls.get(ControlAction::new(Minigame::Shootout, verb));
-    spawn_action::<ShootoutControls, MoveUp>(&mut commands, context, bound(Verb::Up));
-    spawn_action::<ShootoutControls, MoveDown>(&mut commands, context, bound(Verb::Down));
-    spawn_action::<ShootoutControls, MoveLeft>(&mut commands, context, bound(Verb::Left));
-    spawn_action::<ShootoutControls, MoveRight>(&mut commands, context, bound(Verb::Right));
-    spawn_action::<ShootoutControls, Fire>(&mut commands, context, bound(Verb::Fire));
+/// Spawns this round's local [`AimTracker`], cleaned up when the shootout ends.
+fn spawn_aim_tracker(mut commands: Commands) {
+    commands.spawn((
+        Name::new("AimTracker"),
+        AimTracker::default(),
+        DespawnOnExit(PHASE),
+    ));
 }
 
 /// This player's bound shootout actions, read by [`buffer_shootout_input`].
 #[derive(SystemParam)]
 struct ShootoutActions<'w, 's> {
-    up: Single<'w, 's, &'static TriggerState, With<Action<MoveUp>>>,
-    down: Single<'w, 's, &'static TriggerState, With<Action<MoveDown>>>,
-    left: Single<'w, 's, &'static TriggerState, With<Action<MoveLeft>>>,
-    right: Single<'w, 's, &'static TriggerState, With<Action<MoveRight>>>,
-    fire: Single<'w, 's, &'static TriggerState, With<Action<Fire>>>,
+    up: Single<'w, 's, &'static TriggerState, With<Action<actions::Up>>>,
+    down: Single<'w, 's, &'static TriggerState, With<Action<actions::Down>>>,
+    left: Single<'w, 's, &'static TriggerState, With<Action<actions::Left>>>,
+    right: Single<'w, 's, &'static TriggerState, With<Action<actions::Right>>>,
+    fire: Single<'w, 's, &'static TriggerState, With<Action<actions::Fire>>>,
 }
 
 pub struct AimReading {
@@ -282,7 +230,7 @@ impl AimDevices<'_, '_> {
 /// player knocked out) this system is skipped.
 fn buffer_shootout_input(
     actions: ShootoutActions,
-    mut aim_tracker: Single<&mut AimTracker, With<ShootoutControls>>,
+    mut aim_tracker: Single<&mut AimTracker>,
     aim_devices: AimDevices,
     mut gunner: Single<
         (&GunnerState, &mut ActionState<ShootoutInput>),
@@ -304,20 +252,6 @@ fn buffer_shootout_input(
         aim,
         fired(&actions.fire),
     );
-}
-
-fn mark_controlled_gunner(
-    trigger: On<Add<Controlled>>,
-    gunners: Query<(), With<Gunner>>,
-    mut commands: Commands,
-) {
-    // `Controlled` is used for other things too (the lobby player, cars), so only react to
-    // gunners.
-    if gunners.contains(trigger.entity) {
-        commands
-            .entity(trigger.entity)
-            .insert(InputMarker::<ShootoutInput>::default());
-    }
 }
 
 #[cfg(test)]
