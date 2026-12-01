@@ -17,7 +17,7 @@ doc_markdown = "warn"
 
 [package]
 name = "smocka"
-version = "0.2.2"
+version = "0.2.3"
 edition.workspace = true
 license.workspace = true
 

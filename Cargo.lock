@@ -7708,7 +7708,7 @@ dependencies = [
 
 [[package]]
 name = "smocka"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7726,7 +7726,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-relay"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "rand 0.10.4",
 ]
