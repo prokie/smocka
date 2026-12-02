@@ -244,6 +244,16 @@ pub const COURTYARD: ArenaLayout = ArenaLayout {
     ],
 };
 
+/// Avian3d collision layers separating static arena geometry from player capsules.
+#[derive(PhysicsLayer, Clone, Copy, Debug, Default)]
+pub enum ShooterLayer {
+    /// Floors, walls, cover blocks, platforms and ramps.
+    #[default]
+    Arena,
+    /// Player capsules.
+    Player,
+}
+
 /// Marker for static arena collider entities spawned for the current 3D Shooter round.
 #[derive(Component)]
 pub struct ArenaCollider;
@@ -265,12 +275,14 @@ fn spawn_arena_colliders(mut commands: Commands) {
 /// Spawn static Avian3d colliders for every block and ramp in `layout`, despawned when leaving
 /// [`PHASE`].
 pub fn spawn_layout_colliders(commands: &mut Commands, layout: &ArenaLayout) {
+    let arena_layers = CollisionLayers::new(ShooterLayer::Arena, LayerMask::ALL);
     for &block in layout.blocks {
         let size = block.size();
         commands.spawn((
             ArenaCollider,
             RigidBody::Static,
             Collider::cuboid(size.x, size.y, size.z),
+            arena_layers,
             Position(block.center()),
             Rotation::IDENTITY,
             DespawnOnExit(PHASE),
@@ -281,6 +293,7 @@ pub fn spawn_layout_colliders(commands: &mut Commands, layout: &ArenaLayout) {
             ArenaCollider,
             RigidBody::Static,
             ramp.collider(),
+            arena_layers,
             Position(ramp.center()),
             Rotation::IDENTITY,
             DespawnOnExit(PHASE),

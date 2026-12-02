@@ -19,6 +19,15 @@ mod widgets;
 
 pub use main_menu::{AddressInput, MenuMessage, NameInput};
 
+/// Query filter matching any in-session overlay menu (Esc menu, Controls, Sound, Settings), so
+/// minigames that grab the cursor know when to release it.
+pub type MenuOverlay = Or<(
+    With<session_menu::SessionMenuScreen>,
+    With<controls::ControlsScreen>,
+    With<sound::SoundScreen>,
+    With<minigame_settings::MinigameSettingsScreen>,
+)>;
+
 use bevy::clipboard::Clipboard;
 use bevy::ecs::error::warn;
 use bevy::ecs::system::SystemParam;

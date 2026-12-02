@@ -1,0 +1,576 @@
+//! Walking, jumping, gravity, wall/ramp sliding via Avian3d's [`MoveAndSlide`], and
+//! player-to-player separation.
+
+use std::time::Duration;
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+use lightyear::prelude::input::native::ActionState;
+use lightyear::prelude::*;
+
+use super::arena::ShooterLayer;
+use super::body::{Shooter, ShooterState};
+use super::config::{
+    GRAVITY, GROUND_PROBE_DISTANCE, JUMP_SPEED, MAX_SLOPE_ANGLE, PLAYER_HEIGHT, PLAYER_RADIUS,
+    RAMP_SNAP_DISTANCE, WALK_SPEED,
+};
+use super::shooter_input::ShooterInput;
+use super::{PHASE, Shooter3dSystems};
+
+/// Separation passes per tick to resolve chains of overlapping players.
+const SEPARATION_PASSES: usize = 3;
+/// Small upward lift when starting a downward ground shape cast so flush contact never starts
+/// penetrating.
+const GROUND_PROBE_LIFT: f32 = 0.04;
+/// Minimum upward normal Y component for a surface to count as walkable ground.
+fn is_walkable(normal: Vec3) -> bool {
+    normal.y >= MAX_SLOPE_ANGLE.cos()
+}
+
+/// Walks, jumps and separates players each fixed tick in [`Shooter3dSystems::Move`].
+pub struct MovementPlugin;
+
+impl Plugin for MovementPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            FixedUpdate,
+            (move_shooters, separate_shooters)
+                .chain()
+                .in_set(Shooter3dSystems::Move)
+                .run_if(in_state(PHASE)),
+        );
+    }
+}
+
+/// Horizontal wish velocity on the XZ plane for `input` relative to `yaw` (CCW around +Y from
+/// `-Z`). Diagonals are normalized so they are no faster than straight movement.
+pub fn wish_velocity(input: ShooterInput, yaw: f32) -> Vec3 {
+    let forward = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+    let right = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+    let dir = (right * f32::from(input.move_x.signum())
+        + forward * f32::from(input.move_z.signum()))
+    .normalize_or_zero();
+    dir * WALK_SPEED
+}
+
+/// One tick of kinematic movement for a single player against static arena colliders.
+///
+/// Pure with respect to entity state and static arena geometry, so Lightyear rollback replays it
+/// identically.
+pub fn step_player(
+    move_and_slide: &MoveAndSlide,
+    collider: &Collider,
+    position: Vec3,
+    velocity: Vec3,
+    state: ShooterState,
+    input: ShooterInput,
+    delta: Duration,
+) -> (Vec3, Quat, Vec3, ShooterState) {
+    let dt = delta.as_secs_f32();
+    let yaw = input.yaw_angle().unwrap_or(state.yaw);
+    let pitch = input.pitch_angle().unwrap_or(state.pitch);
+    let rotation = Quat::from_rotation_y(yaw);
+
+    let arena_filter = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
+    let config = MoveAndSlideConfig::default();
+
+    let horiz = wish_velocity(input, yaw);
+    let jumping = state.grounded && input.jump;
+
+    let mut pos = position;
+    let mut vertical_speed = if jumping {
+        JUMP_SPEED
+    } else if state.grounded {
+        0.0
+    } else {
+        velocity.y
+    };
+    let mut grounded = state.grounded && !jumping;
+
+    if grounded {
+        // Move horizontally along floors, walls and upward ramps without applying downward gravity
+        // so standing still on a ramp never slides downward.
+        let mut climbed_slope = false;
+        if horiz != Vec3::ZERO {
+            let output = move_and_slide.move_and_slide(
+                collider,
+                pos,
+                Quat::IDENTITY,
+                horiz,
+                delta,
+                &config,
+                &arena_filter,
+                |hit| {
+                    if is_walkable(**hit.normal) {
+                        climbed_slope = true;
+                    }
+                    MoveAndSlideHitResponse::Accept
+                },
+            );
+            pos = output.position;
+        }
+
+        if climbed_slope && pos.y > position.y + 1e-4 {
+            // Climbing a walkable ramp: stay grounded without pulling back down into the slope.
+            vertical_speed = 0.0;
+            grounded = true;
+        } else {
+            // Check ground below (including snapping cleanly down ramps when walking downhill).
+            let snap_dist = if horiz != Vec3::ZERO {
+                RAMP_SNAP_DISTANCE
+            } else {
+                GROUND_PROBE_DISTANCE
+            };
+            if let Some(hit) = probe_ground(
+                &move_and_slide.spatial_query,
+                collider,
+                pos,
+                snap_dist,
+                &arena_filter,
+            ) {
+                let drop = (hit.distance - GROUND_PROBE_LIFT - config.skin_width).max(0.0);
+                pos.y -= drop;
+                vertical_speed = 0.0;
+                grounded = true;
+            } else {
+                grounded = false;
+            }
+        }
+    } else {
+        vertical_speed -= GRAVITY * dt;
+        let step_vel = Vec3::new(horiz.x, vertical_speed, horiz.z);
+        let mut landed_on_walkable = false;
+        let output = move_and_slide.move_and_slide(
+            collider,
+            pos,
+            Quat::IDENTITY,
+            step_vel,
+            delta,
+            &config,
+            &arena_filter,
+            |hit| {
+                if is_walkable(**hit.normal) {
+                    landed_on_walkable = true;
+                }
+                MoveAndSlideHitResponse::Accept
+            },
+        );
+        pos = output.position;
+        vertical_speed = output.projected_velocity.y;
+
+        if vertical_speed <= 0.0
+            && (landed_on_walkable
+                || probe_ground(
+                    &move_and_slide.spatial_query,
+                    collider,
+                    pos,
+                    GROUND_PROBE_DISTANCE,
+                    &arena_filter,
+                )
+                .is_some())
+        {
+            grounded = true;
+            vertical_speed = 0.0;
+        }
+    }
+
+    let final_vel = Vec3::new(horiz.x, vertical_speed, horiz.z);
+    let next_state = ShooterState {
+        yaw,
+        pitch,
+        grounded,
+        life: state.life,
+    };
+    (pos, rotation, final_vel, next_state)
+}
+
+fn probe_ground(
+    spatial_query: &SpatialQuery,
+    probe_shape: &Collider,
+    center: Vec3,
+    max_below: f32,
+    filter: &SpatialQueryFilter,
+) -> Option<ShapeHitData> {
+    let origin = center + Vec3::Y * GROUND_PROBE_LIFT;
+    let cast = ShapeCastConfig::from_max_distance(GROUND_PROBE_LIFT + max_below);
+    spatial_query
+        .cast_shape(
+            probe_shape,
+            origin,
+            Quat::IDENTITY,
+            Dir3::NEG_Y,
+            &cast,
+            filter,
+        )
+        .filter(|hit| is_walkable(hit.normal1))
+}
+
+type ReadShooter<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Shooter,
+        &'static Position,
+        &'static LinearVelocity,
+        &'static ShooterState,
+        &'static Collider,
+        Option<&'static ActionState<ShooterInput>>,
+    ),
+    Without<Interpolated>,
+>;
+
+type WriteShooter<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Position,
+        &'static mut Rotation,
+        &'static mut LinearVelocity,
+        &'static mut ShooterState,
+    ),
+    (With<Shooter>, Without<Interpolated>),
+>;
+
+/// Runs on the host for every player and on each joiner for their own predicted player.
+/// Uses a [`ParamSet`] so Avian's [`MoveAndSlide`] (which reads `&Position` and `&Rotation`) does
+/// not conflict with writing `&mut Position` / `&mut Rotation`.
+fn move_shooters(
+    time: Res<Time>,
+    mut params: ParamSet<((MoveAndSlide, ReadShooter), WriteShooter)>,
+) {
+    let delta = time.delta();
+    let updates: Vec<(Entity, Vec3, Quat, Vec3, ShooterState)> = {
+        let (move_and_slide, shooters) = params.p0();
+        let mut results = Vec::new();
+        for (entity, _shooter, pos, vel, state, collider, input) in &shooters {
+            let input = input.map(|i| i.0).unwrap_or_default();
+            let (next_pos, next_rot, next_vel, next_state) = step_player(
+                &move_and_slide,
+                collider,
+                pos.0,
+                vel.0,
+                *state,
+                input,
+                delta,
+            );
+            results.push((entity, next_pos, next_rot, next_vel, next_state));
+        }
+        results
+    };
+
+    let mut writers = params.p1();
+    for (entity, next_pos, next_rot, next_vel, next_state) in updates {
+        if let Ok((mut pos, mut rot, mut vel, mut state)) = writers.get_mut(entity) {
+            pos.set_if_neq(Position(next_pos));
+            rot.set_if_neq(Rotation(next_rot));
+            vel.set_if_neq(LinearVelocity(next_vel));
+            state.set_if_neq(next_state);
+        }
+    }
+}
+
+type ReadSimulatedForSep<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Shooter,
+        &'static Position,
+        &'static Collider,
+    ),
+    Without<Interpolated>,
+>;
+
+type ReadInterpolatedForSep<'w, 's> =
+    Query<'w, 's, &'static Position, (With<Shooter>, With<Interpolated>)>;
+
+type WritePositions<'w, 's> =
+    Query<'w, 's, &'static mut Position, (With<Shooter>, Without<Interpolated>)>;
+type SeparationRead<'w, 's> = (
+    MoveAndSlide<'w, 's>,
+    ReadSimulatedForSep<'w, 's>,
+    ReadInterpolatedForSep<'w, 's>,
+);
+
+/// Push overlapping players apart horizontally (when their heights overlap), depenetrating against
+/// arena geometry so no player is pushed into a wall. Mirrors `shootout::movement::separate_gunners`:
+/// the host pushes simulated pairs apart equally in deterministic owner order, while a joiner only
+/// pushes its own predicted body out of interpolated opponents.
+fn separate_shooters(mut params: ParamSet<(SeparationRead, WritePositions)>) {
+    let arena_filter = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
+    let depen_config = (&MoveAndSlideConfig::default()).into();
+
+    let resolved: Vec<(Entity, Vec3)> = {
+        let (move_and_slide, simulated, interpolated) = params.p0();
+        let mut players: Vec<(PeerId, Entity, Vec3, Collider)> = simulated
+            .iter()
+            .map(|(entity, shooter, pos, collider)| {
+                (shooter.owner, entity, pos.0, collider.clone())
+            })
+            .collect();
+        players.sort_by_key(|(owner, _, _, _)| *owner);
+        let others: Vec<Vec3> = interpolated.iter().map(|pos| pos.0).collect();
+
+        if players.len() < 2 && others.is_empty() {
+            return;
+        }
+
+        let mut changed = false;
+        for _ in 0..SEPARATION_PASSES {
+            for i in 0..players.len() {
+                for j in (i + 1)..players.len() {
+                    let (a_pos, b_pos) = (players[i].2, players[j].2);
+                    if let Some((next_a, next_b)) = separate_horizontal_pair(a_pos, b_pos) {
+                        let corr_a = move_and_slide.depenetrate(
+                            &players[i].3,
+                            next_a,
+                            Quat::IDENTITY,
+                            &depen_config,
+                            &arena_filter,
+                        );
+                        let corr_b = move_and_slide.depenetrate(
+                            &players[j].3,
+                            next_b,
+                            Quat::IDENTITY,
+                            &depen_config,
+                            &arena_filter,
+                        );
+                        players[i].2 = next_a + corr_a;
+                        players[j].2 = next_b + corr_b;
+                        changed = true;
+                    }
+                }
+            }
+            if !others.is_empty() {
+                for (_, _, pos, collider) in &mut players {
+                    for &other in &others {
+                        if let Some(pushed) = push_out_horizontal(*pos, other) {
+                            let corr = move_and_slide.depenetrate(
+                                collider,
+                                pushed,
+                                Quat::IDENTITY,
+                                &depen_config,
+                                &arena_filter,
+                            );
+                            *pos = pushed + corr;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            return;
+        }
+        players
+            .into_iter()
+            .map(|(_, entity, pos, _)| (entity, pos))
+            .collect()
+    };
+
+    let mut positions = params.p1();
+    for (entity, next_pos) in resolved {
+        if let Ok(mut pos) = positions.get_mut(entity) {
+            pos.set_if_neq(Position(next_pos));
+        }
+    }
+}
+
+fn heights_overlap(a: Vec3, b: Vec3) -> bool {
+    (a.y - b.y).abs() < PLAYER_HEIGHT
+}
+
+/// If two capsules at `a` and `b` overlap in both height and XZ, return their horizontally pushed
+/// positions (half the push each).
+fn separate_horizontal_pair(a: Vec3, b: Vec3) -> Option<(Vec3, Vec3)> {
+    if !heights_overlap(a, b) {
+        return None;
+    }
+    let gap = Vec2::new(b.x - a.x, b.z - a.z);
+    let min_dist = 2.0 * PLAYER_RADIUS;
+    let dist = gap.length();
+    if dist >= min_dist {
+        return None;
+    }
+    let dir = gap.try_normalize().unwrap_or(Vec2::X);
+    let half = dir * ((min_dist - dist) * 0.5);
+    Some((
+        Vec3::new(a.x - half.x, a.y, a.z - half.y),
+        Vec3::new(b.x + half.x, b.y, b.z + half.y),
+    ))
+}
+
+/// Push `position` horizontally out of `other` if their capsules overlap.
+fn push_out_horizontal(position: Vec3, other: Vec3) -> Option<Vec3> {
+    if !heights_overlap(position, other) {
+        return None;
+    }
+    let gap = Vec2::new(position.x - other.x, position.z - other.z);
+    let min_dist = 2.0 * PLAYER_RADIUS;
+    let dist = gap.length();
+    if dist >= min_dist {
+        return None;
+    }
+    let dir = gap.try_normalize().unwrap_or(Vec2::X);
+    let pushed = Vec2::new(other.x, other.z) + dir * min_dist;
+    Some(Vec3::new(pushed.x, position.y, pushed.y))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::FRAC_PI_4;
+    use std::time::Duration;
+
+    use avian3d::prelude::*;
+    use bevy::ecs::system::SystemState;
+    use bevy::prelude::*;
+
+    use super::{step_player, wish_velocity};
+    use crate::minigames::shooter3d::arena::{COURTYARD, spawn_layout_colliders};
+    use crate::minigames::shooter3d::body::{ShooterState, body_center_from_feet, player_collider};
+    use crate::minigames::shooter3d::config::{
+        ARENA_HALF_X, PLAYER_HEIGHT, PLAYER_RADIUS, WALK_SPEED,
+    };
+    use crate::minigames::shooter3d::shooter_input::ShooterInput;
+    use crate::network::NetworkPlugin;
+    use crate::physics::PhysicsPlugin;
+
+    const DT: Duration = Duration::from_nanos(7_812_500); // 128 Hz
+
+    fn arena_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            NetworkPlugin,
+            PhysicsPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        app.world_mut().resource_mut::<Time<Physics>>().unpause();
+        spawn_layout_colliders(&mut app.world_mut().commands(), &COURTYARD);
+        app.update();
+        app.world_mut().run_schedule(FixedPostUpdate);
+        app
+    }
+
+    fn simulate(
+        app: &mut App,
+        mut pos: Vec3,
+        mut vel: Vec3,
+        mut state: ShooterState,
+        input: ShooterInput,
+        ticks: usize,
+    ) -> (Vec3, Vec3, ShooterState) {
+        let collider = player_collider();
+        let mut sys = SystemState::<MoveAndSlide>::new(app.world_mut());
+        let move_and_slide = sys.get(app.world()).unwrap();
+        for _ in 0..ticks {
+            let (p, _, v, s) = step_player(&move_and_slide, &collider, pos, vel, state, input, DT);
+            pos = p;
+            vel = v;
+            state = s;
+        }
+        (pos, vel, state)
+    }
+
+    #[test]
+    fn diagonal_walking_is_no_faster_than_straight() {
+        let straight = wish_velocity(
+            ShooterInput::from_actions(true, false, false, false, 0.0, 0.0, false, false),
+            0.0,
+        );
+        let diagonal = wish_velocity(
+            ShooterInput::from_actions(true, false, false, true, 0.0, 0.0, false, false),
+            0.0,
+        );
+        assert!((straight.length() - WALK_SPEED).abs() < 1e-4);
+        assert!((diagonal.length() - WALK_SPEED).abs() < 1e-4);
+    }
+
+    #[test]
+    fn walking_diagonally_into_a_wall_slides_along_it() {
+        let mut app = arena_app();
+        // Start right next to the east outer wall (+X = 16.0), facing NE (yaw = -pi/4).
+        let start = body_center_from_feet(Vec3::new(ARENA_HALF_X - 0.6, 0.0, 0.0));
+        let state = ShooterState {
+            yaw: -FRAC_PI_4,
+            pitch: 0.0,
+            grounded: true,
+            life: 0,
+        };
+        let input =
+            ShooterInput::from_actions(true, false, false, false, state.yaw, 0.0, false, false);
+        let (pos, _, end_state) = simulate(&mut app, start, Vec3::ZERO, state, input, 64);
+
+        assert!(
+            pos.x <= ARENA_HALF_X - PLAYER_RADIUS + 0.05,
+            "stopped by east wall: x = {}",
+            pos.x
+        );
+        assert!(pos.z < -2.0, "slid north along the wall: z = {}", pos.z);
+        assert!(end_state.grounded);
+    }
+
+    #[test]
+    fn walking_up_a_ramp_climbs_onto_the_raised_platform() {
+        let mut app = arena_app();
+        // East ramp starts at x = 5.5, climbs to y = 2.0 at x = 10.0 (platform x in 10..14).
+        // Facing +X is yaw = -pi/2.
+        let yaw = -std::f32::consts::FRAC_PI_2;
+        let start = body_center_from_feet(Vec3::new(4.5, 0.0, 0.0));
+        let state = ShooterState {
+            yaw,
+            pitch: 0.0,
+            grounded: true,
+            life: 0,
+        };
+        let input = ShooterInput::from_actions(true, false, false, false, yaw, 0.0, false, false);
+        // 1.0 second at 7.5 m/s carries the player cleanly up the 4.5 m ramp onto the platform.
+        let (pos, _, end_state) = simulate(&mut app, start, Vec3::ZERO, state, input, 128);
+
+        assert!(pos.x > 10.0, "reached east platform: x = {}", pos.x);
+        let expected_y = 2.0 + PLAYER_HEIGHT * 0.5;
+        assert!(
+            (pos.y - expected_y).abs() < 0.08,
+            "standing on top of platform: y = {} (expected ~{expected_y})",
+            pos.y
+        );
+        assert!(end_state.grounded);
+    }
+
+    #[test]
+    fn landing_on_a_platform_stops_the_fall_and_mid_air_jump_is_ignored() {
+        let mut app = arena_app();
+        // Drop from 2 m above the east platform (top at y = 2.0).
+        let start = body_center_from_feet(Vec3::new(12.0, 4.0, 0.0));
+        let airborne = ShooterState {
+            yaw: 0.0,
+            pitch: 0.0,
+            grounded: false,
+            life: 0,
+        };
+        // Holding jump while airborne must NOT grant an upward boost.
+        let jump_held =
+            ShooterInput::from_actions(false, false, false, false, 0.0, 0.0, true, false);
+        let (mid_pos, mid_vel, mid_state) =
+            simulate(&mut app, start, Vec3::ZERO, airborne, jump_held, 10);
+        assert!(mid_vel.y < 0.0, "still falling: vy = {}", mid_vel.y);
+        assert!(mid_pos.y < start.y);
+        assert!(!mid_state.grounded);
+
+        // Let the fall finish without jump held: must land cleanly on the platform top (y = 2.0).
+        let idle = ShooterInput::default();
+        let (land_pos, land_vel, land_state) =
+            simulate(&mut app, mid_pos, mid_vel, mid_state, idle, 128);
+        let expected_y = 2.0 + PLAYER_HEIGHT * 0.5;
+        assert!(
+            (land_pos.y - expected_y).abs() < 0.08,
+            "landed on platform: y = {} (expected ~{expected_y})",
+            land_pos.y
+        );
+        assert!(land_state.grounded);
+        assert!(land_vel.y.abs() < 1e-4);
+    }
+}

@@ -1,10 +1,14 @@
 //! 3D Shooter: a first-person paint-ball arena with raised platforms, ramps and cover.
 
 pub mod arena;
+pub mod body;
 pub mod config;
+pub mod movement;
 pub mod round;
+pub mod shooter_input;
 mod visuals;
 
+pub use shooter_input::{LookAngles, ShooterInput};
 pub use visuals::Shooter3dVisualsPlugin;
 
 use bevy::prelude::*;
@@ -68,12 +72,20 @@ pub enum Shooter3dSystems {
     Finish,
 }
 
-/// Registers 3D Shooter's arena colliders and round lifecycle.
+/// Registers 3D Shooter's arena colliders, replicated player bodies, input, movement and round
+/// lifecycle.
 pub struct Shooter3dPlugin;
 
 impl Plugin for Shooter3dPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((arena::ArenaPlugin, round::RoundPlugin));
+        // Order matters: replicated types must be registered in the same order everywhere.
+        app.add_plugins((
+            arena::ArenaPlugin,
+            body::BodyPlugin,
+            shooter_input::ShooterInputPlugin,
+            movement::MovementPlugin,
+            round::RoundPlugin,
+        ));
         app.configure_sets(
             FixedUpdate,
             (

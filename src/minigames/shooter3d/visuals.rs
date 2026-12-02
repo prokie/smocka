@@ -1,13 +1,23 @@
-//! Local-only 3D visuals for 3D Shooter: camera, lighting, sky and arena meshes.
+//! Local-only 3D visuals for 3D Shooter: first-person camera and gun, cursor grab, lighting, sky,
+//! arena meshes, opponent capsules with visors, and floating name tags.
 
+use avian3d::physics_transform::PhysicsTransformSystems;
+use avian3d::prelude::{Position, Rotation};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use lightyear::prelude::input::native::InputMarker;
+use lightyear::prelude::{Client, Connected, LocalId};
 
 use super::PHASE;
 use super::arena::{ArenaLayout, BlockKind, COURTYARD, Ramp};
-use super::config::EYE_HEIGHT;
-use crate::camera::gameplay_camera_3d;
+use super::body::Shooter;
+use super::config::{EYE_HEIGHT, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS};
+use super::shooter_input::{LookAngles, ShooterInput};
+use crate::camera::{GameplayCamera, gameplay_camera_3d};
+use crate::menu::MenuOverlay;
+use crate::players::{local_peer_id, player_color};
 
 const SKY_COLOR: Color = Color::srgb(0.50, 0.76, 0.95);
 const FLOOR_COLOR: Color = Color::srgb(0.76, 0.79, 0.82);
@@ -15,18 +25,83 @@ const WALL_COLOR: Color = Color::srgb(0.47, 0.52, 0.59);
 const COVER_COLOR: Color = Color::srgb(0.84, 0.56, 0.24);
 const PLATFORM_COLOR: Color = Color::srgb(0.36, 0.62, 0.54);
 const RAMP_COLOR: Color = Color::srgb(0.44, 0.70, 0.61);
+const VISOR_COLOR: Color = Color::srgb(0.11, 0.14, 0.20);
+const GUN_COLOR: Color = Color::srgb(0.18, 0.20, 0.24);
 
 const AMBIENT_BRIGHTNESS: f32 = 350.0;
 const SUN_ILLUMINANCE: f32 = 12_000.0;
+/// Offset from the capsule centre to the player's eye level.
+const EYE_OFFSET_Y: f32 = EYE_HEIGHT - PLAYER_HEIGHT * 0.5;
+/// Height above a player's capsule centre where their floating name tag is anchored.
+const NAME_TAG_HEIGHT: f32 = PLAYER_HEIGHT * 0.5 + 0.35;
 
-/// Spawns the 3D camera, directional sun with shadows, ambient light, and arena meshes while in
-/// [`PHASE`]. Kept separate from [`Shooter3dPlugin`](super::Shooter3dPlugin) so headless tests
-/// never touch rendering or windows.
+/// Marker on opponent [`Shooter`] entities once their 3D capsule mesh and visor have been attached.
+#[derive(Component)]
+struct ShooterVisual;
+
+/// Floating UI name tag tracking a remote [`Shooter`] entity.
+#[derive(Component)]
+struct NameTag {
+    target: Entity,
+}
+
+/// Spawns the 3D camera, directional sun with shadows, ambient light, arena meshes, opponent
+/// capsules, and manages cursor grab while in [`PHASE`]. Kept separate from
+/// [`Shooter3dPlugin`](super::Shooter3dPlugin) so headless tests never touch rendering or windows.
 pub struct Shooter3dVisualsPlugin;
 
 impl Plugin for Shooter3dVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(PHASE), spawn_arena_visuals);
+        app.add_systems(OnExit(PHASE), release_cursor);
+        app.add_systems(
+            Update,
+            (sync_cursor_grab, attach_opponent_visuals).run_if(in_state(PHASE)),
+        );
+        app.add_systems(
+            PostUpdate,
+            follow_local_player_camera
+                .after(PhysicsTransformSystems::PositionToTransform)
+                .before(TransformSystems::Propagate)
+                .run_if(in_state(PHASE)),
+        );
+        app.add_systems(
+            PostUpdate,
+            update_name_tags
+                .after(TransformSystems::Propagate)
+                .run_if(in_state(PHASE)),
+        );
+    }
+}
+
+/// Grab the cursor while actively playing in a focused window with no overlay menu open; release
+/// it immediately on Esc/menu, focus loss, or leaving the phase.
+fn sync_cursor_grab(
+    mut window: Option<Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>>,
+    overlays: Query<(), MenuOverlay>,
+) {
+    let Some((window, cursor)) = window.as_deref_mut() else {
+        return;
+    };
+    let should_grab = window.focused && overlays.is_empty();
+    let target_mode = if should_grab {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
+    let target_visible = !should_grab;
+    if cursor.grab_mode != target_mode {
+        cursor.grab_mode = target_mode;
+    }
+    if cursor.visible != target_visible {
+        cursor.visible = target_visible;
+    }
+}
+
+fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWindow>>>) {
+    if let Some(ref mut cursor) = cursor {
+        cursor.grab_mode = CursorGrabMode::None;
+        cursor.visible = true;
     }
 }
 
@@ -37,19 +112,36 @@ fn spawn_arena_visuals(
 ) {
     let eye = COURTYARD.spawns[0] + Vec3::Y * EYE_HEIGHT;
     let look_at = Vec3::new(0.0, 1.2, 0.0);
-    commands.spawn((
-        gameplay_camera_3d(PHASE),
-        Camera {
-            clear_color: ClearColorConfig::Custom(SKY_COLOR),
-            ..default()
-        },
-        AmbientLight {
-            color: Color::WHITE,
-            brightness: AMBIENT_BRIGHTNESS,
-            ..default()
-        },
-        Transform::from_translation(eye).looking_at(look_at, Vec3::Y),
-    ));
+    let gun_mesh = meshes.add(Cuboid::new(0.10, 0.12, 0.44));
+    let gun_material = materials.add(StandardMaterial {
+        base_color: GUN_COLOR,
+        perceptual_roughness: 0.45,
+        metallic: 0.2,
+        ..default()
+    });
+
+    commands
+        .spawn((
+            gameplay_camera_3d(PHASE),
+            Camera {
+                clear_color: ClearColorConfig::Custom(SKY_COLOR),
+                ..default()
+            },
+            AmbientLight {
+                color: Color::WHITE,
+                brightness: AMBIENT_BRIGHTNESS,
+                ..default()
+            },
+            Transform::from_translation(eye).looking_at(look_at, Vec3::Y),
+        ))
+        .with_children(|camera| {
+            // Simple first-person paint marker box held on the right side of the view.
+            camera.spawn((
+                Mesh3d(gun_mesh),
+                MeshMaterial3d(gun_material),
+                Transform::from_xyz(0.26, -0.22, -0.46),
+            ));
+        });
 
     // Sun angled across the arena so cover blocks, platforms and ramps cast clear shadows.
     commands.spawn((
@@ -63,6 +155,126 @@ fn spawn_arena_visuals(
     ));
 
     spawn_layout_meshes(&mut commands, &mut meshes, &mut materials, &COURTYARD);
+}
+
+type LocalPlayerTransform<'w, 's> =
+    Single<'w, 's, &'static Transform, (With<InputMarker<ShooterInput>>, Without<GameplayCamera>)>;
+
+type ReadyOpponents<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static Shooter),
+    (With<Position>, With<Rotation>, Without<ShooterVisual>),
+>;
+
+/// Keep the first-person camera pinned to the local player's smoothed eye position, oriented by the
+/// instant local [`LookAngles`] so rollback corrections never jerk the view.
+fn follow_local_player_camera(
+    look: Res<LookAngles>,
+    local_player: Option<LocalPlayerTransform>,
+    mut camera: Option<Single<&mut Transform, With<GameplayCamera>>>,
+) {
+    let (Some(player), Some(camera)) = (local_player, camera.as_deref_mut()) else {
+        return;
+    };
+    camera.translation = player.translation + Vec3::Y * EYE_OFFSET_Y;
+    if look.initialized {
+        camera.rotation = look.rotation();
+    }
+}
+
+/// Attach a coloured capsule, visor and floating name tag to every remote [`Shooter`] once both
+/// `Position` and `Rotation` have arrived (avoiding a 1-frame flash at the origin on interpolated
+/// peers). The local player's own body is not drawn.
+fn attach_opponent_visuals(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    shooters: ReadyOpponents,
+) {
+    let local_owner = local_peer_id(&local_client);
+    for (entity, shooter) in &shooters {
+        if Some(shooter.owner) == local_owner {
+            continue;
+        }
+        let body_color = player_color(shooter.color);
+        let body_mesh = meshes.add(Capsule3d::new(PLAYER_RADIUS, PLAYER_CAPSULE_LENGTH));
+        let body_mat = materials.add(StandardMaterial {
+            base_color: body_color,
+            perceptual_roughness: 0.6,
+            ..default()
+        });
+        let visor_mesh = meshes.add(Cuboid::new(0.50, 0.16, 0.18));
+        let visor_mat = materials.add(StandardMaterial {
+            base_color: VISOR_COLOR,
+            perceptual_roughness: 0.25,
+            ..default()
+        });
+
+        commands
+            .entity(entity)
+            .insert((
+                ShooterVisual,
+                Mesh3d(body_mesh),
+                MeshMaterial3d(body_mat),
+                Visibility::default(),
+            ))
+            .with_children(|body| {
+                // Visor on the `-Z` face (matching yaw = 0 forward).
+                body.spawn((
+                    Mesh3d(visor_mesh),
+                    MeshMaterial3d(visor_mat),
+                    Transform::from_xyz(0.0, EYE_OFFSET_Y, -(PLAYER_RADIUS * 0.82)),
+                ));
+            });
+
+        commands.spawn((
+            NameTag { target: entity },
+            Text::new(shooter.name.clone()),
+            TextFont::from_font_size(14.0),
+            TextColor(Color::WHITE),
+            BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.65)),
+            Node {
+                position_type: PositionType::Absolute,
+                padding: UiRect::axes(px(6), px(2)),
+                ..default()
+            },
+            Visibility::Hidden,
+            DespawnOnExit(PHASE),
+        ));
+    }
+}
+
+/// Project each opponent's head position into screen coordinates for its floating [`NameTag`],
+/// hiding it when behind the camera and despawning it once the opponent leaves.
+fn update_name_tags(
+    mut commands: Commands,
+    camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
+    targets: Query<&GlobalTransform, With<Shooter>>,
+    mut tags: Query<(Entity, &NameTag, &mut Node, &mut Visibility)>,
+) {
+    let Some(camera) = camera else {
+        return;
+    };
+    let (camera, camera_transform) = *camera;
+    for (tag_entity, tag, mut node, mut visibility) in &mut tags {
+        let Ok(target_transform) = targets.get(tag.target) else {
+            commands.entity(tag_entity).despawn();
+            continue;
+        };
+        let head = target_transform.translation() + Vec3::Y * NAME_TAG_HEIGHT;
+        match camera.world_to_viewport(camera_transform, head) {
+            Ok(screen_pos) => {
+                node.left = px(screen_pos.x - 32.0);
+                node.top = px(screen_pos.y - 12.0);
+                *visibility = Visibility::Visible;
+            }
+            Err(_) => {
+                *visibility = Visibility::Hidden;
+            }
+        }
+    }
 }
 
 fn spawn_layout_meshes(

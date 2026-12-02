@@ -1,4 +1,4 @@
-//! Tunable constants for 3D Shooter (in metres and seconds, Y-up).
+//! Tunable constants for 3D Shooter (in metres, radians and seconds, Y-up).
 
 /// Half the playable arena's width along X (metres).
 pub const ARENA_HALF_X: f32 = 16.0;
@@ -13,5 +13,29 @@ pub const WALL_THICKNESS: f32 = 1.0;
 pub const PLAYER_RADIUS: f32 = 0.4;
 /// Total standing height of a player's capsule (metres).
 pub const PLAYER_HEIGHT: f32 = 1.8;
+/// Cylinder length of a player's capsule (excluding both hemispherical caps, metres).
+pub const PLAYER_CAPSULE_LENGTH: f32 = PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS;
 /// Eye height above the player's feet, used for the first-person camera (metres).
 pub const EYE_HEIGHT: f32 = 1.55;
+
+/// Horizontal walking speed (metres per second).
+pub const WALK_SPEED: f32 = 7.5;
+/// Upward velocity when jumping from the ground (metres per second).
+pub const JUMP_SPEED: f32 = 8.0;
+/// Downward acceleration while airborne (metres per second squared).
+pub const GRAVITY: f32 = 22.0;
+/// Steepest floor/ramp angle a player can stand on and climb (radians).
+pub const MAX_SLOPE_ANGLE: f32 = 45.0_f32.to_radians();
+/// Distance probed below a player's capsule to check ground contact (metres).
+pub const GROUND_PROBE_DISTANCE: f32 = 0.08;
+/// Maximum step-down snap distance when walking down a ramp while grounded (metres).
+pub const RAMP_SNAP_DISTANCE: f32 = 0.20;
+
+/// Maximum upward or downward look pitch (radians), short of straight vertical to avoid flipping.
+pub const MAX_PITCH: f32 = 85.0_f32.to_radians();
+/// Mouse look sensitivity (radians per logical pixel).
+pub const MOUSE_SENSITIVITY: f32 = 0.0025;
+/// Gamepad right-stick turn rate (radians per second at full deflection).
+pub const STICK_LOOK_SPEED: f32 = 2.6;
+/// Gamepad right-stick deadzone (0 to 1).
+pub const STICK_LOOK_DEADZONE: f32 = 0.2;

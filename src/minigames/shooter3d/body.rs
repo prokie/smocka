@@ -1,0 +1,264 @@
+//! Each player's 3D figure in the arena.
+//!
+//! The host spawns one [`Shooter`] per participant with a kinematic Avian3d capsule (`Position`,
+//! `Rotation`, `LinearVelocity`, `RigidBody::Kinematic`, `CustomPositionIntegration`). A joiner
+//! predicts their own shooter (attaching the kinematic physics components when Lightyear creates
+//! the [`Predicted`] entity) and interpolates everyone else's without a `RigidBody`. The host
+//! holds every shooter authoritatively and is excluded from [`InterpolationTarget`].
+
+use std::f32::consts::{PI, TAU};
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+use lightyear::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::PHASE;
+use super::arena::{COURTYARD, ShooterLayer};
+use super::config::{MAX_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS};
+use crate::minigames::outcome::Participants;
+use crate::network::is_host;
+use crate::players::{Player, local_peer_id};
+
+/// Who plays this shooter. Set once at spawn, copied from [`Player`] so it keeps its identity even
+/// if the player disconnects mid-round.
+#[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Shooter {
+    pub owner: PeerId,
+    pub name: String,
+    /// Colour index for [`player_color`](crate::players::player_color).
+    pub color: u8,
+}
+
+/// Look angles, grounded state and respawn counter for a [`Shooter`]. Position and velocity live
+/// in Avian3d's `Position`, `Rotation` and `LinearVelocity` (synced by `LightyearAvianPlugin`).
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct ShooterState {
+    /// Horizontal look angle in radians, CCW around +Y from facing `-Z` (Bevy's default forward).
+    /// Wrapped into `-π..π`.
+    pub yaw: f32,
+    /// Vertical look angle in radians, positive looking up. Clamped to `[-MAX_PITCH, MAX_PITCH]`.
+    pub pitch: f32,
+    /// Whether the player is currently standing on walkable ground.
+    pub grounded: bool,
+    /// Incremented on every respawn so interpolation snaps instead of sliding across the arena.
+    pub life: u16,
+}
+
+impl ShooterState {
+    /// Standing on the ground at `spawn` (feet coordinates), looking toward the middle of the arena.
+    pub fn facing_center(spawn: Vec3) -> Self {
+        let to_center = Vec3::new(-spawn.x, 0.0, -spawn.z);
+        // Forward for yaw is (-sin(yaw), 0, -cos(yaw)), so yaw = atan2(-dx, -dz).
+        let yaw = if to_center.length_squared() > 1e-6 {
+            normalize_angle((-to_center.x).atan2(-to_center.z))
+        } else {
+            0.0
+        };
+        Self {
+            yaw,
+            pitch: 0.0,
+            grounded: true,
+            life: 0,
+        }
+    }
+}
+
+impl Ease for ShooterState {
+    fn interpolating_curve_unbounded(start: Self, end: Self) -> impl Curve<Self> {
+        FunctionCurve::new(Interval::UNIT, move |t| {
+            if start.life != end.life {
+                return end;
+            }
+            ShooterState {
+                yaw: lerp_angle(start.yaw, end.yaw, t),
+                pitch: start.pitch + (end.pitch - start.pitch) * t,
+                grounded: if t < 0.5 {
+                    start.grounded
+                } else {
+                    end.grounded
+                },
+                life: end.life,
+            }
+        })
+    }
+}
+
+/// Wrap `angle` into `-π..π`.
+pub fn normalize_angle(angle: f32) -> f32 {
+    (angle + PI).rem_euclid(TAU) - PI
+}
+
+/// Interpolate from `start` to `end` the short way round, `t` of the way (0 to 1), in `-π..π`.
+pub fn lerp_angle(start: f32, end: f32, t: f32) -> f32 {
+    let turn = normalize_angle(end - start);
+    normalize_angle(start + turn * t)
+}
+
+/// Clamp a vertical look pitch to `[-MAX_PITCH, MAX_PITCH]`.
+pub fn clamp_pitch(pitch: f32) -> f32 {
+    pitch.clamp(-MAX_PITCH, MAX_PITCH)
+}
+
+/// Capsule centre position in world space for a player whose feet stand at `feet`.
+pub fn body_center_from_feet(feet: Vec3) -> Vec3 {
+    feet + Vec3::Y * (PLAYER_HEIGHT * 0.5)
+}
+
+/// The capsule collider shared by every simulated player body.
+pub fn player_collider() -> Collider {
+    Collider::capsule(PLAYER_RADIUS, PLAYER_CAPSULE_LENGTH)
+}
+
+/// Collision layers for a simulated player body.
+pub fn player_collision_layers() -> CollisionLayers {
+    CollisionLayers::new(ShooterLayer::Player, LayerMask::ALL)
+}
+
+/// Registers replicated shooter components and spawns player bodies for each round.
+pub struct BodyPlugin;
+
+impl Plugin for BodyPlugin {
+    fn build(&self, app: &mut App) {
+        app.component::<Shooter>().replicate();
+        app.component::<ShooterState>()
+            .replicate()
+            .predict()
+            .add_linear_interpolation();
+
+        app.add_systems(OnEnter(PHASE), spawn_shooters.run_if(is_host));
+        app.add_observer(attach_predicted_physics);
+    }
+}
+
+/// Owning joiner only: Lightyear replicates `Position`/`Rotation`/`LinearVelocity` onto the
+/// [`Predicted`] entity, but not `RigidBody` or `Collider`. Attach them so client prediction runs
+/// the same `MoveAndSlide` simulation as the host. `Interpolated` entities intentionally get no
+/// `RigidBody`.
+fn attach_predicted_physics(
+    trigger: On<Add<Predicted>>,
+    shooters: Query<(), (With<Shooter>, Without<RigidBody>)>,
+    mut commands: Commands,
+) {
+    if shooters.contains(trigger.entity) {
+        commands.entity(trigger.entity).insert((
+            RigidBody::Kinematic,
+            CustomPositionIntegration,
+            player_collider(),
+            player_collision_layers(),
+        ));
+    }
+}
+
+/// Host only: spawn one [`Shooter`] per participant still in the session, each on its own spawn
+/// point. The host's own peer is excluded from [`InterpolationTarget`] so the host never marks
+/// remote players [`Interpolated`].
+fn spawn_shooters(
+    mut commands: Commands,
+    participants: Single<&Participants>,
+    players: Query<(&Player, &ControlledBy)>,
+    host: Query<&LocalId, (With<Client>, With<Connected>)>,
+) {
+    let host = local_peer_id(&host);
+    let here: Vec<_> = participants
+        .0
+        .iter()
+        .filter_map(|id| players.iter().find(|(player, _)| player.id == *id))
+        .collect();
+
+    info!(
+        "3D Shooter between {} players: {:?}",
+        here.len(),
+        here.iter()
+            .map(|(player, _)| player.name())
+            .collect::<Vec<_>>()
+    );
+
+    for ((player, link), &spawn) in here.into_iter().zip(COURTYARD.spawns.iter()) {
+        let owner = player.id;
+        let state = ShooterState::facing_center(spawn);
+        let center = body_center_from_feet(spawn);
+        commands.spawn((
+            Shooter {
+                owner,
+                name: player.name.clone(),
+                color: player.color,
+            },
+            state,
+            RigidBody::Kinematic,
+            CustomPositionIntegration,
+            player_collider(),
+            player_collision_layers(),
+            Position(center),
+            Rotation(Quat::from_rotation_y(state.yaw)),
+            LinearVelocity::ZERO,
+            AngularVelocity::ZERO,
+            DespawnOnExit(PHASE),
+            Replicate::to_clients(NetworkTarget::All),
+            PredictionTarget::to_clients(NetworkTarget::Single(owner)),
+            InterpolationTarget::to_clients(NetworkTarget::from_exclude(
+                [Some(owner), host].into_iter().flatten(),
+            )),
+            // Despawned when its player's client disconnects.
+            ControlledBy {
+                owner: link.owner,
+                lifetime: Lifetime::default(),
+            },
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    use bevy::prelude::*;
+
+    use super::{ShooterState, normalize_angle};
+
+    #[test]
+    fn facing_center_points_forward_toward_the_origin() {
+        let state = ShooterState::facing_center(Vec3::new(0.0, 0.0, 10.0));
+        let forward = Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z;
+        assert!(forward.distance(Vec3::NEG_Z) < 1e-5, "{forward}");
+
+        let state = ShooterState::facing_center(Vec3::new(-10.0, 0.0, 0.0));
+        let forward = Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z;
+        assert!(forward.distance(Vec3::X) < 1e-5, "{forward}");
+
+        let state = ShooterState::facing_center(Vec3::new(10.0, 0.0, -10.0));
+        let forward = Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z;
+        let expected = Vec3::new(-1.0, 0.0, 1.0).normalize();
+        assert!(forward.distance(expected) < 1e-5, "{forward}");
+    }
+
+    #[test]
+    fn shooter_state_ease_snaps_across_respawns_and_interpolates_normally_otherwise() {
+        let a = ShooterState {
+            yaw: -PI + 0.1,
+            pitch: 0.0,
+            grounded: true,
+            life: 0,
+        };
+        let b = ShooterState {
+            yaw: PI - 0.1,
+            pitch: 0.4,
+            grounded: false,
+            life: 0,
+        };
+        let mid = ShooterState::interpolating_curve_unbounded(a, b).sample_unchecked(0.5);
+        // Short way around across ±π is ±π (not 0).
+        assert!(normalize_angle(mid.yaw - PI).abs() < 1e-4, "{}", mid.yaw);
+        assert!((mid.pitch - 0.2).abs() < 1e-5);
+
+        let respawned = ShooterState {
+            yaw: FRAC_PI_2,
+            pitch: 0.0,
+            grounded: true,
+            life: 1,
+        };
+        let snapped =
+            ShooterState::interpolating_curve_unbounded(a, respawned).sample_unchecked(0.25);
+        assert_eq!(snapped, respawned);
+    }
+}
