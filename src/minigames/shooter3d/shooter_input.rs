@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::body::{Shooter, ShooterState, clamp_pitch, normalize_angle};
 use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
-use crate::controls::{actions, fired};
+use crate::controls::{AimSettings, actions, fired};
 use crate::minigames::mark_controlled;
 
 /// What a player is doing in 3D Shooter this tick.
@@ -102,20 +102,24 @@ impl LookAngles {
     }
 
     /// Apply a mouse motion delta in logical pixels (moving right turns clockwise; moving up looks
-    /// up).
-    pub fn apply_mouse_delta(&mut self, delta: Vec2) {
-        self.yaw = normalize_angle(self.yaw - delta.x * MOUSE_SENSITIVITY);
-        self.pitch = clamp_pitch(self.pitch - delta.y * MOUSE_SENSITIVITY);
+    /// up unless `aim.invert_y` is enabled).
+    pub fn apply_mouse_delta(&mut self, delta: Vec2, aim: AimSettings) {
+        let scale = MOUSE_SENSITIVITY * aim.mouse_scale();
+        let y_sign = if aim.invert_y { 1.0 } else { -1.0 };
+        self.yaw = normalize_angle(self.yaw - delta.x * scale);
+        self.pitch = clamp_pitch(self.pitch + y_sign * delta.y * scale);
         self.initialized = true;
     }
 
     /// Apply gamepad right-stick deflection (`[-1, 1]` per axis) over `dt` seconds.
-    pub fn apply_stick(&mut self, stick: Vec2, dt: f32) {
+    pub fn apply_stick(&mut self, stick: Vec2, dt: f32, aim: AimSettings) {
         if stick.length() < STICK_LOOK_DEADZONE {
             return;
         }
-        self.yaw = normalize_angle(self.yaw - stick.x * STICK_LOOK_SPEED * dt);
-        self.pitch = clamp_pitch(self.pitch + stick.y * STICK_LOOK_SPEED * dt);
+        let speed = STICK_LOOK_SPEED * aim.gamepad_scale();
+        let y_sign = if aim.invert_y { -1.0 } else { 1.0 };
+        self.yaw = normalize_angle(self.yaw - stick.x * speed * dt);
+        self.pitch = clamp_pitch(self.pitch + y_sign * stick.y * speed * dt);
         self.initialized = true;
     }
 
@@ -171,20 +175,22 @@ fn seed_look_angles(
 fn update_look_angles(
     mut look: ResMut<LookAngles>,
     time: Res<Time>,
+    aim: Option<Res<AimSettings>>,
     mouse_motion: Option<Res<AccumulatedMouseMotion>>,
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     gamepads: Query<&Gamepad>,
 ) {
+    let aim = aim.map(|aim| *aim).unwrap_or_default();
     let grabbed = cursor.is_some_and(|cursor| cursor.grab_mode != CursorGrabMode::None);
     if grabbed
         && let Some(motion) = mouse_motion
         && motion.delta != Vec2::ZERO
     {
-        look.apply_mouse_delta(motion.delta);
+        look.apply_mouse_delta(motion.delta, aim);
     }
     let stick = strongest_right_stick(gamepads.iter());
     if stick != Vec2::ZERO {
-        look.apply_stick(stick, time.delta_secs());
+        look.apply_stick(stick, time.delta_secs(), aim);
     }
 }
 
@@ -239,6 +245,7 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{LookAngles, ShooterInput};
+    use crate::controls::AimSettings;
     use crate::minigames::shooter3d::config::MAX_PITCH;
 
     #[test]
@@ -261,18 +268,65 @@ mod tests {
 
     #[test]
     fn mouse_motion_turns_and_clamps_pitch() {
+        let aim = AimSettings::default();
         let mut look = LookAngles::default();
         look.set(0.0, 0.0);
-        look.apply_mouse_delta(Vec2::new(100.0, -50.0));
+        look.apply_mouse_delta(Vec2::new(100.0, -50.0), aim);
         assert!(look.yaw < 0.0, "moving mouse right turns clockwise");
         assert!(look.pitch > 0.0, "moving mouse up looks up");
 
-        look.apply_mouse_delta(Vec2::new(0.0, -100_000.0));
+        look.apply_mouse_delta(Vec2::new(0.0, -100_000.0), aim);
         assert!((look.pitch - MAX_PITCH).abs() < 1e-5);
-        look.apply_mouse_delta(Vec2::new(0.0, 100_000.0));
+        look.apply_mouse_delta(Vec2::new(0.0, 100_000.0), aim);
         assert!((look.pitch + MAX_PITCH).abs() < 1e-5);
 
         look.set(PI + 0.2, 0.0);
         assert!(look.yaw < 0.0, "yaw wraps into -π..π");
+    }
+
+    #[test]
+    fn sensitivity_scales_turns_and_invert_y_flips_pitch_for_mouse_and_stick() {
+        let normal = AimSettings::default();
+        let double = AimSettings {
+            mouse_sensitivity: 200,
+            gamepad_sensitivity: 200,
+            invert_y: false,
+        };
+        let inverted = AimSettings {
+            invert_y: true,
+            ..normal
+        };
+
+        let mut look_normal = LookAngles::default();
+        look_normal.set(0.0, 0.0);
+        look_normal.apply_mouse_delta(Vec2::new(40.0, -20.0), normal);
+
+        let mut look_double = LookAngles::default();
+        look_double.set(0.0, 0.0);
+        look_double.apply_mouse_delta(Vec2::new(40.0, -20.0), double);
+        assert!((look_double.yaw - look_normal.yaw * 2.0).abs() < 1e-5);
+        assert!((look_double.pitch - look_normal.pitch * 2.0).abs() < 1e-5);
+
+        let mut look_inverted = LookAngles::default();
+        look_inverted.set(0.0, 0.0);
+        look_inverted.apply_mouse_delta(Vec2::new(40.0, -20.0), inverted);
+        assert!((look_inverted.yaw - look_normal.yaw).abs() < 1e-5);
+        assert!((look_inverted.pitch + look_normal.pitch).abs() < 1e-5);
+
+        let mut stick_normal = LookAngles::default();
+        stick_normal.set(0.0, 0.0);
+        stick_normal.apply_stick(Vec2::new(0.5, 0.6), 0.1, normal);
+
+        let mut stick_double = LookAngles::default();
+        stick_double.set(0.0, 0.0);
+        stick_double.apply_stick(Vec2::new(0.5, 0.6), 0.1, double);
+        assert!((stick_double.yaw - stick_normal.yaw * 2.0).abs() < 1e-5);
+        assert!((stick_double.pitch - stick_normal.pitch * 2.0).abs() < 1e-5);
+
+        let mut stick_inverted = LookAngles::default();
+        stick_inverted.set(0.0, 0.0);
+        stick_inverted.apply_stick(Vec2::new(0.5, 0.6), 0.1, inverted);
+        assert!((stick_inverted.yaw - stick_normal.yaw).abs() < 1e-5);
+        assert!((stick_inverted.pitch + stick_normal.pitch).abs() < 1e-5);
     }
 }

@@ -20,6 +20,7 @@ use lightyear::prelude::PeerId;
 
 use super::MenuButton;
 use super::controls::ControlsScreen;
+use super::display::DisplayScreen;
 use super::minigame_settings::MinigameSettingsScreen;
 use super::notices::NOTICE_BACKGROUND;
 use super::session_menu::SessionMenuScreen;
@@ -258,6 +259,7 @@ pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) ->
 pub(super) struct EmoteBlockers<'w, 's> {
     session_menu: Query<'w, 's, (), With<SessionMenuScreen>>,
     controls: Query<'w, 's, (), With<ControlsScreen>>,
+    display: Query<'w, 's, (), With<DisplayScreen>>,
     sound: Query<'w, 's, (), With<SoundScreen>>,
     settings: Query<'w, 's, (), With<MinigameSettingsScreen>>,
     text_fields: Query<'w, 's, (), With<EditableText>>,
@@ -268,6 +270,7 @@ impl EmoteBlockers<'_, '_> {
     fn blocked(&self) -> bool {
         !self.session_menu.is_empty()
             || !self.controls.is_empty()
+            || !self.display.is_empty()
             || !self.sound.is_empty()
             || !self.settings.is_empty()
             || self

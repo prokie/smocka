@@ -10,6 +10,7 @@ use bevy::prelude::*;
 
 use super::MenuButton;
 use super::controls::ControlsScreen;
+use super::display::DisplayScreen;
 use super::minigame_settings::MinigameSettingsScreen;
 use super::sound::SoundScreen;
 use super::widgets::{HINT_COLOR, label, wide_menu_button};
@@ -29,6 +30,7 @@ impl Plugin for SessionMenuPlugin {
                 toggle_on_escape.run_if(
                     in_state(AppState::InSession)
                         .and_then(not(any_with_component::<ControlsScreen>))
+                        .and_then(not(any_with_component::<DisplayScreen>))
                         .and_then(not(any_with_component::<SoundScreen>))
                         .and_then(not(any_with_component::<MinigameSettingsScreen>)),
                 ),
@@ -127,6 +129,7 @@ impl Command for OpenSessionMenu {
                         AutoFocus,
                     ),
                     wide_menu_button(MenuButton::Controls, "Controls"),
+                    wide_menu_button(MenuButton::Display, "Display"),
                     wide_menu_button(MenuButton::Sound, "Sound"),
                 ],
             ))

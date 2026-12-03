@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 
 use super::controls::ControlsScreen;
+use super::display::DisplayScreen;
 use super::session_menu::SessionMenuScreen;
 use super::sound::SoundScreen;
 use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows, skip_hint};
@@ -195,6 +196,7 @@ pub(super) fn spawn_standings_overlay(mut commands: Commands) {
 type ModalFilter = Or<(
     With<SessionMenuScreen>,
     With<ControlsScreen>,
+    With<DisplayScreen>,
     With<SoundScreen>,
 )>;
 

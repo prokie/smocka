@@ -6,11 +6,16 @@
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
 use bevy::prelude::*;
+use bevy::ui::InteractionDisabled;
 
 use super::MenuButton;
-use super::widgets::{HINT_COLOR, control_button, label, menu_button, scroll_column};
+use super::widgets::{HINT_COLOR, control_button, label, menu_button, scroll_column, small_button};
 use crate::app_state::AppState;
-use crate::controls::{ACTUATION, Control, ControlAction, Controls, RESERVED_KEY, SLOTS};
+use crate::controls::{
+    ACTUATION, AimControl, AimSettings, Control, ControlAction, Controls, MAX_SENSITIVITY_PERCENT,
+    MIN_SENSITIVITY_PERCENT, RESERVED_KEY, SLOTS, sensitivity_label,
+};
+use crate::display::toggle_label;
 use crate::minigames::Minigame;
 use crate::session::SessionPhase;
 
@@ -18,7 +23,9 @@ use crate::session::SessionPhase;
 const HINT: &str = "Click a binding, then press a key, mouse or gamepad button, or push a stick.\n\
                     Backspace clears it. Esc cancels.";
 /// How wide the column of action names is, in pixels.
-const ACTION_COLUMN_WIDTH: f32 = 172.0;
+const ACTION_COLUMN_WIDTH: f32 = 216.0;
+/// Total width of the `SLOTS` binding buttons and the gaps between them, in pixels.
+const CONTROLS_COLUMNS_WIDTH: f32 = SLOTS as f32 * 140.0 + (SLOTS - 1) as f32 * 8.0;
 /// Shown on a binding while it waits for input.
 const WAITING_LABEL: &str = "Press...";
 /// Shown on an empty binding.
@@ -56,11 +63,17 @@ impl Plugin for ControlsMenuPlugin {
                     close_controls_on_escape.run_if(not(resource_exists::<Rebinding>)),
                     capture_control.run_if(resource_exists::<Rebinding>),
                     update_control_labels,
+                    update_aim_controls,
                 )
                     .chain()
                     .run_if(any_with_component::<ControlsScreen>),
                 save_controls
                     .run_if(resource_changed::<Controls>.and_then(not(resource_added::<Controls>))),
+                save_aim_settings.run_if(
+                    resource_exists::<AimSettings>
+                        .and_then(resource_changed::<AimSettings>)
+                        .and_then(not(resource_added::<AimSettings>)),
+                ),
             ),
         );
     }
@@ -71,6 +84,19 @@ impl Plugin for ControlsMenuPlugin {
 fn save_controls(controls: Res<Controls>) {
     controls.save();
 }
+
+/// Remember changed aiming preferences for the next launch.
+fn save_aim_settings(aim: Res<AimSettings>) {
+    aim.save();
+}
+
+/// Shows one aiming sensitivity percentage on the Controls screen.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AimValueText(pub AimControl);
+
+/// The Invert Y toggle button on the Controls screen.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct InvertYButton;
 
 /// The Controls screen.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,6 +241,9 @@ impl Command for OpenControls {
                                 }
                             });
                         }
+                        if game == Minigame::Shooter3d {
+                            spawn_aim_rows(list);
+                        }
                     }
                 }));
                 screen.spawn((
@@ -288,11 +317,24 @@ impl Command for ResetControls {
             Some(game) => reset.reset(game),
             None => reset = Controls::default(),
         }
-        if *world.resource::<Controls>() == reset {
+        let controls_changed = *world.resource::<Controls>() != reset;
+        if controls_changed {
+            *world.resource_mut::<Controls>() = reset;
+        }
+        let reset_aim = only.is_none() || only == Some(Minigame::Shooter3d);
+        let aim_changed = if reset_aim
+            && let Some(mut aim) = world.get_resource_mut::<AimSettings>()
+            && *aim != AimSettings::default()
+        {
+            *aim = AimSettings::default();
+            true
+        } else {
+            false
+        };
+        if !controls_changed && !aim_changed {
             debug!("Not resetting the controls for {which}: they're already the defaults");
             return;
         }
-        *world.resource_mut::<Controls>() = reset;
         info!("Controls for {which} reset to the defaults");
     }
 }
@@ -459,6 +501,124 @@ pub(super) fn update_control_labels(
                 && text.0 != shown
             {
                 text.0.clone_from(&shown);
+            }
+        }
+    }
+}
+
+/// Spawn the 3D Shooter aiming controls (mouse sensitivity, gamepad look speed, and Invert Y)
+/// aligned with the binding rows above them.
+fn spawn_aim_rows(list: &mut ChildSpawner) {
+    for control in AimControl::ALL {
+        list.spawn(Node {
+            column_gap: px(8),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(move |row| {
+            row.spawn((
+                label(control.name(), 20.0, Color::WHITE),
+                Node {
+                    width: px(ACTION_COLUMN_WIDTH),
+                    ..default()
+                },
+            ));
+            row.spawn(Node {
+                width: px(CONTROLS_COLUMNS_WIDTH),
+                column_gap: px(8),
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_children(move |controls| {
+                controls.spawn(small_button(
+                    MenuButton::ChangeAimSensitivity(control, -1),
+                    "-",
+                ));
+                controls.spawn((
+                    Node {
+                        min_width: px(80),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    children![(
+                        AimValueText(control),
+                        label("", 20.0, Color::WHITE),
+                        TextLayout::no_wrap(),
+                    )],
+                ));
+                controls.spawn(small_button(
+                    MenuButton::ChangeAimSensitivity(control, 1),
+                    "+",
+                ));
+            });
+        });
+    }
+    list.spawn(Node {
+        column_gap: px(8),
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|row| {
+        row.spawn((
+            label("Invert Y", 20.0, Color::WHITE),
+            Node {
+                width: px(ACTION_COLUMN_WIDTH),
+                ..default()
+            },
+        ));
+        row.spawn(Node {
+            width: px(CONTROLS_COLUMNS_WIDTH),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|controls| {
+            controls.spawn((InvertYButton, control_button(MenuButton::ToggleInvertY)));
+        });
+    });
+}
+
+/// Keep the 3D Shooter sensitivity percentages, limit states, and Invert Y toggle label in sync
+/// with [`AimSettings`].
+pub(super) fn update_aim_controls(
+    aim: Option<Res<AimSettings>>,
+    mut values: Query<(&AimValueText, &mut Text)>,
+    buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
+    invert_buttons: Query<&Children, With<InvertYButton>>,
+    mut texts: Query<&mut Text, Without<AimValueText>>,
+    mut commands: Commands,
+) {
+    let aim = aim.map(|aim| *aim).unwrap_or_default();
+    for (AimValueText(control), mut text) in &mut values {
+        let shown = sensitivity_label(aim.get(*control));
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+    for (entity, button, disabled) in &buttons {
+        let MenuButton::ChangeAimSensitivity(control, steps) = *button else {
+            continue;
+        };
+        let value = aim.get(control);
+        let at_limit = (steps < 0 && value <= MIN_SENSITIVITY_PERCENT)
+            || (steps > 0 && value >= MAX_SENSITIVITY_PERCENT);
+        match (at_limit, disabled) {
+            (true, false) => {
+                commands.entity(entity).insert(InteractionDisabled);
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<InteractionDisabled>();
+            }
+            _ => {}
+        }
+    }
+    let invert_shown = toggle_label(aim.invert_y);
+    for children in &invert_buttons {
+        for child in children.iter() {
+            if let Ok(mut text) = texts.get_mut(child)
+                && text.0 != invert_shown
+            {
+                text.0 = invert_shown.to_string();
             }
         }
     }
@@ -789,9 +949,57 @@ mod tests {
             false
         };
         for (entity, button) in buttons {
-            let should_scroll = matches!(button, MenuButton::Rebind(..));
+            let should_scroll = matches!(
+                button,
+                MenuButton::Rebind(..)
+                    | MenuButton::ChangeAimSensitivity(..)
+                    | MenuButton::ToggleInvertY
+            );
             assert_eq!(scrolls(entity), should_scroll, "{button:?}");
         }
+    }
+
+    #[test]
+    fn shooter3d_controls_show_and_reset_aim_settings() {
+        use super::{AimValueText, InvertYButton, update_aim_controls};
+        use crate::controls::{AimControl, AimSettings};
+        use crate::session::SessionPhase;
+
+        let mut world = World::new();
+        world.init_resource::<Controls>();
+        world.insert_resource(AimSettings {
+            mouse_sensitivity: 180,
+            gamepad_sensitivity: 60,
+            invert_y: true,
+        });
+        world.insert_resource(State::new(SessionPhase::Playing(Minigame::Shooter3d)));
+        world.commands().queue(OpenControls);
+        world.flush();
+        world.run_system_once(update_aim_controls).unwrap();
+
+        let mut shown: Vec<(AimControl, String)> = world
+            .query::<(&AimValueText, &Text)>()
+            .iter(&world)
+            .map(|(AimValueText(control), text)| (*control, text.0.clone()))
+            .collect();
+        shown.sort_by_key(|(c, _)| AimControl::ALL.iter().position(|a| a == c));
+        assert_eq!(
+            shown,
+            [
+                (AimControl::MouseSensitivity, "180%".to_string()),
+                (AimControl::GamepadSensitivity, "60%".to_string()),
+            ]
+        );
+        let invert_child = world
+            .query_filtered::<&Children, With<InvertYButton>>()
+            .single(&world)
+            .unwrap()[0];
+        assert_eq!(world.get::<Text>(invert_child).unwrap().0, "On");
+
+        // Resetting while viewing 3D Shooter resets aim settings too.
+        world.commands().queue(ResetControls);
+        world.flush();
+        assert_eq!(*world.resource::<AimSettings>(), AimSettings::default());
     }
 
     #[test]

@@ -178,6 +178,7 @@ pub(super) fn spawn_main_menu(
             ],
         ));
         screen.spawn(menu_button(MenuButton::Controls, "Controls"));
+        screen.spawn(menu_button(MenuButton::Display, "Display"));
         screen.spawn(menu_button(MenuButton::Sound, "Sound"));
         screen.spawn(menu_button(MenuButton::Quit, "Quit"));
         screen.spawn((MenuMessage, status_line(initial_message, ERROR_COLOR)));

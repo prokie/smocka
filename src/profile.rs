@@ -11,7 +11,8 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::config::network::SERVER_ADDR;
-use crate::controls::Controls;
+use crate::controls::{AimSettings, Controls};
+use crate::display::DisplaySettings;
 use crate::sound::VolumeSettings;
 use crate::updater::UpdateSettings;
 
@@ -90,6 +91,33 @@ impl Controls {
     }
 }
 
+impl AimSettings {
+    /// The aiming preferences saved by an earlier run (made safe, see [`AimSettings::sanitized`]),
+    /// or the defaults. Like [`LocalProfile`], only the menu loads and saves them.
+    pub fn load() -> Self {
+        SavedSettings::load().aim.sanitized()
+    }
+
+    /// Save the aiming preferences for the next run. Failing to save is logged, not fatal.
+    pub fn save(&self) {
+        SavedSettings::update("aim settings", |saved| saved.aim = *self);
+    }
+}
+
+impl DisplaySettings {
+    /// The display preferences saved by an earlier run (made safe, see
+    /// [`DisplaySettings::sanitized`]), or the defaults. Like [`LocalProfile`], only the menu
+    /// loads and saves them.
+    pub fn load() -> Self {
+        SavedSettings::load().display.sanitized()
+    }
+
+    /// Save the display preferences for the next run. Failing to save is logged, not fatal.
+    pub fn save(&self) {
+        SavedSettings::update("display settings", |saved| saved.display = *self);
+    }
+}
+
 impl VolumeSettings {
     /// The volumes saved by an earlier run (made safe, see [`VolumeSettings::sanitized`]), or the
     /// defaults. Like [`LocalProfile`], only the main menu loads and saves them.
@@ -140,6 +168,10 @@ struct SavedSettings {
     last_address: Option<String>,
     /// What each action in each minigame is bound to.
     controls: Controls,
+    /// Mouse and gamepad look sensitivity and Y-axis inversion for 3D Shooter.
+    aim: AimSettings,
+    /// Display and 3D graphics preferences (fullscreen, `VSync`, FPS counter, FOV, shadows).
+    display: DisplaySettings,
     /// How loud sound and music are.
     volume: VolumeSettings,
     /// Whether to check GitHub for newer releases on launch.
@@ -153,6 +185,8 @@ impl Default for SavedSettings {
             name: String::new(),
             last_address: None,
             controls: Controls::default(),
+            aim: AimSettings::default(),
+            display: DisplaySettings::default(),
             volume: VolumeSettings::default(),
             check_for_updates: true,
         }
@@ -251,7 +285,8 @@ mod tests {
         LEGACY_NAME_FILE, MAX_NAME_CHARS, SETTINGS_FILE, SavedSettings, clean_name,
         name_from_user_data, name_to_user_data,
     };
-    use crate::controls::{Control, ControlAction, Controls, Verb};
+    use crate::controls::{AimSettings, Control, ControlAction, Controls, Verb};
+    use crate::display::DisplaySettings;
     use crate::minigames::Minigame;
     use crate::sound::VolumeSettings;
     use bevy::prelude::GamepadButton;
@@ -279,6 +314,18 @@ mod tests {
             name: "Åsa \"Ö\"".into(),
             last_address: Some("192.168.1.42".into()),
             controls,
+            aim: AimSettings {
+                mouse_sensitivity: 160,
+                gamepad_sensitivity: 80,
+                invert_y: true,
+            },
+            display: DisplaySettings {
+                fullscreen: true,
+                vsync: false,
+                show_fps: true,
+                fov_degrees: 75,
+                shadows: false,
+            },
             volume: VolumeSettings {
                 master: 7,
                 effects: 0,
@@ -299,6 +346,8 @@ mod tests {
         std::fs::write(dir.join(SETTINGS_FILE), "name = \"Ada\"\n").unwrap();
         let saved = SavedSettings::read(&dir);
         assert_eq!((saved.name.as_str(), saved.last_address), ("Ada", None));
+        assert_eq!(saved.aim, AimSettings::default());
+        assert_eq!(saved.display, DisplaySettings::default());
         assert!(saved.check_for_updates);
 
         std::fs::write(dir.join(SETTINGS_FILE), "this isn't toml").unwrap();

@@ -5,6 +5,7 @@ pub mod avatars;
 pub mod camera;
 pub mod config;
 pub mod controls;
+pub mod display;
 #[cfg(not(feature = "dev"))]
 pub mod embedded_assets;
 pub mod emotes;

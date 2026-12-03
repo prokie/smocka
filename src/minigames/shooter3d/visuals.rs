@@ -24,6 +24,7 @@ use super::round::{RoundClock, Scoreboard, shooter3d_placements};
 use super::shooter_input::{LookAngles, ShooterInput};
 use super::shots::{LocalHitConfirmed, PaintBall, PaintBallPosition};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
+use crate::display::DisplaySettings;
 use crate::menu::MenuOverlay;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::outcome::ordinal;
@@ -126,6 +127,10 @@ impl Plugin for Shooter3dVisualsPlugin {
             Update,
             (
                 sync_cursor_grab,
+                sync_display_settings.run_if(
+                    resource_exists::<DisplaySettings>
+                        .and_then(resource_changed::<DisplaySettings>),
+                ),
                 attach_opponent_visuals,
                 sync_opponent_appearance,
                 attach_paint_ball_visuals,
@@ -195,9 +200,11 @@ fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWind
 
 fn spawn_arena_visuals(
     mut commands: Commands,
+    display: Option<Res<DisplaySettings>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
+    let display = display.map(|display| *display).unwrap_or_default();
     let eye = COURTYARD.spawns[0] + Vec3::Y * EYE_HEIGHT;
     let look_at = Vec3::new(0.0, 1.2, 0.0);
     let gun_mesh = meshes.add(Cuboid::new(0.10, 0.12, 0.44));
@@ -211,6 +218,10 @@ fn spawn_arena_visuals(
     commands
         .spawn((
             gameplay_camera_3d(PHASE),
+            Projection::Perspective(PerspectiveProjection {
+                fov: display.fov_radians(),
+                ..default()
+            }),
             Camera {
                 clear_color: ClearColorConfig::Custom(SKY_COLOR),
                 ..default()
@@ -235,7 +246,7 @@ fn spawn_arena_visuals(
     commands.spawn((
         DirectionalLight {
             illuminance: SUN_ILLUMINANCE,
-            shadow_maps_enabled: true,
+            shadow_maps_enabled: display.shadows,
             ..default()
         },
         Transform::from_xyz(14.0, 22.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -243,6 +254,28 @@ fn spawn_arena_visuals(
     ));
 
     spawn_layout_meshes(&mut commands, &mut meshes, &mut materials, &COURTYARD);
+}
+
+/// Apply live changes to [`DisplaySettings::fov_degrees`] and [`DisplaySettings::shadows`] while
+/// playing 3D Shooter.
+fn sync_display_settings(
+    display: Res<DisplaySettings>,
+    mut cameras: Query<&mut Projection, With<GameplayCamera>>,
+    mut lights: Query<&mut DirectionalLight>,
+) {
+    let fov = display.fov_radians();
+    for mut projection in &mut cameras {
+        if let Projection::Perspective(ref mut perspective) = *projection
+            && (perspective.fov - fov).abs() > 1e-5
+        {
+            perspective.fov = fov;
+        }
+    }
+    for mut light in &mut lights {
+        if light.shadow_maps_enabled != display.shadows {
+            light.shadow_maps_enabled = display.shadows;
+        }
+    }
 }
 
 /// Spawn the FPS HUD: top-centre round clock / score / leader bar, centre crosshair + hit marker,
@@ -969,8 +1002,45 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
     use bevy::prelude::*;
 
-    use super::{format_clock, ramp_mesh};
+    use super::{format_clock, ramp_mesh, sync_display_settings};
+    use crate::camera::GameplayCamera;
+    use crate::display::DisplaySettings;
     use crate::minigames::shooter3d::arena::{Ramp, RampDirection};
+
+    #[test]
+    fn sync_display_settings_updates_camera_fov_and_light_shadows() {
+        let mut world = World::new();
+        world.insert_resource(DisplaySettings {
+            fov_degrees: 80,
+            shadows: false,
+            ..default()
+        });
+        let camera = world
+            .spawn((
+                GameplayCamera,
+                Projection::Perspective(PerspectiveProjection::default()),
+            ))
+            .id();
+        let light = world
+            .spawn(DirectionalLight {
+                shadow_maps_enabled: true,
+                ..default()
+            })
+            .id();
+
+        world.run_system_cached(sync_display_settings).unwrap();
+
+        let Projection::Perspective(perspective) = world.get::<Projection>(camera).unwrap() else {
+            panic!("expected perspective projection");
+        };
+        assert!((perspective.fov - 80.0_f32.to_radians()).abs() < 1e-5);
+        assert!(
+            !world
+                .get::<DirectionalLight>(light)
+                .unwrap()
+                .shadow_maps_enabled
+        );
+    }
 
     #[test]
     fn clock_formats_minutes_and_zero_padded_seconds() {

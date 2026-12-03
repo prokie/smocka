@@ -2,7 +2,9 @@
 
 mod background;
 mod controls;
+mod display;
 mod emotes;
+mod fps;
 mod lobby;
 mod main_menu;
 mod minigame_settings;
@@ -19,11 +21,12 @@ mod widgets;
 
 pub use main_menu::{AddressInput, MenuMessage, NameInput};
 
-/// Query filter matching any in-session overlay menu (Esc menu, Controls, Sound, Settings), so
-/// minigames that grab the cursor know when to release it.
+/// Query filter matching any in-session overlay menu (Esc menu, Controls, Display, Sound,
+/// Settings), so minigames that grab the cursor know when to release it.
 pub type MenuOverlay = Or<(
     With<session_menu::SessionMenuScreen>,
     With<controls::ControlsScreen>,
+    With<display::DisplayScreen>,
     With<sound::SoundScreen>,
     With<minigame_settings::MinigameSettingsScreen>,
 )>;
@@ -39,7 +42,12 @@ use bevy::window::WindowCloseRequested;
 
 use crate::app_state::AppState;
 use crate::config::network::HOST_ADDR;
-use crate::controls::{ControlAction, Controls};
+use crate::controls::{
+    AimControl, AimSettings, ChangeAimSensitivity, ControlAction, Controls, ToggleInvertY,
+};
+use crate::display::{
+    ChangeFov, DisplaySettings, DisplayToggle, ResetDisplaySettings, ToggleDisplay,
+};
 use crate::emotes::{Emote, SendEmote};
 use crate::minigames::Minigame;
 use crate::minigames::paddle_skin::{PaddleSkin, PickPaddleSkin};
@@ -88,6 +96,20 @@ pub enum MenuButton {
     ResetControls,
     /// Bind the next key, gamepad button or stick push to this action's binding (from 0).
     Rebind(ControlAction, usize),
+    /// Change 3D Shooter mouse or gamepad look sensitivity by this many steps.
+    ChangeAimSensitivity(AimControl, i32),
+    /// Toggle vertical look inversion in 3D Shooter.
+    ToggleInvertY,
+    /// Open the Display screen.
+    Display,
+    /// Close the Display screen.
+    CloseDisplay,
+    /// Toggle one boolean display setting (Show FPS, Fullscreen, `VSync`, 3D Shadows).
+    ToggleDisplay(DisplayToggle),
+    /// Step the 3D vertical field of view by this many steps.
+    ChangeFov(i32),
+    /// Put every display setting back to its default.
+    ResetDisplay,
     /// Open the Sound screen.
     Sound,
     /// Close the Sound screen.
@@ -130,6 +152,8 @@ impl Plugin for MenuPlugin {
         app.insert_resource(LocalProfile::load());
         app.insert_resource(LastAddress::load());
         app.insert_resource(Controls::load());
+        app.insert_resource(AimSettings::load());
+        app.insert_resource(DisplaySettings::load());
         app.insert_resource(VolumeSettings::load());
         app.insert_resource(UpdateSettings::load());
         app.init_resource::<UpdateState>();
@@ -138,6 +162,8 @@ impl Plugin for MenuPlugin {
             background::MenuBackgroundPlugin,
             main_menu::MainMenuPlugin,
             controls::ControlsMenuPlugin,
+            display::DisplayMenuPlugin,
+            fps::FpsOverlayPlugin,
             sound::SoundMenuPlugin,
             minigame_settings::MinigameSettingsMenuPlugin,
             emotes::EmotesMenuPlugin,
@@ -193,6 +219,7 @@ impl Plugin for MenuPlugin {
                     widgets::vote_skip_on_input.run_if(
                         not(any_with_component::<session_menu::SessionMenuScreen>)
                             .and_then(not(any_with_component::<controls::ControlsScreen>))
+                            .and_then(not(any_with_component::<display::DisplayScreen>))
                             .and_then(not(any_with_component::<sound::SoundScreen>)),
                     ),
                     widgets::update_skip_hints,
@@ -304,6 +331,16 @@ fn on_menu_button(
             slot: *slot,
             button: trigger.entity,
         }),
+        MenuButton::ChangeAimSensitivity(control, steps) => commands.queue(ChangeAimSensitivity {
+            control: *control,
+            steps: *steps,
+        }),
+        MenuButton::ToggleInvertY => commands.queue(ToggleInvertY),
+        MenuButton::Display => commands.queue(display::OpenDisplay),
+        MenuButton::CloseDisplay => commands.queue(display::CloseDisplay),
+        MenuButton::ToggleDisplay(toggle) => commands.queue(ToggleDisplay(*toggle)),
+        MenuButton::ChangeFov(steps) => commands.queue(ChangeFov(*steps)),
+        MenuButton::ResetDisplay => commands.queue(ResetDisplaySettings),
         MenuButton::MinigameSettings(game) => {
             commands.queue(minigame_settings::OpenMinigameSettings(*game));
         }
