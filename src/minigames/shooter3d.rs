@@ -6,6 +6,7 @@ pub mod config;
 pub mod movement;
 pub mod round;
 pub mod shooter_input;
+pub mod shots;
 mod visuals;
 
 pub use shooter_input::{LookAngles, ShooterInput};
@@ -84,6 +85,7 @@ impl Plugin for Shooter3dPlugin {
             body::BodyPlugin,
             shooter_input::ShooterInputPlugin,
             movement::MovementPlugin,
+            shots::ShotsPlugin,
             round::RoundPlugin,
         ));
         app.configure_sets(

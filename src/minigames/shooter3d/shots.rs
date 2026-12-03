@@ -1,0 +1,737 @@
+//! 3D paint balls: firing with cooldowns, broadcasting [`ShotFired`] messages, lag catch-up,
+//! stepping with gravity, and swept hit detection via Avian3d's [`SpatialQuery`].
+//!
+//! Paint balls are never replicated as entities: each peer simulates its own locally. The shooting
+//! peer spawns a cosmetic ball immediately (guarded against Lightyear rollback duplicates by
+//! `LastLocalShot`), while the host spawns an authoritative ball, broadcasts [`ShotFired`] to
+//! everyone else, decides hits and knockouts, and sends [`ShotHit`] back to the shooter for its
+//! HUD hit marker.
+
+use avian3d::prelude::*;
+use bevy::ecs::entity::EntityHashSet;
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use lightyear::prelude::client::RemoteTimeline;
+use lightyear::prelude::input::native::{ActionState, InputMarker};
+use lightyear::prelude::{server::ClientOf, *};
+use serde::{Deserialize, Serialize};
+
+use super::arena::ShooterLayer;
+use super::body::{Health, NextShot, Shooter, ShooterState, eye_position, look_direction};
+use super::config::{
+    FIRE_COOLDOWN_TICKS, MUZZLE_FORWARD_OFFSET, PAINT_BALL_GRAVITY, PAINT_BALL_MAX_TICKS,
+    PAINT_BALL_RADIUS, PAINT_BALL_SPEED, PLAYER_CAPSULE_LENGTH, PLAYER_RADIUS,
+};
+use super::round::{Scoreboard, apply_damage};
+use super::shooter_input::ShooterInput;
+use super::{PHASE, Shooter3dSystems};
+use crate::minigames::smoothing::PreviousTick;
+use crate::network::is_host;
+use crate::party::PartyStats;
+use crate::players::local_peer_id;
+
+/// The channel 3D Shooter shot and hit-confirmation messages travel on: reliable and unordered,
+/// since each shot carries its own starting tick and flies independently.
+pub struct Shooter3dChannel;
+
+/// Host to other peers: a player fired a paint ball. Sent to every remote client other than the
+/// shooter (who already spawned their own cosmetic ball).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct ShotFired {
+    /// Who fired it (also who it cannot hit).
+    pub shooter: PeerId,
+    /// The shooter's colour index, for tinting the paint ball even if they leave.
+    pub color: u8,
+    /// Where the ball starts in world space.
+    pub origin: Vec3,
+    /// Initial unit flight direction.
+    pub direction: Vec3,
+    /// The tick on which the shot was fired.
+    pub tick: Tick,
+}
+
+/// Host to shooting client: one of your paint balls hit an opponent, so flash the HUD hit marker.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShotHit {
+    /// Whether this hit knocked the target out.
+    pub knockout: bool,
+}
+
+/// Local only: triggered on the shooting peer when the host confirms their shot hit an opponent,
+/// so [`Shooter3dVisualsPlugin`](super::Shooter3dVisualsPlugin) can flash the HUD hit marker.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalHitConfirmed {
+    pub knockout: bool,
+}
+
+/// Local only: triggered when a paint ball splats against static arena geometry (walls, cover,
+/// platforms, ramps or floor).
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct PaintBallWallHit {
+    pub position: Vec3,
+    pub normal: Vec3,
+    pub color: u8,
+}
+
+/// Local only: triggered when a paint ball hits a player.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct PaintBallPlayerHit {
+    pub position: Vec3,
+    pub color: u8,
+}
+
+/// A paint ball in flight. Never replicated: every peer steps its own local entities, and only
+/// the host's `authoritative` balls deal damage or record knockouts.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct PaintBall {
+    pub shooter: PeerId,
+    pub color: u8,
+    pub velocity: Vec3,
+    pub ticks_left: u16,
+    pub authoritative: bool,
+}
+
+/// World-space position of a [`PaintBall`], smoothed between fixed ticks when rendered.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub struct PaintBallPosition(pub Vec3);
+
+impl Ease for PaintBallPosition {
+    fn interpolating_curve_unbounded(start: Self, end: Self) -> impl Curve<Self> {
+        FunctionCurve::new(Interval::UNIT, move |t| {
+            PaintBallPosition(start.0.lerp(end.0, t))
+        })
+    }
+}
+
+/// Joiners only: the latest tick for which this client already spawned a cosmetic ball for its
+/// own shooter, preventing duplicate balls when Lightyear rolls back and replays that tick.
+#[derive(Resource, Default, Debug)]
+struct LastLocalShot(Option<Tick>);
+
+/// Registers [`ShotFired`], [`ShotHit`], firing, lag catch-up, and swept paint-ball hit detection.
+pub struct ShotsPlugin;
+
+impl Plugin for ShotsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_channel::<Shooter3dChannel>(ChannelSettings {
+            mode: ChannelMode::UnorderedReliable(ReliableSettings::default()),
+            ..default()
+        })
+        .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<ShotFired>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<ShotHit>()
+            .add_direction(NetworkDirection::ServerToClient);
+
+        app.init_resource::<LastLocalShot>();
+        app.add_systems(OnEnter(PHASE), reset_last_local_shot);
+        app.add_systems(
+            FixedUpdate,
+            (
+                fire_shooters_host
+                    .in_set(Shooter3dSystems::Fire)
+                    .run_if(is_host),
+                fire_shooter_local
+                    .in_set(Shooter3dSystems::Fire)
+                    .run_if(not(is_host)),
+                step_paint_balls.in_set(Shooter3dSystems::MoveBalls),
+            )
+                .run_if(in_state(PHASE)),
+        );
+        app.add_systems(
+            Update,
+            (receive_shots, receive_hit_confirmations)
+                .run_if(in_state(PHASE).and_then(not(is_host))),
+        );
+    }
+}
+
+fn reset_last_local_shot(mut last: ResMut<LastLocalShot>) {
+    last.0 = None;
+}
+
+/// Where a shot leaves a player standing at capsule centre `body_center` aiming along `direction`.
+/// Starts slightly in front of the eye along the crosshair ray unless an arena surface is closer
+/// (preventing shots from clipping through a wall when pressed right up against it).
+pub fn muzzle_origin(spatial_query: &SpatialQuery, body_center: Vec3, direction: Vec3) -> Vec3 {
+    let eye = eye_position(body_center);
+    let Ok(dir) = Dir3::new(direction) else {
+        return eye;
+    };
+    let arena_filter = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
+    let ball_shape = Collider::sphere(PAINT_BALL_RADIUS);
+    let cast = ShapeCastConfig::from_max_distance(MUZZLE_FORWARD_OFFSET);
+    if spatial_query
+        .cast_shape(&ball_shape, eye, Quat::IDENTITY, dir, &cast, &arena_filter)
+        .is_some()
+    {
+        eye
+    } else {
+        eye + *dir * MUZZLE_FORWARD_OFFSET
+    }
+}
+
+/// Result of sweeping a paint ball from `start` to `end` against colliders.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SweepHit {
+    pub entity: Entity,
+    /// Fraction `0.0..=1.0` along the swept segment.
+    pub t: f32,
+    pub position: Vec3,
+    pub normal: Vec3,
+}
+
+/// Sweep a sphere of radius [`PAINT_BALL_RADIUS`] from `start` to `end` through Avian3d's
+/// [`SpatialQuery`], returning the earliest hit matching `filter`.
+pub fn sweep_ball(
+    spatial_query: &SpatialQuery,
+    ball_shape: &Collider,
+    start: Vec3,
+    end: Vec3,
+    filter: &SpatialQueryFilter,
+) -> Option<SweepHit> {
+    let delta = end - start;
+    let Ok((dir, length)) = Dir3::new_and_length(delta) else {
+        return None;
+    };
+    let cast = ShapeCastConfig::from_max_distance(length);
+    let hit = spatial_query.cast_shape(ball_shape, start, Quat::IDENTITY, dir, &cast, filter)?;
+    let t = (hit.distance / length).clamp(0.0, 1.0);
+    Some(SweepHit {
+        entity: hit.entity,
+        t,
+        position: start.lerp(end, t),
+        normal: hit.normal1,
+    })
+}
+
+/// Advance a paint ball by `(now - shot_tick).max(0)` fixed ticks of `dt` seconds, applying
+/// [`PAINT_BALL_GRAVITY`] each tick and testing against static arena colliders. Returns `None` if
+/// the shot already splatted on a wall/floor/cover or expired while in transit.
+pub fn catch_up_shot(
+    spatial_query: &SpatialQuery,
+    origin: Vec3,
+    mut velocity: Vec3,
+    shot_tick: Tick,
+    now: Tick,
+    dt: f32,
+) -> Option<(Vec3, Vec3, u16)> {
+    let ticks = (now - shot_tick).max(0) as u32;
+    if ticks >= u32::from(PAINT_BALL_MAX_TICKS) {
+        return None;
+    }
+    let mut position = origin;
+    let arena_filter = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
+    let ball_shape = Collider::sphere(PAINT_BALL_RADIUS);
+    for _ in 0..ticks {
+        velocity.y -= PAINT_BALL_GRAVITY * dt;
+        let next = position + velocity * dt;
+        if sweep_ball(spatial_query, &ball_shape, position, next, &arena_filter).is_some() {
+            return None;
+        }
+        position = next;
+    }
+    Some((position, velocity, PAINT_BALL_MAX_TICKS - ticks as u16))
+}
+
+fn spawn_paint_ball(commands: &mut Commands, origin: Vec3, ball: PaintBall) {
+    commands.spawn((
+        ball,
+        PaintBallPosition(origin),
+        PreviousTick(PaintBallPosition(origin)),
+        DespawnOnExit(PHASE),
+    ));
+}
+
+type RemoteShotLinks<'w, 's> = Query<
+    'w,
+    's,
+    (&'static RemoteId, &'static mut MessageSender<ShotFired>),
+    (With<ClientOf>, Without<Client>),
+>;
+
+type RemoteHitLinks<'w, 's> = Query<
+    'w,
+    's,
+    (&'static RemoteId, &'static mut MessageSender<ShotHit>),
+    (With<ClientOf>, Without<Client>),
+>;
+
+type HostShooter<'w> = (
+    &'w Shooter,
+    &'w Position,
+    &'w ShooterState,
+    &'w Health,
+    &'w mut NextShot,
+    Option<&'w ActionState<ShooterInput>>,
+);
+
+type LocalShooter<'w> = (
+    &'w Shooter,
+    &'w Position,
+    &'w ShooterState,
+    &'w Health,
+    &'w mut NextShot,
+    &'w ActionState<ShooterInput>,
+);
+
+/// Host only: fire alive shooters holding Fire whose cooldown is up, spawn authoritative balls,
+/// record [`PartyStats::record_shot_fired`], and broadcast [`ShotFired`] to other remote clients.
+fn fire_shooters_host(
+    timeline: Res<LocalTimeline>,
+    spatial_query: SpatialQuery,
+    mut party_stats: Option<ResMut<PartyStats>>,
+    mut shooters: Query<HostShooter>,
+    mut links: RemoteShotLinks,
+    mut commands: Commands,
+) {
+    let tick = timeline.tick();
+    for (shooter, pos, state, health, mut next_shot, input) in &mut shooters {
+        if !health.is_alive() {
+            continue;
+        }
+        let firing = input.is_some_and(|input| input.0.fire);
+        if !firing || !next_shot.ready(tick) {
+            continue;
+        }
+        next_shot.0 = Some(tick + FIRE_COOLDOWN_TICKS as i32);
+        let direction = look_direction(state.yaw, state.pitch);
+        let origin = muzzle_origin(&spatial_query, pos.0, direction);
+        let velocity = direction * PAINT_BALL_SPEED;
+        if let Some(stats) = party_stats.as_deref_mut() {
+            stats.record_shot_fired(shooter.owner);
+        }
+        spawn_paint_ball(
+            &mut commands,
+            origin,
+            PaintBall {
+                shooter: shooter.owner,
+                color: shooter.color,
+                velocity,
+                ticks_left: PAINT_BALL_MAX_TICKS,
+                authoritative: true,
+            },
+        );
+        let shot = ShotFired {
+            shooter: shooter.owner,
+            color: shooter.color,
+            origin,
+            direction,
+            tick,
+        };
+        for (remote_id, mut sender) in &mut links {
+            if remote_id.0 != shooter.owner {
+                sender.send::<Shooter3dChannel>(shot);
+            }
+        }
+    }
+}
+
+/// Joiners only: update predicted [`NextShot`] and spawn this player's own cosmetic ball at once,
+/// guarded by [`LastLocalShot`] so Lightyear rollback never spawns duplicates.
+fn fire_shooter_local(
+    timeline: Res<LocalTimeline>,
+    spatial_query: SpatialQuery,
+    mut last_shot: ResMut<LastLocalShot>,
+    mut shooter: Single<LocalShooter, With<InputMarker<ShooterInput>>>,
+    mut commands: Commands,
+) {
+    let tick = timeline.tick();
+    let (shooter, pos, state, health, ref mut next_shot, input) = *shooter;
+    if !health.is_alive() || !input.0.fire || !next_shot.ready(tick) {
+        return;
+    }
+    next_shot.0 = Some(tick + FIRE_COOLDOWN_TICKS as i32);
+    if last_shot.0.is_some_and(|last| tick <= last) {
+        return;
+    }
+    last_shot.0 = Some(tick);
+    let direction = look_direction(state.yaw, state.pitch);
+    let origin = muzzle_origin(&spatial_query, pos.0, direction);
+    let velocity = direction * PAINT_BALL_SPEED;
+    spawn_paint_ball(
+        &mut commands,
+        origin,
+        PaintBall {
+            shooter: shooter.owner,
+            color: shooter.color,
+            velocity,
+            ticks_left: PAINT_BALL_MAX_TICKS,
+            authoritative: false,
+        },
+    );
+}
+
+type RemoteShotReceivers<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut MessageReceiver<ShotFired>,
+        Option<&'static RemoteTimeline>,
+    ),
+    (With<Client>, Without<LinkOf>),
+>;
+
+/// Joiners only: spawn cosmetic paint balls for other players' shots received from the host,
+/// caught up to the host's timeline so lagged shots don't appear late.
+fn receive_shots(
+    fixed: Res<Time<Fixed>>,
+    spatial_query: SpatialQuery,
+    mut receivers: RemoteShotReceivers,
+    mut commands: Commands,
+) {
+    let dt = fixed.timestep().as_secs_f32();
+    for (mut receiver, remote_timeline) in &mut receivers {
+        let host_tick = remote_timeline.map(|timeline| timeline.tick());
+        for shot in receiver.receive() {
+            if !shot.origin.is_finite() || !shot.direction.is_finite() {
+                continue;
+            }
+            let Some(dir) = shot.direction.try_normalize() else {
+                continue;
+            };
+            let velocity = dir * PAINT_BALL_SPEED;
+            let (position, velocity, ticks_left) = match host_tick {
+                Some(now) => {
+                    match catch_up_shot(&spatial_query, shot.origin, velocity, shot.tick, now, dt) {
+                        Some(state) => state,
+                        None => continue,
+                    }
+                }
+                None => (shot.origin, velocity, PAINT_BALL_MAX_TICKS),
+            };
+            spawn_paint_ball(
+                &mut commands,
+                position,
+                PaintBall {
+                    shooter: shot.shooter,
+                    color: shot.color,
+                    velocity,
+                    ticks_left,
+                    authoritative: false,
+                },
+            );
+        }
+    }
+}
+
+type RemoteHitReceivers<'w, 's> =
+    Query<'w, 's, &'static mut MessageReceiver<ShotHit>, (With<Client>, Without<LinkOf>)>;
+
+/// Joiners only: forward host-confirmed [`ShotHit`] messages into local [`LocalHitConfirmed`]
+/// events for the HUD hit marker.
+fn receive_hit_confirmations(mut receivers: RemoteHitReceivers, mut commands: Commands) {
+    for mut receiver in &mut receivers {
+        for hit in receiver.receive() {
+            commands.trigger(LocalHitConfirmed {
+                knockout: hit.knockout,
+            });
+        }
+    }
+}
+
+#[derive(SystemParam)]
+struct HostHitBookkeeping<'w, 's> {
+    scoreboard: Option<Single<'w, 's, &'static mut Scoreboard>>,
+    party_stats: Option<ResMut<'w, PartyStats>>,
+    hit_links: RemoteHitLinks<'w, 's>,
+    local_client: Query<'w, 's, &'static LocalId, (With<Client>, With<Connected>)>,
+}
+
+/// Step every paint ball with gravity and test its swept segment against arena colliders and
+/// players. Authoritative balls (host) use Avian's [`SpatialQuery`] against both arena and player
+/// colliders and deal damage; cosmetic balls (joiners) use [`SpatialQuery`] against arena
+/// colliders and a capsule check against interpolated opponents.
+fn step_paint_balls(
+    time: Res<Time>,
+    spatial_query: SpatialQuery,
+    mut host: HostHitBookkeeping,
+    mut balls: Query<(Entity, &mut PaintBall, &mut PaintBallPosition)>,
+    mut shooters: Query<(Entity, &Shooter, &Position, &mut Health)>,
+    mut commands: Commands,
+) {
+    let dt = time.delta_secs();
+    let ball_shape = Collider::sphere(PAINT_BALL_RADIUS);
+    let arena_and_players = LayerMask::from([ShooterLayer::Arena, ShooterLayer::Player]);
+    let arena_only = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
+    let host_owner = local_peer_id(&host.local_client);
+
+    for (ball_entity, mut ball, mut position) in &mut balls {
+        if ball.ticks_left == 0 {
+            commands.entity(ball_entity).despawn();
+            continue;
+        }
+        ball.ticks_left -= 1;
+
+        let start = position.0;
+        ball.velocity.y -= PAINT_BALL_GRAVITY * dt;
+        let end = start + ball.velocity * dt;
+
+        if ball.authoritative {
+            let mut excluded = EntityHashSet::new();
+            for (entity, shooter, _, health) in &shooters {
+                if shooter.owner == ball.shooter || !health.is_alive() {
+                    excluded.insert(entity);
+                }
+            }
+            let filter = SpatialQueryFilter {
+                mask: arena_and_players,
+                excluded_entities: excluded,
+            };
+            match sweep_ball(&spatial_query, &ball_shape, start, end, &filter) {
+                Some(hit) => {
+                    commands.entity(ball_entity).despawn();
+                    if let Ok((_, target_shooter, _, mut health)) = shooters.get_mut(hit.entity) {
+                        commands.trigger(PaintBallPlayerHit {
+                            position: hit.position,
+                            color: ball.color,
+                        });
+                        let knocked_out = apply_damage(
+                            host.scoreboard.as_deref_mut().map(|board| &mut **board),
+                            &mut commands,
+                            target_shooter,
+                            &mut health,
+                            hit.position,
+                            ball.shooter,
+                        );
+                        if let Some(stats) = host.party_stats.as_deref_mut() {
+                            stats.record_shot_hit(ball.shooter, knocked_out);
+                        }
+                        if Some(ball.shooter) == host_owner {
+                            commands.trigger(LocalHitConfirmed {
+                                knockout: knocked_out,
+                            });
+                        } else {
+                            for (remote_id, mut sender) in &mut host.hit_links {
+                                if remote_id.0 == ball.shooter {
+                                    sender.send::<Shooter3dChannel>(ShotHit {
+                                        knockout: knocked_out,
+                                    });
+                                }
+                            }
+                        }
+                    } else {
+                        commands.trigger(PaintBallWallHit {
+                            position: hit.position,
+                            normal: hit.normal,
+                            color: ball.color,
+                        });
+                    }
+                }
+                None => {
+                    position.0 = end;
+                }
+            }
+        } else {
+            let wall = sweep_ball(&spatial_query, &ball_shape, start, end, &arena_only);
+            let player_hit = shooters
+                .iter()
+                .filter(|(_, shooter, _, health)| {
+                    shooter.owner != ball.shooter && health.is_alive()
+                })
+                .filter_map(|(_, _, pos, _)| {
+                    segment_hits_vertical_capsule(start, end, pos.0)
+                        .map(|t| (t, start.lerp(end, t)))
+                })
+                .min_by(|(a, _), (b, _)| a.total_cmp(b));
+
+            match (player_hit, wall) {
+                (Some((t_player, hit_pos)), Some(wall_hit)) if t_player <= wall_hit.t => {
+                    commands.entity(ball_entity).despawn();
+                    commands.trigger(PaintBallPlayerHit {
+                        position: hit_pos,
+                        color: ball.color,
+                    });
+                }
+                (Some((_, hit_pos)), None) => {
+                    commands.entity(ball_entity).despawn();
+                    commands.trigger(PaintBallPlayerHit {
+                        position: hit_pos,
+                        color: ball.color,
+                    });
+                }
+                (_, Some(wall_hit)) => {
+                    commands.entity(ball_entity).despawn();
+                    commands.trigger(PaintBallWallHit {
+                        position: wall_hit.position,
+                        normal: wall_hit.normal,
+                        color: ball.color,
+                    });
+                }
+                (None, None) => {
+                    position.0 = end;
+                }
+            }
+        }
+    }
+}
+
+/// Approximate swept-segment hit fraction against an upright player capsule (used only for
+/// cosmetic joiner balls against interpolated opponents that intentionally carry no `RigidBody`).
+fn segment_hits_vertical_capsule(start: Vec3, end: Vec3, capsule_center: Vec3) -> Option<f32> {
+    let half_seg = PLAYER_CAPSULE_LENGTH * 0.5;
+    let hit_radius = PLAYER_RADIUS + PAINT_BALL_RADIUS;
+    let delta = end - start;
+    // Check horizontal distance to the capsule axis, then clamp the Y coordinate onto the capsule's
+    // vertical spine segment to test exact capsule distance.
+    let seg_len_sq = delta.length_squared();
+    let mut best_t = None;
+    for step in 0..=4 {
+        let t = step as f32 / 4.0;
+        let p = start + delta * t;
+        let spine_y =
+            p.y.clamp(capsule_center.y - half_seg, capsule_center.y + half_seg);
+        let closest = Vec3::new(capsule_center.x, spine_y, capsule_center.z);
+        if p.distance_squared(closest) <= hit_radius * hit_radius {
+            best_t = Some(t);
+            break;
+        }
+    }
+    if best_t.is_none() && seg_len_sq > 1e-6 {
+        // Also check the exact closest approach in XZ to the vertical axis.
+        let d_xz = Vec2::new(delta.x, delta.z);
+        let d_xz_sq = d_xz.length_squared();
+        if d_xz_sq > 1e-6 {
+            let to_cap = Vec2::new(capsule_center.x - start.x, capsule_center.z - start.z);
+            let t = (to_cap.dot(d_xz) / d_xz_sq).clamp(0.0, 1.0);
+            let p = start + delta * t;
+            let spine_y =
+                p.y.clamp(capsule_center.y - half_seg, capsule_center.y + half_seg);
+            let closest = Vec3::new(capsule_center.x, spine_y, capsule_center.z);
+            if p.distance_squared(closest) <= hit_radius * hit_radius {
+                best_t = Some(t);
+            }
+        }
+    }
+    best_t
+}
+
+#[cfg(test)]
+mod tests {
+    use avian3d::prelude::*;
+    use bevy::ecs::entity::EntityHashSet;
+    use bevy::ecs::system::SystemState;
+    use bevy::prelude::*;
+    use lightyear::prelude::Tick;
+
+    use super::{catch_up_shot, sweep_ball};
+    use crate::minigames::shooter3d::arena::{COURTYARD, ShooterLayer, spawn_layout_colliders};
+    use crate::minigames::shooter3d::body::{
+        body_center_from_feet, player_collider, player_collision_layers,
+    };
+    use crate::minigames::shooter3d::config::{PAINT_BALL_RADIUS, PAINT_BALL_SPEED};
+    use crate::network::NetworkPlugin;
+    use crate::physics::PhysicsPlugin;
+
+    fn arena_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            NetworkPlugin,
+            PhysicsPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        app.world_mut().resource_mut::<Time<Physics>>().unpause();
+        spawn_layout_colliders(&mut app.world_mut().commands(), &COURTYARD);
+        app.update();
+        app.world_mut().run_schedule(FixedPostUpdate);
+        app
+    }
+
+    #[test]
+    fn spatial_query_shot_hits_player_capsule_stops_at_cover_and_ignores_shooter() {
+        let mut app = arena_app();
+        // Spawn a shooter at (-4, 0, 0) and a target at (+4, 0, 0) — the central cover block sits
+        // between them at x in [-1.5, 1.5], y in [0, 2.2], z in [-2.5, 2.5].
+        let shooter_pos = body_center_from_feet(Vec3::new(-4.0, 0.0, 0.0));
+        let target_pos = body_center_from_feet(Vec3::new(4.0, 0.0, 0.0));
+        let open_target_pos = body_center_from_feet(Vec3::new(-4.0, 0.0, -5.0));
+
+        let shooter = app
+            .world_mut()
+            .spawn((
+                RigidBody::Kinematic,
+                player_collider(),
+                player_collision_layers(),
+                Position(shooter_pos),
+                Rotation::IDENTITY,
+            ))
+            .id();
+        let covered_target = app
+            .world_mut()
+            .spawn((
+                RigidBody::Kinematic,
+                player_collider(),
+                player_collision_layers(),
+                Position(target_pos),
+                Rotation::IDENTITY,
+            ))
+            .id();
+        let open_target = app
+            .world_mut()
+            .spawn((
+                RigidBody::Kinematic,
+                player_collider(),
+                player_collision_layers(),
+                Position(open_target_pos),
+                Rotation::IDENTITY,
+            ))
+            .id();
+
+        app.update();
+        app.world_mut().run_schedule(FixedPostUpdate);
+
+        let mut sys = SystemState::<SpatialQuery>::new(app.world_mut());
+        let query = sys.get(app.world()).unwrap();
+        let ball = Collider::sphere(PAINT_BALL_RADIUS);
+        let mut excluded = EntityHashSet::new();
+        excluded.insert(shooter);
+        let filter = SpatialQueryFilter {
+            mask: LayerMask::from([ShooterLayer::Arena, ShooterLayer::Player]),
+            excluded_entities: excluded,
+        };
+
+        // 1. Shot starting inside the shooter aimed at the open target ignores the shooter and
+        //    hits the open target's capsule.
+        let hit = sweep_ball(&query, &ball, shooter_pos, open_target_pos, &filter)
+            .expect("should hit open target");
+        assert_eq!(hit.entity, open_target);
+
+        // 2. Shot aimed straight through the central cover stops on the cover, never reaching
+        //    the target behind it.
+        let blocked = sweep_ball(&query, &ball, shooter_pos, target_pos, &filter)
+            .expect("should hit central cover");
+        assert_ne!(blocked.entity, covered_target);
+        assert!(
+            blocked.position.x < -1.0,
+            "stopped on west face of central cover: {}",
+            blocked.position
+        );
+    }
+
+    #[test]
+    fn catch_up_shot_advances_with_gravity_and_stops_at_a_wall() {
+        let mut app = arena_app();
+        let mut sys = SystemState::<SpatialQuery>::new(app.world_mut());
+        let query = sys.get(app.world()).unwrap();
+        let dt = 1.0 / 128.0;
+
+        // Open-air shot caught up by 16 ticks (125 ms) moves forward and drops slightly from gravity.
+        let origin = Vec3::new(0.0, 2.0, -9.0);
+        let velocity = Vec3::new(PAINT_BALL_SPEED, 0.0, 0.0);
+        let (pos, vel, ticks_left) =
+            catch_up_shot(&query, origin, velocity, Tick(100), Tick(116), dt)
+                .expect("open shot should still be in flight");
+        assert!(pos.x > origin.x + 4.0, "moved forward: {pos}");
+        assert!(pos.y < origin.y, "dropped under gravity: {pos}");
+        assert!(vel.y < 0.0);
+        assert!(ticks_left < 384);
+
+        // Shot aimed straight into the nearby east wall (x = 16) splats during catch-up.
+        let near_wall = Vec3::new(14.0, 1.5, -9.0);
+        let splatted = catch_up_shot(&query, near_wall, velocity, Tick(100), Tick(132), dt);
+        assert!(splatted.is_none(), "should stop at the east wall");
+    }
+}

@@ -39,3 +39,18 @@ pub const MOUSE_SENSITIVITY: f32 = 0.0025;
 pub const STICK_LOOK_SPEED: f32 = 2.6;
 /// Gamepad right-stick deadzone (0 to 1).
 pub const STICK_LOOK_DEADZONE: f32 = 0.2;
+
+/// Starting and maximum hits a player can take before being knocked out.
+pub const MAX_HEALTH: u32 = 4;
+/// Fixed ticks between consecutive shots (`32` ticks at 128 Hz = 0.25 s).
+pub const FIRE_COOLDOWN_TICKS: u32 = 32;
+/// Initial speed of a fired paint ball (metres per second).
+pub const PAINT_BALL_SPEED: f32 = 42.0;
+/// Downward gravity acting on paint balls in flight (metres per second squared).
+pub const PAINT_BALL_GRAVITY: f32 = 9.0;
+/// Radius of a paint ball for both swept hit tests and rendering (metres).
+pub const PAINT_BALL_RADIUS: f32 = 0.10;
+/// Maximum lifetime of a paint ball in fixed ticks (`384` ticks at 128 Hz = 3 s).
+pub const PAINT_BALL_MAX_TICKS: u16 = 384;
+/// Forward offset from the eye along the aim ray where a paint ball spawns when unobstructed.
+pub const MUZZLE_FORWARD_OFFSET: f32 = 0.45;

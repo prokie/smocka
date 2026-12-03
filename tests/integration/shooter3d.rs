@@ -1,6 +1,7 @@
 //! 3D Shooter integration tests: starting the arena, player spawning/replication, walking,
-//! jumping, look angles, and abandoning when fewer than two players remain.
+//! jumping, look angles, firing, damage, knockouts, scoreboard, and abandoning.
 
+use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
 
 use avian3d::prelude::{Physics, PhysicsTime, Position, RigidBody};
@@ -9,8 +10,12 @@ use lightyear::prelude::{Interpolated, PeerId, Predicted};
 use smocka::minigames::Minigame;
 use smocka::minigames::countdown::StartTick;
 use smocka::minigames::shooter3d::arena::{ArenaCollider, COURTYARD};
-use smocka::minigames::shooter3d::body::{Shooter, ShooterState, normalize_angle};
-use smocka::minigames::shooter3d::round::Shooter3dRules;
+use smocka::minigames::shooter3d::body::{
+    Health, Shooter, ShooterKnockedOut, ShooterState, body_center_from_feet, normalize_angle,
+};
+use smocka::minigames::shooter3d::config::MAX_HEALTH;
+use smocka::minigames::shooter3d::round::{Scoreboard, Shooter3dRules};
+use smocka::minigames::shooter3d::shots::LocalHitConfirmed;
 use smocka::minigames::shooter3d::{LookAngles, PHASE};
 use smocka::session::SessionPhase;
 
@@ -45,19 +50,20 @@ fn joiners(owner: PeerId) -> bool {
     matches!(owner, PeerId::Netcode(_))
 }
 
-fn shooters(app: &mut TestApp) -> Vec<(PeerId, Vec3, ShooterState, bool, bool)> {
+fn shooters(app: &mut TestApp) -> Vec<(PeerId, Vec3, ShooterState, Health, bool, bool)> {
     app.0
         .world_mut()
         .query::<(
             &Shooter,
             &Position,
             &ShooterState,
+            &Health,
             Has<Predicted>,
             Has<RigidBody>,
         )>()
         .iter(app.0.world())
-        .map(|(shooter, pos, state, predicted, has_body)| {
-            (shooter.owner, pos.0, *state, predicted, has_body)
+        .map(|(shooter, pos, state, health, predicted, has_body)| {
+            (shooter.owner, pos.0, *state, *health, predicted, has_body)
         })
         .collect()
 }
@@ -68,8 +74,24 @@ fn shooter_of(
 ) -> Option<(Vec3, ShooterState)> {
     shooters(app)
         .into_iter()
-        .find(|(owner, _, _, _, _)| is_owner(*owner))
-        .map(|(_, pos, state, _, _)| (pos, state))
+        .find(|(owner, _, _, _, _, _)| is_owner(*owner))
+        .map(|(_, pos, state, _, _, _)| (pos, state))
+}
+
+fn health_of(app: &mut TestApp, is_owner: impl Fn(PeerId) -> bool) -> Option<u32> {
+    shooters(app)
+        .into_iter()
+        .find(|(owner, _, _, _, _, _)| is_owner(*owner))
+        .map(|(_, _, _, health, _, _)| health.remaining)
+}
+
+fn scoreboard(app: &mut TestApp) -> Option<Scoreboard> {
+    app.0
+        .world_mut()
+        .query::<&Scoreboard>()
+        .iter(app.0.world())
+        .next()
+        .cloned()
 }
 
 fn hold(app: &mut TestApp, key: KeyCode) {
@@ -84,6 +106,13 @@ fn release(app: &mut TestApp, key: KeyCode) {
         .world_mut()
         .resource_mut::<ButtonInput<KeyCode>>()
         .release(key);
+}
+
+fn hold_mouse(app: &mut TestApp, button: MouseButton) {
+    app.0
+        .world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .press(button);
 }
 
 /// Start a host and joiner in 3D Shooter with zero countdown, once both see both shooters.
@@ -102,6 +131,7 @@ fn shooter3d_pair() -> (TestApp, TestApp) {
                 && has_start_tick(app)
                 && arena_colliders(app) == expected_colliders
                 && shooters(app).len() == 2
+                && scoreboard(app).is_some()
         })
     });
     (host, client)
@@ -130,7 +160,7 @@ fn host_and_joiner_reach_shooter3d_and_abandon_when_joiner_leaves() {
     assert!(!physics_paused(&client));
 
     // Joiner predicts its own body (with RigidBody) and interpolates the host's (without RigidBody).
-    for (owner, _, _, predicted, has_body) in shooters(&mut client) {
+    for (owner, _, _, _, predicted, has_body) in shooters(&mut client) {
         assert_eq!(predicted, joiners(owner), "{owner:?}");
         assert_eq!(has_body, joiners(owner), "{owner:?}");
     }
@@ -207,4 +237,87 @@ fn setting_a_look_angle_on_the_joiner_turns_its_body_on_the_host() {
     // Also verify the host isn't moved by the joiner's look angle.
     let (_, host_state) = shooter_of(&mut host, hosts).unwrap();
     assert!(normalize_angle(host_state.yaw - target_yaw).abs() > 0.1);
+}
+
+#[test]
+fn joiner_shooting_the_host_reduces_health_confirms_hits_and_knocks_it_out() {
+    #[derive(Resource, Default)]
+    struct KnockoutsSeen(u32);
+
+    #[derive(Resource, Default)]
+    struct HitConfirmations {
+        hits: u32,
+        knockouts: u32,
+    }
+
+    let (mut host, mut client) = shooter3d_pair();
+    host.0.init_resource::<KnockoutsSeen>();
+    host.0.add_observer(
+        |_trigger: On<ShooterKnockedOut>, mut seen: ResMut<KnockoutsSeen>| {
+            seen.0 += 1;
+        },
+    );
+    client.0.init_resource::<HitConfirmations>();
+    client.0.add_observer(
+        |trigger: On<LocalHitConfirmed>, mut hits: ResMut<HitConfirmations>| {
+            hits.hits += 1;
+            if trigger.event().knockout {
+                hits.knockouts += 1;
+            }
+        },
+    );
+
+    // Place host and joiner 6 m apart in the open north lane (z = -9.5 is clear of all cover).
+    let host_pos = body_center_from_feet(Vec3::new(-3.0, 0.0, -9.5));
+    let joiner_pos = body_center_from_feet(Vec3::new(3.0, 0.0, -9.5));
+    for app in [&mut host, &mut client] {
+        let world = app.0.world_mut();
+        let mut query = world.query::<(&Shooter, &mut Position)>();
+        for (shooter, mut pos) in query.iter_mut(world) {
+            pos.0 = if hosts(shooter.owner) {
+                host_pos
+            } else {
+                joiner_pos
+            };
+        }
+    }
+
+    // Aim joiner straight toward -X (yaw = +pi/2) and hold left mouse button to fire.
+    client
+        .0
+        .world_mut()
+        .resource_mut::<LookAngles>()
+        .set(FRAC_PI_2, 0.0);
+    hold_mouse(&mut client, MouseButton::Left);
+
+    // First verify health drops below MAX_HEALTH on both peers.
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| health_of(app, hosts).is_some_and(|hp| hp < MAX_HEALTH))
+    });
+
+    // Keep firing until the host is knocked out (0 hp) and scoreboard + hit markers update.
+    update_until(&mut [&mut host, &mut client], |apps| {
+        let knocked_out_everywhere = apps.iter_mut().all(|app| health_of(app, hosts) == Some(0));
+        let board_updated = apps.iter_mut().all(|app| {
+            scoreboard(app).is_some_and(|board| {
+                board
+                    .entries
+                    .iter()
+                    .any(|e| joiners(e.player) && e.knockouts == 1)
+                    && board
+                        .entries
+                        .iter()
+                        .any(|e| hosts(e.player) && e.deaths == 1)
+            })
+        });
+        let hit_confirmed = apps[1].0.world().resource::<HitConfirmations>().knockouts == 1;
+        knocked_out_everywhere && board_updated && hit_confirmed
+    });
+
+    assert_eq!(host.0.world().resource::<KnockoutsSeen>().0, 1);
+    assert_eq!(
+        client.0.world().resource::<HitConfirmations>().hits,
+        MAX_HEALTH
+    );
 }

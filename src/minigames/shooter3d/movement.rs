@@ -9,7 +9,7 @@ use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::*;
 
 use super::arena::ShooterLayer;
-use super::body::{Shooter, ShooterState};
+use super::body::{Health, Shooter, ShooterState};
 use super::config::{
     GRAVITY, GROUND_PROBE_DISTANCE, JUMP_SPEED, MAX_SLOPE_ANGLE, PLAYER_HEIGHT, PLAYER_RADIUS,
     RAMP_SNAP_DISTANCE, WALK_SPEED,
@@ -214,6 +214,7 @@ type ReadShooter<'w, 's> = Query<
         &'static Position,
         &'static LinearVelocity,
         &'static ShooterState,
+        &'static Health,
         &'static Collider,
         Option<&'static ActionState<ShooterInput>>,
     ),
@@ -243,7 +244,10 @@ fn move_shooters(
     let updates: Vec<(Entity, Vec3, Quat, Vec3, ShooterState)> = {
         let (move_and_slide, shooters) = params.p0();
         let mut results = Vec::new();
-        for (entity, _shooter, pos, vel, state, collider, input) in &shooters {
+        for (entity, _shooter, pos, vel, state, health, collider, input) in &shooters {
+            if !health.is_alive() {
+                continue;
+            }
             let input = input.map(|i| i.0).unwrap_or_default();
             let (next_pos, next_rot, next_vel, next_state) = step_player(
                 &move_and_slide,
@@ -277,13 +281,14 @@ type ReadSimulatedForSep<'w, 's> = Query<
         Entity,
         &'static Shooter,
         &'static Position,
+        &'static Health,
         &'static Collider,
     ),
     Without<Interpolated>,
 >;
 
 type ReadInterpolatedForSep<'w, 's> =
-    Query<'w, 's, &'static Position, (With<Shooter>, With<Interpolated>)>;
+    Query<'w, 's, (&'static Position, &'static Health), (With<Shooter>, With<Interpolated>)>;
 
 type WritePositions<'w, 's> =
     Query<'w, 's, &'static mut Position, (With<Shooter>, Without<Interpolated>)>;
@@ -305,12 +310,17 @@ fn separate_shooters(mut params: ParamSet<(SeparationRead, WritePositions)>) {
         let (move_and_slide, simulated, interpolated) = params.p0();
         let mut players: Vec<(PeerId, Entity, Vec3, Collider)> = simulated
             .iter()
-            .map(|(entity, shooter, pos, collider)| {
+            .filter(|(_, _, _, health, _)| health.is_alive())
+            .map(|(entity, shooter, pos, _, collider)| {
                 (shooter.owner, entity, pos.0, collider.clone())
             })
             .collect();
         players.sort_by_key(|(owner, _, _, _)| *owner);
-        let others: Vec<Vec3> = interpolated.iter().map(|pos| pos.0).collect();
+        let others: Vec<Vec3> = interpolated
+            .iter()
+            .filter(|(_, health)| health.is_alive())
+            .map(|(pos, _)| pos.0)
+            .collect();
 
         if players.len() < 2 && others.is_empty() {
             return;

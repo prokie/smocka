@@ -1,5 +1,8 @@
-//! Local-only 3D visuals for 3D Shooter: first-person camera and gun, cursor grab, lighting, sky,
-//! arena meshes, opponent capsules with visors, and floating name tags.
+//! Local-only 3D visuals and HUD for 3D Shooter: first-person camera and gun, cursor grab,
+//! lighting, sky, arena meshes, opponent capsules with visors, floating name tags, paint balls,
+//! crosshair, hit marker, and health bar.
+
+use std::f32::consts::FRAC_PI_4;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
 use avian3d::prelude::{Position, Rotation};
@@ -12,11 +15,15 @@ use lightyear::prelude::{Client, Connected, LocalId};
 
 use super::PHASE;
 use super::arena::{ArenaLayout, BlockKind, COURTYARD, Ramp};
-use super::body::Shooter;
-use super::config::{EYE_HEIGHT, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS};
+use super::body::{Health, Shooter};
+use super::config::{
+    EYE_HEIGHT, MAX_HEALTH, PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
+};
 use super::shooter_input::{LookAngles, ShooterInput};
+use super::shots::{LocalHitConfirmed, PaintBall, PaintBallPosition};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::menu::MenuOverlay;
+use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
 
 const SKY_COLOR: Color = Color::srgb(0.50, 0.76, 0.95);
@@ -34,10 +41,16 @@ const SUN_ILLUMINANCE: f32 = 12_000.0;
 const EYE_OFFSET_Y: f32 = EYE_HEIGHT - PLAYER_HEIGHT * 0.5;
 /// Height above a player's capsule centre where their floating name tag is anchored.
 const NAME_TAG_HEIGHT: f32 = PLAYER_HEIGHT * 0.5 + 0.35;
+/// How long the HUD hit marker flashes after a confirmed hit (seconds).
+const HIT_MARKER_DURATION: f32 = 0.18;
 
 /// Marker on opponent [`Shooter`] entities once their 3D capsule mesh and visor have been attached.
 #[derive(Component)]
 struct ShooterVisual;
+
+/// Marker on [`PaintBall`] entities once their 3D sphere mesh has been attached.
+#[derive(Component)]
+struct PaintBallVisual;
 
 /// Floating UI name tag tracking a remote [`Shooter`] entity.
 #[derive(Component)]
@@ -45,18 +58,48 @@ struct NameTag {
     target: Entity,
 }
 
+/// One segment of the HUD health bar (`index` from `0` to `MAX_HEALTH - 1`).
+#[derive(Component)]
+struct HealthPip(u32);
+
+/// Marker on the HUD hit-marker ticks.
+#[derive(Component)]
+struct HitMarkerTick;
+
+/// Local only: countdown timer for the HUD hit-marker flash.
+#[derive(Resource, Default)]
+struct HitMarkerState {
+    remaining: f32,
+    knockout: bool,
+}
+
 /// Spawns the 3D camera, directional sun with shadows, ambient light, arena meshes, opponent
-/// capsules, and manages cursor grab while in [`PHASE`]. Kept separate from
+/// capsules, paint balls, HUD, and manages cursor grab while in [`PHASE`]. Kept separate from
 /// [`Shooter3dPlugin`](super::Shooter3dPlugin) so headless tests never touch rendering or windows.
 pub struct Shooter3dVisualsPlugin;
 
 impl Plugin for Shooter3dVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(PHASE), spawn_arena_visuals);
-        app.add_systems(OnExit(PHASE), release_cursor);
+        app.init_resource::<HitMarkerState>();
+        app.add_observer(on_local_hit_confirmed);
+        app.add_systems(OnEnter(PHASE), (spawn_arena_visuals, spawn_hud));
+        app.add_systems(OnExit(PHASE), (release_cursor, reset_hit_marker));
+        app.add_systems(
+            FixedFirst,
+            remember_previous_tick::<PaintBallPosition>.run_if(in_state(PHASE)),
+        );
         app.add_systems(
             Update,
-            (sync_cursor_grab, attach_opponent_visuals).run_if(in_state(PHASE)),
+            (
+                sync_cursor_grab,
+                attach_opponent_visuals,
+                sync_opponent_visibility,
+                attach_paint_ball_visuals,
+                sync_paint_ball_transforms,
+                update_health_hud,
+                update_hit_marker,
+            )
+                .run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
@@ -72,6 +115,15 @@ impl Plugin for Shooter3dVisualsPlugin {
                 .run_if(in_state(PHASE)),
         );
     }
+}
+
+fn on_local_hit_confirmed(trigger: On<LocalHitConfirmed>, mut marker: ResMut<HitMarkerState>) {
+    marker.remaining = HIT_MARKER_DURATION;
+    marker.knockout = trigger.event().knockout;
+}
+
+fn reset_hit_marker(mut marker: ResMut<HitMarkerState>) {
+    *marker = HitMarkerState::default();
 }
 
 /// Grab the cursor while actively playing in a focused window with no overlay menu open; release
@@ -155,6 +207,145 @@ fn spawn_arena_visuals(
     ));
 
     spawn_layout_meshes(&mut commands, &mut meshes, &mut materials, &COURTYARD);
+}
+
+/// Spawn the FPS HUD: centre crosshair, diagonal hit-marker ticks (hidden until a hit lands), and
+/// bottom-left health pips.
+fn spawn_hud(mut commands: Commands) {
+    // Full-screen centred overlay for crosshair + hit marker.
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100.0),
+                height: percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            DespawnOnExit(PHASE),
+        ))
+        .with_children(|center| {
+            center
+                .spawn(Node {
+                    width: px(32.0),
+                    height: px(32.0),
+                    ..default()
+                })
+                .with_children(|reticle| {
+                    // Four crosshair arms (left, right, top, bottom) around a 4 px centre gap.
+                    for (left, top, width, height) in [
+                        (4.0, 15.0, 8.0, 2.0),
+                        (20.0, 15.0, 8.0, 2.0),
+                        (15.0, 4.0, 2.0, 8.0),
+                        (15.0, 20.0, 2.0, 8.0),
+                    ] {
+                        reticle.spawn((
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(left),
+                                top: px(top),
+                                width: px(width),
+                                height: px(height),
+                                ..default()
+                            },
+                            BackgroundColor(Color::WHITE),
+                            Outline::new(px(1.0), Val::ZERO, Color::srgba(0.0, 0.0, 0.0, 0.7)),
+                        ));
+                    }
+
+                    // Diagonal X hit-marker ticks (hidden until `LocalHitConfirmed`).
+                    for (left, top, angle) in [
+                        (6.0, 6.0, FRAC_PI_4),
+                        (18.0, 6.0, -FRAC_PI_4),
+                        (6.0, 18.0, -FRAC_PI_4),
+                        (18.0, 18.0, FRAC_PI_4),
+                    ] {
+                        reticle.spawn((
+                            HitMarkerTick,
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(left),
+                                top: px(top),
+                                width: px(8.0),
+                                height: px(2.5),
+                                ..default()
+                            },
+                            UiTransform::from_rotation(Rot2::radians(angle)),
+                            BackgroundColor(Color::WHITE),
+                            Visibility::Hidden,
+                        ));
+                    }
+                });
+        });
+
+    // Bottom-left segmented health bar (above the "Esc: menu" hint).
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(20.0),
+                bottom: px(36.0),
+                column_gap: px(6.0),
+                padding: UiRect::all(px(8.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.65)),
+            DespawnOnExit(PHASE),
+        ))
+        .with_children(|bar| {
+            for index in 0..MAX_HEALTH {
+                bar.spawn((
+                    HealthPip(index),
+                    Node {
+                        width: px(26.0),
+                        height: px(12.0),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgb(0.28, 0.82, 0.45)),
+                ));
+            }
+        });
+}
+
+fn update_health_hud(
+    local_health: Option<Single<&Health, With<InputMarker<ShooterInput>>>>,
+    mut pips: Query<(&HealthPip, &mut BackgroundColor)>,
+) {
+    let remaining = local_health.map_or(0, |h| h.remaining);
+    let fill = match remaining {
+        0..=1 => Color::srgb(0.92, 0.28, 0.28),
+        2 => Color::srgb(0.95, 0.72, 0.22),
+        _ => Color::srgb(0.28, 0.82, 0.45),
+    };
+    let empty = Color::srgba(1.0, 1.0, 1.0, 0.16);
+    for (pip, mut color) in &mut pips {
+        color.0 = if pip.0 < remaining { fill } else { empty };
+    }
+}
+
+fn update_hit_marker(
+    time: Res<Time>,
+    mut marker: ResMut<HitMarkerState>,
+    mut ticks: Query<(&mut Visibility, &mut BackgroundColor), With<HitMarkerTick>>,
+) {
+    if marker.remaining > 0.0 {
+        marker.remaining = (marker.remaining - time.delta_secs()).max(0.0);
+    }
+    let visible = marker.remaining > 0.0;
+    let tint = if marker.knockout {
+        Color::srgb(1.0, 0.30, 0.30)
+    } else {
+        Color::WHITE
+    };
+    for (mut visibility, mut color) in &mut ticks {
+        *visibility = if visible {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        color.0 = tint;
+    }
 }
 
 type LocalPlayerTransform<'w, 's> =
@@ -246,12 +437,59 @@ fn attach_opponent_visuals(
     }
 }
 
-/// Project each opponent's head position into screen coordinates for its floating [`NameTag`],
-/// hiding it when behind the camera and despawning it once the opponent leaves.
+/// Hide knocked-out opponents' capsules until they respawn.
+fn sync_opponent_visibility(mut opponents: Query<(&Health, &mut Visibility), With<ShooterVisual>>) {
+    for (health, mut visibility) in &mut opponents {
+        *visibility = if health.is_alive() {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+/// Attach a bright sphere mesh in the shooter's colour to every newly spawned [`PaintBall`].
+fn attach_paint_ball_visuals(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    balls: Query<(Entity, &PaintBall, &PaintBallPosition), Without<PaintBallVisual>>,
+) {
+    for (entity, ball, position) in &balls {
+        let color = player_color(ball.color);
+        let mesh = meshes.add(Sphere::new(PAINT_BALL_RADIUS));
+        let material = materials.add(StandardMaterial {
+            base_color: color,
+            unlit: true,
+            ..default()
+        });
+        commands.entity(entity).insert((
+            PaintBallVisual,
+            Mesh3d(mesh),
+            MeshMaterial3d(material),
+            Transform::from_translation(position.0),
+        ));
+    }
+}
+
+/// Smoothly interpolate each [`PaintBall`]'s rendered `Transform` between fixed ticks.
+fn sync_paint_ball_transforms(
+    fixed: Res<Time<Fixed>>,
+    mut balls: Query<Smoothed<PaintBallPosition>, With<PaintBallVisual>>,
+) {
+    let overstep = fixed.overstep_fraction();
+    for (current, previous, mut transform) in &mut balls {
+        transform.translation = smoothed(current, previous, overstep).0;
+    }
+}
+
+/// Project each alive opponent's head position into screen coordinates for its floating
+/// [`NameTag`], hiding it when knocked out or behind the camera and despawning it once the
+/// opponent leaves.
 fn update_name_tags(
     mut commands: Commands,
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
-    targets: Query<&GlobalTransform, With<Shooter>>,
+    targets: Query<(&GlobalTransform, &Health), With<Shooter>>,
     mut tags: Query<(Entity, &NameTag, &mut Node, &mut Visibility)>,
 ) {
     let Some(camera) = camera else {
@@ -259,10 +497,14 @@ fn update_name_tags(
     };
     let (camera, camera_transform) = *camera;
     for (tag_entity, tag, mut node, mut visibility) in &mut tags {
-        let Ok(target_transform) = targets.get(tag.target) else {
+        let Ok((target_transform, health)) = targets.get(tag.target) else {
             commands.entity(tag_entity).despawn();
             continue;
         };
+        if !health.is_alive() {
+            *visibility = Visibility::Hidden;
+            continue;
+        }
         let head = target_transform.translation() + Vec3::Y * NAME_TAG_HEIGHT;
         match camera.world_to_viewport(camera_transform, head) {
             Ok(screen_pos) => {

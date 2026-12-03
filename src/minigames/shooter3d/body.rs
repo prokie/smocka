@@ -15,10 +15,57 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::arena::{COURTYARD, ShooterLayer};
-use super::config::{MAX_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS};
+use super::config::{
+    EYE_HEIGHT, MAX_HEALTH, MAX_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
+};
 use crate::minigames::outcome::Participants;
 use crate::network::is_host;
 use crate::players::{Player, local_peer_id};
+
+/// Local only: triggered when a shooter is knocked out (health hits zero) so visual and audio
+/// effects can react.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct ShooterKnockedOut {
+    pub victim: PeerId,
+    pub shooter: PeerId,
+    pub position: Vec3,
+    pub color: u8,
+}
+
+/// How many hits this shooter can still take before being knocked out. Authoritative on the host,
+/// replicated to everyone (never predicted: only the host decides hits).
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Health {
+    pub remaining: u32,
+    pub max: u32,
+}
+
+impl Health {
+    /// Full health for a player that takes `max` hits to knock out.
+    pub const fn full(max: u32) -> Self {
+        Self {
+            remaining: max,
+            max,
+        }
+    }
+
+    /// Whether the player is still up and fighting.
+    pub const fn is_alive(self) -> bool {
+        self.remaining > 0
+    }
+}
+
+/// The earliest tick on which this shooter may fire again (`None` before its first shot).
+/// Predicted by the shooter's owner so client and host share the exact same fire rate.
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NextShot(pub Option<Tick>);
+
+impl NextShot {
+    /// Whether the shooter is off cooldown on `tick`.
+    pub fn ready(self, tick: Tick) -> bool {
+        self.0.is_none_or(|next| tick >= next)
+    }
+}
 
 /// Who plays this shooter. Set once at spawn, copied from [`Player`] so it keeps its identity even
 /// if the player disconnects mid-round.
@@ -105,6 +152,16 @@ pub fn body_center_from_feet(feet: Vec3) -> Vec3 {
     feet + Vec3::Y * (PLAYER_HEIGHT * 0.5)
 }
 
+/// Eye position in world space for a player whose capsule centre is at `body_center`.
+pub fn eye_position(body_center: Vec3) -> Vec3 {
+    body_center + Vec3::Y * (EYE_HEIGHT - PLAYER_HEIGHT * 0.5)
+}
+
+/// Unit aim direction in world space for `(yaw, pitch)`.
+pub fn look_direction(yaw: f32, pitch: f32) -> Vec3 {
+    Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z
+}
+
 /// The capsule collider shared by every simulated player body.
 pub fn player_collider() -> Collider {
     Collider::capsule(PLAYER_RADIUS, PLAYER_CAPSULE_LENGTH)
@@ -125,6 +182,8 @@ impl Plugin for BodyPlugin {
             .replicate()
             .predict()
             .add_linear_interpolation();
+        app.component::<Health>().replicate();
+        app.component::<NextShot>().replicate().predict();
 
         app.add_systems(OnEnter(PHASE), spawn_shooters.run_if(is_host));
         app.add_observer(attach_predicted_physics);
@@ -179,31 +238,39 @@ fn spawn_shooters(
         let state = ShooterState::facing_center(spawn);
         let center = body_center_from_feet(spawn);
         commands.spawn((
-            Shooter {
-                owner,
-                name: player.name.clone(),
-                color: player.color,
-            },
-            state,
-            RigidBody::Kinematic,
-            CustomPositionIntegration,
-            player_collider(),
-            player_collision_layers(),
-            Position(center),
-            Rotation(Quat::from_rotation_y(state.yaw)),
-            LinearVelocity::ZERO,
-            AngularVelocity::ZERO,
-            DespawnOnExit(PHASE),
-            Replicate::to_clients(NetworkTarget::All),
-            PredictionTarget::to_clients(NetworkTarget::Single(owner)),
-            InterpolationTarget::to_clients(NetworkTarget::from_exclude(
-                [Some(owner), host].into_iter().flatten(),
-            )),
-            // Despawned when its player's client disconnects.
-            ControlledBy {
-                owner: link.owner,
-                lifetime: Lifetime::default(),
-            },
+            (
+                Shooter {
+                    owner,
+                    name: player.name.clone(),
+                    color: player.color,
+                },
+                state,
+                Health::full(MAX_HEALTH),
+                NextShot::default(),
+            ),
+            (
+                RigidBody::Kinematic,
+                CustomPositionIntegration,
+                player_collider(),
+                player_collision_layers(),
+                Position(center),
+                Rotation(Quat::from_rotation_y(state.yaw)),
+                LinearVelocity::ZERO,
+                AngularVelocity::ZERO,
+            ),
+            (
+                DespawnOnExit(PHASE),
+                Replicate::to_clients(NetworkTarget::All),
+                PredictionTarget::to_clients(NetworkTarget::Single(owner)),
+                InterpolationTarget::to_clients(NetworkTarget::from_exclude(
+                    [Some(owner), host].into_iter().flatten(),
+                )),
+                // Despawned when its player's client disconnects.
+                ControlledBy {
+                    owner: link.owner,
+                    lifetime: Lifetime::default(),
+                },
+            ),
         ));
     }
 }
