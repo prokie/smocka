@@ -15,9 +15,14 @@ pub use visuals::Shooter3dVisualsPlugin;
 use bevy::prelude::*;
 
 use super::countdown::has_started;
+use super::settings::{Setting, SettingId};
 use super::{Minigame, MinigameInfo};
 use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
+use config::{
+    KNOCKOUTS_TO_WIN, MAX_KNOCKOUTS_TO_WIN, MAX_TIME_LIMIT_MINUTES, MIN_KNOCKOUTS_TO_WIN,
+    MIN_TIME_LIMIT_MINUTES, TIME_LIMIT_LABELS, TIME_LIMIT_MINUTES,
+};
 
 /// The phase 3D Shooter is played in.
 pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Shooter3d);
@@ -29,7 +34,22 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: arena::COURTYARD.spawns.len(),
     thumbnail: arena::COURTYARD.thumbnail,
-    settings: &[],
+    settings: &[
+        Setting {
+            name: "Knockouts to win",
+            min: MIN_KNOCKOUTS_TO_WIN,
+            max: MAX_KNOCKOUTS_TO_WIN,
+            default: KNOCKOUTS_TO_WIN,
+            labels: &[],
+        },
+        Setting {
+            name: "Time limit",
+            min: MIN_TIME_LIMIT_MINUTES,
+            max: MAX_TIME_LIMIT_MINUTES,
+            default: TIME_LIMIT_MINUTES,
+            labels: &TIME_LIMIT_LABELS,
+        },
+    ],
     controls: &[
         ControlInfo {
             verb: Verb::Up,
@@ -57,6 +77,12 @@ pub const INFO: MinigameInfo = MinigameInfo {
         },
     ],
 };
+
+/// How many knockouts win a round, picked by the host (see [`settings`](super::settings)).
+pub const KNOCKOUTS_TO_WIN_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 0);
+
+/// Round time limit in minutes, picked by the host (see [`settings`](super::settings)).
+pub const TIME_LIMIT_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 1);
 
 /// The order 3D Shooter's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]

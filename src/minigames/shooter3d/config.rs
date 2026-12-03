@@ -1,5 +1,7 @@
 //! Tunable constants for 3D Shooter (in metres, radians and seconds, Y-up).
 
+use std::time::Duration;
+
 /// Half the playable arena's width along X (metres).
 pub const ARENA_HALF_X: f32 = 16.0;
 /// Half the playable arena's depth along Z (metres).
@@ -54,3 +56,20 @@ pub const PAINT_BALL_RADIUS: f32 = 0.10;
 pub const PAINT_BALL_MAX_TICKS: u16 = 384;
 /// Forward offset from the eye along the aim ray where a paint ball spawns when unobstructed.
 pub const MUZZLE_FORWARD_OFFSET: f32 = 0.45;
+
+/// How long a knocked-out player waits before respawning.
+pub const RESPAWN_DELAY: Duration = Duration::from_secs(2);
+/// How long a freshly respawned player is protected from incoming paint-ball damage.
+pub const SPAWN_SHIELD_DURATION: Duration = Duration::from_millis(1_500);
+
+/// Default knockouts needed to win a round.
+pub const KNOCKOUTS_TO_WIN: u32 = 10;
+pub const MIN_KNOCKOUTS_TO_WIN: u32 = 5;
+pub const MAX_KNOCKOUTS_TO_WIN: u32 = 20;
+
+/// Default round time limit (minutes).
+pub const TIME_LIMIT_MINUTES: u32 = 3;
+pub const MIN_TIME_LIMIT_MINUTES: u32 = 2;
+pub const MAX_TIME_LIMIT_MINUTES: u32 = 5;
+/// Lobby picker labels for each time-limit value (`2..=5`).
+pub const TIME_LIMIT_LABELS: [&str; 4] = ["2 min", "3 min", "4 min", "5 min"];

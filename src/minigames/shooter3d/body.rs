@@ -1,4 +1,5 @@
-//! Each player's 3D figure in the arena.
+//! Each player's 3D figure in the arena: spawning, respawning, spawn shield, and teleport-safe
+//! interpolation.
 //!
 //! The host spawns one [`Shooter`] per participant with a kinematic Avian3d capsule (`Position`,
 //! `Rotation`, `LinearVelocity`, `RigidBody::Kinematic`, `CustomPositionIntegration`). A joiner
@@ -10,14 +11,20 @@ use std::f32::consts::{PI, TAU};
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
-use lightyear::prelude::*;
+use lightyear::prelude::input::native::InputMarker;
+use lightyear::prelude::{
+    AppInterpolationExt, InterpolationFns, InterpolationSampleContext, VisualCorrection, *,
+};
 use serde::{Deserialize, Serialize};
 
-use super::PHASE;
 use super::arena::{COURTYARD, ShooterLayer};
 use super::config::{
     EYE_HEIGHT, MAX_HEALTH, MAX_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
 };
+use super::round::Shooter3dRules;
+use super::shooter_input::{LookAngles, ShooterInput};
+use super::{PHASE, Shooter3dSystems};
+use crate::minigames::countdown::countdown_ticks;
 use crate::minigames::outcome::Participants;
 use crate::network::is_host;
 use crate::players::{Player, local_peer_id};
@@ -52,6 +59,23 @@ impl Health {
     /// Whether the player is still up and fighting.
     pub const fn is_alive(self) -> bool {
         self.remaining > 0
+    }
+}
+
+/// The tick on which a knocked-out shooter will respawn (`None` while alive). Authoritative on
+/// the host and replicated (never predicted).
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RespawnAt(pub Option<Tick>);
+
+/// The tick until which a freshly respawned shooter is protected from incoming hits (`None` when
+/// not shielded). Authoritative on the host and replicated (never predicted).
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpawnShield(pub Option<Tick>);
+
+impl SpawnShield {
+    /// Whether spawn protection is active on `tick`.
+    pub fn active(self, tick: Tick) -> bool {
+        self.0.is_some_and(|until| tick < until)
     }
 }
 
@@ -131,6 +155,44 @@ impl Ease for ShooterState {
     }
 }
 
+/// Bundle interpolation rule for a shooter's full physics + state pose. Wins over Lightyear
+/// Avian's 4-component bundle rule (5 members > 4) so respawns (`life` change) snap `Position`
+/// and `Rotation` cleanly instead of sliding across the arena.
+fn interpolate_shooter_pose(
+    start: (
+        Position,
+        Rotation,
+        LinearVelocity,
+        AngularVelocity,
+        ShooterState,
+    ),
+    end: (
+        Position,
+        Rotation,
+        LinearVelocity,
+        AngularVelocity,
+        ShooterState,
+    ),
+    ctx: InterpolationSampleContext,
+) -> (
+    Position,
+    Rotation,
+    LinearVelocity,
+    AngularVelocity,
+    ShooterState,
+) {
+    if start.4.life != end.4.life {
+        return end;
+    }
+    let (pos, rot, lin_vel, ang_vel) = lightyear::avian3d::types::position_rotation::hermite(
+        (start.0, start.1, start.2, start.3),
+        (end.0, end.1, end.2, end.3),
+        ctx,
+    );
+    let state = ShooterState::interpolating_curve_unbounded(start.4, end.4).sample_unchecked(ctx.t);
+    (pos, rot, lin_vel, ang_vel, state)
+}
+
 /// Wrap `angle` into `-π..π`.
 pub fn normalize_angle(angle: f32) -> f32 {
     (angle + PI).rem_euclid(TAU) - PI
@@ -172,7 +234,36 @@ pub fn player_collision_layers() -> CollisionLayers {
     CollisionLayers::new(ShooterLayer::Player, LayerMask::ALL)
 }
 
-/// Registers replicated shooter components and spawns player bodies for each round.
+/// Pick the spawn point (feet position) from `spawns` whose nearest alive opponent in `others` is
+/// furthest away. Falls back to `spawns[0]` when no other players are alive.
+pub fn pick_respawn_point(spawns: &[Vec3], others: &[Vec3]) -> Vec3 {
+    debug_assert!(!spawns.is_empty());
+    if others.is_empty() {
+        return spawns[0];
+    }
+    spawns
+        .iter()
+        .copied()
+        .max_by(|a, b| {
+            let min_sq = |spawn: Vec3| {
+                let center = body_center_from_feet(spawn);
+                others
+                    .iter()
+                    .map(|other| center.distance_squared(*other))
+                    .min_by(f32::total_cmp)
+                    .unwrap_or(f32::INFINITY)
+            };
+            min_sq(*a).total_cmp(&min_sq(*b))
+        })
+        .unwrap_or(spawns[0])
+}
+
+/// Local only: tracks the last [`ShooterState::life`] seen on an entity so respawn teleports can
+/// clear Lightyear's visual correction and re-seed local camera look angles.
+#[derive(Component, Clone, Copy, Debug)]
+struct LastSeenLife(u16);
+
+/// Registers replicated shooter components, spawns player bodies, and handles respawning.
 pub struct BodyPlugin;
 
 impl Plugin for BodyPlugin {
@@ -183,9 +274,28 @@ impl Plugin for BodyPlugin {
             .predict()
             .add_linear_interpolation();
         app.component::<Health>().replicate();
+        app.component::<RespawnAt>().replicate();
+        app.component::<SpawnShield>().replicate();
         app.component::<NextShot>().replicate().predict();
+        app.interpolate_bundle_with::<(
+            Position,
+            Rotation,
+            LinearVelocity,
+            AngularVelocity,
+            ShooterState,
+        )>(InterpolationFns::interpolate_with_context(
+            interpolate_shooter_pose,
+        ));
 
         app.add_systems(OnEnter(PHASE), spawn_shooters.run_if(is_host));
+        app.add_systems(
+            FixedUpdate,
+            respawn_shooters
+                .in_set(Shooter3dSystems::Respawn)
+                .run_if(is_host)
+                .run_if(in_state(PHASE)),
+        );
+        app.add_systems(Update, snap_on_respawn.run_if(in_state(PHASE)));
         app.add_observer(attach_predicted_physics);
     }
 }
@@ -206,6 +316,123 @@ fn attach_predicted_physics(
             player_collider(),
             player_collision_layers(),
         ));
+    }
+}
+
+type RespawnShooter<'w> = (
+    Entity,
+    &'w Shooter,
+    &'w mut Position,
+    &'w mut Rotation,
+    &'w mut LinearVelocity,
+    &'w mut AngularVelocity,
+    &'w mut ShooterState,
+    &'w mut Health,
+    &'w mut RespawnAt,
+    &'w mut SpawnShield,
+);
+
+/// Host only: respawn any knocked-out shooter whose [`RespawnAt`] tick has arrived at the spawn
+/// point furthest from currently alive players, with full health, bumped [`ShooterState::life`],
+/// and a short [`SpawnShield`].
+fn respawn_shooters(
+    timeline: Res<LocalTimeline>,
+    fixed: Res<Time<Fixed>>,
+    rules: Res<Shooter3dRules>,
+    mut shooters: Query<RespawnShooter>,
+    mut commands: Commands,
+) {
+    let tick = timeline.tick();
+    let due: Vec<Entity> = shooters
+        .iter()
+        .filter(|(_, _, _, _, _, _, _, _, respawn, _)| respawn.0.is_some_and(|at| tick >= at))
+        .map(|(entity, ..)| entity)
+        .collect();
+    if due.is_empty() {
+        return;
+    }
+
+    let shield_ticks = countdown_ticks(rules.spawn_shield, fixed.timestep());
+    for entity in due {
+        let others: Vec<Vec3> = shooters
+            .iter()
+            .filter(|(other, _, _, _, _, _, _, health, _, _)| *other != entity && health.is_alive())
+            .map(|(_, _, pos, ..)| pos.0)
+            .collect();
+        let spawn = pick_respawn_point(COURTYARD.spawns, &others);
+        let Ok((
+            _,
+            shooter,
+            mut pos,
+            mut rot,
+            mut vel,
+            mut ang_vel,
+            mut state,
+            mut health,
+            mut respawn,
+            mut shield,
+        )) = shooters.get_mut(entity)
+        else {
+            continue;
+        };
+
+        let next_life = state.life.wrapping_add(1);
+        let fresh = ShooterState {
+            life: next_life,
+            ..ShooterState::facing_center(spawn)
+        };
+        let center = body_center_from_feet(spawn);
+        pos.0 = center;
+        rot.0 = Quat::from_rotation_y(fresh.yaw);
+        vel.0 = Vec3::ZERO;
+        ang_vel.0 = Vec3::ZERO;
+        *state = fresh;
+        *health = Health::full(MAX_HEALTH);
+        respawn.0 = None;
+        shield.0 = (shield_ticks > 0).then(|| tick + shield_ticks as i32);
+        commands.entity(entity).insert(player_collision_layers());
+        debug!(
+            "{} ({:?}) respawned at ({:.1}, {:.1}, {:.1}) (life {})",
+            shooter.name, shooter.owner, spawn.x, spawn.y, spawn.z, next_life
+        );
+    }
+}
+
+type TrackedLives<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static ShooterState,
+        Option<&'static mut LastSeenLife>,
+        Has<InputMarker<ShooterInput>>,
+    ),
+>;
+
+/// Clear Lightyear's visual-correction offset whenever a shooter respawns (`life` increments) so
+/// its camera or capsule snaps cleanly to the new spawn, and re-seed local [`LookAngles`] to face
+/// the arena centre from the new spawn point.
+fn snap_on_respawn(
+    mut commands: Commands,
+    mut look: ResMut<LookAngles>,
+    mut tracked: TrackedLives,
+) {
+    for (entity, state, last_seen, is_local) in &mut tracked {
+        match last_seen {
+            None => {
+                commands.entity(entity).insert(LastSeenLife(state.life));
+            }
+            Some(mut last) if last.0 != state.life => {
+                last.0 = state.life;
+                commands
+                    .entity(entity)
+                    .remove::<(VisualCorrection<Position>, VisualCorrection<Rotation>)>();
+                if is_local {
+                    look.set(state.yaw, state.pitch);
+                }
+            }
+            Some(_) => {}
+        }
     }
 }
 
@@ -246,6 +473,8 @@ fn spawn_shooters(
                 },
                 state,
                 Health::full(MAX_HEALTH),
+                RespawnAt::default(),
+                SpawnShield::default(),
                 NextShot::default(),
             ),
             (
@@ -281,7 +510,8 @@ mod tests {
 
     use bevy::prelude::*;
 
-    use super::{ShooterState, normalize_angle};
+    use super::{ShooterState, body_center_from_feet, normalize_angle, pick_respawn_point};
+    use crate::minigames::shooter3d::arena::COURTYARD;
 
     #[test]
     fn facing_center_points_forward_toward_the_origin() {
@@ -327,5 +557,24 @@ mod tests {
         let snapped =
             ShooterState::interpolating_curve_unbounded(a, respawned).sample_unchecked(0.25);
         assert_eq!(snapped, respawned);
+    }
+
+    #[test]
+    fn pick_respawn_point_chooses_the_spawn_furthest_from_all_alive_players() {
+        let spawns = COURTYARD.spawns;
+        // With nobody alive, picks the first spawn.
+        assert_eq!(pick_respawn_point(spawns, &[]), spawns[0]);
+
+        // Opponent standing at the NW corner (-13, 0, -9) -> opposite SE corner (13, 0, 9) wins.
+        let nw = body_center_from_feet(Vec3::new(-13.0, 0.0, -9.0));
+        assert_eq!(pick_respawn_point(spawns, &[nw]), Vec3::new(13.0, 0.0, 9.0));
+
+        // Opponents at both NW (-13, 0, -9) and SE (13, 0, 9) -> NE or SW corner wins (distance > 18 m).
+        let se = body_center_from_feet(Vec3::new(13.0, 0.0, 9.0));
+        let picked = pick_respawn_point(spawns, &[nw, se]);
+        assert!(
+            picked == Vec3::new(13.0, 0.0, -9.0) || picked == Vec3::new(-13.0, 0.0, 9.0),
+            "expected NE or SW corner, got {picked}"
+        );
     }
 }

@@ -12,6 +12,7 @@ use super::sound::SoundScreen;
 use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows, skip_hint};
 use crate::app_state::AppState;
 use crate::config::session::STANDINGS_DURATION;
+use crate::minigames::Minigame;
 use crate::minigames::outcome::ordinal;
 use crate::party::Party;
 use crate::players::{Player, local_peer_id};
@@ -121,12 +122,13 @@ fn format_standing(standing: &Standing, you: Option<PeerId>, show_gained: bool) 
 }
 
 /// Whether holding `Tab` opens [`StandingsOverlay`] in `phase`. Off in the lobby (where `Tab`
-/// moves between buttons) and on screens that already show the standings.
+/// moves between buttons), in 3D Shooter (where `Tab` shows the round's own scoreboard), and on
+/// screens that already show the standings.
 pub fn overlay_allowed(phase: SessionPhase) -> bool {
     matches!(
         phase,
-        SessionPhase::Playing(_) | SessionPhase::NextMatch | SessionPhase::Results
-    )
+        SessionPhase::Playing(game) if game != Minigame::Shooter3d
+    ) || matches!(phase, SessionPhase::NextMatch | SessionPhase::Results)
 }
 
 /// The line under "Standings" on [`StandingsOverlay`]: which round of a party is being played, or
@@ -328,6 +330,7 @@ mod tests {
     #[test]
     fn overlay_only_opens_where_tab_is_free_and_standings_arent_already_shown() {
         assert!(overlay_allowed(SessionPhase::Playing(Minigame::Shootout)));
+        assert!(!overlay_allowed(SessionPhase::Playing(Minigame::Shooter3d)));
         assert!(overlay_allowed(SessionPhase::NextMatch));
         assert!(overlay_allowed(SessionPhase::Results));
         assert!(!overlay_allowed(SessionPhase::Lobby));

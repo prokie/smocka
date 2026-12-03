@@ -17,14 +17,17 @@ use lightyear::prelude::{server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
 use super::arena::ShooterLayer;
-use super::body::{Health, NextShot, Shooter, ShooterState, eye_position, look_direction};
+use super::body::{
+    Health, NextShot, RespawnAt, Shooter, ShooterState, SpawnShield, eye_position, look_direction,
+};
 use super::config::{
     FIRE_COOLDOWN_TICKS, MUZZLE_FORWARD_OFFSET, PAINT_BALL_GRAVITY, PAINT_BALL_MAX_TICKS,
     PAINT_BALL_RADIUS, PAINT_BALL_SPEED, PLAYER_CAPSULE_LENGTH, PLAYER_RADIUS,
 };
-use super::round::{Scoreboard, apply_damage};
+use super::round::{Scoreboard, Shooter3dRules, apply_damage};
 use super::shooter_input::ShooterInput;
 use super::{PHASE, Shooter3dSystems};
+use crate::minigames::countdown::countdown_ticks;
 use crate::minigames::smoothing::PreviousTick;
 use crate::network::is_host;
 use crate::party::PartyStats;
@@ -432,11 +435,23 @@ fn receive_hit_confirmations(mut receivers: RemoteHitReceivers, mut commands: Co
 
 #[derive(SystemParam)]
 struct HostHitBookkeeping<'w, 's> {
+    timeline: Res<'w, LocalTimeline>,
+    fixed: Res<'w, Time<Fixed>>,
+    rules: Res<'w, Shooter3dRules>,
     scoreboard: Option<Single<'w, 's, &'static mut Scoreboard>>,
     party_stats: Option<ResMut<'w, PartyStats>>,
     hit_links: RemoteHitLinks<'w, 's>,
     local_client: Query<'w, 's, &'static LocalId, (With<Client>, With<Connected>)>,
 }
+
+type ShooterTarget<'w> = (
+    Entity,
+    &'w Shooter,
+    &'w Position,
+    &'w mut Health,
+    &'w mut RespawnAt,
+    &'w SpawnShield,
+);
 
 /// Step every paint ball with gravity and test its swept segment against arena colliders and
 /// players. Authoritative balls (host) use Avian's [`SpatialQuery`] against both arena and player
@@ -447,10 +462,12 @@ fn step_paint_balls(
     spatial_query: SpatialQuery,
     mut host: HostHitBookkeeping,
     mut balls: Query<(Entity, &mut PaintBall, &mut PaintBallPosition)>,
-    mut shooters: Query<(Entity, &Shooter, &Position, &mut Health)>,
+    mut shooters: Query<ShooterTarget>,
     mut commands: Commands,
 ) {
     let dt = time.delta_secs();
+    let tick = host.timeline.tick();
+    let respawn_delay_ticks = countdown_ticks(host.rules.respawn_delay, host.fixed.timestep());
     let ball_shape = Collider::sphere(PAINT_BALL_RADIUS);
     let arena_and_players = LayerMask::from([ShooterLayer::Arena, ShooterLayer::Player]);
     let arena_only = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
@@ -469,7 +486,7 @@ fn step_paint_balls(
 
         if ball.authoritative {
             let mut excluded = EntityHashSet::new();
-            for (entity, shooter, _, health) in &shooters {
+            for (entity, shooter, _, health, _, _) in &shooters {
                 if shooter.owner == ball.shooter || !health.is_alive() {
                     excluded.insert(entity);
                 }
@@ -481,18 +498,33 @@ fn step_paint_balls(
             match sweep_ball(&spatial_query, &ball_shape, start, end, &filter) {
                 Some(hit) => {
                     commands.entity(ball_entity).despawn();
-                    if let Ok((_, target_shooter, _, mut health)) = shooters.get_mut(hit.entity) {
+                    if let Ok((
+                        target_entity,
+                        target_shooter,
+                        _,
+                        mut health,
+                        mut respawn_at,
+                        shield,
+                    )) = shooters.get_mut(hit.entity)
+                    {
                         commands.trigger(PaintBallPlayerHit {
                             position: hit.position,
                             color: ball.color,
                         });
+                        if shield.active(tick) {
+                            continue;
+                        }
                         let knocked_out = apply_damage(
                             host.scoreboard.as_deref_mut().map(|board| &mut **board),
                             &mut commands,
+                            target_entity,
                             target_shooter,
                             &mut health,
+                            &mut respawn_at,
                             hit.position,
                             ball.shooter,
+                            tick,
+                            respawn_delay_ticks,
                         );
                         if let Some(stats) = host.party_stats.as_deref_mut() {
                             stats.record_shot_hit(ball.shooter, knocked_out);
@@ -526,10 +558,10 @@ fn step_paint_balls(
             let wall = sweep_ball(&spatial_query, &ball_shape, start, end, &arena_only);
             let player_hit = shooters
                 .iter()
-                .filter(|(_, shooter, _, health)| {
+                .filter(|(_, shooter, _, health, _, _)| {
                     shooter.owner != ball.shooter && health.is_alive()
                 })
-                .filter_map(|(_, _, pos, _)| {
+                .filter_map(|(_, _, pos, ..)| {
                     segment_hits_vertical_capsule(start, end, pos.0)
                         .map(|t| (t, start.lerp(end, t)))
                 })

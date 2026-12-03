@@ -1,28 +1,32 @@
 //! Local-only 3D visuals and HUD for 3D Shooter: first-person camera and gun, cursor grab,
 //! lighting, sky, arena meshes, opponent capsules with visors, floating name tags, paint balls,
-//! crosshair, hit marker, and health bar.
+//! crosshair, hit marker, health bar, round clock, leader line, and hold-`Tab` scoreboard.
 
 use std::f32::consts::FRAC_PI_4;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
 use avian3d::prelude::{Position, Rotation};
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemParam;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use lightyear::prelude::input::native::InputMarker;
-use lightyear::prelude::{Client, Connected, LocalId};
+use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
 use super::PHASE;
 use super::arena::{ArenaLayout, BlockKind, COURTYARD, Ramp};
-use super::body::{Health, Shooter};
+use super::body::{Health, RespawnAt, Shooter, SpawnShield};
 use super::config::{
     EYE_HEIGHT, MAX_HEALTH, PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
 };
+use super::round::{RoundClock, Scoreboard, shooter3d_placements};
 use super::shooter_input::{LookAngles, ShooterInput};
 use super::shots::{LocalHitConfirmed, PaintBall, PaintBallPosition};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::menu::MenuOverlay;
+use crate::minigames::countdown::StartTick;
+use crate::minigames::outcome::ordinal;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
 
@@ -34,6 +38,8 @@ const PLATFORM_COLOR: Color = Color::srgb(0.36, 0.62, 0.54);
 const RAMP_COLOR: Color = Color::srgb(0.44, 0.70, 0.61);
 const VISOR_COLOR: Color = Color::srgb(0.11, 0.14, 0.20);
 const GUN_COLOR: Color = Color::srgb(0.18, 0.20, 0.24);
+const HUD_BG: Color = Color::srgba(0.08, 0.10, 0.14, 0.72);
+const SCOREBOARD_BG: Color = Color::srgba(0.08, 0.09, 0.13, 0.90);
 
 const AMBIENT_BRIGHTNESS: f32 = 350.0;
 const SUN_ILLUMINANCE: f32 = 12_000.0;
@@ -66,6 +72,34 @@ struct HealthPip(u32);
 #[derive(Component)]
 struct HitMarkerTick;
 
+/// Top-centre round clock text (`M:SS`).
+#[derive(Component)]
+struct ClockText;
+
+/// Top-centre your-knockouts text (`You: 4 / 10`).
+#[derive(Component)]
+struct ScoreText;
+
+/// Top-centre leader text (`Leader: Ada 7`).
+#[derive(Component)]
+struct LeaderText;
+
+/// Status banner above the health bar (respawn countdown or spawn shield).
+#[derive(Component)]
+struct StatusText;
+
+/// Root container for the hold-`Tab` full scoreboard overlay.
+#[derive(Component)]
+struct ScoreboardOverlay;
+
+/// Header caption inside [`ScoreboardOverlay`].
+#[derive(Component)]
+struct ScoreboardHeader;
+
+/// Rows container inside [`ScoreboardOverlay`].
+#[derive(Component)]
+struct ScoreboardRows;
+
 /// Local only: countdown timer for the HUD hit-marker flash.
 #[derive(Resource, Default)]
 struct HitMarkerState {
@@ -93,10 +127,12 @@ impl Plugin for Shooter3dVisualsPlugin {
             (
                 sync_cursor_grab,
                 attach_opponent_visuals,
-                sync_opponent_visibility,
+                sync_opponent_appearance,
                 attach_paint_ball_visuals,
                 sync_paint_ball_transforms,
-                update_health_hud,
+                update_health_and_status_hud,
+                update_round_hud,
+                update_scoreboard_overlay,
                 update_hit_marker,
             )
                 .run_if(in_state(PHASE)),
@@ -209,9 +245,54 @@ fn spawn_arena_visuals(
     spawn_layout_meshes(&mut commands, &mut meshes, &mut materials, &COURTYARD);
 }
 
-/// Spawn the FPS HUD: centre crosshair, diagonal hit-marker ticks (hidden until a hit lands), and
-/// bottom-left health pips.
+/// Spawn the FPS HUD: top-centre round clock / score / leader bar, centre crosshair + hit marker,
+/// bottom-left health pips + status banner, and hidden hold-`Tab` scoreboard overlay.
 fn spawn_hud(mut commands: Commands) {
+    // Top-centre status strip: round clock, your knockouts, and current leader.
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: px(14.0),
+                width: percent(100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            DespawnOnExit(PHASE),
+        ))
+        .with_children(|top| {
+            top.spawn((
+                Node {
+                    column_gap: px(20.0),
+                    align_items: AlignItems::Center,
+                    padding: UiRect::axes(px(18.0), px(8.0)),
+                    border_radius: BorderRadius::all(px(8.0)),
+                    ..default()
+                },
+                BackgroundColor(HUD_BG),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    ClockText,
+                    Text::new("3:00"),
+                    TextFont::from_font_size(22.0),
+                    TextColor(Color::WHITE),
+                ));
+                bar.spawn((
+                    ScoreText,
+                    Text::new("You: 0"),
+                    TextFont::from_font_size(18.0),
+                    TextColor(Color::srgb(0.86, 0.92, 1.0)),
+                ));
+                bar.spawn((
+                    LeaderText,
+                    Text::new(""),
+                    TextFont::from_font_size(18.0),
+                    TextColor(Color::srgb(1.0, 0.88, 0.45)),
+                ));
+            });
+        });
+
     // Full-screen centred overlay for crosshair + hit marker.
     commands
         .spawn((
@@ -279,40 +360,128 @@ fn spawn_hud(mut commands: Commands) {
                 });
         });
 
-    // Bottom-left segmented health bar (above the "Esc: menu" hint).
+    // Bottom-left segmented health bar and respawn/shield status text (above "Esc: menu").
     commands
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
                 left: px(20.0),
                 bottom: px(36.0),
-                column_gap: px(6.0),
-                padding: UiRect::all(px(8.0)),
+                flex_direction: FlexDirection::Column,
+                row_gap: px(6.0),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.65)),
             DespawnOnExit(PHASE),
         ))
-        .with_children(|bar| {
-            for index in 0..MAX_HEALTH {
-                bar.spawn((
-                    HealthPip(index),
+        .with_children(|corner| {
+            corner.spawn((
+                StatusText,
+                Text::new(""),
+                TextFont::from_font_size(16.0),
+                TextColor(Color::WHITE),
+                Visibility::Hidden,
+            ));
+            corner
+                .spawn((
                     Node {
-                        width: px(26.0),
-                        height: px(12.0),
+                        column_gap: px(6.0),
+                        padding: UiRect::all(px(8.0)),
+                        border_radius: BorderRadius::all(px(6.0)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.28, 0.82, 0.45)),
-                ));
-            }
+                    BackgroundColor(HUD_BG),
+                ))
+                .with_children(|bar| {
+                    for index in 0..MAX_HEALTH {
+                        bar.spawn((
+                            HealthPip(index),
+                            Node {
+                                width: px(26.0),
+                                height: px(12.0),
+                                ..default()
+                            },
+                            BackgroundColor(Color::srgb(0.28, 0.82, 0.45)),
+                        ));
+                    }
+                });
+        });
+
+    // Hold-Tab full scoreboard overlay (hidden by default).
+    commands
+        .spawn((
+            ScoreboardOverlay,
+            GlobalZIndex(2),
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100.0),
+                height: percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            DespawnOnExit(PHASE),
+        ))
+        .with_children(|screen| {
+            screen
+                .spawn((
+                    BackgroundColor(SCOREBOARD_BG),
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: px(10.0),
+                        padding: UiRect::axes(px(32.0), px(24.0)),
+                        border_radius: BorderRadius::all(px(10.0)),
+                        min_width: px(360.0),
+                        ..default()
+                    },
+                ))
+                .with_children(|card| {
+                    card.spawn((
+                        Text::new("Scoreboard"),
+                        TextFont::from_font_size(32.0),
+                        TextColor(Color::WHITE),
+                    ));
+                    card.spawn((
+                        ScoreboardHeader,
+                        Text::new(""),
+                        TextFont::from_font_size(16.0),
+                        TextColor(Color::srgb(0.72, 0.76, 0.82)),
+                    ));
+                    card.spawn((
+                        ScoreboardRows,
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            row_gap: px(6.0),
+                            width: percent(100.0),
+                            ..default()
+                        },
+                    ));
+                });
         });
 }
 
-fn update_health_hud(
-    local_health: Option<Single<&Health, With<InputMarker<ShooterInput>>>>,
+type LocalStatusQuery<'w, 's> = Single<
+    'w,
+    's,
+    (&'static Health, &'static RespawnAt, &'static SpawnShield),
+    With<InputMarker<ShooterInput>>,
+>;
+
+fn update_health_and_status_hud(
+    timeline: Res<LocalTimeline>,
+    fixed: Res<Time<Fixed>>,
+    local_player: Option<LocalStatusQuery>,
     mut pips: Query<(&HealthPip, &mut BackgroundColor)>,
+    mut status: Single<(&mut Text, &mut TextColor, &mut Visibility), With<StatusText>>,
 ) {
-    let remaining = local_health.map_or(0, |h| h.remaining);
+    let tick = timeline.tick();
+    let Some(local_player) = local_player else {
+        status.2.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    let (health, respawn_at, shield) = *local_player;
+    let remaining = health.remaining;
     let fill = match remaining {
         0..=1 => Color::srgb(0.92, 0.28, 0.28),
         2 => Color::srgb(0.95, 0.72, 0.22),
@@ -322,6 +491,155 @@ fn update_health_hud(
     for (pip, mut color) in &mut pips {
         color.0 = if pip.0 < remaining { fill } else { empty };
     }
+
+    if !health.is_alive() {
+        let secs = respawn_at.0.map_or(0.0, |at| {
+            let ticks_left = (at - tick).max(0) as f32;
+            ticks_left * fixed.timestep().as_secs_f32()
+        });
+        status.0.0 = format!("Knocked out — respawning in {secs:.1}s");
+        status.1.0 = Color::srgb(1.0, 0.55, 0.55);
+        status.2.set_if_neq(Visibility::Inherited);
+    } else if shield.active(tick) {
+        status.0.0 = "Spawn shield".into();
+        status.1.0 = Color::srgb(0.45, 0.88, 1.0);
+        status.2.set_if_neq(Visibility::Inherited);
+    } else {
+        status.2.set_if_neq(Visibility::Hidden);
+    }
+}
+
+type ClockHudQuery<'w, 's> = Single<
+    'w,
+    's,
+    (&'static mut Text, &'static mut TextColor),
+    (With<ClockText>, Without<ScoreText>, Without<LeaderText>),
+>;
+type ScoreHudQuery<'w, 's> =
+    Single<'w, 's, &'static mut Text, (With<ScoreText>, Without<ClockText>, Without<LeaderText>)>;
+type LeaderHudQuery<'w, 's> =
+    Single<'w, 's, &'static mut Text, (With<LeaderText>, Without<ClockText>, Without<ScoreText>)>;
+
+#[derive(SystemParam)]
+struct RoundHudTexts<'w, 's> {
+    clock: ClockHudQuery<'w, 's>,
+    score: ScoreHudQuery<'w, 's>,
+    leader: LeaderHudQuery<'w, 's>,
+}
+
+fn update_round_hud(
+    timeline: Res<LocalTimeline>,
+    fixed: Res<Time<Fixed>>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    round: Option<Single<(&StartTick, &RoundClock, &Scoreboard)>>,
+    mut texts: RoundHudTexts,
+) {
+    let Some(round) = round else {
+        return;
+    };
+    let (start, clock, scoreboard) = *round;
+    let remaining = clock.remaining_secs(timeline.tick(), start.0, fixed.timestep());
+    texts.clock.0.0 = format_clock(remaining);
+    texts.clock.1.0 = if remaining <= 15 {
+        Color::srgb(1.0, 0.42, 0.36)
+    } else {
+        Color::WHITE
+    };
+
+    let you = local_peer_id(&local_client);
+    let my_ko = you
+        .and_then(|id| scoreboard.entry(id))
+        .map_or(0, |entry| entry.knockouts);
+    texts.score.0 = format!("You: {my_ko} / {}", clock.target_knockouts);
+
+    let ranked = scoreboard.ranked();
+    texts.leader.0 = match ranked.as_slice() {
+        [] => String::new(),
+        [first] => format!("Leader: {} {}", first.name, first.knockouts),
+        [first, second, ..] if first.knockouts == second.knockouts => {
+            format!("Tied: {}", first.knockouts)
+        }
+        [first, ..] => format!("Leader: {} {}", first.name, first.knockouts),
+    };
+}
+
+/// Format whole seconds as `M:SS`.
+fn format_clock(total_secs: u32) -> String {
+    format!("{}:{:02}", total_secs / 60, total_secs % 60)
+}
+
+#[derive(SystemParam)]
+struct ScoreboardUi<'w, 's> {
+    overlay: Single<'w, 's, &'static mut Visibility, With<ScoreboardOverlay>>,
+    header: Single<'w, 's, &'static mut Text, With<ScoreboardHeader>>,
+    rows: Single<'w, 's, Entity, With<ScoreboardRows>>,
+    overlays: Query<'w, 's, (), MenuOverlay>,
+}
+
+fn update_scoreboard_overlay(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    round: Option<Single<(&RoundClock, &Scoreboard)>>,
+    mut ui: ScoreboardUi,
+    mut last_rendered: Local<Vec<(String, u8)>>,
+    mut commands: Commands,
+) {
+    let held = keys.pressed(KeyCode::Tab)
+        || gamepads
+            .iter()
+            .any(|gamepad| gamepad.pressed(GamepadButton::Select));
+    let visible = held && ui.overlays.is_empty() && round.is_some();
+    ui.overlay.set_if_neq(if visible {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    if !visible {
+        return;
+    }
+    let Some(round) = round else {
+        return;
+    };
+    let (clock, scoreboard) = *round;
+    ui.header.0 = format!("First to {} knockouts", clock.target_knockouts);
+
+    let you = local_peer_id(&local_client);
+    let placements = shooter3d_placements(&scoreboard.entries);
+    let rows: Vec<(String, u8)> = placements
+        .iter()
+        .map(|placement| {
+            let suffix = if Some(placement.player) == you {
+                " (you)"
+            } else {
+                ""
+            };
+            (
+                format!(
+                    "{} {}{}  —  {}",
+                    ordinal(placement.place),
+                    placement.name,
+                    suffix,
+                    placement.note
+                ),
+                placement.color,
+            )
+        })
+        .collect();
+    if *last_rendered == rows {
+        return;
+    }
+    *last_rendered = rows.clone();
+    commands.entity(*ui.rows).despawn_children();
+    commands.entity(*ui.rows).with_children(|list| {
+        for (line, color) in rows {
+            list.spawn((
+                Text::new(line),
+                TextFont::from_font_size(20.0),
+                TextColor(player_color(color)),
+            ));
+        }
+    });
 }
 
 fn update_hit_marker(
@@ -437,14 +755,35 @@ fn attach_opponent_visuals(
     }
 }
 
-/// Hide knocked-out opponents' capsules until they respawn.
-fn sync_opponent_visibility(mut opponents: Query<(&Health, &mut Visibility), With<ShooterVisual>>) {
-    for (health, mut visibility) in &mut opponents {
+/// Hide knocked-out opponents' capsules until they respawn, and give spawn-shielded opponents a
+/// subtle cyan emissive glow so players can see spawn protection.
+fn sync_opponent_appearance(
+    timeline: Res<LocalTimeline>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut opponents: Query<
+        (
+            &Health,
+            &SpawnShield,
+            &MeshMaterial3d<StandardMaterial>,
+            &mut Visibility,
+        ),
+        With<ShooterVisual>,
+    >,
+) {
+    let tick = timeline.tick();
+    for (health, shield, mat_handle, mut visibility) in &mut opponents {
         *visibility = if health.is_alive() {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+        if let Some(mut material) = materials.get_mut(&mat_handle.0) {
+            material.emissive = if shield.active(tick) {
+                LinearRgba::new(0.15, 0.55, 0.75, 1.0)
+            } else {
+                LinearRgba::BLACK
+            };
+        }
     }
 }
 
@@ -630,8 +969,16 @@ mod tests {
     use bevy::mesh::VertexAttributeValues;
     use bevy::prelude::*;
 
-    use super::ramp_mesh;
+    use super::{format_clock, ramp_mesh};
     use crate::minigames::shooter3d::arena::{Ramp, RampDirection};
+
+    #[test]
+    fn clock_formats_minutes_and_zero_padded_seconds() {
+        assert_eq!(format_clock(180), "3:00");
+        assert_eq!(format_clock(65), "1:05");
+        assert_eq!(format_clock(9), "0:09");
+        assert_eq!(format_clock(0), "0:00");
+    }
 
     #[test]
     fn ramp_mesh_has_outward_facing_normals_for_every_direction() {
