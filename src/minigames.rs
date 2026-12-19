@@ -3,6 +3,7 @@
 //! pick), and the [`SessionPhase`](crate::session::SessionPhase) it's played in, called `PHASE`.
 
 pub mod countdown;
+pub mod curvefever;
 pub mod mimic;
 pub mod outcome;
 pub mod paddle_skin;
@@ -42,6 +43,8 @@ pub enum Minigame {
     Sumo,
     /// Everyone hears a sound and records themselves copying it: the closest copies score most.
     Mimic,
+    /// Steer a glowing trail with random gaps and power-ups; survive crashes to score points.
+    CurveFever,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's module has one,
@@ -71,13 +74,14 @@ pub struct MinigameInfo {
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 6] = [
+    pub const ALL: [Minigame; 7] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
         Minigame::PongRoyale,
         Minigame::Sumo,
         Minigame::Mimic,
+        Minigame::CurveFever,
     ];
 
     /// What the session and the menus need to know about this minigame.
@@ -89,6 +93,7 @@ impl Minigame {
             Minigame::PongRoyale => pong_royale::INFO,
             Minigame::Sumo => sumo::INFO,
             Minigame::Mimic => mimic::INFO,
+            Minigame::CurveFever => curvefever::INFO,
         }
     }
 
@@ -98,9 +103,11 @@ impl Minigame {
         match self {
             Minigame::Racing => racing::thumbnail(settings),
             Minigame::Shootout => shootout::thumbnail(settings),
-            Minigame::TwoPlayerPong | Minigame::PongRoyale | Minigame::Sumo | Minigame::Mimic => {
-                self.info().thumbnail
-            }
+            Minigame::TwoPlayerPong
+            | Minigame::PongRoyale
+            | Minigame::Sumo
+            | Minigame::Mimic
+            | Minigame::CurveFever => self.info().thumbnail,
         }
     }
 }
@@ -139,6 +146,7 @@ impl Plugin for MinigamesPlugin {
             pong_royale::PongRoyalePlugin,
             sumo::SumoPlugin,
             mimic::MimicPlugin,
+            curvefever::CurveFeverPlugin,
         ));
     }
 }
@@ -157,6 +165,7 @@ impl Plugin for MinigameVisualsPlugin {
             pong_royale::RoyaleVisualsPlugin,
             sumo::SumoVisualsPlugin,
             mimic::MimicVisualsPlugin,
+            curvefever::CurveFeverVisualsPlugin,
         ));
     }
 }
@@ -170,7 +179,9 @@ mod tests {
     use super::settings::SettingValues;
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;
-    use super::{Minigame, mimic, pong_royale, racing, shootout, sumo, two_player_pong};
+    use super::{
+        Minigame, curvefever, mimic, pong_royale, racing, shootout, sumo, two_player_pong,
+    };
     use crate::session::SessionPhase;
 
     #[test]
@@ -243,6 +254,10 @@ mod tests {
         );
         assert_eq!(sumo::PHASE, SessionPhase::Playing(Minigame::Sumo));
         assert_eq!(mimic::PHASE, SessionPhase::Playing(Minigame::Mimic));
+        assert_eq!(
+            curvefever::PHASE,
+            SessionPhase::Playing(Minigame::CurveFever)
+        );
     }
 
     #[test]

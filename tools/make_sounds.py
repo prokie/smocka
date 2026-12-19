@@ -521,12 +521,36 @@ def menu_sounds() -> dict[str, Signal]:
     }
 
 
+def curvefever_sounds() -> dict[str, Signal]:
+    return {
+        # Crisp arcade crunch + downward zap when a curve crashes into a wall or trail.
+        "crash": mix(
+            scaled(0.8, noise(0.22, 0.065, smoothing=0.35, seed=41)),
+            tone(340.0, 0.22, 0.075, BRIGHT, glide=0.28, bright_decay=0.05),
+            scaled(0.5, tone(140.0, 0.24, 0.085, SOFT, glide=0.45)),
+        ),
+        # Bright rising three-note arcade chime when grabbing a power-up orb.
+        "powerup": mix(
+            tone(E5, 0.1, 0.045, SOFT, bright_decay=0.02),
+            at(0.05, tone(G5, 0.1, 0.045, SOFT, bright_decay=0.02)),
+            at(0.10, tone(C6, 0.14, 0.06, SOFT, bright_decay=0.03)),
+        ),
+        # Airy shimmering sweep when Clear Trails wipes the arena.
+        "clear": mix(
+            scaled(0.55, noise(0.28, 0.1, smoothing=0.65, seed=42)),
+            tone(C5, 0.28, 0.12, WARM_CHORD, glide=2.0, bright_decay=0.08),
+            at(0.06, scaled(0.65, tone(G5, 0.24, 0.1, SOFT, glide=1.5))),
+        ),
+    }
+
+
 SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "two_player_pong": pong_sounds,
     ASSETS / "racing": racing_sounds,
     ASSETS / "shootout": shootout_sounds,
     ASSETS / "sumo": sumo_sounds,
     ASSETS / "mimic": mimic_sounds,
+    ASSETS / "curvefever": curvefever_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

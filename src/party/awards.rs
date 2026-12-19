@@ -107,7 +107,7 @@ impl PartyStats {
         }
     }
 
-    /// Record a centre pickup grabbed in Shootout.
+    /// Record a pickup or power-up grabbed in Shootout or Curve Fever.
     pub fn record_pickup(&mut self, player: PeerId) {
         self.entry(player).pickups_collected += 1;
     }
