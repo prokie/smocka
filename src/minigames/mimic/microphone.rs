@@ -179,7 +179,7 @@ struct Input<'a> {
 impl Input<'_> {
     /// An input stream of `T` samples that mixes each frame down to mono, keeps it in `shared`
     /// while recording (up to `max_samples`), and notes how loud each chunk was.
-    fn build<T>(&self) -> Result<cpal::Stream, cpal::Error>
+    fn build<T>(&self) -> Result<cpal::Stream, cpal::BuildStreamError>
     where
         T: SizedSample,
         f32: FromSample<T>,
@@ -187,7 +187,7 @@ impl Input<'_> {
         let shared = Arc::clone(self.shared);
         let (channels, max_samples) = (self.channels, self.max_samples);
         self.device.build_input_stream::<T, _, _>(
-            self.config,
+            &self.config,
             move |data: &[T], _: &cpal::InputCallbackInfo| {
                 let mut peak = 0.0f32;
                 let recording = shared.recording.load(Ordering::Acquire);

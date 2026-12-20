@@ -6,7 +6,8 @@
 //! [`RacingInput`](crate::minigames::racing::RacingInput),
 //! [`ShootoutInput`](crate::minigames::shootout::ShootoutInput),
 //! [`RoyaleInput`](crate::minigames::pong_royale::RoyaleInput),
-//! [`SumoInput`](crate::minigames::sumo::SumoInput)) and sends that to the host, so
+//! [`SumoInput`](crate::minigames::sumo::SumoInput),
+//! [`CurveInput`](crate::minigames::curvefever::CurveInput)) and sends that to the host, so
 //! the network never sees which controls anyone uses.
 //!
 //! Players change them on the main menu's Controls screen, and they're remembered between launches

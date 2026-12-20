@@ -137,9 +137,11 @@ The placeholders come from `python3 tools/make_sounds.py`, which needs nothing o
 standard library.
 
 Mimic's sounds to copy are in `assets/minigames/mimic/`, listed with their names in `CLIPS` in
-`src/minigames/mimic/config.rs`. The placeholders are synthesised: replace them with real
-recordings of the same name, ideally 1 to 3 seconds long (at most 5). These can be any sample rate,
-mono or stereo, 16, 24 or 32-bit or float WAV. To add a sound, add its file and an entry in
+`src/minigames/mimic/config.rs`. They are real CC0 / Public Domain recordings fetched and trimmed
+by `python3 tools/fetch_mimic_sounds.py` (requires `gst-launch-1.0`; sources and licenses are in
+[CREDITS.md](CREDITS.md)). You can replace any of them with another WAV recording of the same
+name, ideally 1 to 3 seconds long (at most 5), at any sample rate, mono or stereo, 16, 24 or
+32-bit or float WAV. To add a sound, add its file and an entry in
 `CLIPS`. The host scores each attempt on pitch (rising and falling with the sound, whatever the
 player's own pitch), rhythm, tone and length: the weights and tolerances are at the top of
 `src/minigames/mimic/analysis.rs`.

@@ -2086,6 +2086,284 @@ def draw_emotes() -> None:
     salt.save(EMOTE_ASSETS / "salt.png")
 
 
+# Curve Fever (keep in step with minigames::curvefever::config)
+CURVE_LEFT: Final[float] = -304.0
+CURVE_RIGHT: Final[float] = 304.0
+CURVE_BOTTOM: Final[float] = -168.0
+CURVE_TOP: Final[float] = 148.0
+CURVE_POWERUP_RADIUS: Final[float] = 9.0
+
+CURVE_OUTER_BG: Final[RGBA] = (14, 16, 26, 255)
+CURVE_HEADER_BG: Final[RGBA] = (18, 22, 36, 255)
+CURVE_ARENA_BG: Final[RGBA] = (20, 23, 36, 255)
+CURVE_GRID_MINOR: Final[RGBA] = (28, 33, 52, 255)
+CURVE_GRID_MAJOR: Final[RGBA] = (35, 42, 66, 255)
+CURVE_BORDER_GLOW: Final[RGBA] = (84, 152, 224, 96)
+CURVE_BORDER: Final[RGBA] = (138, 204, 248, 255)
+
+
+def draw_curvefever_backdrop() -> None:
+    """Dark synth-arcade arena with subtle grid, glowing playfield frame, and clean top HUD strip."""
+    canvas = Canvas(VIEW_W, VIEW_H, CURVE_OUTER_BG, supersample=2)
+    half_w, half_h = VIEW_W / 2.0, VIEW_H / 2.0
+
+    # Dedicated top header strip for round & score pills (above CURVE_TOP).
+    canvas.rect(-half_w, CURVE_TOP + 3.0, half_w, half_h, CURVE_HEADER_BG)
+    canvas.line(-half_w, CURVE_TOP + 3.0, half_w, CURVE_TOP + 3.0, CURVE_GRID_MAJOR, 1.0)
+
+    # Playfield interior + subtle geometric grid.
+    canvas.rect(CURVE_LEFT, CURVE_BOTTOM, CURVE_RIGHT, CURVE_TOP, CURVE_ARENA_BG)
+    cx = (CURVE_LEFT + CURVE_RIGHT) * 0.5
+    cy = (CURVE_BOTTOM + CURVE_TOP) * 0.5
+    step = 24.0
+    x = cx
+    idx = 0
+    while x <= CURVE_RIGHT - 1.0:
+        color = CURVE_GRID_MAJOR if idx % 2 == 0 else CURVE_GRID_MINOR
+        canvas.line(x, CURVE_BOTTOM, x, CURVE_TOP, color, 0.7)
+        if idx > 0:
+            canvas.line(2.0 * cx - x, CURVE_BOTTOM, 2.0 * cx - x, CURVE_TOP, color, 0.7)
+        x += step
+        idx += 1
+    y = cy
+    idx = 0
+    while y <= CURVE_TOP - 1.0:
+        color = CURVE_GRID_MAJOR if idx % 2 == 0 else CURVE_GRID_MINOR
+        canvas.line(CURVE_LEFT, y, CURVE_RIGHT, y, color, 0.7)
+        if idx > 0:
+            canvas.line(CURVE_LEFT, 2.0 * cy - y, CURVE_RIGHT, 2.0 * cy - y, color, 0.7)
+        y += step
+        idx += 1
+
+    # Subtle centre reticle ring.
+    canvas.ellipse(cx - 28.0, cy - 28.0, cx + 28.0, cy + 28.0, None, CURVE_GRID_MAJOR, 1.0)
+
+    # Crisp neon wall border (outer soft glow + bright solid wall line).
+    canvas.rect(
+        CURVE_LEFT - 1.5,
+        CURVE_BOTTOM - 1.5,
+        CURVE_RIGHT + 1.5,
+        CURVE_TOP + 1.5,
+        None,
+        radius=3.5,
+        outline=CURVE_BORDER_GLOW,
+        width=4.5,
+    )
+    canvas.rect(
+        CURVE_LEFT,
+        CURVE_BOTTOM,
+        CURVE_RIGHT,
+        CURVE_TOP,
+        None,
+        radius=2.5,
+        outline=CURVE_BORDER,
+        width=1.8,
+    )
+
+    (ASSETS / "curvefever").mkdir(parents=True, exist_ok=True)
+    canvas.save(ASSETS / "curvefever/backdrop.png")
+
+
+def draw_curvefever_sprites() -> None:
+    """Curve head, directional aim chevron, crash starburst, and 7 color-coded power-up orbs."""
+    folder = ASSETS / "curvefever"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    # Curve head (white for player tinting, with subtle highlight core).
+    head = Canvas(8.0, 8.0)
+    head.ellipse(-3.3, -3.3, 3.3, 3.3, WHITE, OUTLINE, 0.65)
+    head.ellipse(-1.4, -0.6, 1.4, 2.2, (255, 255, 255, 255), None, 0.0)
+    head.save(folder / "head.png")
+
+    # Directional aim chevron pointing right (+x).
+    arrow = Canvas(12.0, 10.0)
+    arrow.polygon(
+        [(5.0, 0.0), (-3.8, 4.0), (-1.4, 0.0), (-3.8, -4.0)],
+        WHITE,
+        OUTLINE,
+        0.8,
+    )
+    arrow.save(folder / "aim_arrow.png")
+
+    # Crash starburst (white for player tinting).
+    burst = Canvas(22.0, 22.0)
+    burst.ellipse(-9.4, -9.4, 9.4, 9.4, None, (255, 255, 255, 210), 1.4)
+    pts: list[tuple[float, float]] = []
+    for i in range(16):
+        ang = math.pi * i / 8.0
+        r = 8.4 if i % 2 == 0 else 3.6
+        pts.append((math.cos(ang) * r, math.sin(ang) * r))
+    burst.polygon(pts, WHITE)
+    burst.save(folder / "crash_burst.png")
+
+    # Helper to draw a crisp circular power-up badge.
+    def orb(fill: RGBA, rim: RGBA) -> Canvas:
+        size = 2.0 * CURVE_POWERUP_RADIUS
+        c = Canvas(size, size)
+        r = CURVE_POWERUP_RADIUS - 1.0
+        c.ellipse(-r, -r, r, r, fill, OUTLINE, 1.1)
+        c.ellipse(-(r - 1.2), -(r - 1.2), r - 1.2, r - 1.2, None, rim, 0.9)
+        return c
+
+    green_fill: RGBA = (38, 178, 96, 255)
+    green_rim: RGBA = (140, 245, 178, 255)
+    teal_fill: RGBA = (36, 162, 184, 255)
+    teal_rim: RGBA = (146, 236, 248, 255)
+    red_fill: RGBA = (206, 56, 74, 255)
+    red_rim: RGBA = (255, 152, 166, 255)
+    blue_fill: RGBA = (46, 136, 224, 255)
+    blue_rim: RGBA = (158, 216, 255, 255)
+
+    # 1. Speed Up (green + lightning bolt)
+    c = orb(green_fill, green_rim)
+    c.polygon(
+        [(1.2, 5.2), (-3.2, 0.2), (-0.2, 0.2), (-1.4, -5.2), (3.4, -0.2), (0.4, -0.2)],
+        WHITE,
+        OUTLINE,
+        0.55,
+    )
+    c.save(folder / "powerup_speed.png")
+
+    # 2. Slow Down (green + hourglass)
+    c = orb((42, 166, 128, 255), green_rim)
+    c.polygon([(-3.6, 4.4), (3.6, 4.4), (0.0, 0.2)], WHITE, OUTLINE, 0.5)
+    c.polygon([(-3.6, -4.4), (3.6, -4.4), (0.0, -0.2)], WHITE, OUTLINE, 0.5)
+    c.line(-4.0, 4.4, 4.0, 4.4, WHITE, 1.1)
+    c.line(-4.0, -4.4, 4.0, -4.4, WHITE, 1.1)
+    c.save(folder / "powerup_slow.png")
+
+    # 3. Ghost (teal + friendly ghost silhouette)
+    c = orb(teal_fill, teal_rim)
+    c.ellipse(-3.6, -0.4, 3.6, 4.8, WHITE, None, 0.0)
+    c.rect(-3.6, -3.6, 3.6, 2.2, WHITE)
+    for gx in (-2.4, 0.0, 2.4):
+        c.ellipse(gx - 1.2, -4.8, gx + 1.2, -2.4, WHITE, None, 0.0)
+    c.ellipse(-2.0, 1.0, -0.6, 2.4, OUTLINE, None, 0.0)
+    c.ellipse(0.6, 1.0, 2.0, 2.4, OUTLINE, None, 0.0)
+    c.save(folder / "powerup_ghost.png")
+
+    # 4. Wall Wrap (blue-teal + dashed wall with arrow piercing through)
+    c = orb((42, 146, 206, 255), teal_rim)
+    for dy in (-3.6, 0.0, 3.6):
+        c.rect(-0.6, dy - 1.1, 0.6, dy + 1.1, (190, 236, 255, 255))
+    c.line(-4.8, 0.0, 3.8, 0.0, WHITE, 1.6)
+    c.polygon([(5.2, 0.0), (2.2, 2.4), (2.2, -2.4)], WHITE)
+    c.save(folder / "powerup_wrap.png")
+
+    # 5. Thick Trail (red + wide horizontal bar with outward arrows)
+    c = orb(red_fill, red_rim)
+    c.rect(-4.6, -1.6, 4.6, 1.6, WHITE, radius=0.8)
+    c.polygon([(0.0, 5.2), (-2.2, 2.6), (2.2, 2.6)], WHITE)
+    c.polygon([(0.0, -5.2), (-2.2, -2.6), (2.2, -2.6)], WHITE)
+    c.save(folder / "powerup_thick.png")
+
+    # 6. Invert / Swap Controls (magenta-red + opposite left/right arrows)
+    c = orb((194, 52, 114, 255), red_rim)
+    c.line(-4.2, 2.1, 2.4, 2.1, WHITE, 1.4)
+    c.polygon([(4.6, 2.1), (1.8, 4.1), (1.8, 0.1)], WHITE)
+    c.line(4.2, -2.1, -2.4, -2.1, WHITE, 1.4)
+    c.polygon([(-4.6, -2.1), (-1.8, -0.1), (-1.8, -4.1)], WHITE)
+    c.save(folder / "powerup_invert.png")
+
+    # 7. Clear Trails (sky-blue + 4-point sparkle star)
+    c = orb(blue_fill, blue_rim)
+    c.polygon(
+        [
+            (0.0, 5.6),
+            (1.5, 1.5),
+            (5.6, 0.0),
+            (1.5, -1.5),
+            (0.0, -5.6),
+            (-1.5, -1.5),
+            (-5.6, 0.0),
+            (-1.5, 1.5),
+        ],
+        WHITE,
+        OUTLINE,
+        0.55,
+    )
+    c.save(folder / "powerup_clear.png")
+
+
+def draw_curvefever_thumbnail() -> None:
+    """Needs curvefever/backdrop.png, powerup_speed.png, powerup_ghost.png and powerup_clear.png.
+    Four glowing player curves weaving across the neon arena with crisp gaps and power-ups."""
+    folder = ASSETS / "curvefever"
+    canvas = Canvas(VIEW_W, VIEW_H, CURVE_OUTER_BG, supersample=2)
+    base_img = Image.open(folder / "backdrop.png").convert("RGBA")
+    canvas.image.alpha_composite(
+        base_img.resize(canvas.image.size, Image.Resampling.LANCZOS),
+    )
+
+    # Four vibrant player curves with realistic smooth arcs and classic gaps.
+    curves: list[tuple[RGBA, list[list[tuple[float, float]]]]] = [
+        # Blue sweeping left-to-centre spiral
+        (
+            (89, 166, 255, 255),
+            [
+                [(-245.0, -70.0), (-195.0, -30.0), (-150.0, 35.0), (-110.0, 82.0), (-45.0, 96.0)],
+                [(15.0, 92.0), (65.0, 68.0), (88.0, 18.0), (62.0, -32.0), (8.0, -45.0)],
+            ],
+        ),
+        # Red sweeping top-right to bottom-centre
+        (
+            (255, 102, 102, 255),
+            [
+                [(235.0, 95.0), (185.0, 105.0), (138.0, 74.0), (125.0, 22.0), (156.0, -28.0)],
+                [(192.0, -70.0), (170.0, -116.0), (108.0, -124.0), (54.0, -96.0)],
+            ],
+        ),
+        # Green curving bottom-left
+        (
+            (115, 230, 115, 255),
+            [
+                [(-185.0, -135.0), (-120.0, -122.0), (-78.0, -82.0), (-92.0, -24.0), (-145.0, -6.0)],
+                [(-195.0, 20.0), (-215.0, 72.0), (-180.0, 112.0)],
+            ],
+        ),
+        # Yellow weaving across the right side
+        (
+            (255, 217, 77, 255),
+            [
+                [(250.0, -110.0), (255.0, -42.0), (225.0, 18.0), (242.0, 72.0)],
+            ],
+        ),
+    ]
+
+    for color, strokes in curves:
+        glow = (color[0], color[1], color[2], 78)
+        for stroke in strokes:
+            # Smoothly subdivide polylines via Chaikin smoothing for silky curves.
+            pts = stroke
+            for _ in range(3):
+                refined = [pts[0]]
+                for a, b in zip(pts, pts[1:]):
+                    refined.append((0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]))
+                    refined.append((0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]))
+                refined.append(pts[-1])
+                pts = refined
+            for a, b in zip(pts, pts[1:]):
+                canvas.line(a[0], a[1], b[0], b[1], glow, 11.5)
+            for a, b in zip(pts, pts[1:]):
+                canvas.line(a[0], a[1], b[0], b[1], color, 6.2)
+            # Round end caps
+            for x, y in (pts[0], pts[-1]):
+                canvas.ellipse(x - 3.1, y - 3.1, x + 3.1, y + 3.1, color, None, 0.0)
+        # Bright glowing head at the tip of the final stroke.
+        hx, hy = strokes[-1][-1]
+        canvas.ellipse(hx - 6.0, hy - 6.0, hx + 6.0, hy + 6.0, color, WHITE, 1.4)
+
+    img = supersampled(canvas)
+    for name, px, py in (
+        ("powerup_speed.png", -26.0, 22.0),
+        ("powerup_ghost.png", 174.0, 12.0),
+        ("powerup_clear.png", -124.0, -68.0),
+    ):
+        icon = Image.open(folder / name).convert("RGBA")
+        place(img, icon, px, py, 0.0, scale=1.9)
+    save_thumbnail(img, folder / "thumbnail.png")
+
+
 def main() -> None:
     for track in TRACKS:
         draw_track(track)
@@ -2112,6 +2390,8 @@ def main() -> None:
     draw_sumo_danger_ring()
     draw_sumo_fx()
     draw_mimic_backdrop()
+    draw_curvefever_backdrop()
+    draw_curvefever_sprites()
     draw_avatars()
     # After the art they're made from.
     draw_pong_thumbnail()
@@ -2120,6 +2400,7 @@ def main() -> None:
     draw_shootout_thumbnails()
     draw_sumo_thumbnail()
     draw_mimic_thumbnail()
+    draw_curvefever_thumbnail()
     draw_shooter3d_thumbnail()
     draw_gear()
     draw_leaf()

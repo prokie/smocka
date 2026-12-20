@@ -53,9 +53,10 @@ pub struct Clip {
     pub file: &'static str,
 }
 
-/// Every sound Mimic picks from, a different one each round. The files are made by
-/// `tools/make_sounds.py`; replace them with real recordings of the same name (any sample rate,
-/// mono or stereo, 16-bit or float WAV), ideally 1 to 3 seconds long.
+/// Every sound Mimic picks from, a different one each round. The files are real recordings
+/// fetched by `tools/fetch_mimic_sounds.py` (sources and licenses in `CREDITS.md`); replace them
+/// with other WAV recordings of the same name (any sample rate, mono or stereo, 16-bit or float
+/// WAV), ideally 1 to 3 seconds long.
 pub const CLIPS: &[Clip] = &[
     Clip {
         name: "Police siren",

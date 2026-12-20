@@ -29,6 +29,7 @@ use super::widgets::{BUTTON_COLOR, HINT_COLOR, label};
 use crate::app_state::AppState;
 use crate::emotes::{BUBBLE_IMAGE, EMOTE_SOUND, Emote, EmoteReceived, SendEmote};
 use crate::minigames::Minigame;
+use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
 use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
 use crate::minigames::racing::car::Car;
 use crate::minigames::shootout::gunner::Gunner;
@@ -305,6 +306,17 @@ pub(super) struct MinigameTargets<'w, 's> {
     pong_paddles: Query<'w, 's, (Entity, &'static PongPaddle, &'static Transform), With<Sprite>>,
     royale_paddles:
         Query<'w, 's, (Entity, &'static RoyalePaddle, &'static Transform), With<Sprite>>,
+    curve_heads: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static CurveHead,
+            &'static CurveAlive,
+            &'static Transform,
+        ),
+        With<Sprite>,
+    >,
 }
 
 impl MinigameTargets<'_, '_> {
@@ -331,6 +343,11 @@ impl MinigameTargets<'_, '_> {
         }
         for (entity, paddle, transform) in &self.royale_paddles {
             if paddle.owner == player {
+                return Some((entity, transform.translation.truncate()));
+            }
+        }
+        for (entity, head, alive, transform) in &self.curve_heads {
+            if head.owner == player && alive.0 {
                 return Some((entity, transform.translation.truncate()));
             }
         }
