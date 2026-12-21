@@ -83,6 +83,9 @@ that minigame's, and its **Defaults** button resets only those.
 - **3D Shooter:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
   `Space` / gamepad `A` jump, left click / right trigger fire. Controls also has mouse and gamepad
   look sensitivity and *Invert Y*. The host picks one of four arenas.
+- **Dodge:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump. Jump over
+  the laser arms and the cannonballs, and run from the marked lanes and circles before something
+  lands on them. The host picks how many hearts everyone has and which hazards come.
 - **Mimic:** no controls, just a microphone (the system's default input). Listen to the sound,
   then copy it when the screen says *Mimic it now!*. Bars show how loud the sound is over time,
   after half a second of quiet: while you record, a line sweeps across them and your own bars
@@ -132,7 +135,8 @@ a `Layout` puts one.
 
 3D Shooter has no other art of its own: the game builds its arenas from the blocks and ramps in
 `src/minigames/shooter3d/arena.rs`. The script draws their thumbnails from its own copy of those
-layouts, so change both and run it again.
+layouts, so change both and run it again. Dodge's arena is built in code too
+(`src/minigames/dodge/visuals.rs`): its only art is `dodge/heart.png`, in white, for the HUD.
 
 ## Sound
 

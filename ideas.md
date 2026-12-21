@@ -11,7 +11,7 @@ every peer can work it out the same way from what it already has.
 - [ ] **Spectators bet on Pong matches.** Pong is played as a knockout tournament, so most
       players spend it watching. Let them pick a winner before each match on the next-match
       screen, and give a point for a correct call. Watching becomes playing.
-- [ ] **Impact feedback.** Only 3D Shooter has screen shake and hit-pause so far. A small shake
+- [ ] **Impact feedback.** Only 3D Shooter and Dodge have screen shake so far. A small shake
       on knockouts, hard bumps and fast Pong hits, a 2–3 frame freeze on a knockout, and sparks
       when cars collide. All local to each peer, nothing sent. **Cheap.**
 - [ ] **Dodge roll in Shootout.** A short dash with a cooldown turns "trade shots" into "read and
@@ -59,6 +59,16 @@ every peer can work it out the same way from what it already has.
 - [ ] **Third-person camera** as a display option.
 - [ ] **Models** in place of the capsules.
 
+## Dodge
+
+- [ ] **High lasers** in another colour that only hit players in the air, so jumping isn't always
+      right. **Cheap**: another height in `Lasers`.
+- [ ] **Knocked-out players fire the cannons**: each takes over one and picks when and where. Going
+      out first is the least fun part of a last-one-standing game.
+- [ ] **A shove**, to push someone into a laser.
+- [ ] **Floor that breaks** where bombs land, so there's less and less of it to stand on.
+- [ ] **Heart pickups** in the spots hardest to reach.
+
 ## Across the party
 
 - [ ] **Final round worth double points**, announced on the next-round screen, so the party isn't
@@ -73,6 +83,8 @@ every peer can work it out the same way from what it already has.
 ## New minigames that reuse what's built
 
 - [x] **Sumo**: racing's car bump physics on a round platform that shrinks. Last car on it wins. (Done: see `minigames/sumo.rs`.)
+- [x] **Dodge**: lasers to jump over, cannonballs and bombs to run from, in 3D. Last one standing
+      wins. (Done: see `minigames/dodge.rs`.)
 - [ ] **Pong Royale: a second ball** once three or four are playing, if one feels slow.
 - [ ] **King of the Hill**: Shootout's movement with no guns, just shoving. Points for time spent
       in a zone that moves.

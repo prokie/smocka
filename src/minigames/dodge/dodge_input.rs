@@ -1,0 +1,112 @@
+//! Reading this player's Dodge controls into a [`DodgeInput`] each tick, for the host.
+
+use bevy::ecs::entity::{EntityMapper, MapEntities};
+use bevy::prelude::*;
+use bevy_enhanced_input::prelude::{Action, TriggerState};
+use lightyear::input::client::InputSystems;
+use lightyear::prelude::input::native::{ActionState, InputMarker};
+use lightyear::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::PHASE;
+use super::dodger::Dodger;
+use crate::controls::{actions, fired};
+use crate::minigames::mark_controlled;
+
+/// What a player is doing with their dodger this tick.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
+pub struct DodgeInput {
+    /// Which way to run: `1` right, `-1` left, `0` neither.
+    pub run_x: i8,
+    /// `1` up the screen (away from the camera), `-1` down, `0` neither.
+    pub run_y: i8,
+    /// Whether the Jump control is held.
+    pub jump: bool,
+}
+
+impl MapEntities for DodgeInput {
+    fn map_entities<M: EntityMapper>(&mut self, _entity_mapper: &mut M) {}
+}
+
+impl DodgeInput {
+    /// The input for a player holding these controls. Opposite directions at once cancel out.
+    pub fn from_actions(up: bool, down: bool, left: bool, right: bool, jump: bool) -> Self {
+        Self {
+            run_x: i8::from(right) - i8::from(left),
+            run_y: i8::from(up) - i8::from(down),
+            jump,
+        }
+    }
+
+    /// Which way to run over the floor (x, z), no longer than 1. Up the screen is `-z`.
+    pub fn direction(self) -> Vec2 {
+        Vec2::new(
+            f32::from(self.run_x.signum()),
+            -f32::from(self.run_y.signum()),
+        )
+        .normalize_or_zero()
+    }
+}
+
+/// Buffers this player's running and jumping.
+pub struct DodgeInputPlugin;
+
+impl Plugin for DodgeInputPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            FixedPreUpdate,
+            buffer_dodge_input
+                .in_set(InputSystems::WriteClientInputs)
+                .run_if(in_state(PHASE)),
+        );
+        app.add_plugins(input::native::InputPlugin::<DodgeInput>::default());
+        app.add_observer(mark_controlled::<Dodger, DodgeInput>);
+    }
+}
+
+fn buffer_dodge_input(
+    up: Single<&TriggerState, With<Action<actions::Up>>>,
+    down: Single<&TriggerState, With<Action<actions::Down>>>,
+    left: Single<&TriggerState, With<Action<actions::Left>>>,
+    right: Single<&TriggerState, With<Action<actions::Right>>>,
+    jump: Single<&TriggerState, With<Action<actions::Jump>>>,
+    mut dodger: Single<&mut ActionState<DodgeInput>, With<InputMarker<DodgeInput>>>,
+) {
+    dodger.0 = DodgeInput::from_actions(
+        fired(&up),
+        fired(&down),
+        fired(&left),
+        fired(&right),
+        fired(&jump),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::math::Vec2;
+
+    use super::DodgeInput;
+
+    #[test]
+    fn up_the_screen_is_away_from_the_camera() {
+        let up = DodgeInput::from_actions(true, false, false, false, false);
+        assert_eq!(up.direction(), Vec2::NEG_Y);
+        let right = DodgeInput::from_actions(false, false, false, true, false);
+        assert_eq!(right.direction(), Vec2::X);
+    }
+
+    #[test]
+    fn opposite_directions_cancel_and_diagonals_are_no_faster() {
+        let both = DodgeInput::from_actions(true, true, true, true, false);
+        assert_eq!(both.direction(), Vec2::ZERO);
+        let diagonal = DodgeInput::from_actions(true, false, true, false, false);
+        assert!((diagonal.direction().length() - 1.0).abs() < 1e-5);
+        // Whatever a modified client sends.
+        let wild = DodgeInput {
+            run_x: 100,
+            run_y: -100,
+            jump: false,
+        };
+        assert!((wild.direction().length() - 1.0).abs() < 1e-5);
+    }
+}

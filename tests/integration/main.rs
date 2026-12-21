@@ -4,6 +4,7 @@
 mod app_state;
 mod common;
 mod curvefever;
+mod dodge;
 mod emotes;
 mod lobby;
 mod mimic;

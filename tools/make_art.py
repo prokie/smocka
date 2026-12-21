@@ -1795,13 +1795,14 @@ SHOOTER3D_LOOK_AT: Final[Vec3] = (0.2, 0.0, 0.4)
 SHOOTER3D_ZOOM: Final[float] = 1010.0
 
 
-def shooter3d_project(point: Vec3) -> tuple[float, float, float]:
-    """Where `point` is in the picture (in world units), and how big a metre is there."""
+def project(point: Vec3, eye: Vec3, look_at: Vec3, zoom: float) -> tuple[float, float, float]:
+    """Where `point` is in a picture of a 3D arena (in world units), and how big a metre is there,
+    seen from `eye` with `look_at` in the middle."""
 
     def dot(a: Vec3, b: Vec3) -> float:
         return sum(p * q for p, q in zip(a, b))
 
-    forward = tuple(at - eye for at, eye in zip(SHOOTER3D_LOOK_AT, SHOOTER3D_EYE))
+    forward = tuple(at - start for at, start in zip(look_at, eye))
     forward = tuple(part / math.hypot(*forward) for part in forward)
     right = (-forward[2], 0.0, forward[0])
     right = tuple(part / math.hypot(*right) for part in right)
@@ -1810,9 +1811,13 @@ def shooter3d_project(point: Vec3) -> tuple[float, float, float]:
         right[2] * forward[0] - right[0] * forward[2],
         right[0] * forward[1] - right[1] * forward[0],
     )
-    away = tuple(at - eye for at, eye in zip(point, SHOOTER3D_EYE))
-    scale = SHOOTER3D_ZOOM / dot(away, forward)
+    away = tuple(at - start for at, start in zip(point, eye))
+    scale = zoom / dot(away, forward)
     return dot(away, right) * scale, dot(away, up) * scale, scale
+
+
+def shooter3d_project(point: Vec3) -> tuple[float, float, float]:
+    return project(point, SHOOTER3D_EYE, SHOOTER3D_LOOK_AT, SHOOTER3D_ZOOM)
 
 
 def shooter3d_back_to_front(solids: list[Shooter3dSolid]) -> list[Shooter3dSolid]:
@@ -2569,6 +2574,134 @@ def draw_curvefever_thumbnail() -> None:
     save_thumbnail(img, folder / "thumbnail.png")
 
 
+# Dodge
+
+DODGE_ARENA_RADIUS: Final[float] = 8.0  # minigames::dodge::config::ARENA_RADIUS
+DODGE_HUB_RADIUS: Final[float] = 1.2  # HUB_RADIUS
+DODGE_HUB_HEIGHT: Final[float] = 2.0  # HUB_HEIGHT
+DODGE_LASER_HEIGHT: Final[float] = 0.45  # LASER_HEIGHT
+DODGE_CANNON_RING: Final[float] = 9.6  # CANNON_RING
+DODGE_BLAST_RADIUS: Final[float] = 1.7  # BLAST_RADIUS
+
+# Keep the colours in step with minigames::dodge::visuals.
+DODGE_BACKDROP: Final[RGBA] = (30, 30, 54, 255)
+DODGE_FLOOR: Final[RGBA] = (108, 122, 164, 255)
+DODGE_FLOOR_LINE: Final[RGBA] = (130, 146, 190, 255)
+DODGE_SIDE: Final[RGBA] = (58, 64, 98, 255)
+DODGE_RIM: Final[RGBA] = (242, 199, 97, 255)
+DODGE_HUB: Final[RGBA] = (74, 80, 116, 255)
+DODGE_IRON: Final[RGBA] = (84, 90, 116, 255)
+DODGE_LASER: Final[RGBA] = (255, 48, 84, 255)
+DODGE_LASER_CORE: Final[RGBA] = (255, 226, 230, 255)
+DODGE_LANE: Final[RGBA] = (170, 136, 116, 255)
+DODGE_BALL: Final[RGBA] = (250, 136, 44, 255)
+DODGE_BLAST_MARK: Final[RGBA] = (255, 84, 46, 255)
+DODGE_BLAST_FILL: Final[RGBA] = (164, 108, 128, 255)
+DODGE_BOMB: Final[RGBA] = (44, 44, 60, 255)
+DODGE_FUSE: Final[RGBA] = (255, 208, 80, 255)
+
+# Lower and closer than the game's own camera, so the thumbnail shows who's in the air.
+DODGE_EYE: Final[Vec3] = (0.0, 12.5, 17.0)
+DODGE_LOOK_AT: Final[Vec3] = (0.0, 0.0, 0.7)
+DODGE_ZOOM: Final[float] = 625.0
+
+
+def dodge_project(point: Vec3) -> tuple[float, float, float]:
+    return project(point, DODGE_EYE, DODGE_LOOK_AT, DODGE_ZOOM)
+
+
+def dodge_circle(x: float, z: float, radius: float, height: float = 0.0) -> list[tuple[float, float]]:
+    """The outline of a circle lying at `height` over the floor, in the picture."""
+    turns = (2.0 * math.pi * step / 72 for step in range(72))
+    return [dodge_project((x + radius * math.cos(a), height, z + radius * math.sin(a)))[:2] for a in turns]
+
+
+def draw_dodge_player(canvas: Canvas, feet: Vec3, tint: tuple[float, float, float], visor: float) -> None:
+    """A capsule, bigger than life so it shows, over its shadow. Its visor is `visor` of its half
+    width off its middle."""
+    canvas.polygon(dodge_circle(feet[0], feet[2], 0.62), (*(round(part * 0.6) for part in DODGE_FLOOR[:3]), 255))
+    x, y, scale = dodge_project(feet)
+    half, height = 0.62 * scale, 1.95 * scale
+    fill = (*(round(255 * part) for part in tint), 255)
+    canvas.rect(x - half, y, x + half, y + height, fill, radius=half * 0.98, outline=OUTLINE, width=1.8)
+    at, wide = x + visor * half, half * 0.55
+    canvas.rect(at - wide, y + height * 0.60, at + wide, y + height * 0.77, SHOOTER3D_VISOR, radius=half * 0.2)
+
+
+def draw_dodge_thumbnail() -> None:
+    """Four players among a laser, a cannonball and a falling bomb, one of them in mid-jump."""
+    canvas = Canvas(VIEW_W, VIEW_H, DODGE_BACKDROP, supersample=2)
+
+    def on_floor(angle: float, distance: float, height: float = 0.0) -> Vec3:
+        return distance * math.cos(angle), height, distance * math.sin(angle)
+
+    def ball(at: Vec3, radius: float, fill: RGBA) -> None:
+        x, y, scale = dodge_project(at)
+        half = radius * scale
+        canvas.ellipse(x - half, y - half, x + half, y + half, fill, OUTLINE, 1.8)
+
+    # Cannons round the back and the sides.
+    for index in (4, 5, 6, 7):
+        angle = 2.0 * math.pi * (index + 0.5) / 8
+        ball(on_floor(angle, DODGE_CANNON_RING, 0.4), 0.95, DODGE_IRON)
+        ball(on_floor(angle, DODGE_CANNON_RING - 0.7, 0.5), 0.6, DODGE_BALL)
+        ball(on_floor(angle, DODGE_CANNON_RING - 0.75, 0.5), 0.42, DODGE_BOMB)
+
+    canvas.polygon(dodge_circle(0.0, 0.0, DODGE_ARENA_RADIUS + 0.25, -0.9), DODGE_SIDE, OUTLINE, 1.8)
+    canvas.polygon(dodge_circle(0.0, 0.0, DODGE_ARENA_RADIUS + 0.25), DODGE_RIM, OUTLINE, 1.8)
+    canvas.polygon(dodge_circle(0.0, 0.0, DODGE_ARENA_RADIUS), DODGE_FLOOR)
+    for radius in (5.6, 3.2):
+        canvas.polygon(dodge_circle(0.0, 0.0, radius + 0.05), DODGE_FLOOR_LINE)
+        canvas.polygon(dodge_circle(0.0, 0.0, radius - 0.05), DODGE_FLOOR)
+
+    # A cannonball halfway along its lane, across the back.
+    lane = (-7.2, -3.3), (7.2, -3.3)
+    corners = [(lane[0][0], -3.8), (lane[1][0], -3.8), (lane[1][0], -2.8), (lane[0][0], -2.8)]
+    canvas.polygon([dodge_project((x, 0.0, z))[:2] for x, z in corners], DODGE_LANE)
+
+    # Where the bomb will land.
+    canvas.polygon(dodge_circle(-4.2, 2.6, DODGE_BLAST_RADIUS), DODGE_BLAST_MARK)
+    canvas.polygon(dodge_circle(-4.2, 2.6, DODGE_BLAST_RADIUS - 0.14), DODGE_BLAST_FILL)
+
+    ball((-1.4, 0.5, -3.3), 0.62, DODGE_BALL)
+    draw_dodge_player(canvas, (3.0, 0.0, -5.2), PLAYER_TINTS[3], -0.5)
+
+    # The hub, and the laser reaching out from it.
+    canvas.polygon(dodge_circle(0.0, 0.0, DODGE_HUB_RADIUS), DODGE_HUB, OUTLINE, 1.8)
+    left, bottom = dodge_project((-DODGE_HUB_RADIUS, 0.0, 0.0))[:2]
+    right, top = dodge_project((DODGE_HUB_RADIUS, DODGE_HUB_HEIGHT, 0.0))[:2]
+    canvas.rect(left, bottom, right, top, DODGE_HUB, outline=OUTLINE, width=1.8)
+    canvas.polygon(dodge_circle(0.0, 0.0, DODGE_HUB_RADIUS), DODGE_HUB)
+    canvas.polygon(dodge_circle(0.0, 0.0, DODGE_HUB_RADIUS, DODGE_HUB_HEIGHT), DODGE_RIM, OUTLINE, 1.8)
+    canvas.polygon(dodge_circle(0.0, 0.0, DODGE_HUB_RADIUS * 0.8, DODGE_HUB_HEIGHT), DODGE_HUB)
+
+    draw_dodge_player(canvas, (-6.3, 0.0, 0.9), PLAYER_TINTS[1], -0.4)
+    beam = [on_floor(0.55, distance, DODGE_LASER_HEIGHT) for distance in (DODGE_HUB_RADIUS, DODGE_ARENA_RADIUS)]
+    ends = [part for point in beam for part in dodge_project(point)[:2]]
+    canvas.line(*ends, DODGE_LASER, 9.0)
+    canvas.line(*ends, DODGE_LASER_CORE, 3.4)
+    draw_dodge_player(canvas, (3.9, 1.25, 2.9), PLAYER_TINTS[0], 0.3)
+    draw_dodge_player(canvas, (-0.6, 0.0, 5.3), PLAYER_TINTS[2], -0.3)
+
+    ball((-4.2, 3.2, 2.6), 0.72, DODGE_BOMB)
+    ball((-4.2, 4.05, 2.6), 0.2, DODGE_FUSE)
+    save_thumbnail(canvas.image, ASSETS / "dodge" / "thumbnail.png")
+
+
+def draw_heart() -> None:
+    """A white heart, which the HUD tints."""
+    canvas = Canvas(32.0, 32.0)
+    points = []
+    for step in range(120):
+        t = 2.0 * math.pi * step / 120
+        y = 13.0 * math.cos(t) - 5.0 * math.cos(2.0 * t) - 2.0 * math.cos(3.0 * t) - math.cos(4.0 * t)
+        points.append((0.92 * 16.0 * math.sin(t) ** 3, 0.92 * (y + 2.5)))
+    canvas.polygon(points, WHITE)
+    folder = ASSETS / "dodge"
+    folder.mkdir(parents=True, exist_ok=True)
+    canvas.save(folder / "heart.png")
+
+
 def main() -> None:
     for track in TRACKS:
         draw_track(track)
@@ -2597,6 +2730,7 @@ def main() -> None:
     draw_mimic_backdrop()
     draw_curvefever_backdrop()
     draw_curvefever_sprites()
+    draw_heart()
     draw_avatars()
     # After the art they're made from.
     draw_pong_thumbnail()
@@ -2607,6 +2741,7 @@ def main() -> None:
     draw_mimic_thumbnail()
     draw_curvefever_thumbnail()
     draw_shooter3d_thumbnails()
+    draw_dodge_thumbnail()
     draw_gear()
     draw_leaf()
     draw_frond()

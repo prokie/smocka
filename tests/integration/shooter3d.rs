@@ -563,8 +563,12 @@ fn every_peer_plays_the_arena_the_host_picked() {
             apps.iter_mut()
                 .all(|app| on(app, arena) && shooters(app).len() == 2)
         });
-        let starts: Vec<Vec3> = shooters(&mut host).iter().map(|s| s.1).collect();
-        for (at, &spawn) in starts.iter().zip(arena.layout().spawns) {
+        // The host has the first seat. Which one the world lists first can change as their inputs
+        // arrive.
+        let mut starts = shooters(&mut host);
+        starts.sort_by_key(|shooter| joiners(shooter.0));
+        for (shooter, &spawn) in starts.iter().zip(arena.layout().spawns) {
+            let at = shooter.1;
             assert!(at.distance(body_center_from_feet(spawn)) < 0.1, "{at}");
         }
 

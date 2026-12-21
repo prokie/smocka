@@ -49,6 +49,7 @@ pub struct PlayerStats {
     pub pickups_collected: u32,
     pub paddle_saves: u32,
     pub best_mimic_score: u32,
+    pub hazard_hits: u32,
     pub emotes_sent: u32,
     pub salt_emotes: u32,
 }
@@ -121,6 +122,11 @@ impl PartyStats {
     pub fn record_mimic_score(&mut self, player: PeerId, score: u32) {
         let stats = self.entry(player);
         stats.best_mimic_score = stats.best_mimic_score.max(score);
+    }
+
+    /// Record a laser, cannonball or bomb hitting a player in Dodge.
+    pub fn record_hazard_hit(&mut self, player: PeerId) {
+        self.entry(player).hazard_hits += 1;
     }
 
     /// Record a quick emote sent during the party.
@@ -204,12 +210,21 @@ impl PartyStats {
             candidates.push(award("Ram Rod", format!("{dashes} ram dashes"), player));
         }
 
-        // 8. Salty: most Spicy emotes (at least 3).
+        // 8. Crash Test Dummy: hit most by Dodge's hazards (at least 3 times).
+        if let Some((player, hits)) = best_by(&sorted, |p| stats_of(p).hazard_hits, 3) {
+            candidates.push(award(
+                "Crash Test Dummy",
+                format!("Hit by {hits} hazards"),
+                player,
+            ));
+        }
+
+        // 9. Salty: most Spicy emotes (at least 3).
         if let Some((player, salt)) = best_by(&sorted, |p| stats_of(p).salt_emotes, 3) {
             candidates.push(award("Salty", format!("{salt} spicy emotes"), player));
         }
 
-        // 9. Trigger Happy: most paint balls fired (at least 10, distinct from Sharpshooter).
+        // 10. Trigger Happy: most paint balls fired (at least 10, distinct from Sharpshooter).
         if let Some((player, fired)) = best_by(
             &sorted,
             |p| {
@@ -228,12 +243,12 @@ impl PartyStats {
             ));
         }
 
-        // 10. Chatterbox: most total quick emotes (at least 4).
+        // 11. Chatterbox: most total quick emotes (at least 4).
         if let Some((player, emotes)) = best_by(&sorted, |p| stats_of(p).emotes_sent, 4) {
             candidates.push(award("Chatterbox", format!("{emotes} emotes"), player));
         }
 
-        // 11. Clutch Finisher: won the final round of the party.
+        // 12. Clutch Finisher: won the final round of the party.
         if let Some(player) = sorted.iter().copied().find(|p| stats_of(p).won_final_round) {
             candidates.push(award(
                 "Clutch Finisher",
@@ -242,7 +257,7 @@ impl PartyStats {
             ));
         }
 
-        // 12. Always the Bridesmaid: most 2nd-place finishes (at least 2).
+        // 13. Always the Bridesmaid: most 2nd-place finishes (at least 2).
         if let Some((player, seconds)) = best_by(&sorted, |p| stats_of(p).runner_ups, 2) {
             candidates.push(award(
                 "Silver Collector",
@@ -251,7 +266,7 @@ impl PartyStats {
             ));
         }
 
-        // 13. Dominator: most round wins (at least 2).
+        // 14. Dominator: most round wins (at least 2).
         if let Some((player, wins)) = best_by(&sorted, |p| stats_of(p).rounds_won, 2) {
             candidates.push(award("Dominator", format!("Won {wins} rounds"), player));
         }

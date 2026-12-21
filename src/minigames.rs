@@ -4,6 +4,7 @@
 
 pub mod countdown;
 pub mod curvefever;
+pub mod dodge;
 pub mod mimic;
 pub mod outcome;
 pub mod paddle_skin;
@@ -48,6 +49,8 @@ pub enum Minigame {
     CurveFever,
     /// First-person 3D paint-ball arena with respawns: most knockouts wins.
     Shooter3d,
+    /// Jump lasers and run from cannonballs and bombs in 3D: the last one standing wins.
+    Dodge,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's module has one,
@@ -77,7 +80,7 @@ pub struct MinigameInfo {
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 8] = [
+    pub const ALL: [Minigame; 9] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
@@ -86,6 +89,7 @@ impl Minigame {
         Minigame::Mimic,
         Minigame::CurveFever,
         Minigame::Shooter3d,
+        Minigame::Dodge,
     ];
 
     /// What the session and the menus need to know about this minigame.
@@ -99,6 +103,7 @@ impl Minigame {
             Minigame::Mimic => mimic::INFO,
             Minigame::CurveFever => curvefever::INFO,
             Minigame::Shooter3d => shooter3d::INFO,
+            Minigame::Dodge => dodge::INFO,
         }
     }
 
@@ -113,7 +118,8 @@ impl Minigame {
             | Minigame::PongRoyale
             | Minigame::Sumo
             | Minigame::Mimic
-            | Minigame::CurveFever => self.info().thumbnail,
+            | Minigame::CurveFever
+            | Minigame::Dodge => self.info().thumbnail,
         }
     }
 }
@@ -154,6 +160,7 @@ impl Plugin for MinigamesPlugin {
             mimic::MimicPlugin,
             curvefever::CurveFeverPlugin,
             shooter3d::Shooter3dPlugin,
+            dodge::DodgePlugin,
         ));
     }
 }
@@ -174,6 +181,7 @@ impl Plugin for MinigameVisualsPlugin {
             mimic::MimicVisualsPlugin,
             curvefever::CurveFeverVisualsPlugin,
             shooter3d::Shooter3dVisualsPlugin,
+            dodge::DodgeVisualsPlugin,
         ));
     }
 }
@@ -188,7 +196,7 @@ mod tests {
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;
     use super::{
-        Minigame, curvefever, mimic, pong_royale, racing, shooter3d, shootout, sumo,
+        Minigame, curvefever, dodge, mimic, pong_royale, racing, shooter3d, shootout, sumo,
         two_player_pong,
     };
     use crate::session::SessionPhase;
@@ -290,6 +298,7 @@ mod tests {
             SessionPhase::Playing(Minigame::CurveFever)
         );
         assert_eq!(shooter3d::PHASE, SessionPhase::Playing(Minigame::Shooter3d));
+        assert_eq!(dodge::PHASE, SessionPhase::Playing(Minigame::Dodge));
     }
 
     #[test]

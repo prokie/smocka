@@ -362,12 +362,48 @@ def curvefever_sounds() -> dict[str, Signal]:
     }
 
 
+def dodge_sounds() -> dict[str, Signal]:
+    return {
+        # Deep, dull thud with a puff of smoke as a cannon fires.
+        "cannon": mix(
+            scaled(0.8, noise(0.26, 0.07, smoothing=0.88, seed=51)),
+            tone(150.0, 0.24, 0.075, SOFT, glide=0.4, bright_decay=0.03),
+        ),
+        # Longer, rumbling blast as a bomb goes off.
+        "blast": mix(
+            scaled(0.45, noise(0.12, 0.03, smoothing=0.3, seed=52)),
+            noise(0.6, 0.17, smoothing=0.92, seed=53),
+            scaled(0.9, tone(95.0, 0.5, 0.15, SOFT, glide=0.45, bright_decay=0.05)),
+        ),
+        # Rising electric whine as another laser arm begins to burn.
+        "laser": mix(
+            tone(180.0, 0.5, 0.3, BRIGHT, glide=3.2, bright_decay=0.2),
+            scaled(0.4, tone(187.0, 0.5, 0.3, BRIGHT, glide=3.2, bright_decay=0.2)),
+        ),
+        # Light springy hop.
+        "jump": tone(300.0, 0.13, 0.05, SOFT, glide=1.9, bright_decay=0.025),
+        # Zap and thump when a hazard hits someone.
+        "hurt": mix(
+            scaled(0.7, noise(0.12, 0.035, smoothing=0.45, seed=54)),
+            tone(420.0, 0.2, 0.065, BRIGHT, glide=0.35, bright_decay=0.035),
+        ),
+        # Falling three-step tumble when someone is out.
+        "knockout": mix(
+            scaled(0.7, noise(0.2, 0.06, smoothing=0.8, seed=55)),
+            tone(G5, 0.14, 0.06, BRIGHT, glide=0.8, bright_decay=0.03),
+            at(0.11, tone(C5, 0.14, 0.06, BRIGHT, glide=0.8, bright_decay=0.03)),
+            at(0.22, tone(G4 / 2.0, 0.36, 0.13, SOFT, glide=0.6, bright_decay=0.05)),
+        ),
+    }
+
+
 SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "two_player_pong": pong_sounds,
     ASSETS / "racing": racing_sounds,
     ASSETS / "shootout": shootout_sounds,
     ASSETS / "sumo": sumo_sounds,
     ASSETS / "curvefever": curvefever_sounds,
+    ASSETS / "dodge": dodge_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

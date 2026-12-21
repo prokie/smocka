@@ -3,8 +3,8 @@
 //!
 //! During a minigame, an emote from a player who has an active entity on the field (car, gunner,
 //! paddle or rammer) pops in a bouncy speech bubble right above them and follows them smoothly. In
-//! 3D Shooter that's a flat picture in the arena that turns to the camera, so walls hide it.
-//! Everywhere else (lobby, setup, waiting screens, Mimic, or spectators / knocked-out players
+//! 3D Shooter and Dodge that's a flat picture in the arena that turns to the camera, so walls hide
+//! it. Everywhere else (lobby, setup, waiting screens, Mimic, or spectators / knocked-out players
 //! during a minigame, and the player whose eyes you see through in 3D Shooter) the emote appears
 //! as a compact pill in the top-right HUD feed.
 
@@ -34,6 +34,8 @@ use crate::camera::GameplayCamera;
 use crate::emotes::{BUBBLE_IMAGE, EMOTE_SOUND, Emote, EmoteReceived, SendEmote};
 use crate::minigames::Minigame;
 use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
+use crate::minigames::dodge;
+use crate::minigames::dodge::dodger::Dodger;
 use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
 use crate::minigames::racing::car::Car;
 use crate::minigames::shooter3d;
@@ -95,13 +97,15 @@ const WORLD_BUBBLE_Z: f32 = 10.0;
 const POP_IN_SECS: f32 = 0.18;
 const FADE_OUT_SECS: f32 = 0.30;
 
-/// How wide the speech bubble and emote icon are over a head in 3D Shooter, in metres, seen from up
-/// to [`HEAD_BUBBLE_DISTANCE`] away. Further off they grow, to stay as big on screen.
+/// How wide the speech bubble and emote icon are over a head in the 3D minigames, in metres, seen
+/// from up to [`HEAD_BUBBLE_DISTANCE`] away. Further off they grow, to stay as big on screen.
 const HEAD_BUBBLE_SIZE: f32 = 0.6;
 const HEAD_ICON_SIZE: f32 = 0.375;
 const HEAD_BUBBLE_DISTANCE: f32 = 7.0;
-/// How high above the middle of the body the bottom of the bubble is, clear of the name tag.
-const HEAD_BUBBLE_OFFSET_Y: f32 = PLAYER_HEIGHT * 0.5 + 0.45;
+/// How high above a 3D Shooter player's middle the bottom of the bubble is, clear of the name tag.
+const SHOOTER_BUBBLE_HEIGHT: f32 = PLAYER_HEIGHT * 0.5 + 0.45;
+/// How high above a dodger's feet it is, clear of its name and hearts.
+const DODGER_BUBBLE_HEIGHT: f32 = dodge::config::PLAYER_HEIGHT + 1.3;
 
 /// Where the emote feed starts from the top, and where it does in 3D Shooter: below the kill feed.
 const FEED_TOP: Val = Val::Px(56.0);
@@ -148,13 +152,15 @@ pub struct WorldEmoteBubble {
     duration: f32,
 }
 
-/// A speech bubble over the head of `target` in 3D Shooter, always turned to the camera. Stays
+/// A speech bubble over the head of `target` in a 3D minigame, always turned to the camera. Stays
 /// where it was if `target` is knocked out or leaves mid-bubble.
 #[derive(Component)]
 pub struct HeadEmoteBubble {
     player: PeerId,
     target: Entity,
-    /// The middle of the body it's over.
+    /// How high its bottom is above where `target` is.
+    height: f32,
+    /// Where `target` was last seen.
     last_pos: Vec3,
     elapsed: f32,
     /// The bubble's and the icon's, to fade them.
@@ -408,7 +414,7 @@ impl MinigameTargets<'_, '_> {
     }
 }
 
-/// What a speech bubble over a head in 3D Shooter needs. The assets are optional, so the emote
+/// What a speech bubble over a head in the 3D minigames needs. The assets are optional, so the emote
 /// feed works without a 3D renderer.
 #[derive(SystemParam)]
 pub(super) struct HeadBubbles<'w, 's> {
@@ -423,29 +429,42 @@ pub(super) struct HeadBubbles<'w, 's> {
             &'static Transform,
         ),
     >,
+    dodgers: Query<'w, 's, (Entity, &'static Dodger, &'static Transform)>,
     existing: Query<'w, 's, (Entity, &'static HeadEmoteBubble)>,
     meshes: Option<ResMut<'w, Assets<Mesh>>>,
     materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
 }
 
 impl HeadBubbles<'_, '_> {
-    /// Pop `icon` over `player`'s head, replacing the last one. Returns whether there's a head to
-    /// see: not if they're knocked out, or the one this peer sees through.
+    /// `player`'s figure, where it is, and how high above that a bubble goes. `None` if there's no
+    /// head to see: they're knocked out, or the one this peer sees through in 3D Shooter.
+    fn find(&self, player: PeerId) -> Option<(Entity, Vec3, f32)> {
+        let seen_through = self.viewpoint.player() == Some(player);
+        let shooter = self
+            .shooters
+            .iter()
+            .filter(|_| !seen_through)
+            .find(|(_, shooter, health, _)| shooter.owner == player && health.is_alive())
+            .map(|(entity, _, _, at)| (entity, at.translation, SHOOTER_BUBBLE_HEIGHT));
+        let dodger = || {
+            self.dodgers
+                .iter()
+                .find(|(_, dodger, _)| dodger.owner == player)
+                .map(|(entity, _, at)| (entity, at.translation, DODGER_BUBBLE_HEIGHT))
+        };
+        shooter.or_else(dodger)
+    }
+
+    /// Pop `icon` over `player`'s head in the minigame played in `phase`, replacing the last one.
+    /// Returns whether there's a head to see (see [`find`](Self::find)).
     fn pop(
         &mut self,
         commands: &mut Commands,
+        phase: SessionPhase,
         player: PeerId,
-        bubble: Handle<Image>,
-        icon: Handle<Image>,
+        [bubble, icon]: [Handle<Image>; 2],
     ) -> bool {
-        if self.viewpoint.player() == Some(player) {
-            return false;
-        }
-        let Some((target, _, _, transform)) = self
-            .shooters
-            .iter()
-            .find(|(_, shooter, health, _)| shooter.owner == player && health.is_alive())
-        else {
+        let Some((target, at, height)) = self.find(player) else {
             return false;
         };
         let (Some(meshes), Some(materials)) = (&mut self.meshes, &mut self.materials) else {
@@ -472,15 +491,16 @@ impl HeadBubbles<'_, '_> {
             HeadEmoteBubble {
                 player,
                 target,
-                last_pos: transform.translation,
+                height,
+                last_pos: at,
                 elapsed: 0.0,
                 materials: [bubble.clone(), icon.clone()],
             },
-            DespawnOnExit(shooter3d::PHASE),
+            DespawnOnExit(phase),
             Mesh3d(meshes.add(Rectangle::from_length(HEAD_BUBBLE_SIZE))),
             MeshMaterial3d(bubble),
             NotShadowCaster,
-            Transform::from_translation(transform.translation).with_scale(Vec3::ZERO),
+            Transform::from_translation(at).with_scale(Vec3::ZERO),
             children![(
                 Mesh3d(meshes.add(Rectangle::from_length(HEAD_ICON_SIZE))),
                 MeshMaterial3d(icon),
@@ -550,12 +570,13 @@ pub(super) fn on_emote_received(
         return;
     }
 
-    if current_phase == Some(shooter3d::PHASE)
+    if let Some(phase) = current_phase
+        && phase.is_minigame()
         && heads.pop(
             &mut commands,
+            phase,
             event.player,
-            assets.bubble.clone(),
-            assets.icon(event.emote),
+            [assets.bubble.clone(), assets.icon(event.emote)],
         )
     {
         return;
@@ -684,12 +705,12 @@ pub(super) fn animate_world_bubbles(
     }
 }
 
-/// [`animate_world_bubbles`] for 3D Shooter: follows heads, turns to the camera, and animates the
+/// [`animate_world_bubbles`] for the 3D minigames: follows heads, turns to the camera, and animates the
 /// same way.
 fn animate_head_bubbles(
     time: Res<Time>,
     camera: Query<&Transform, (With<GameplayCamera>, Without<HeadEmoteBubble>)>,
-    targets: Query<(&Transform, &Health), Without<HeadEmoteBubble>>,
+    targets: Query<(&Transform, Option<&Health>), Without<HeadEmoteBubble>>,
     mut bubbles: Query<(Entity, &mut HeadEmoteBubble, &mut Transform)>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut commands: Commands,
@@ -705,7 +726,7 @@ fn animate_head_bubbles(
             continue;
         }
         if let Ok((target, health)) = targets.get(bubble.target)
-            && health.is_alive()
+            && health.is_none_or(|health| health.is_alive())
         {
             bubble.last_pos = target.translation;
         }
@@ -713,7 +734,7 @@ fn animate_head_bubbles(
         let distance = camera.translation.distance(bubble.last_pos);
         let size = (distance / HEAD_BUBBLE_DISTANCE).max(1.0);
         let bob = bob * HEAD_BUBBLE_SIZE / WORLD_BUBBLE_SIZE;
-        let above = HEAD_BUBBLE_OFFSET_Y + size * (HEAD_BUBBLE_SIZE * 0.5 + bob);
+        let above = bubble.height + size * (HEAD_BUBBLE_SIZE * 0.5 + bob);
         transform.translation = bubble.last_pos + Vec3::Y * above;
         transform.rotation = camera.rotation;
         transform.scale = Vec3::splat(scale * size);
@@ -748,6 +769,8 @@ mod tests {
         bubble_animation, on_emote_received, pressed_emote,
     };
     use crate::emotes::{Emote, EmoteReceived};
+    use crate::minigames::dodge;
+    use crate::minigames::dodge::dodger::Dodger;
     use crate::minigames::shooter3d;
     use crate::minigames::shooter3d::body::{Health, Shooter};
     use crate::minigames::shooter3d::spectate::Watched;
@@ -799,6 +822,46 @@ mod tests {
         assert_eq!(emote(ada), (1, 1));
         assert_eq!(emote(cy), (1, 2));
         assert_eq!(emote(dee), (1, 3));
+    }
+
+    #[test]
+    fn dodge_emotes_pop_over_heads_and_in_the_feed_once_out() {
+        let [ada, bo] = [1, 2].map(PeerId::Netcode);
+        let mut world = World::new();
+        world.insert_resource(EmoteAssets {
+            bubble: Handle::default(),
+            icons: default(),
+            sound: Handle::default(),
+        });
+        world.insert_resource(State::new(dodge::PHASE));
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        // Ada's own peer: nobody sees through anyone's eyes here, so their own head shows too.
+        world.insert_resource(Watched(Some(ada)));
+        world.spawn((EmoteFeedArea, Node::default()));
+        world.spawn((
+            Dodger {
+                owner: ada,
+                name: String::new(),
+                color: 0,
+            },
+            Transform::default(),
+        ));
+        world.add_observer(on_emote_received);
+        for (player, expected) in [(ada, (1, 0)), (bo, (1, 1))] {
+            world.trigger(EmoteReceived {
+                player,
+                name: String::new(),
+                color: 0,
+                emote: Emote::Haha,
+            });
+            world.flush();
+            let shown = (
+                world.query::<&HeadEmoteBubble>().iter(&world).count(),
+                world.query::<&HudEmotePill>().iter(&world).count(),
+            );
+            assert_eq!(shown, expected, "{player:?}");
+        }
     }
 
     #[test]
