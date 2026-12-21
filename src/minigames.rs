@@ -103,17 +103,17 @@ impl Minigame {
     }
 
     /// The picture on this minigame's lobby tile with `settings` picked, such as the picked
-    /// track for racing or arena for shootout. Otherwise its [`MinigameInfo::thumbnail`].
+    /// track for racing or arena for the shooters. Otherwise its [`MinigameInfo::thumbnail`].
     pub fn thumbnail(self, settings: &settings::SettingValues) -> &'static str {
         match self {
             Minigame::Racing => racing::thumbnail(settings),
             Minigame::Shootout => shootout::thumbnail(settings),
+            Minigame::Shooter3d => shooter3d::thumbnail(settings),
             Minigame::TwoPlayerPong
             | Minigame::PongRoyale
             | Minigame::Sumo
             | Minigame::Mimic
-            | Minigame::CurveFever
-            | Minigame::Shooter3d => self.info().thumbnail,
+            | Minigame::CurveFever => self.info().thumbnail,
         }
     }
 }
@@ -236,6 +236,27 @@ mod tests {
     }
 
     #[test]
+    fn shooter3ds_tile_shows_the_picked_arena() {
+        let mut settings = SettingValues::default();
+        assert_eq!(
+            Minigame::Shooter3d.thumbnail(&settings),
+            Minigame::Shooter3d.info().thumbnail
+        );
+        for arena in shooter3d::arena::ArenaId::ALL {
+            settings.set(shooter3d::ARENA_SETTING, arena as u32);
+            assert_eq!(
+                Minigame::Shooter3d.thumbnail(&settings),
+                arena.layout().thumbnail
+            );
+        }
+        // Shootout has its own arenas.
+        assert_eq!(
+            Minigame::Shootout.thumbnail(&settings),
+            Minigame::Shootout.info().thumbnail
+        );
+    }
+
+    #[test]
     fn every_thumbnail_a_tile_can_show_exists() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let mut thumbnails: Vec<&str> = Minigame::ALL
@@ -244,6 +265,7 @@ mod tests {
             .collect();
         thumbnails.extend(TrackId::ALL.map(|track| track.layout().thumbnail));
         thumbnails.extend(ArenaId::ALL.map(|arena| arena.layout().thumbnail));
+        thumbnails.extend(shooter3d::arena::ArenaId::ALL.map(|arena| arena.layout().thumbnail));
         for thumbnail in thumbnails {
             assert!(assets.join(thumbnail).is_file(), "{thumbnail} is missing");
         }

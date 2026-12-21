@@ -429,7 +429,7 @@ fn push_out_horizontal(position: Vec3, other: Vec3) -> Option<Vec3> {
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::FRAC_PI_4;
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
     use std::time::Duration;
 
     use avian3d::prelude::*;
@@ -437,7 +437,9 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{step_player, wish_velocity};
-    use crate::minigames::shooter3d::arena::{COURTYARD, spawn_layout_colliders};
+    use crate::minigames::shooter3d::arena::{
+        ArenaLayout, BRIDGE, COURTYARD, PYRAMID, spawn_layout_colliders,
+    };
     use crate::minigames::shooter3d::body::{ShooterState, body_center_from_feet, player_collider};
     use crate::minigames::shooter3d::config::{
         ARENA_HALF_X, PLAYER_HEIGHT, PLAYER_RADIUS, WALK_SPEED,
@@ -449,6 +451,10 @@ mod tests {
     const DT: Duration = Duration::from_nanos(7_812_500); // 128 Hz
 
     fn arena_app() -> App {
+        app_with(&COURTYARD)
+    }
+
+    fn app_with(layout: &ArenaLayout) -> App {
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -459,7 +465,7 @@ mod tests {
         app.finish();
         app.cleanup();
         app.world_mut().resource_mut::<Time<Physics>>().unpause();
-        spawn_layout_colliders(&mut app.world_mut().commands(), &COURTYARD);
+        spawn_layout_colliders(&mut app.world_mut().commands(), layout);
         app.update();
         app.world_mut().run_schedule(FixedPostUpdate);
         app
@@ -528,7 +534,7 @@ mod tests {
         let mut app = arena_app();
         // East ramp starts at x = 5.5, climbs to y = 2.0 at x = 10.0 (platform x in 10..14).
         // Facing +X is yaw = -pi/2.
-        let yaw = -std::f32::consts::FRAC_PI_2;
+        let yaw = -FRAC_PI_2;
         let start = body_center_from_feet(Vec3::new(4.5, 0.0, 0.0));
         let state = ShooterState {
             yaw,
@@ -548,6 +554,47 @@ mod tests {
             pos.y
         );
         assert!(end_state.grounded);
+    }
+
+    /// Walk `forward` from `feet` for `ticks`, returning the feet's position at the end.
+    fn walk(app: &mut App, feet: Vec3, yaw: f32, jump: bool, ticks: usize) -> Vec3 {
+        let state = ShooterState {
+            yaw,
+            pitch: 0.0,
+            grounded: true,
+            life: 0,
+        };
+        let input = ShooterInput::from_actions(true, false, false, false, yaw, 0.0, jump, false);
+        let start = body_center_from_feet(feet);
+        let (pos, _, _) = simulate(app, start, Vec3::ZERO, state, input, ticks);
+        pos - Vec3::Y * PLAYER_HEIGHT * 0.5
+    }
+
+    #[test]
+    fn the_bridge_can_be_walked_over_and_under() {
+        let mut app = app_with(&BRIDGE);
+        // Facing +X, up the west ramp and out onto the deck: 1.6 s at 7.5 m/s is 12 m.
+        let over = walk(&mut app, Vec3::new(-13.0, 0.0, 0.0), -FRAC_PI_2, false, 205);
+        assert!(over.x > -4.0, "reached the deck: {over}");
+        assert!((over.y - 2.4).abs() < 0.08, "on top of the deck: {over}");
+
+        // Facing -Z, through the gap between the pillar and the ramp, then jumping under the deck,
+        // which only bumps a head.
+        for (from, jump) in [(4.0, false), (1.0, true)] {
+            let under = walk(&mut app, Vec3::new(-3.0, 0.0, from), 0.0, jump, 128);
+            assert!(under.z < -2.0, "came out the other side: {under}");
+            assert!(under.y < 1.5, "never went through the deck: {under}");
+        }
+    }
+
+    #[test]
+    fn the_pyramids_ramps_lead_from_the_floor_to_the_top() {
+        let mut app = app_with(&PYRAMID);
+        // Facing +Z up the north ramp, then +X up the west one.
+        let step = walk(&mut app, Vec3::new(-4.5, 0.0, -10.0), PI, false, 100);
+        assert!((step.y - 1.2).abs() < 0.08, "on the lower step: {step}");
+        let top = walk(&mut app, Vec3::new(-6.4, 1.2, 0.0), -FRAC_PI_2, false, 100);
+        assert!((top.y - 2.4).abs() < 0.08, "on the top step: {top}");
     }
 
     #[test]

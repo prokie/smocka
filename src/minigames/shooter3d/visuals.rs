@@ -23,10 +23,11 @@ use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
 use super::PHASE;
-use super::arena::{ArenaLayout, BlockKind, COURTYARD, Ramp};
+use super::arena::{ArenaId, ArenaLayout, BlockKind, Ramp};
 use super::body::{Health, RespawnAt, Shooter, ShooterState, SpawnShield, look_rotation};
 use super::config::{
-    EYE_HEIGHT, MAX_HEALTH, PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
+    ARENA_HALF_X, ARENA_HALF_Z, EYE_HEIGHT, MAX_HEALTH, PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH,
+    PLAYER_HEIGHT, PLAYER_RADIUS,
 };
 use super::round::{RoundClock, Scoreboard, shooter3d_placements};
 use super::shooter_input::{LookAngles, ShooterInput};
@@ -63,8 +64,15 @@ const SUN_ILLUMINANCE: f32 = 12_000.0;
 const EYE_OFFSET_Y: f32 = EYE_HEIGHT - PLAYER_HEIGHT * 0.5;
 /// Height above a player's capsule centre where their floating name tag is anchored.
 const NAME_TAG_HEIGHT: f32 = PLAYER_HEIGHT * 0.5 + 0.35;
+/// Where the camera waits until there's a player to see through: up in a corner, over every
+/// arena's walls and blocks.
+const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X, 9.0, -ARENA_HALF_Z);
 /// How long the HUD hit marker flashes after a confirmed hit (seconds).
 const HIT_MARKER_DURATION: f32 = 0.18;
+
+/// Marker on the meshes of the round's arena.
+#[derive(Component)]
+struct ArenaMesh;
 
 /// Marker on opponent [`Shooter`] entities once their 3D capsule mesh and visor have been attached.
 #[derive(Component)]
@@ -151,7 +159,7 @@ impl Plugin for Shooter3dVisualsPlugin {
         ));
         app.init_resource::<HitMarkerState>();
         app.add_observer(on_local_hit_confirmed);
-        app.add_systems(OnEnter(PHASE), (spawn_arena_visuals, spawn_hud));
+        app.add_systems(OnEnter(PHASE), (spawn_camera_and_sun, spawn_hud));
         app.add_systems(OnExit(PHASE), (release_cursor, reset_hit_marker));
         app.add_systems(
             FixedFirst,
@@ -160,6 +168,7 @@ impl Plugin for Shooter3dVisualsPlugin {
         app.add_systems(
             Update,
             (
+                spawn_arena_meshes.run_if(not(any_with_component::<ArenaMesh>)),
                 sync_cursor_grab,
                 sync_display_settings.run_if(
                     resource_exists::<DisplaySettings>
@@ -235,15 +244,13 @@ fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWind
     }
 }
 
-fn spawn_arena_visuals(
+fn spawn_camera_and_sun(
     mut commands: Commands,
     display: Option<Res<DisplaySettings>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let display = display.map(|display| *display).unwrap_or_default();
-    let eye = COURTYARD.spawns[0] + Vec3::Y * EYE_HEIGHT;
-    let look_at = Vec3::new(0.0, 1.2, 0.0);
     let gun_mesh = meshes.add(Cuboid::new(0.10, 0.12, 0.44));
     let gun_material = materials.add(StandardMaterial {
         base_color: GUN_COLOR,
@@ -268,7 +275,7 @@ fn spawn_arena_visuals(
                 brightness: AMBIENT_BRIGHTNESS,
                 ..default()
             },
-            Transform::from_translation(eye).looking_at(look_at, Vec3::Y),
+            Transform::from_translation(WAITING_VIEW).looking_at(Vec3::ZERO, Vec3::Y),
         ))
         .with_children(|camera| {
             // Simple first-person paint marker box held on the right side of the view.
@@ -290,8 +297,19 @@ fn spawn_arena_visuals(
         Transform::from_xyz(14.0, 22.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
         DespawnOnExit(PHASE),
     ));
+}
 
-    spawn_layout_meshes(&mut commands, &mut meshes, &mut materials, &COURTYARD);
+/// Draw the arena once its [`ArenaId`] is known: immediately on the host, and on a joiner as soon
+/// as the round entity arrives.
+fn spawn_arena_meshes(
+    arena: Option<Single<&ArenaId>>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if let Some(arena) = arena {
+        spawn_layout_meshes(&mut commands, &mut meshes, &mut materials, arena.layout());
+    }
 }
 
 /// Apply live changes to [`DisplaySettings::fov_degrees`] and [`DisplaySettings::shadows`] while
@@ -1106,7 +1124,7 @@ fn spawn_layout_meshes(
         ..default()
     });
 
-    for &block in layout.blocks {
+    for block in layout.blocks() {
         let size = block.size();
         let material = match block.kind {
             BlockKind::Floor => floor_mat.clone(),
@@ -1115,6 +1133,7 @@ fn spawn_layout_meshes(
             BlockKind::Platform => platform_mat.clone(),
         };
         commands.spawn((
+            ArenaMesh,
             Mesh3d(meshes.add(Cuboid::new(size.x, size.y, size.z))),
             MeshMaterial3d(material),
             Transform::from_translation(block.center()),
@@ -1124,6 +1143,7 @@ fn spawn_layout_meshes(
 
     for &ramp in layout.ramps {
         commands.spawn((
+            ArenaMesh,
             Mesh3d(meshes.add(ramp_mesh(ramp))),
             MeshMaterial3d(ramp_mat.clone()),
             Transform::from_translation(ramp.center()),

@@ -11,7 +11,7 @@ use lightyear::prelude::{Client, Connected, Interpolated, LocalId, PeerId, Predi
 use smocka::minigames::Minigame;
 use smocka::minigames::countdown::StartTick;
 use smocka::minigames::outcome::MinigameResult;
-use smocka::minigames::shooter3d::arena::{ArenaCollider, COURTYARD};
+use smocka::minigames::shooter3d::arena::{ArenaCollider, ArenaId, ArenaLayout, COURTYARD};
 use smocka::minigames::shooter3d::body::{
     Health, Shooter, ShooterHurt, ShooterKnockedOut, ShooterRespawned, ShooterState, SpawnShield,
     body_center_from_feet, normalize_angle,
@@ -21,9 +21,9 @@ use smocka::minigames::shooter3d::round::{RoundClock, Scoreboard, Shooter3dRules
 use smocka::minigames::shooter3d::shots::{LocalHitConfirmed, PaintBall};
 use smocka::minigames::shooter3d::spectate::Watched;
 use smocka::minigames::shooter3d::{
-    KNOCKOUTS_TO_WIN_SETTING, LookAngles, PHASE, TIME_LIMIT_SETTING,
+    ARENA_SETTING, KNOCKOUTS_TO_WIN_SETTING, LookAngles, PHASE, TIME_LIMIT_SETTING,
 };
-use smocka::session::SessionPhase;
+use smocka::session::{ReturnToLobby, SessionPhase};
 
 use crate::common::{TestApp, connected_pair, update_for, update_until};
 
@@ -33,6 +33,11 @@ fn arena_colliders(app: &mut TestApp) -> usize {
         .query_filtered::<(), With<ArenaCollider>>()
         .iter(app.0.world())
         .count()
+}
+
+/// How many colliders `layout` is made of.
+fn colliders_in(layout: &ArenaLayout) -> usize {
+    layout.blocks().count() + layout.ramps.len()
 }
 
 fn has_start_tick(app: &mut TestApp) -> bool {
@@ -222,7 +227,7 @@ fn shooter3d_pair_with(rules: Shooter3dRules) -> (TestApp, TestApp) {
     host.0.world_mut().insert_resource(rules);
     update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
     host.start_minigame(Minigame::Shooter3d);
-    let expected_colliders = COURTYARD.blocks.len() + COURTYARD.ramps.len();
+    let expected_colliders = colliders_in(&COURTYARD);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut().all(|app| {
             app.phase() == Some(PHASE)
@@ -253,7 +258,7 @@ fn host_and_joiner_reach_shooter3d_and_abandon_when_joiner_leaves() {
     assert!(physics_paused(&client));
 
     host.start_minigame(Minigame::Shooter3d);
-    let expected_colliders = COURTYARD.blocks.len() + COURTYARD.ramps.len();
+    let expected_colliders = colliders_in(&COURTYARD);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut().all(|app| {
             app.phase() == Some(PHASE)
@@ -534,6 +539,49 @@ fn host_settings_set_knockout_target_and_time_limit_for_both_peers() {
         assert_eq!(clock.target_knockouts, 15);
         // 4 minutes at 128 Hz = 30,720 ticks.
         assert_eq!(clock.end_tick - start.0, 4 * 60 * 128);
+    }
+}
+
+#[test]
+fn every_peer_plays_the_arena_the_host_picked() {
+    let (mut host, mut client, _) = connected_pair();
+    update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
+    let on = |app: &mut TestApp, arena: ArenaId| {
+        let world = app.0.world_mut();
+        world
+            .query::<&ArenaId>()
+            .single(world)
+            .is_ok_and(|id| *id == arena)
+            && arena_colliders(app) == colliders_in(arena.layout())
+    };
+
+    // Two rounds in a row on different arenas: nothing of the first is left in the second.
+    for arena in [ArenaId::Bridge, ArenaId::Pyramid] {
+        host.set_setting(ARENA_SETTING, arena as u32);
+        host.start_minigame(Minigame::Shooter3d);
+        update_until(&mut [&mut host, &mut client], |apps| {
+            apps.iter_mut()
+                .all(|app| on(app, arena) && shooters(app).len() == 2)
+        });
+        let starts: Vec<Vec3> = shooters(&mut host).iter().map(|s| s.1).collect();
+        for (at, &spawn) in starts.iter().zip(arena.layout().spawns) {
+            assert!(at.distance(body_center_from_feet(spawn)) < 0.1, "{at}");
+        }
+
+        // Someone who joins mid-round is told too.
+        let mut watcher = watcher_joins(&mut host, &mut [&mut client], 2);
+        update_until(&mut [&mut watcher, &mut host, &mut client], |apps| {
+            on(apps[0], arena)
+        });
+        watcher.leave();
+
+        ReturnToLobby.apply(host.0.world_mut());
+        update_until(&mut [&mut host, &mut client, &mut watcher], |apps| {
+            apps[..2]
+                .iter_mut()
+                .all(|app| app.phase() == Some(SessionPhase::Lobby) && arena_colliders(app) == 0)
+                && apps[0].players() == 2
+        });
     }
 }
 

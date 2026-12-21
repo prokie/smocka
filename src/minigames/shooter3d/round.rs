@@ -8,9 +8,10 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::arena::ArenaId;
 use super::body::{Health, RespawnAt, Shooter, ShooterKnockedOut};
 use super::config::{RESPAWN_DELAY, SPAWN_SHIELD_DURATION};
-use super::{KNOCKOUTS_TO_WIN_SETTING, PHASE, Shooter3dSystems, TIME_LIMIT_SETTING};
+use super::{ARENA_SETTING, KNOCKOUTS_TO_WIN_SETTING, PHASE, Shooter3dSystems, TIME_LIMIT_SETTING};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick, countdown_ticks};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use crate::minigames::settings::MinigameSettings;
@@ -270,9 +271,9 @@ impl Plugin for RoundPlugin {
     }
 }
 
-/// Host only: spawn the replicated [`StartTick`] countdown, [`RoundClock`], initial [`Scoreboard`],
-/// and director for the new round.
-fn start_round(
+/// Host only: spawn the replicated [`StartTick`] countdown, picked [`ArenaId`], [`RoundClock`],
+/// initial [`Scoreboard`], and director for the new round.
+pub(super) fn start_round(
     rules: Res<Shooter3dRules>,
     settings: Res<MinigameSettings>,
     participants: Single<&Participants>,
@@ -281,6 +282,7 @@ fn start_round(
     fixed: Res<Time<Fixed>>,
     mut commands: Commands,
 ) {
+    let arena = ArenaId::from_setting(settings.get(ARENA_SETTING));
     let start = StartTick::after(timeline.tick(), rules.countdown, fixed.timestep());
     let target_knockouts = rules
         .knockouts_to_win_override
@@ -306,13 +308,15 @@ fn start_round(
         })
         .collect();
     info!(
-        "3D Shooter (first to {target_knockouts} KO, {} s limit) starts in {} s, on tick {}",
+        "3D Shooter ({}, first to {target_knockouts} KO, {} s limit) starts in {} s, on tick {}",
+        arena.name(),
         time_limit.as_secs(),
         rules.countdown.as_secs_f32().ceil() as u32,
         start.0.0
     );
     commands.spawn((
         start,
+        arena,
         clock,
         Scoreboard { entries },
         DespawnOnExit(PHASE),

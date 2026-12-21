@@ -48,6 +48,17 @@ every peer can work it out the same way from what it already has.
       or pick where the next pickup appears. Being knocked out first is the least fun part of a
       free-for-all.
 
+## 3D Shooter
+
+- [ ] **Weapon pickups**, reusing Shootout's buffs, on the spots worth fighting over: the bridge,
+      the top of the pyramid.
+- [ ] **Teams**, reusing Shootout's team mode.
+- [ ] **Headshots**: a second, smaller box that takes more health. **Cheap**: only the host decides
+      hits.
+- [ ] **Cover that breaks** as paint hits it.
+- [ ] **Third-person camera** as a display option.
+- [ ] **Models** in place of the capsules.
+
 ## Across the party
 
 - [ ] **Final round worth double points**, announced on the next-round screen, so the party isn't

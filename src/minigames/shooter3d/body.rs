@@ -17,11 +17,11 @@ use lightyear::prelude::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::arena::{COURTYARD, ShooterLayer};
+use super::arena::{ArenaId, ShooterLayer};
 use super::config::{
     EYE_HEIGHT, MAX_HEALTH, MAX_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
 };
-use super::round::Shooter3dRules;
+use super::round::{Shooter3dRules, start_round};
 use super::shooter_input::{LookAngles, ShooterInput};
 use super::{PHASE, Shooter3dSystems};
 use crate::minigames::countdown::countdown_ticks;
@@ -303,7 +303,11 @@ impl Plugin for BodyPlugin {
             interpolate_shooter_pose,
         ));
 
-        app.add_systems(OnEnter(PHASE), spawn_shooters.run_if(is_host));
+        app.add_systems(
+            OnEnter(PHASE),
+            // The round entity says which arena they spawn in.
+            spawn_shooters.after(start_round).run_if(is_host),
+        );
         app.add_systems(
             FixedUpdate,
             respawn_shooters
@@ -358,6 +362,7 @@ fn respawn_shooters(
     timeline: Res<LocalTimeline>,
     fixed: Res<Time<Fixed>>,
     rules: Res<Shooter3dRules>,
+    arena: Single<&ArenaId>,
     mut shooters: Query<RespawnShooter>,
     mut commands: Commands,
 ) {
@@ -378,7 +383,7 @@ fn respawn_shooters(
             .filter(|(other, _, _, _, _, _, _, health, _, _)| *other != entity && health.is_alive())
             .map(|(_, _, pos, ..)| pos.0)
             .collect();
-        let spawn = pick_respawn_point(COURTYARD.spawns, &others);
+        let spawn = pick_respawn_point(arena.layout().spawns, &others);
         let Ok((
             _,
             shooter,
@@ -482,6 +487,7 @@ fn announce_hits(
 fn spawn_shooters(
     mut commands: Commands,
     participants: Single<&Participants>,
+    arena: Single<&ArenaId>,
     players: Query<(&Player, &ControlledBy)>,
     host: Query<&LocalId, (With<Client>, With<Connected>)>,
 ) {
@@ -500,7 +506,7 @@ fn spawn_shooters(
             .collect::<Vec<_>>()
     );
 
-    for ((player, link), &spawn) in here.into_iter().zip(COURTYARD.spawns.iter()) {
+    for ((player, link), &spawn) in here.into_iter().zip(arena.layout().spawns) {
         let owner = player.id;
         let state = ShooterState::facing_center(spawn);
         let center = body_center_from_feet(spawn);

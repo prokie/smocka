@@ -17,10 +17,11 @@ pub use visuals::Shooter3dVisualsPlugin;
 use bevy::prelude::*;
 
 use super::countdown::has_started;
-use super::settings::{Setting, SettingId};
+use super::settings::{Setting, SettingId, SettingValues};
 use super::{Minigame, MinigameInfo};
 use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
+use arena::ArenaId;
 use config::{
     KNOCKOUTS_TO_WIN, MAX_KNOCKOUTS_TO_WIN, MAX_TIME_LIMIT_MINUTES, MIN_KNOCKOUTS_TO_WIN,
     MIN_TIME_LIMIT_MINUTES, TIME_LIMIT_LABELS, TIME_LIMIT_MINUTES,
@@ -35,6 +36,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     name: "3D Shooter",
     min_players: 2,
     max_players: arena::COURTYARD.spawns.len(),
+    // The default arena's: see `thumbnail`.
     thumbnail: arena::COURTYARD.thumbnail,
     settings: &[
         Setting {
@@ -50,6 +52,13 @@ pub const INFO: MinigameInfo = MinigameInfo {
             max: MAX_TIME_LIMIT_MINUTES,
             default: TIME_LIMIT_MINUTES,
             labels: &TIME_LIMIT_LABELS,
+        },
+        Setting {
+            name: "Arena",
+            min: 0,
+            max: ArenaId::ALL.len() as u32 - 1,
+            default: ArenaId::Courtyard as u32,
+            labels: &ArenaId::NAMES,
         },
     ],
     controls: &[
@@ -85,6 +94,18 @@ pub const KNOCKOUTS_TO_WIN_SETTING: SettingId = SettingId::new(Minigame::Shooter
 
 /// Round time limit in minutes, picked by the host (see [`settings`](super::settings)).
 pub const TIME_LIMIT_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 1);
+
+/// Which arena the round is played on, picked by the host: an index in [`ArenaId::ALL`] (see
+/// [`ArenaId::from_setting`]).
+pub const ARENA_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 2);
+
+/// 3D Shooter's picture on its lobby tile and setup screen with `settings` picked: the picked
+/// arena's preview.
+pub fn thumbnail(settings: &SettingValues) -> &'static str {
+    ArenaId::from_setting(settings.get(ARENA_SETTING))
+        .layout()
+        .thumbnail
+}
 
 /// The order 3D Shooter's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]

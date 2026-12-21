@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use crate::minigames::shooter3d::PHASE;
-use crate::minigames::shooter3d::arena::{ArenaLayout, COURTYARD};
+use crate::minigames::shooter3d::arena::{ArenaId, ArenaLayout, Block};
 use crate::minigames::shooter3d::config::PAINT_BALL_RADIUS;
 use crate::minigames::shooter3d::shots::PaintBallWallHit;
 use crate::players::{PLAYER_COLORS, player_color};
@@ -88,6 +88,7 @@ fn prepare_splats(
 fn splat_on_wall_hit(
     hit: On<PaintBallWallHit>,
     splats: Option<ResMut<PaintSplats>>,
+    arena: Option<Single<&ArenaId>>,
     mut commands: Commands,
 ) {
     let Some(mut splats) = splats else {
@@ -102,8 +103,9 @@ fn splat_on_wall_hit(
     let size = SPLAT_SIZE * rng.random_range(0.8..=1.2);
     // The ball's centre is its radius away from what it touches.
     let contact = hit.position - hit.normal * PAINT_BALL_RADIUS;
-    let (center, normal) =
-        fit_on_face(&COURTYARD, contact, hit.normal, size / 2.0).unwrap_or((contact, hit.normal));
+    let (center, normal) = arena
+        .and_then(|arena| fit_on_face(arena.layout(), contact, hit.normal, size / 2.0))
+        .unwrap_or((contact, hit.normal));
     let lift = SPLAT_LIFT + SPLAT_LIFT_STEP * (splats.count % MAX_SPLATS) as f32;
     let rotation = Quat::from_rotation_arc(Vec3::Z, normal)
         * Quat::from_rotation_z(rng.random_range(0.0..TAU));
@@ -135,7 +137,7 @@ fn fit_on_face(
     normal: Vec3,
     radius: f32,
 ) -> Option<(Vec3, Vec3)> {
-    let blocks = layout.blocks.iter().flat_map(|block| block.faces());
+    let blocks = layout.blocks().flat_map(Block::faces);
     let ramps = layout.ramps.iter().flat_map(|ramp| ramp.faces());
     let (face, facing) = blocks
         .chain(ramps)
@@ -180,7 +182,8 @@ fn edges(face: &[Vec3], facing: Vec3) -> impl Iterator<Item = (Vec3, Vec3)> {
 mod tests {
     use bevy::prelude::*;
 
-    use super::{COURTYARD, MAX_SPLATS, PaintSplats, fit_on_face, splat_on_wall_hit};
+    use super::{MAX_SPLATS, PaintSplats, fit_on_face, splat_on_wall_hit};
+    use crate::minigames::shooter3d::arena::COURTYARD;
     use crate::minigames::shooter3d::shots::PaintBallWallHit;
 
     const RADIUS: f32 = 0.25;

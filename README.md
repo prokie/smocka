@@ -80,6 +80,9 @@ that minigame's, and its **Defaults** button resets only those.
   over the art.
 - **Pong Royale:** `W` / `S` / `↑` / `↓` / left stick move a paddle on the left or right side,
   `A` / `D` / `←` / `→` / left stick one on the bottom or top.
+- **3D Shooter:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
+  `Space` / gamepad `A` jump, left click / right trigger fire. Controls also has mouse and gamepad
+  look sensitivity and *Invert Y*. The host picks one of four arenas.
 - **Mimic:** no controls, just a microphone (the system's default input). Listen to the sound,
   then copy it when the screen says *Mimic it now!*. Bars show how loud the sound is over time,
   after half a second of quiet: while you record, a line sweeps across them and your own bars
@@ -112,9 +115,10 @@ in `src/avatars.rs`, in the same order as the colours): a white `<name>.png` bod
 tints, and a `<name>_face.png` drawn over it as it is. All of them share `mouth.png`, which the
 game opens and closes, so leave room for it in the same place on every face.
 
-Each minigame also has a `thumbnail.png` (480×270) for its tile in the lobby, except racing and
-shootout, whose tiles show the picked track or arena: `racing/<track>_thumbnail.png` and
-`shootout/<arena>_thumbnail.png`. `assets/menu/gear.png` is the settings icon on the tiles.
+Each minigame also has a `thumbnail.png` (480×270) for its tile in the lobby, except racing,
+shootout and 3D Shooter, whose tiles show the picked track or arena:
+`racing/<track>_thumbnail.png`, `shootout/<arena>_thumbnail.png` and
+`shooter3d/<arena>_thumbnail.png`. `assets/menu/gear.png` is the settings icon on the tiles.
 
 The placeholders come from `python3 tools/make_art.py`, which makes the thumbnails from the
 minigames' art, so replacing the art and running it again updates them. Run `cargo run -- art` to
@@ -125,6 +129,10 @@ colour tints and layering, and watch sprites hot-reload live whenever you save a
 `src/minigames/racing/track.rs`, as must the copy of those layouts in the script; press `F3` in a
 race to check. Boost pads aren't in the track art: the game draws `racing/boost_pad.png` wherever
 a `Layout` puts one.
+
+3D Shooter has no other art of its own: the game builds its arenas from the blocks and ramps in
+`src/minigames/shooter3d/arena.rs`. The script draws their thumbnails from its own copy of those
+layouts, so change both and run it again.
 
 ## Sound
 

@@ -66,7 +66,7 @@ as with every other minigame.
 | `NextShot(Option<Tick>)` | component | host; predicted by its owner | — |
 | `Scoreboard` (knockouts, deaths and last knocked out by, per player) and `RoundClock` (end tick) | one entity | host | replicated |
 | `ShotFired { shooter, color, origin: Vec3, direction: Vec3, tick }` | message, host → others | host | each peer simulates its own cosmetic ball |
-| `StartTick` | existing countdown | host | — |
+| `StartTick`, `ArenaId` (which layout) | on the same entity as `Scoreboard` | host | replicated |
 
 Notes:
 
@@ -259,9 +259,19 @@ when two knockouts arrive in one packet.
 
 ### Step 7: arenas and options
 
-- 2–3 more layouts and an "Arena" setting with thumbnails, as Shootout's `ARENA_SETTING` does.
-- Mouse sensitivity and invert Y on the Controls screen, saved with `Controls`.
-- Update `README.md` (controls, the minigame's section) and `ideas.md`.
+- **Arenas.** Courtyard, plus Bridge (a deck to walk over or under), Pillars (flat, tall cover) and
+  Pyramid (a hill of two steps). All share one floor and outer walls (`SHELL`), and each is the
+  same turned half way round.
+- **Setting.** `ARENA_SETTING` picks an `ArenaId`, as in Shootout, and the lobby tile shows its
+  thumbnail. The `ArenaId` is on the round entity next to `StartTick`, so a joiner has the
+  colliders before anyone can move.
+- Mouse and gamepad sensitivity and Invert Y are on the Controls screen (`AimSettings` in
+  `controls.rs`, added earlier).
+- `README.md` and `ideas.md` updated.
+- **Tests:**
+  - Unit, for every arena: spawns are clear, both halves match, ramps lead somewhere, and nobody
+    can jump over the outer walls. Walking over and under the bridge, and up the pyramid.
+  - Integration: a joiner and a late watcher get the arena the host picked, two rounds in a row.
 
 ### Step 8: netcode check-up
 
@@ -297,6 +307,4 @@ when two knockouts arrive in one packet.
 
 ## Later (not in this plan)
 
-- Third-person camera, headshots (a second, smaller box), weapon pickups (reuse Shootout's
-  buffs), team mode (reuse `shootout/team.rs`), destructible cover, and models in place of
-  capsules.
+See *3D Shooter* in `ideas.md`.
