@@ -7465,7 +7465,7 @@ dependencies = [
 
 [[package]]
 name = "smocka"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "avian3d",
  "bevy",
