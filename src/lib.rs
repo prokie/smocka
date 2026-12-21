@@ -5,6 +5,7 @@ pub mod avatars;
 pub mod camera;
 pub mod config;
 pub mod controls;
+pub mod display;
 #[cfg(not(feature = "dev"))]
 pub mod embedded_assets;
 pub mod emotes;
@@ -12,6 +13,7 @@ pub mod menu;
 pub mod minigames;
 pub mod network;
 pub mod party;
+pub mod physics;
 pub mod players;
 pub mod profile;
 pub mod session;
@@ -29,6 +31,7 @@ impl Plugin for SmockaPlugin {
         // Order matters: replicated types must be registered in the same order everywhere.
         app.add_plugins((
             network::NetworkPlugin,
+            physics::PhysicsPlugin,
             app_state::AppStatePlugin,
             players::PlayersPlugin,
             session::SessionPlugin,

@@ -1632,6 +1632,273 @@ def draw_mimic_thumbnail() -> None:
     save_thumbnail(base, folder / "thumbnail.png")
 
 
+# 3D Shooter
+
+SHOOTER3D_HALF_X: Final[float] = 16.0  # minigames::shooter3d::config::ARENA_HALF_X
+SHOOTER3D_HALF_Z: Final[float] = 12.0  # ARENA_HALF_Z
+SHOOTER3D_WALL_HEIGHT: Final[float] = 4.0  # WALL_HEIGHT
+SHOOTER3D_PLAYER_RADIUS: Final[float] = 0.4  # PLAYER_RADIUS
+SHOOTER3D_PLAYER_HEIGHT: Final[float] = 1.8  # PLAYER_HEIGHT
+
+Vec3: TypeAlias = tuple[float, float, float]
+
+
+@dataclass(frozen=True)
+class Shooter3dSolid:
+    """A box, or a ramp filling it. Keep in step with minigames::shooter3d::arena's Block and Ramp."""
+
+    kind: str  # "cover", "platform", or a ramp's RampDirection: "PosX", "NegX", "PosZ", "NegZ"
+    low: Vec3
+    high: Vec3
+
+    def faces(self) -> list[tuple[Vec3, list[Vec3]]]:
+        """Which way each side looks (roughly, for the slope), and its corners in order."""
+        (x0, y0, z0), (x1, y1, z1) = self.low, self.high
+        # The top's height over each corner of the floor plan.
+        tops = {(x, z): y1 for x in (x0, x1) for z in (z0, z1)}
+        for x, z in tops:
+            if (self.kind, x) in (("PosX", x0), ("NegX", x1)) or (self.kind, z) in (("PosZ", z0), ("NegZ", z1)):
+                tops[x, z] = y0
+        faces = [((0.0, 1.0, 0.0), [(x, tops[x, z], z) for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))])]
+        for normal, a, b in (
+            ((-1.0, 0.0, 0.0), (x0, z0), (x0, z1)),
+            ((1.0, 0.0, 0.0), (x1, z0), (x1, z1)),
+            ((0.0, 0.0, -1.0), (x0, z0), (x1, z0)),
+            ((0.0, 0.0, 1.0), (x0, z1), (x1, z1)),
+        ):
+            corners = [(a[0], y0, a[1]), (b[0], y0, b[1])]
+            corners += [(x, tops[x, z], z) for x, z in (b, a) if tops[x, z] > y0]
+            if len(corners) > 2:
+                faces.append((normal, corners))
+        return faces
+
+
+def shooter3d_block(
+    kind: str, x: float, z: float, width: float, depth: float, bottom: float, top: float
+) -> Shooter3dSolid:
+    return Shooter3dSolid(kind, (x - width / 2, bottom, z - depth / 2), (x + width / 2, top, z + depth / 2))
+
+
+def shooter3d_cover(x: float, z: float, width: float, depth: float, height: float) -> Shooter3dSolid:
+    return shooter3d_block("cover", x, z, width, depth, 0.0, height)
+
+
+def shooter3d_platform(x: float, z: float, width: float, depth: float, height: float) -> Shooter3dSolid:
+    return shooter3d_block("platform", x, z, width, depth, 0.0, height)
+
+
+@dataclass(frozen=True)
+class Shooter3dArena:
+    """Keep in step with minigames::shooter3d::arena::ArenaLayout."""
+
+    name: str  # its thumbnail is assets/minigames/shooter3d/<name>_thumbnail.png
+    solids: list[Shooter3dSolid]
+    spawns: list[Vec3]  # the first four
+
+
+# OUTER_SPAWNS, the first four.
+SHOOTER3D_OUTER_SPAWNS: Final[list[Vec3]] = [
+    (-14.0, 0.0, -10.0),
+    (14.0, 0.0, 10.0),
+    (14.0, 0.0, -10.0),
+    (-14.0, 0.0, 10.0),
+]
+
+SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
+    Shooter3dArena(
+        name="courtyard",
+        solids=[
+            shooter3d_platform(-12.0, 0.0, 4.0, 8.0, 2.0),
+            shooter3d_platform(12.0, 0.0, 4.0, 8.0, 2.0),
+            shooter3d_cover(0.0, 0.0, 3.0, 5.0, 2.2),
+            shooter3d_cover(-5.5, -7.5, 3.0, 2.0, 1.8),
+            shooter3d_cover(5.5, -7.5, 3.0, 2.0, 1.8),
+            shooter3d_cover(-5.5, 7.5, 3.0, 2.0, 1.8),
+            shooter3d_cover(5.5, 7.5, 3.0, 2.0, 1.8),
+            Shooter3dSolid("NegX", (-10.0, 0.0, -2.0), (-5.5, 2.0, 2.0)),
+            Shooter3dSolid("PosX", (5.5, 0.0, -2.0), (10.0, 2.0, 2.0)),
+        ],
+        spawns=[(-13.0, 0.0, -9.0), (13.0, 0.0, 9.0), (13.0, 0.0, -9.0), (-13.0, 0.0, 9.0)],
+    ),
+    Shooter3dArena(
+        name="bridge",
+        solids=[
+            shooter3d_block("platform", 0.0, 0.0, 12.0, 3.0, 2.1, 2.4),
+            shooter3d_cover(0.0, 0.0, 1.6, 3.0, 2.1),
+            shooter3d_cover(0.0, -6.0, 5.0, 1.0, 1.2),
+            shooter3d_cover(0.0, 6.0, 5.0, 1.0, 1.2),
+            shooter3d_cover(-9.5, -5.5, 4.0, 1.0, 2.2),
+            shooter3d_cover(9.5, -5.5, 4.0, 1.0, 2.2),
+            shooter3d_cover(-9.5, 5.5, 4.0, 1.0, 2.2),
+            shooter3d_cover(9.5, 5.5, 4.0, 1.0, 2.2),
+            shooter3d_cover(-5.0, -9.0, 1.0, 3.0, 2.2),
+            shooter3d_cover(5.0, -9.0, 1.0, 3.0, 2.2),
+            shooter3d_cover(-5.0, 9.0, 1.0, 3.0, 2.2),
+            shooter3d_cover(5.0, 9.0, 1.0, 3.0, 2.2),
+            Shooter3dSolid("PosX", (-12.0, 0.0, -1.5), (-6.0, 2.4, 1.5)),
+            Shooter3dSolid("NegX", (6.0, 0.0, -1.5), (12.0, 2.4, 1.5)),
+        ],
+        spawns=SHOOTER3D_OUTER_SPAWNS,
+    ),
+    Shooter3dArena(
+        name="pillars",
+        solids=[
+            shooter3d_platform(0.0, 0.0, 4.0, 4.0, 1.2),
+            *(
+                shooter3d_cover(x, z, 1.6, 1.6, SHOOTER3D_WALL_HEIGHT)
+                for z, row in (
+                    (-8.0, (-8.0, 0.0, 8.0)),
+                    (-4.0, (-12.0, -4.0, 4.0, 12.0)),
+                    (0.0, (-8.0, 8.0)),
+                    (4.0, (-12.0, -4.0, 4.0, 12.0)),
+                    (8.0, (-8.0, 0.0, 8.0)),
+                )
+                for x in row
+            ),
+        ],
+        spawns=SHOOTER3D_OUTER_SPAWNS,
+    ),
+    Shooter3dArena(
+        name="pyramid",
+        solids=[
+            shooter3d_platform(0.0, 0.0, 14.0, 10.0, 1.2),
+            shooter3d_block("platform", 0.0, 0.0, 6.0, 4.0, 1.2, 2.4),
+            shooter3d_block("cover", -5.5, 3.5, 2.0, 1.0, 1.2, 2.4),
+            shooter3d_block("cover", 5.5, -3.5, 2.0, 1.0, 1.2, 2.4),
+            shooter3d_cover(-11.0, -7.0, 2.5, 2.5, 1.9),
+            shooter3d_cover(11.0, -7.0, 2.5, 2.5, 1.9),
+            shooter3d_cover(-11.0, 7.0, 2.5, 2.5, 1.9),
+            shooter3d_cover(11.0, 7.0, 2.5, 2.5, 1.9),
+            shooter3d_cover(-11.5, 0.0, 1.0, 4.0, 2.2),
+            shooter3d_cover(11.5, 0.0, 1.0, 4.0, 2.2),
+            Shooter3dSolid("PosZ", (-6.0, 0.0, -9.0), (-3.0, 1.2, -5.0)),
+            Shooter3dSolid("NegZ", (3.0, 0.0, 5.0), (6.0, 1.2, 9.0)),
+            Shooter3dSolid("PosX", (-6.0, 1.2, -1.0), (-3.0, 2.4, 1.0)),
+            Shooter3dSolid("NegX", (3.0, 1.2, -1.0), (6.0, 2.4, 1.0)),
+        ],
+        spawns=SHOOTER3D_OUTER_SPAWNS,
+    ),
+]
+
+SHOOTER3D_SKY: Final[RGBA] = (128, 194, 242, 255)
+SHOOTER3D_FLOOR: Final[RGBA] = (212, 218, 224, 255)
+SHOOTER3D_FLOOR_LINE: Final[RGBA] = (190, 199, 208, 255)
+SHOOTER3D_WALL: Final[RGBA] = (140, 152, 168, 255)
+SHOOTER3D_VISOR: Final[RGBA] = (36, 42, 54, 255)
+# The colour of each kind of solid's top. Its sides are darker.
+SHOOTER3D_COLORS: Final[dict[str, RGBA]] = {"cover": (232, 168, 76, 255), "platform": (100, 170, 147, 255)}
+SHOOTER3D_RAMP: Final[RGBA] = (134, 200, 176, 255)
+
+# Where the thumbnails are seen from, and the point in the middle of the picture (metres).
+SHOOTER3D_EYE: Final[Vec3] = (-13.0, 40.0, 42.0)
+SHOOTER3D_LOOK_AT: Final[Vec3] = (0.2, 0.0, 0.4)
+SHOOTER3D_ZOOM: Final[float] = 1010.0
+
+
+def shooter3d_project(point: Vec3) -> tuple[float, float, float]:
+    """Where `point` is in the picture (in world units), and how big a metre is there."""
+
+    def dot(a: Vec3, b: Vec3) -> float:
+        return sum(p * q for p, q in zip(a, b))
+
+    forward = tuple(at - eye for at, eye in zip(SHOOTER3D_LOOK_AT, SHOOTER3D_EYE))
+    forward = tuple(part / math.hypot(*forward) for part in forward)
+    right = (-forward[2], 0.0, forward[0])
+    right = tuple(part / math.hypot(*right) for part in right)
+    up = (
+        right[1] * forward[2] - right[2] * forward[1],
+        right[2] * forward[0] - right[0] * forward[2],
+        right[0] * forward[1] - right[1] * forward[0],
+    )
+    away = tuple(at - eye for at, eye in zip(point, SHOOTER3D_EYE))
+    scale = SHOOTER3D_ZOOM / dot(away, forward)
+    return dot(away, right) * scale, dot(away, up) * scale, scale
+
+
+def shooter3d_back_to_front(solids: list[Shooter3dSolid]) -> list[Shooter3dSolid]:
+    """The order to draw `solids` in, so that nearer ones cover those behind them. None overlap, so
+    for any two there's a flat plane between them: the one on the eye's side of it is in front."""
+
+    def hides(front: Shooter3dSolid, back: Shooter3dSolid) -> bool:
+        return any(
+            (front.low[axis] >= back.high[axis] and eye > back.high[axis])
+            or (front.high[axis] <= back.low[axis] and eye < back.low[axis])
+            for axis, eye in enumerate(SHOOTER3D_EYE)
+        )
+
+    left, ordered = list(solids), []
+    while left:
+        # Next, one that hides none of the rest, or that is hidden by the same ones it hides (then
+        # they're beside each other).
+        furthest = next(
+            solid
+            for solid in left
+            if all(other is solid or not hides(solid, other) or hides(other, solid) for other in left)
+        )
+        left.remove(furthest)
+        ordered.append(furthest)
+    return ordered
+
+
+def draw_shooter3d_solid(canvas: Canvas, solid: Shooter3dSolid) -> None:
+    top = SHOOTER3D_COLORS.get(solid.kind, SHOOTER3D_RAMP)
+    for normal, corners in solid.faces():
+        # Skip the sides that look away. The top always shows from up there.
+        seen = sum(n * (eye - at) for n, eye, at in zip(normal, SHOOTER3D_EYE, corners[0])) > 0
+        if not seen and normal[1] == 0.0:
+            continue
+        shade = 1.0 if normal[1] else (0.84 if normal[2] else 0.7)
+        fill = (*(round(part * shade) for part in top[:3]), 255)
+        canvas.polygon([shooter3d_project(corner)[:2] for corner in corners], fill, OUTLINE, 1.4)
+
+
+def draw_shooter3d_player(canvas: Canvas, feet: Vec3, tint: tuple[float, float, float]) -> None:
+    """A capsule with a visor, twice life size so it shows in a thumbnail."""
+    x, y, scale = shooter3d_project(feet)
+    half, height = SHOOTER3D_PLAYER_RADIUS * 2.0 * scale, SHOOTER3D_PLAYER_HEIGHT * 1.6 * scale
+    fill = (*(round(255 * part) for part in tint), 255)
+    canvas.rect(x - half, y, x + half, y + height, fill, radius=half * 0.98, outline=OUTLINE, width=1.6)
+    # Everyone looks in, so the ones at the back face us.
+    if feet[2] < 0.0:
+        canvas.rect(
+            x - half * 0.62, y + height * 0.62, x + half * 0.62, y + height * 0.8, SHOOTER3D_VISOR, radius=half * 0.25
+        )
+
+
+def draw_shooter3d_thumbnails() -> None:
+    """Each arena from up in the air, over its near wall. Four players, at their spawns."""
+    folder = ASSETS / "shooter3d"
+    folder.mkdir(parents=True, exist_ok=True)
+    hx, hz, wall = SHOOTER3D_HALF_X, SHOOTER3D_HALF_Z, SHOOTER3D_WALL_HEIGHT
+    for arena in SHOOTER3D_ARENAS:
+        canvas = Canvas(VIEW_W, VIEW_H, SHOOTER3D_SKY, supersample=2)
+
+        def flat(points: list[Vec3], fill: RGBA) -> None:
+            canvas.polygon([shooter3d_project(point)[:2] for point in points], fill, OUTLINE, 1.8)
+
+        flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, 0.0, hz), (-hx, 0.0, hz)], SHOOTER3D_FLOOR)
+        lines = [((x, 0.0, -hz), (x, 0.0, hz)) for x in range(-12, 16, 4)]
+        lines += [((-hx, 0.0, z), (hx, 0.0, z)) for z in range(-8, 12, 4)]
+        for start, end in lines:
+            canvas.line(*shooter3d_project(start)[:2], *shooter3d_project(end)[:2], SHOOTER3D_FLOOR_LINE, 1.2)
+        # The walls at the back. The near ones would be in the way.
+        flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, wall, -hz), (-hx, wall, -hz)], SHOOTER3D_WALL)
+        side = tuple(round(part * 0.82) for part in SHOOTER3D_WALL[:3])
+        flat([(hx, 0.0, -hz), (hx, 0.0, hz), (hx, wall, hz), (hx, wall, -hz)], (*side, 255))
+
+        # Players take their turn among the solids, as boxes just big enough to stand in.
+        players = {}
+        for feet, tint in zip(arena.spawns, PLAYER_TINTS):
+            room = shooter3d_block("player", feet[0], feet[2], 0.8, 0.8, feet[1], feet[1] + 1.8)
+            players[room] = (feet, tint)
+        for solid in shooter3d_back_to_front([*arena.solids, *players]):
+            if solid in players:
+                draw_shooter3d_player(canvas, *players[solid])
+            else:
+                draw_shooter3d_solid(canvas, solid)
+        save_thumbnail(canvas.image, folder / f"{arena.name}_thumbnail.png")
+
+
 # Avatars
 
 AVATAR_ASSETS: Final[Path] = Path("assets/avatars")
@@ -2339,6 +2606,7 @@ def main() -> None:
     draw_sumo_thumbnail()
     draw_mimic_thumbnail()
     draw_curvefever_thumbnail()
+    draw_shooter3d_thumbnails()
     draw_gear()
     draw_leaf()
     draw_frond()

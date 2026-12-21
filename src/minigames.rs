@@ -11,6 +11,7 @@ pub mod pong_paddle;
 pub mod pong_royale;
 pub mod racing;
 pub mod settings;
+pub mod shooter3d;
 pub mod shootout;
 pub mod smoothing;
 pub mod sounds;
@@ -45,6 +46,8 @@ pub enum Minigame {
     Mimic,
     /// Steer a glowing trail with random gaps and power-ups; survive crashes to score points.
     CurveFever,
+    /// First-person 3D paint-ball arena with respawns: most knockouts wins.
+    Shooter3d,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's module has one,
@@ -74,7 +77,7 @@ pub struct MinigameInfo {
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 7] = [
+    pub const ALL: [Minigame; 8] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
@@ -82,6 +85,7 @@ impl Minigame {
         Minigame::Sumo,
         Minigame::Mimic,
         Minigame::CurveFever,
+        Minigame::Shooter3d,
     ];
 
     /// What the session and the menus need to know about this minigame.
@@ -94,15 +98,17 @@ impl Minigame {
             Minigame::Sumo => sumo::INFO,
             Minigame::Mimic => mimic::INFO,
             Minigame::CurveFever => curvefever::INFO,
+            Minigame::Shooter3d => shooter3d::INFO,
         }
     }
 
     /// The picture on this minigame's lobby tile with `settings` picked, such as the picked
-    /// track for racing or arena for shootout. Otherwise its [`MinigameInfo::thumbnail`].
+    /// track for racing or arena for the shooters. Otherwise its [`MinigameInfo::thumbnail`].
     pub fn thumbnail(self, settings: &settings::SettingValues) -> &'static str {
         match self {
             Minigame::Racing => racing::thumbnail(settings),
             Minigame::Shootout => shootout::thumbnail(settings),
+            Minigame::Shooter3d => shooter3d::thumbnail(settings),
             Minigame::TwoPlayerPong
             | Minigame::PongRoyale
             | Minigame::Sumo
@@ -147,6 +153,7 @@ impl Plugin for MinigamesPlugin {
             sumo::SumoPlugin,
             mimic::MimicPlugin,
             curvefever::CurveFeverPlugin,
+            shooter3d::Shooter3dPlugin,
         ));
     }
 }
@@ -166,6 +173,7 @@ impl Plugin for MinigameVisualsPlugin {
             sumo::SumoVisualsPlugin,
             mimic::MimicVisualsPlugin,
             curvefever::CurveFeverVisualsPlugin,
+            shooter3d::Shooter3dVisualsPlugin,
         ));
     }
 }
@@ -180,7 +188,8 @@ mod tests {
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;
     use super::{
-        Minigame, curvefever, mimic, pong_royale, racing, shootout, sumo, two_player_pong,
+        Minigame, curvefever, mimic, pong_royale, racing, shooter3d, shootout, sumo,
+        two_player_pong,
     };
     use crate::session::SessionPhase;
 
@@ -227,6 +236,27 @@ mod tests {
     }
 
     #[test]
+    fn shooter3ds_tile_shows_the_picked_arena() {
+        let mut settings = SettingValues::default();
+        assert_eq!(
+            Minigame::Shooter3d.thumbnail(&settings),
+            Minigame::Shooter3d.info().thumbnail
+        );
+        for arena in shooter3d::arena::ArenaId::ALL {
+            settings.set(shooter3d::ARENA_SETTING, arena as u32);
+            assert_eq!(
+                Minigame::Shooter3d.thumbnail(&settings),
+                arena.layout().thumbnail
+            );
+        }
+        // Shootout has its own arenas.
+        assert_eq!(
+            Minigame::Shootout.thumbnail(&settings),
+            Minigame::Shootout.info().thumbnail
+        );
+    }
+
+    #[test]
     fn every_thumbnail_a_tile_can_show_exists() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let mut thumbnails: Vec<&str> = Minigame::ALL
@@ -235,6 +265,7 @@ mod tests {
             .collect();
         thumbnails.extend(TrackId::ALL.map(|track| track.layout().thumbnail));
         thumbnails.extend(ArenaId::ALL.map(|arena| arena.layout().thumbnail));
+        thumbnails.extend(shooter3d::arena::ArenaId::ALL.map(|arena| arena.layout().thumbnail));
         for thumbnail in thumbnails {
             assert!(assets.join(thumbnail).is_file(), "{thumbnail} is missing");
         }
@@ -258,6 +289,7 @@ mod tests {
             curvefever::PHASE,
             SessionPhase::Playing(Minigame::CurveFever)
         );
+        assert_eq!(shooter3d::PHASE, SessionPhase::Playing(Minigame::Shooter3d));
     }
 
     #[test]

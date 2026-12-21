@@ -18,12 +18,13 @@ use std::collections::BTreeMap;
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::{
-    Action, ActionOf, Binding, BindingOf, Clamp, Down, EnhancedInputPlugin, InputAction,
-    InputContextAppExt, TriggerState,
+    Action, ActionOf, Binding, BindingOf, Clamp, ContextActivity, Down, EnhancedInputPlugin,
+    InputAction, InputContextAppExt, TriggerState,
 };
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::menu::MenuOverlay;
 use crate::minigames::Minigame;
 use crate::session::SessionPhase;
 
@@ -33,6 +34,177 @@ pub const ACTUATION: f32 = 0.5;
 
 /// How many controls each action can have.
 pub const SLOTS: usize = 3;
+
+/// Lowest allowed mouse or gamepad look sensitivity (percentage of default).
+pub const MIN_SENSITIVITY_PERCENT: u16 = 10;
+/// Highest allowed mouse or gamepad look sensitivity (percentage of default).
+pub const MAX_SENSITIVITY_PERCENT: u16 = 300;
+/// Default look sensitivity (100% = 1.0× base turn rate).
+pub const DEFAULT_SENSITIVITY_PERCENT: u16 = 100;
+/// Percentage points changed per "-" / "+" click on the Controls screen.
+pub const SENSITIVITY_STEP_PERCENT: i32 = 10;
+
+/// Which look sensitivity slider is being adjusted on the Controls screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AimControl {
+    /// Mouse look sensitivity in 3D Shooter.
+    MouseSensitivity,
+    /// Gamepad right-stick look sensitivity in 3D Shooter.
+    GamepadSensitivity,
+}
+
+impl AimControl {
+    pub const ALL: [AimControl; 2] = [AimControl::MouseSensitivity, AimControl::GamepadSensitivity];
+
+    /// The label shown on the Controls screen and in logs.
+    pub fn name(self) -> &'static str {
+        match self {
+            AimControl::MouseSensitivity => "Mouse sensitivity",
+            AimControl::GamepadSensitivity => "Gamepad look",
+        }
+    }
+}
+
+/// Local aiming preferences for 3D Shooter (mouse and gamepad look speed, plus vertical axis
+/// inversion). Saved between launches in `settings.toml`; headless tests keep defaults.
+#[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(default)]
+pub struct AimSettings {
+    /// Mouse look sensitivity as a percentage of the default (`10..=300`, default `100`).
+    pub mouse_sensitivity: u16,
+    /// Gamepad right-stick look sensitivity as a percentage of the default (`10..=300`, default
+    /// `100`).
+    pub gamepad_sensitivity: u16,
+    /// Invert vertical (pitch) look for both mouse and right stick.
+    pub invert_y: bool,
+}
+
+impl Default for AimSettings {
+    fn default() -> Self {
+        Self {
+            mouse_sensitivity: DEFAULT_SENSITIVITY_PERCENT,
+            gamepad_sensitivity: DEFAULT_SENSITIVITY_PERCENT,
+            invert_y: false,
+        }
+    }
+}
+
+impl AimSettings {
+    /// Current percentage value of `control`.
+    pub fn get(self, control: AimControl) -> u16 {
+        match control {
+            AimControl::MouseSensitivity => self.mouse_sensitivity,
+            AimControl::GamepadSensitivity => self.gamepad_sensitivity,
+        }
+    }
+
+    fn get_mut(&mut self, control: AimControl) -> &mut u16 {
+        match control {
+            AimControl::MouseSensitivity => &mut self.mouse_sensitivity,
+            AimControl::GamepadSensitivity => &mut self.gamepad_sensitivity,
+        }
+    }
+
+    /// Multiplier applied to base mouse look sensitivity (`0.1..=3.0`).
+    pub fn mouse_scale(self) -> f32 {
+        f32::from(
+            self.mouse_sensitivity
+                .clamp(MIN_SENSITIVITY_PERCENT, MAX_SENSITIVITY_PERCENT),
+        ) / 100.0
+    }
+
+    /// Multiplier applied to base gamepad right-stick look speed (`0.1..=3.0`).
+    pub fn gamepad_scale(self) -> f32 {
+        f32::from(
+            self.gamepad_sensitivity
+                .clamp(MIN_SENSITIVITY_PERCENT, MAX_SENSITIVITY_PERCENT),
+        ) / 100.0
+    }
+
+    /// Clamp out-of-range sensitivity values that may have been edited by hand in `settings.toml`.
+    pub fn sanitized(self) -> Self {
+        Self {
+            mouse_sensitivity: self
+                .mouse_sensitivity
+                .clamp(MIN_SENSITIVITY_PERCENT, MAX_SENSITIVITY_PERCENT),
+            gamepad_sensitivity: self
+                .gamepad_sensitivity
+                .clamp(MIN_SENSITIVITY_PERCENT, MAX_SENSITIVITY_PERCENT),
+            invert_y: self.invert_y,
+        }
+    }
+}
+
+/// How a sensitivity percentage reads on the Controls screen, e.g. `"100%"`.
+pub fn sensitivity_label(percent: u16) -> String {
+    format!("{percent}%")
+}
+
+/// Command: step one [`AimControl`] sensitivity by `steps * SENSITIVITY_STEP_PERCENT`, clamped to
+/// `MIN_SENSITIVITY_PERCENT..=MAX_SENSITIVITY_PERCENT`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeAimSensitivity {
+    pub control: AimControl,
+    pub steps: i32,
+}
+
+impl Command for ChangeAimSensitivity {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Some(mut aim) = world.get_resource_mut::<AimSettings>() else {
+            error!(
+                "Can't change {}: there are no aim settings",
+                self.control.name()
+            );
+            return;
+        };
+        let value = aim.get_mut(self.control);
+        let before = *value;
+        let delta = self.steps.saturating_mul(SENSITIVITY_STEP_PERCENT);
+        let after = i32::from(before).saturating_add(delta).clamp(
+            i32::from(MIN_SENSITIVITY_PERCENT),
+            i32::from(MAX_SENSITIVITY_PERCENT),
+        ) as u16;
+        if after == before {
+            debug!(
+                "{} stays at {}",
+                self.control.name(),
+                sensitivity_label(before)
+            );
+            return;
+        }
+        info!(
+            "{} {} -> {}",
+            self.control.name(),
+            sensitivity_label(before),
+            sensitivity_label(after)
+        );
+        *value = after;
+    }
+}
+
+/// Command: flip [`AimSettings::invert_y`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToggleInvertY;
+
+impl Command for ToggleInvertY {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Some(mut aim) = world.get_resource_mut::<AimSettings>() else {
+            error!("Can't toggle Invert Y: there are no aim settings");
+            return;
+        };
+        let before = aim.invert_y;
+        aim.invert_y = !before;
+        info!(
+            "Invert Y {} -> {}",
+            if before { "On" } else { "Off" },
+            if aim.invert_y { "On" } else { "Off" }
+        );
+    }
+}
 
 /// The key that leaves a session, and cancels picking a control. It can't be bound to anything.
 pub const RESERVED_KEY: KeyCode = KeyCode::Escape;
@@ -60,6 +232,8 @@ pub enum Verb {
     Fire,
     /// Short forward burst / ram dash.
     Dash,
+    /// Jump.
+    Jump,
 }
 
 impl Verb {
@@ -144,6 +318,7 @@ impl Verb {
                     ]
                 }
             }
+            Verb::Jump => const { &[key(KeyCode::Space), Control::Button(GamepadButton::South)] },
         }
     }
 }
@@ -548,10 +723,16 @@ pub mod actions {
     #[derive(InputAction)]
     #[action_output(bool)]
     pub struct Dash;
+
+    /// Action for [`Verb::Jump`](super::Verb::Jump).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Jump;
 }
 
 /// Local only: the active minigame's [`Controls`], read by that minigame's input buffer each tick.
-/// Spawned on every peer while playing; a spectator's is never read.
+/// Spawned on every peer while playing, and paused while a menu is open. A spectator's is only read in 3D Shooter, to switch between
+/// players (see [`spectate`](crate::minigames::shooter3d::spectate)).
 #[derive(Component)]
 struct MinigameControls;
 
@@ -563,6 +744,7 @@ impl Plugin for ControlsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(EnhancedInputPlugin);
         app.init_resource::<Controls>();
+        app.init_resource::<AimSettings>();
         app.add_input_context::<MinigameControls>();
         for game in Minigame::ALL {
             if !game.info().controls.is_empty() {
@@ -580,6 +762,8 @@ impl Plugin for ControlsPlugin {
                     .and_then(not(resource_added::<Controls>)),
             ),
         );
+        // After the menus and rebuilt controls of this frame, before the next one reads any input.
+        app.add_systems(PostUpdate, pause_controls_in_menus);
         app.add_systems(
             PreUpdate,
             log_gamepad_connections.run_if(on_message::<GamepadConnectionEvent>),
@@ -628,6 +812,23 @@ fn spawn_minigame_controls(
     }
 }
 
+/// Ignore the minigame's controls while a menu is open, so what's clicked and pressed there doesn't
+/// also play the game.
+fn pause_controls_in_menus(
+    menus: Query<(), MenuOverlay>,
+    contexts: Query<(Entity, &ContextActivity<MinigameControls>)>,
+    mut commands: Commands,
+) {
+    let active = menus.is_empty();
+    for (entity, activity) in &contexts {
+        if **activity != active {
+            commands
+                .entity(entity)
+                .insert(ContextActivity::<MinigameControls>::new(active));
+        }
+    }
+}
+
 fn spawn_verb_action(commands: &mut Commands, context: Entity, verb: Verb, controls: &[Control]) {
     match verb {
         Verb::Up => spawn_action::<MinigameControls, actions::Up>(commands, context, controls),
@@ -644,6 +845,7 @@ fn spawn_verb_action(commands: &mut Commands, context: Entity, verb: Verb, contr
         }
         Verb::Fire => spawn_action::<MinigameControls, actions::Fire>(commands, context, controls),
         Verb::Dash => spawn_action::<MinigameControls, actions::Dash>(commands, context, controls),
+        Verb::Jump => spawn_action::<MinigameControls, actions::Jump>(commands, context, controls),
     }
 }
 
@@ -1040,5 +1242,86 @@ mod tests {
             .set(SessionPhase::Playing(Minigame::Mimic));
         app.update();
         assert_eq!(contexts(&mut app), 0);
+    }
+
+    #[test]
+    fn jump_defaults_to_space_and_gamepad_south_without_clashing_with_fire() {
+        assert_eq!(
+            Verb::Jump.default_controls(),
+            [
+                Control::Key(KeyCode::Space),
+                Control::Button(GamepadButton::South),
+            ]
+        );
+        for control in Verb::Jump.default_controls() {
+            assert!(
+                !Verb::Fire.default_controls().contains(control),
+                "Jump and Fire clash on {control:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn aim_settings_sanitize_step_clamp_and_toggle_invert_y() {
+        use super::{
+            AimControl, AimSettings, ChangeAimSensitivity, DEFAULT_SENSITIVITY_PERCENT,
+            MAX_SENSITIVITY_PERCENT, MIN_SENSITIVITY_PERCENT, SENSITIVITY_STEP_PERCENT,
+            ToggleInvertY, sensitivity_label,
+        };
+
+        let edited = AimSettings {
+            mouse_sensitivity: 0,
+            gamepad_sensitivity: 999,
+            invert_y: true,
+        };
+        assert_eq!(
+            edited.sanitized(),
+            AimSettings {
+                mouse_sensitivity: MIN_SENSITIVITY_PERCENT,
+                gamepad_sensitivity: MAX_SENSITIVITY_PERCENT,
+                invert_y: true,
+            }
+        );
+        assert!((AimSettings::default().mouse_scale() - 1.0).abs() < 1e-6);
+        assert_eq!(sensitivity_label(150), "150%");
+
+        let loaded: AimSettings = toml::from_str("mouse_sensitivity = 140\n").unwrap();
+        assert_eq!(
+            loaded,
+            AimSettings {
+                mouse_sensitivity: 140,
+                ..AimSettings::default()
+            }
+        );
+
+        let mut world = World::new();
+        world.init_resource::<AimSettings>();
+        world.commands().queue(ChangeAimSensitivity {
+            control: AimControl::MouseSensitivity,
+            steps: 3,
+        });
+        world.commands().queue(ChangeAimSensitivity {
+            control: AimControl::GamepadSensitivity,
+            steps: -100,
+        });
+        world.commands().queue(ToggleInvertY);
+        world.flush();
+        let aim = *world.resource::<AimSettings>();
+        assert_eq!(
+            aim.mouse_sensitivity,
+            DEFAULT_SENSITIVITY_PERCENT + (3 * SENSITIVITY_STEP_PERCENT) as u16
+        );
+        assert_eq!(aim.gamepad_sensitivity, MIN_SENSITIVITY_PERCENT);
+        assert!(aim.invert_y);
+
+        world.commands().queue(ChangeAimSensitivity {
+            control: AimControl::MouseSensitivity,
+            steps: 100,
+        });
+        world.flush();
+        assert_eq!(
+            world.resource::<AimSettings>().mouse_sensitivity,
+            MAX_SENSITIVITY_PERCENT
+        );
     }
 }

@@ -11,13 +11,14 @@ use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition};
 #[cfg(feature = "dev")]
 use smocka::art_studio;
 use smocka::config::network::{DEFAULT_RELAY_ADDR, HOST_ADDR, SERVER_ADDR};
+use smocka::display::DisplaySettings;
 use smocka::menu::MenuPlugin;
 use smocka::network::{
     HostSession, JoinRoomSession, JoinSession, JoinTarget, LagPreset, RelayConfig, SimulatedLag,
     parse_join_target,
 };
 use smocka::profile::{LastAddress, LocalProfile, clean_name};
-use smocka::{SmockaPlugin, camera, minigames, sound};
+use smocka::{SmockaPlugin, camera, display, minigames, sound};
 
 /// What to do at startup, from the command line.
 enum Launch {
@@ -147,9 +148,11 @@ fn main() {
         DefaultPlugins.set(ImagePlugin::default_linear()),
         camera::CameraPlugin,
         minigames::MinigameVisualsPlugin,
-        // Loads the saved volume settings, so before `SoundPlugin`, which only adds defaults.
+        // Loads saved settings, so before `SoundPlugin` and `DisplayPlugin`, which only add
+        // defaults.
         MenuPlugin,
         sound::SoundPlugin,
+        display::DisplayPlugin,
         SmockaPlugin,
     ));
 
@@ -174,6 +177,10 @@ fn main() {
     }
     if let Some(half) = half {
         app.insert_resource(half);
+        // Side-by-side dev windows stay windowed without overwriting the saved fullscreen setting.
+        let mut display = *app.world().resource::<DisplaySettings>();
+        display.fullscreen = false;
+        app.insert_resource(display);
         app.add_systems(Update, place_window.run_if(resource_exists::<ScreenHalf>));
     }
 

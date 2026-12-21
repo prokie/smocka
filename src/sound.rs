@@ -197,7 +197,7 @@ pub fn sound_effect(sound: &Handle<AudioSource>, volume: f32) -> impl Bundle {
 }
 
 /// [`sound_effect`], played `speed` times as fast, which also raises its pitch that much.
-fn sound_effect_at_speed(sound: &Handle<AudioSource>, volume: f32, speed: f32) -> impl Bundle {
+pub fn sound_effect_at_speed(sound: &Handle<AudioSource>, volume: f32, speed: f32) -> impl Bundle {
     (
         Sound::effect(volume),
         AudioPlayer::new(sound.clone()),

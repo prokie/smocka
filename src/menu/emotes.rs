@@ -2,15 +2,18 @@
 //! pop sound.
 //!
 //! During a minigame, an emote from a player who has an active entity on the field (car, gunner,
-//! paddle or rammer) pops in a bouncy speech bubble right above them and follows them smoothly.
+//! paddle or rammer) pops in a bouncy speech bubble right above them and follows them smoothly. In
+//! 3D Shooter that's a flat picture in the arena that turns to the camera, so walls hide it.
 //! Everywhere else (lobby, setup, waiting screens, Mimic, or spectators / knocked-out players
-//! during a minigame) the emote appears as a compact pill in the top-right HUD feed.
+//! during a minigame, and the player whose eyes you see through in 3D Shooter) the emote appears
+//! as a compact pill in the top-right HUD feed.
 
 use std::f32::consts::TAU;
 use std::time::Duration;
 
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::InputFocus;
+use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -20,17 +23,23 @@ use lightyear::prelude::PeerId;
 
 use super::MenuButton;
 use super::controls::ControlsScreen;
+use super::display::DisplayScreen;
 use super::minigame_settings::MinigameSettingsScreen;
 use super::notices::NOTICE_BACKGROUND;
 use super::session_menu::SessionMenuScreen;
 use super::sound::SoundScreen;
 use super::widgets::{BUTTON_COLOR, HINT_COLOR, label};
 use crate::app_state::AppState;
+use crate::camera::GameplayCamera;
 use crate::emotes::{BUBBLE_IMAGE, EMOTE_SOUND, Emote, EmoteReceived, SendEmote};
 use crate::minigames::Minigame;
 use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
 use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
 use crate::minigames::racing::car::Car;
+use crate::minigames::shooter3d;
+use crate::minigames::shooter3d::body::{Health, Shooter};
+use crate::minigames::shooter3d::config::PLAYER_HEIGHT;
+use crate::minigames::shooter3d::spectate::Viewpoint;
 use crate::minigames::shootout::gunner::Gunner;
 use crate::minigames::sumo::car::SumoCar;
 use crate::minigames::two_player_pong::paddles::Paddle as PongPaddle;
@@ -51,13 +60,14 @@ impl Plugin for EmotesMenuPlugin {
             (
                 send_emote_on_input,
                 sync_emote_bar_visibility,
+                sync_emote_feed_position,
                 expire_hud_emote_pills,
             )
                 .run_if(in_state(AppState::InSession)),
         );
         app.add_systems(
             PostUpdate,
-            animate_world_bubbles
+            (animate_world_bubbles, animate_head_bubbles)
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(AppState::InSession)),
         );
@@ -84,6 +94,18 @@ const WORLD_BUBBLE_Z: f32 = 10.0;
 /// Pop-in duration and fade-out duration for world bubbles, in seconds.
 const POP_IN_SECS: f32 = 0.18;
 const FADE_OUT_SECS: f32 = 0.30;
+
+/// How wide the speech bubble and emote icon are over a head in 3D Shooter, in metres, seen from up
+/// to [`HEAD_BUBBLE_DISTANCE`] away. Further off they grow, to stay as big on screen.
+const HEAD_BUBBLE_SIZE: f32 = 0.6;
+const HEAD_ICON_SIZE: f32 = 0.375;
+const HEAD_BUBBLE_DISTANCE: f32 = 7.0;
+/// How high above the middle of the body the bottom of the bubble is, clear of the name tag.
+const HEAD_BUBBLE_OFFSET_Y: f32 = PLAYER_HEIGHT * 0.5 + 0.45;
+
+/// Where the emote feed starts from the top, and where it does in 3D Shooter: below the kill feed.
+const FEED_TOP: Val = Val::Px(56.0);
+const FEED_TOP_BELOW_KILLS: Val = Val::Px(172.0);
 
 /// Gentle volume for the emote pop effect.
 const EMOTE_SOUND_VOLUME: f32 = 0.35;
@@ -126,6 +148,19 @@ pub struct WorldEmoteBubble {
     duration: f32,
 }
 
+/// A speech bubble over the head of `target` in 3D Shooter, always turned to the camera. Stays
+/// where it was if `target` is knocked out or leaves mid-bubble.
+#[derive(Component)]
+pub struct HeadEmoteBubble {
+    player: PeerId,
+    target: Entity,
+    /// The middle of the body it's over.
+    last_pos: Vec3,
+    elapsed: f32,
+    /// The bubble's and the icon's, to fade them.
+    materials: [Handle<StandardMaterial>; 2],
+}
+
 /// Marker on the emote icon child sprite inside a [`WorldEmoteBubble`], so its alpha fades in lockstep.
 #[derive(Component)]
 pub(super) struct WorldEmoteIcon;
@@ -147,7 +182,7 @@ pub(super) fn spawn_emote_hud(assets: Option<Res<EmoteAssets>>, mut commands: Co
         Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
-            top: px(56),
+            top: FEED_TOP,
             right: px(14),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::FlexEnd,
@@ -225,6 +260,23 @@ pub(super) fn sync_emote_bar_visibility(
     }
 }
 
+/// Keep the emote feed clear of 3D Shooter's kill feed, which has the corner above it.
+fn sync_emote_feed_position(
+    phase: Option<Res<State<SessionPhase>>>,
+    mut feeds: Query<&mut Node, With<EmoteFeedArea>>,
+) {
+    let expected = if phase.is_some_and(|phase| *phase.get() == shooter3d::PHASE) {
+        FEED_TOP_BELOW_KILLS
+    } else {
+        FEED_TOP
+    };
+    for mut node in &mut feeds {
+        if node.top != expected {
+            node.top = expected;
+        }
+    }
+}
+
 /// Maps keyboard `1`–`4` (and numpad `1`–`4`) or gamepad D-pad presses to an [`Emote`].
 pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> Option<Emote> {
     const KEY_MAP: [([KeyCode; 2], Emote); 4] = [
@@ -259,6 +311,7 @@ pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) ->
 pub(super) struct EmoteBlockers<'w, 's> {
     session_menu: Query<'w, 's, (), With<SessionMenuScreen>>,
     controls: Query<'w, 's, (), With<ControlsScreen>>,
+    display: Query<'w, 's, (), With<DisplayScreen>>,
     sound: Query<'w, 's, (), With<SoundScreen>>,
     settings: Query<'w, 's, (), With<MinigameSettingsScreen>>,
     text_fields: Query<'w, 's, (), With<EditableText>>,
@@ -269,6 +322,7 @@ impl EmoteBlockers<'_, '_> {
     fn blocked(&self) -> bool {
         !self.session_menu.is_empty()
             || !self.controls.is_empty()
+            || !self.display.is_empty()
             || !self.sound.is_empty()
             || !self.settings.is_empty()
             || self
@@ -294,9 +348,11 @@ pub(super) fn send_emote_on_input(
     }
 }
 
-/// Active player-owned world entities across every action minigame, for anchoring speech bubbles.
+/// Active player-owned world entities across every 2D action minigame, for anchoring speech bubbles,
+/// and the bubbles there are.
 #[derive(SystemParam)]
 pub(super) struct MinigameTargets<'w, 's> {
+    bubbles: Query<'w, 's, (Entity, &'static WorldEmoteBubble)>,
     cars: Query<'w, 's, (Entity, &'static Car, &'static Transform), With<Sprite>>,
     gunners: Query<'w, 's, (Entity, &'static Gunner, &'static Transform), With<Sprite>>,
     sumo_cars: Query<'w, 's, (Entity, &'static SumoCar, &'static Transform), With<Sprite>>,
@@ -352,6 +408,90 @@ impl MinigameTargets<'_, '_> {
     }
 }
 
+/// What a speech bubble over a head in 3D Shooter needs. The assets are optional, so the emote
+/// feed works without a 3D renderer.
+#[derive(SystemParam)]
+pub(super) struct HeadBubbles<'w, 's> {
+    viewpoint: Viewpoint<'w, 's>,
+    shooters: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Shooter,
+            &'static Health,
+            &'static Transform,
+        ),
+    >,
+    existing: Query<'w, 's, (Entity, &'static HeadEmoteBubble)>,
+    meshes: Option<ResMut<'w, Assets<Mesh>>>,
+    materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
+}
+
+impl HeadBubbles<'_, '_> {
+    /// Pop `icon` over `player`'s head, replacing the last one. Returns whether there's a head to
+    /// see: not if they're knocked out, or the one this peer sees through.
+    fn pop(
+        &mut self,
+        commands: &mut Commands,
+        player: PeerId,
+        bubble: Handle<Image>,
+        icon: Handle<Image>,
+    ) -> bool {
+        if self.viewpoint.player() == Some(player) {
+            return false;
+        }
+        let Some((target, _, _, transform)) = self
+            .shooters
+            .iter()
+            .find(|(_, shooter, health, _)| shooter.owner == player && health.is_alive())
+        else {
+            return false;
+        };
+        let (Some(meshes), Some(materials)) = (&mut self.meshes, &mut self.materials) else {
+            return false;
+        };
+        for (entity, existing) in &self.existing {
+            if existing.player == player {
+                commands.entity(entity).despawn();
+            }
+        }
+        let mut picture = |image: Handle<Image>, depth_bias: f32| {
+            materials.add(StandardMaterial {
+                base_color_texture: Some(image),
+                unlit: true,
+                alpha_mode: AlphaMode::Blend,
+                depth_bias,
+                ..default()
+            })
+        };
+        let bubble = picture(bubble, 0.0);
+        // Drawn after the bubble it's on.
+        let icon = picture(icon, 1.0);
+        commands.spawn((
+            HeadEmoteBubble {
+                player,
+                target,
+                last_pos: transform.translation,
+                elapsed: 0.0,
+                materials: [bubble.clone(), icon.clone()],
+            },
+            DespawnOnExit(shooter3d::PHASE),
+            Mesh3d(meshes.add(Rectangle::from_length(HEAD_BUBBLE_SIZE))),
+            MeshMaterial3d(bubble),
+            NotShadowCaster,
+            Transform::from_translation(transform.translation).with_scale(Vec3::ZERO),
+            children![(
+                Mesh3d(meshes.add(Rectangle::from_length(HEAD_ICON_SIZE))),
+                MeshMaterial3d(icon),
+                NotShadowCaster,
+                Transform::from_xyz(0.0, HEAD_BUBBLE_SIZE * 0.064, 0.01),
+            )],
+        ));
+        true
+    }
+}
+
 /// Observer: displays an incoming [`EmoteReceived`] either above the player's minigame entity or
 /// in the top-right HUD feed, and plays the soft pop sound (except during Mimic).
 pub(super) fn on_emote_received(
@@ -359,7 +499,7 @@ pub(super) fn on_emote_received(
     assets: Option<Res<EmoteAssets>>,
     phase: Option<Res<State<SessionPhase>>>,
     targets: MinigameTargets,
-    existing_bubbles: Query<(Entity, &WorldEmoteBubble)>,
+    mut heads: HeadBubbles,
     feed_areas: Query<(Entity, Option<&Children>), With<EmoteFeedArea>>,
     mut commands: Commands,
 ) {
@@ -378,7 +518,7 @@ pub(super) fn on_emote_received(
         && current_phase.is_minigame()
         && let Some((target, pos)) = targets.find(event.player)
     {
-        for (entity, bubble) in &existing_bubbles {
+        for (entity, bubble) in &targets.bubbles {
             if bubble.player == event.player {
                 commands.entity(entity).despawn();
             }
@@ -407,6 +547,17 @@ pub(super) fn on_emote_received(
                 Transform::from_xyz(0.0, 1.8, 0.1),
             )],
         ));
+        return;
+    }
+
+    if current_phase == Some(shooter3d::PHASE)
+        && heads.pop(
+            &mut commands,
+            event.player,
+            assets.bubble.clone(),
+            assets.icon(event.emote),
+        )
+    {
         return;
     }
 
@@ -533,6 +684,47 @@ pub(super) fn animate_world_bubbles(
     }
 }
 
+/// [`animate_world_bubbles`] for 3D Shooter: follows heads, turns to the camera, and animates the
+/// same way.
+fn animate_head_bubbles(
+    time: Res<Time>,
+    camera: Query<&Transform, (With<GameplayCamera>, Without<HeadEmoteBubble>)>,
+    targets: Query<(&Transform, &Health), Without<HeadEmoteBubble>>,
+    mut bubbles: Query<(Entity, &mut HeadEmoteBubble, &mut Transform)>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut commands: Commands,
+) {
+    let (Some(mut materials), Some(camera)) = (materials, camera.iter().next()) else {
+        return;
+    };
+    let duration = WORLD_BUBBLE_DURATION.as_secs_f32();
+    for (entity, mut bubble, mut transform) in &mut bubbles {
+        bubble.elapsed += time.delta_secs();
+        if bubble.elapsed >= duration {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        if let Ok((target, health)) = targets.get(bubble.target)
+            && health.is_alive()
+        {
+            bubble.last_pos = target.translation;
+        }
+        let (scale, alpha, bob) = bubble_animation(bubble.elapsed, duration);
+        let distance = camera.translation.distance(bubble.last_pos);
+        let size = (distance / HEAD_BUBBLE_DISTANCE).max(1.0);
+        let bob = bob * HEAD_BUBBLE_SIZE / WORLD_BUBBLE_SIZE;
+        let above = HEAD_BUBBLE_OFFSET_Y + size * (HEAD_BUBBLE_SIZE * 0.5 + bob);
+        transform.translation = bubble.last_pos + Vec3::Y * above;
+        transform.rotation = camera.rotation;
+        transform.scale = Vec3::splat(scale * size);
+        for material in &bubble.materials {
+            if let Some(mut material) = materials.get_mut(material) {
+                material.base_color = Color::WHITE.with_alpha(alpha);
+            }
+        }
+    }
+}
+
 /// Expires HUD emote pills once their timer finishes.
 pub(super) fn expire_hud_emote_pills(
     time: Res<Time>,
@@ -549,9 +741,65 @@ pub(super) fn expire_hud_emote_pills(
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;
+    use lightyear::prelude::PeerId;
 
-    use super::{FADE_OUT_SECS, POP_IN_SECS, bubble_animation, pressed_emote};
-    use crate::emotes::Emote;
+    use super::{
+        EmoteAssets, EmoteFeedArea, FADE_OUT_SECS, HeadEmoteBubble, HudEmotePill, POP_IN_SECS,
+        bubble_animation, on_emote_received, pressed_emote,
+    };
+    use crate::emotes::{Emote, EmoteReceived};
+    use crate::minigames::shooter3d;
+    use crate::minigames::shooter3d::body::{Health, Shooter};
+    use crate::minigames::shooter3d::spectate::Watched;
+
+    #[test]
+    fn shooter3d_emotes_pop_over_heads_you_can_see_and_in_the_feed_otherwise() {
+        let [ada, bo, cy, dee] = [1, 2, 3, 4].map(PeerId::Netcode);
+        let mut world = World::new();
+        world.insert_resource(EmoteAssets {
+            bubble: Handle::default(),
+            icons: default(),
+            sound: Handle::default(),
+        });
+        world.insert_resource(State::new(shooter3d::PHASE));
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.insert_resource(Watched(Some(ada)));
+        world.spawn((EmoteFeedArea, Node::default()));
+        for (owner, remaining) in [(ada, 4), (bo, 4), (cy, 0)] {
+            world.spawn((
+                Shooter {
+                    owner,
+                    name: String::new(),
+                    color: 0,
+                },
+                Health { remaining, max: 4 },
+                Transform::default(),
+            ));
+        }
+        world.add_observer(on_emote_received);
+        let mut emote = |player| {
+            world.trigger(EmoteReceived {
+                player,
+                name: String::new(),
+                color: 0,
+                emote: Emote::Haha,
+            });
+            world.flush();
+            (
+                world.query::<&HeadEmoteBubble>().iter(&world).count(),
+                world.query::<&HudEmotePill>().iter(&world).count(),
+            )
+        };
+
+        // Bo is up and in view. A second emote replaces the first.
+        assert_eq!(emote(bo), (1, 0));
+        assert_eq!(emote(bo), (1, 0));
+        // This peer sees through Ada's eyes, Cy is knocked out, and Dee only watches.
+        assert_eq!(emote(ada), (1, 1));
+        assert_eq!(emote(cy), (1, 2));
+        assert_eq!(emote(dee), (1, 3));
+    }
 
     #[test]
     fn bubble_animation_pops_in_holds_and_fades_out() {

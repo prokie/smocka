@@ -17,7 +17,7 @@ doc_markdown = "warn"
 
 [package]
 name = "smocka"
-version = "0.2.4"
+version = "0.2.5"
 edition.workspace = true
 license.workspace = true
 
@@ -31,12 +31,21 @@ dev = ["bevy/file_watcher"]
 smocka-relay = { path = "crates/smocka-relay" }
 bevy = { version = "0.20.1", default-features = false, features = [
     "2d",
+    "bevy_pbr",
+    "bevy_light",
+    "tonemapping_luts",
+    "zstd_rust",
     "ui",
     "serialize",
     "bevy_audio",
     "wav",
     "vorbis",
     "system_clipboard",
+] }
+avian3d = { version = "0.8.0", default-features = false, features = [
+    "3d",
+    "parry-f32",
+    "serialize",
 ] }
 bevy_enhanced_input = { version = "0.27.2", default-features = false, features = [
     "serialize",
@@ -49,6 +58,7 @@ lightyear = { version = "0.31.0", features = [
     "prediction",
     "interpolation",
     "input_native",
+    "avian3d",
     "udp",
     "netcode",
 ] }
@@ -56,7 +66,9 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 dirs = "7.0.0"
 toml = "1.2.3"
-ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# Not 3.6: its TLS library (aws-lc-rs instead of ring) needs NASM to build on Windows, which
+# release.yml doesn't install.
+ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
 self-replace = "1.5.1"
 cpal = "0.17.3"
 

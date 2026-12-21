@@ -61,6 +61,13 @@ pub fn gameplay_camera_2d<S: States>(phase: S, min_width: f32, min_height: f32) 
     )
 }
 
+/// A 3D gameplay camera for the minigame played in `phase`, despawned when it ends. Uses Bevy's
+/// default perspective projection, MSAA and SDR settings so it matches [`UiCamera`], which draws
+/// menus and HUD over it.
+pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
+    (GameplayCamera, DespawnOnExit(phase), Camera3d::default())
+}
+
 /// With a minigame on screen the UI is drawn over it, so the [`UiCamera`] mustn't clear the
 /// window. Without one, it's the only camera, and has to.
 fn clear_only_without_gameplay(
@@ -104,5 +111,42 @@ mod tests {
 
         world.despawn(gameplay);
         assert!(ui_clears(&mut world), "back in the menus");
+    }
+
+    #[test]
+    fn gameplay_camera_3d_draws_under_the_ui_camera_with_matching_msaa_and_hdr() {
+        use bevy::camera::Hdr;
+
+        use super::{UI_CAMERA_ORDER, gameplay_camera_3d, spawn_ui_camera};
+        use crate::minigames::Minigame;
+        use crate::session::SessionPhase;
+
+        let mut world = World::new();
+        world.run_system_cached(spawn_ui_camera).unwrap();
+        let cam_3d = world
+            .spawn(gameplay_camera_3d(SessionPhase::Playing(
+                Minigame::Shootout,
+            )))
+            .id();
+
+        assert!(world.get::<GameplayCamera>(cam_3d).is_some());
+        assert!(world.get::<Camera3d>(cam_3d).is_some());
+        assert!(world.get::<DespawnOnExit<SessionPhase>>(cam_3d).is_some());
+        assert!(!ui_clears(&mut world), "UI draws over the 3D camera");
+
+        let ui_entity = world
+            .query_filtered::<Entity, With<UiCamera>>()
+            .single(&world)
+            .unwrap();
+        assert_eq!(world.get::<Camera>(cam_3d).unwrap().order, 0);
+        assert_eq!(
+            world.get::<Camera>(ui_entity).unwrap().order,
+            UI_CAMERA_ORDER
+        );
+        assert_eq!(world.get::<Msaa>(cam_3d), world.get::<Msaa>(ui_entity));
+        assert_eq!(
+            world.get::<Hdr>(cam_3d).is_some(),
+            world.get::<Hdr>(ui_entity).is_some()
+        );
     }
 }

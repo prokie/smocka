@@ -11,7 +11,7 @@ every peer can work it out the same way from what it already has.
 - [ ] **Spectators bet on Pong matches.** Pong is played as a knockout tournament, so most
       players spend it watching. Let them pick a winner before each match on the next-match
       screen, and give a point for a correct call. Watching becomes playing.
-- [ ] **Impact feedback.** No minigame has screen shake, hit-pause or particles yet. A small shake
+- [ ] **Impact feedback.** Only 3D Shooter has screen shake and hit-pause so far. A small shake
       on knockouts, hard bumps and fast Pong hits, a 2–3 frame freeze on a knockout, and sparks
       when cars collide. All local to each peer, nothing sent. **Cheap.**
 - [ ] **Dodge roll in Shootout.** A short dash with a cooldown turns "trade shots" into "read and
@@ -47,6 +47,17 @@ every peer can work it out the same way from what it already has.
 - [ ] **Knocked-out players stay involved**: they float as ghosts and can drop a slow paint ball,
       or pick where the next pickup appears. Being knocked out first is the least fun part of a
       free-for-all.
+
+## 3D Shooter
+
+- [ ] **Weapon pickups**, reusing Shootout's buffs, on the spots worth fighting over: the bridge,
+      the top of the pyramid.
+- [ ] **Teams**, reusing Shootout's team mode.
+- [ ] **Headshots**: a second, smaller box that takes more health. **Cheap**: only the host decides
+      hits.
+- [ ] **Cover that breaks** as paint hits it.
+- [ ] **Third-person camera** as a display option.
+- [ ] **Models** in place of the capsules.
 
 ## Across the party
 
