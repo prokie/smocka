@@ -72,6 +72,8 @@ pub struct ScoreEntry {
     pub color: u8,
     pub knockouts: u32,
     pub deaths: u32,
+    /// Who knocked them out last, so every peer can tell whose knockout it was.
+    pub knocked_out_by: Option<PeerId>,
 }
 
 /// Replicated round scoreboard: knockouts and deaths for every participant.
@@ -100,6 +102,7 @@ impl Scoreboard {
         }
         if let Some(entry) = self.entries.iter_mut().find(|e| e.player == victim) {
             entry.deaths += 1;
+            entry.knocked_out_by = Some(shooter);
         }
     }
 
@@ -162,7 +165,7 @@ pub fn shooter3d_summary(entries: &[ScoreEntry]) -> String {
 
 /// Host only: deal one hit of damage to `target` from `shooter_id`. When health reaches zero,
 /// updates `scoreboard`, schedules respawn via `respawn_at`, disables `target_entity`'s collision
-/// layers while down, triggers [`ShooterKnockedOut`], and returns `true`.
+/// layers while down, and returns `true`.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_damage(
     scoreboard: Option<&mut Scoreboard>,
@@ -171,7 +174,6 @@ pub fn apply_damage(
     target: &Shooter,
     health: &mut Health,
     respawn_at: &mut RespawnAt,
-    hit_position: Vec3,
     shooter_id: PeerId,
     tick: Tick,
     respawn_delay_ticks: u32,
@@ -189,24 +191,52 @@ pub fn apply_damage(
         target.name, target.owner, shooter_name, health.remaining, health.max
     );
     if health.remaining == 0 {
-        debug!(
-            "{} ({:?}) knocked out by {} ({:?})",
-            target.name, target.owner, shooter_name, shooter_id
-        );
         if let Some(board) = scoreboard {
             board.record_knockout(shooter_id, target.owner);
         }
         respawn_at.0 = Some(tick + respawn_delay_ticks as i32);
         commands.entity(target_entity).insert(CollisionLayers::NONE);
-        commands.trigger(ShooterKnockedOut {
-            victim: target.owner,
-            shooter: shooter_id,
-            position: hit_position,
-            color: target.color,
-        });
         return true;
     }
     false
+}
+
+/// Local only: each [`Scoreboard`] entry's `deaths` this peer has already announced.
+#[derive(Component, Debug)]
+struct AnnouncedDeaths(Vec<u32>);
+
+/// Trigger [`ShooterKnockedOut`] on every peer for each death that's new on the [`Scoreboard`].
+/// The one a peer first sees, joining mid-round, only sets where to count from.
+fn announce_knockouts(
+    mut boards: Query<(Entity, &Scoreboard, Option<&mut AnnouncedDeaths>), Changed<Scoreboard>>,
+    mut commands: Commands,
+) {
+    for (entity, board, announced) in &mut boards {
+        let deaths = board.entries.iter().map(|entry| entry.deaths).collect();
+        let Some(mut announced) = announced else {
+            commands.entity(entity).insert(AnnouncedDeaths(deaths));
+            continue;
+        };
+        for (entry, before) in board.entries.iter().zip(&announced.0) {
+            if entry.deaths <= *before {
+                continue;
+            }
+            let Some(shooter) = entry.knocked_out_by else {
+                continue;
+            };
+            debug!(
+                "{} ({:?}) knocked out by {} ({shooter:?})",
+                entry.name,
+                entry.player,
+                board.name_of(shooter).unwrap_or("?")
+            );
+            commands.trigger(ShooterKnockedOut {
+                victim: entry.player,
+                shooter,
+            });
+        }
+        announced.0 = deaths;
+    }
 }
 
 /// Host only: tracks whether the round has already ended so [`MinigameEnded`] fires at most once.
@@ -215,7 +245,8 @@ struct Shooter3dDirector {
     over: bool,
 }
 
-/// Host only: starts the countdown, clock and scoreboard, and ends or abandons the round.
+/// Starts the countdown, clock and scoreboard, and ends or abandons the round, on the host.
+/// Announces knockouts on every peer.
 pub struct RoundPlugin;
 
 impl Plugin for RoundPlugin {
@@ -224,6 +255,7 @@ impl Plugin for RoundPlugin {
         app.component::<RoundClock>().replicate();
         app.init_resource::<Shooter3dRules>();
         app.add_systems(OnEnter(PHASE), start_round.run_if(is_host));
+        app.add_systems(Update, announce_knockouts.run_if(in_state(PHASE)));
         app.add_systems(OnExit(PHASE), |mut commands: Commands| {
             commands.remove_resource::<Shooter3dDirector>();
         });
@@ -270,6 +302,7 @@ fn start_round(
             color: player.color,
             knockouts: 0,
             deaths: 0,
+            knocked_out_by: None,
         })
         .collect();
     info!(
@@ -357,9 +390,13 @@ fn end_round(
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::*;
     use lightyear::prelude::PeerId;
 
-    use super::{ScoreEntry, shooter3d_placements, shooter3d_summary};
+    use super::{
+        ScoreEntry, Scoreboard, announce_knockouts, shooter3d_placements, shooter3d_summary,
+    };
+    use crate::minigames::shooter3d::body::ShooterKnockedOut;
 
     fn entry(id: u64, name: &str, knockouts: u32, deaths: u32) -> ScoreEntry {
         ScoreEntry {
@@ -368,7 +405,46 @@ mod tests {
             color: id as u8,
             knockouts,
             deaths,
+            knocked_out_by: None,
         }
+    }
+
+    /// Every knockout announced so far, as (shooter, victim).
+    #[derive(Resource, Default)]
+    struct Announced(Vec<(PeerId, PeerId)>);
+
+    #[test]
+    fn knockouts_are_announced_once_each_with_who_did_it() {
+        let [ada, bo, cy] = [1, 2, 3].map(PeerId::Netcode);
+        let mut world = World::new();
+        world.init_resource::<Announced>();
+        world.add_observer(
+            |knockout: On<ShooterKnockedOut>, mut announced: ResMut<Announced>| {
+                announced.0.push((knockout.shooter, knockout.victim));
+            },
+        );
+        // Someone who joins mid-round isn't told about the knockouts before.
+        let board = world
+            .spawn(Scoreboard {
+                entries: vec![
+                    entry(1, "Ada", 2, 1),
+                    entry(2, "Bo", 0, 2),
+                    entry(3, "Cy", 1, 0),
+                ],
+            })
+            .id();
+        let announced = |world: &mut World| {
+            world.run_system_cached(announce_knockouts).unwrap();
+            std::mem::take(&mut world.resource_mut::<Announced>().0)
+        };
+        assert_eq!(announced(&mut world), []);
+
+        // Two at once, as when they arrive in one packet.
+        let mut scores = world.get_mut::<Scoreboard>(board).unwrap();
+        scores.record_knockout(ada, cy);
+        scores.record_knockout(cy, bo);
+        assert_eq!(announced(&mut world), [(cy, bo), (ada, cy)]);
+        assert_eq!(announced(&mut world), []);
     }
 
     #[test]

@@ -29,6 +29,21 @@ impl Watched {
     }
 }
 
+/// Local only: whose eyes this peer sees through.
+#[derive(SystemParam)]
+pub struct Viewpoint<'w, 's> {
+    watched: Res<'w, Watched>,
+    local_client: Query<'w, 's, &'static LocalId, (With<Client>, With<Connected>)>,
+}
+
+impl Viewpoint<'_, '_> {
+    /// This peer's own player, or the one it watches. A spectator with nobody to watch yet gets
+    /// its own id, which no shooter has.
+    pub fn player(&self) -> Option<PeerId> {
+        self.watched.0.or_else(|| local_peer_id(&self.local_client))
+    }
+}
+
 /// Keeps [`Watched`] on a player who is still in the round.
 pub struct SpectatePlugin;
 

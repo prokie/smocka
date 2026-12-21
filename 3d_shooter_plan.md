@@ -64,7 +64,7 @@ as with every other minigame.
 | `ShooterState { yaw, pitch, grounded, life: u16 }` | component | host; predicted by its owner | interpolated |
 | `Health`, `RespawnAt(Option<Tick>)` | component | host only (never predicted) | replicated |
 | `NextShot(Option<Tick>)` | component | host; predicted by its owner | — |
-| `Scoreboard` (knockouts, deaths per player) and `RoundClock` (end tick) | one entity | host | replicated |
+| `Scoreboard` (knockouts, deaths and last knocked out by, per player) and `RoundClock` (end tick) | one entity | host | replicated |
 | `ShotFired { shooter, color, origin: Vec3, direction: Vec3, tick }` | message, host → others | host | each peer simulates its own cosmetic ball |
 | `StartTick` | existing countdown | host | — |
 
@@ -240,15 +240,22 @@ Notes:
 
 ### Step 6: feel
 
-Everything in this step is local, nothing sent.
+Everything in this step is local. The one thing sent is who knocked each player out last, in the
+`Scoreboard`, which is sent on every knockout anyway. Without it, a joiner can't tell who did what
+when two knockouts arrive in one packet.
 
-- **Sounds.** Reuse `shootout/*.wav` at first: shot, hit, knockout, wall hit, and a respawn
-  sound.
-- **Paint splats** where balls hit blocks: Bevy's decals if 0.20 has them (check), otherwise
-  thin quads just off the surface. Cap how many there are.
-- **Kill feed** (top right), a damage flash, a small camera kick on firing, and a knockout
-  freeze/shake from the impact-feedback idea in `ideas.md`.
-- **Emotes** over players' heads (`emotes.rs`).
+- **Events.** Every peer triggers `ShooterHurt`, `ShooterKnockedOut` and `ShooterRespawned` from
+  replicated state, and the effects react to those.
+- **Sounds.** `shootout/*.wav` for now: shot, splat, hit, knockout and respawn, quieter further
+  from the camera. Being hit is the hit sound, slowed down.
+- **Paint splats** (`visuals/splats.rs`) where balls hit blocks: thin quads just off the surface,
+  moved in from the edges of the face, 200 at most. Bevy 0.20's decals need a depth prepass
+  (forward) or bindless textures (clustered), too much for weak GPUs.
+- **Kill feed** (`visuals/kill_feed.rs`, top right, with the emote feed moved below it).
+- **Feel** (`visuals/feel.rs`): the gun and camera kick on firing, a red flash at the screen's
+  edges when hit, a freeze and shake when knocked out, and a smaller shake for whoever did it.
+- **Emotes** over players' heads (`menu/emotes.rs`), as flat pictures in the arena so walls hide
+  them. Your own go in the corner feed.
 
 ### Step 7: arenas and options
 

@@ -7,6 +7,7 @@ pub mod movement;
 pub mod round;
 pub mod shooter_input;
 pub mod shots;
+pub mod sounds;
 pub mod spectate;
 mod visuals;
 

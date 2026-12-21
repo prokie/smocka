@@ -43,6 +43,27 @@ impl Block {
     pub fn size(self) -> Vec3 {
         self.max - self.min
     }
+
+    /// The corners of each of the six sides, counter-clockwise seen from outside.
+    pub fn faces(self) -> Vec<Vec<Vec3>> {
+        let half = self.size() * 0.5;
+        // Two directions along each side, so that `along` × `up` points out of it.
+        [
+            (Vec3::Y, Vec3::Z),
+            (Vec3::Z, Vec3::Y),
+            (Vec3::Z, Vec3::X),
+            (Vec3::X, Vec3::Z),
+            (Vec3::X, Vec3::Y),
+            (Vec3::Y, Vec3::X),
+        ]
+        .into_iter()
+        .map(|(along, up)| {
+            [-along - up, along - up, along + up, -along + up]
+                .map(|corner| self.center() + (along.cross(up) + corner) * half)
+                .into()
+        })
+        .collect()
+    }
 }
 
 /// Which horizontal axis a [`Ramp`] climbs toward its high edge.
@@ -117,6 +138,16 @@ impl Ramp {
                 Vec3::new(-x, y, -z),
             ],
         }
+    }
+
+    /// The corners of the slope, the back and the two sides, counter-clockwise seen from outside.
+    /// The bottom is left out: it's always on the floor.
+    pub fn faces(self) -> Vec<Vec<Vec3>> {
+        let corners = self.local_vertices().map(|corner| self.center() + corner);
+        [&[0, 4, 5, 1][..], &[2, 3, 5, 4], &[0, 2, 4], &[1, 5, 3]]
+            .into_iter()
+            .map(|face| face.iter().map(|&index| corners[index]).collect())
+            .collect()
     }
 
     /// World-space centre of this ramp's bounding box.

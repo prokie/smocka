@@ -11,7 +11,7 @@ every peer can work it out the same way from what it already has.
 - [ ] **Spectators bet on Pong matches.** Pong is played as a knockout tournament, so most
       players spend it watching. Let them pick a winner before each match on the next-match
       screen, and give a point for a correct call. Watching becomes playing.
-- [ ] **Impact feedback.** No minigame has screen shake, hit-pause or particles yet. A small shake
+- [ ] **Impact feedback.** Only 3D Shooter has screen shake and hit-pause so far. A small shake
       on knockouts, hard bumps and fast Pong hits, a 2–3 frame freeze on a knockout, and sparks
       when cars collide. All local to each peer, nothing sent. **Cheap.**
 - [ ] **Dodge roll in Shootout.** A short dash with a cooldown turns "trade shots" into "read and

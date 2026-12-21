@@ -29,15 +29,22 @@ use crate::minigames::outcome::Participants;
 use crate::network::is_host;
 use crate::players::{Player, local_peer_id};
 
-/// Local only: triggered when a shooter is knocked out (health hits zero) so visual and audio
-/// effects can react.
-#[derive(Event, Debug, Clone, Copy, PartialEq)]
+/// Local only: triggered on every peer when it sees `shooter` knock `victim` out, so visual and
+/// audio effects can react.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShooterKnockedOut {
     pub victim: PeerId,
     pub shooter: PeerId,
-    pub position: Vec3,
-    pub color: u8,
 }
+
+/// Local only: triggered on every peer when it sees the player `0` take a hit and stay up.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShooterHurt(pub PeerId);
+
+/// Local only: triggered on every peer when it sees the player `0` back in the arena after a
+/// knockout.
+#[derive(Event, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShooterRespawned(pub PeerId);
 
 /// How many hits this shooter can still take before being knocked out. Authoritative on the host,
 /// replicated to everyone (never predicted: only the host decides hits).
@@ -268,6 +275,10 @@ pub fn pick_respawn_point(spawns: &[Vec3], others: &[Vec3]) -> Vec3 {
 #[derive(Component, Clone, Copy, Debug)]
 struct LastSeenLife(u16);
 
+/// Local only: the last [`Health::remaining`] this peer saw on a shooter, to notice hits.
+#[derive(Component, Clone, Copy, Debug)]
+struct SeenHealth(u32);
+
 /// Registers replicated shooter components, spawns player bodies, and handles respawning.
 pub struct BodyPlugin;
 
@@ -300,7 +311,10 @@ impl Plugin for BodyPlugin {
                 .run_if(is_host)
                 .run_if(in_state(PHASE)),
         );
-        app.add_systems(Update, snap_on_respawn.run_if(in_state(PHASE)));
+        app.add_systems(
+            Update,
+            (snap_on_respawn, announce_hits).run_if(in_state(PHASE)),
+        );
         app.add_observer(attach_predicted_physics);
     }
 }
@@ -408,6 +422,7 @@ type TrackedLives<'w, 's> = Query<
     's,
     (
         Entity,
+        &'static Shooter,
         &'static ShooterState,
         Option<&'static mut LastSeenLife>,
         Has<InputMarker<ShooterInput>>,
@@ -415,14 +430,14 @@ type TrackedLives<'w, 's> = Query<
 >;
 
 /// Clear Lightyear's visual-correction offset whenever a shooter respawns (`life` increments) so
-/// its camera or capsule snaps cleanly to the new spawn, and re-seed local [`LookAngles`] to face
-/// the arena centre from the new spawn point.
+/// its camera or capsule snaps cleanly to the new spawn, re-seed local [`LookAngles`] to face the
+/// arena centre from the new spawn point, and trigger [`ShooterRespawned`].
 fn snap_on_respawn(
     mut commands: Commands,
     mut look: ResMut<LookAngles>,
     mut tracked: TrackedLives,
 ) {
-    for (entity, state, last_seen, is_local) in &mut tracked {
+    for (entity, shooter, state, last_seen, is_local) in &mut tracked {
         match last_seen {
             None => {
                 commands.entity(entity).insert(LastSeenLife(state.life));
@@ -435,9 +450,29 @@ fn snap_on_respawn(
                 if is_local {
                     look.set(state.yaw, state.pitch);
                 }
+                commands.trigger(ShooterRespawned(shooter.owner));
             }
             Some(_) => {}
         }
+    }
+}
+
+/// Trigger [`ShooterHurt`] for every shooter whose replicated [`Health`] dropped but who is still
+/// up. Knockouts are announced from the scoreboard, which knows who did it (see
+/// [`round`](super::round)).
+fn announce_hits(
+    mut commands: Commands,
+    mut shooters: Query<(Entity, &Shooter, &Health, Option<&mut SeenHealth>), Changed<Health>>,
+) {
+    for (entity, shooter, health, seen) in &mut shooters {
+        let Some(mut seen) = seen else {
+            commands.entity(entity).insert(SeenHealth(health.remaining));
+            continue;
+        };
+        if health.is_alive() && health.remaining < seen.0 {
+            commands.trigger(ShooterHurt(shooter.owner));
+        }
+        seen.0 = health.remaining;
     }
 }
 

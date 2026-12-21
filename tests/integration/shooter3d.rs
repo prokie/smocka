@@ -13,8 +13,8 @@ use smocka::minigames::countdown::StartTick;
 use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::shooter3d::arena::{ArenaCollider, COURTYARD};
 use smocka::minigames::shooter3d::body::{
-    Health, Shooter, ShooterKnockedOut, ShooterState, SpawnShield, body_center_from_feet,
-    normalize_angle,
+    Health, Shooter, ShooterHurt, ShooterKnockedOut, ShooterRespawned, ShooterState, SpawnShield,
+    body_center_from_feet, normalize_angle,
 };
 use smocka::minigames::shooter3d::config::MAX_HEALTH;
 use smocka::minigames::shooter3d::round::{RoundClock, Scoreboard, Shooter3dRules};
@@ -348,8 +348,13 @@ fn setting_a_look_angle_on_the_joiner_turns_its_body_on_the_host() {
 
 #[test]
 fn joiner_shooting_the_host_knocks_it_out_and_it_respawns_with_shield() {
+    /// What a peer saw happen to players, for its effects.
     #[derive(Resource, Default)]
-    struct KnockoutsSeen(u32);
+    struct Seen {
+        hurt: Vec<PeerId>,
+        knockouts: Vec<ShooterKnockedOut>,
+        respawned: Vec<PeerId>,
+    }
 
     #[derive(Resource, Default)]
     struct HitConfirmations {
@@ -363,12 +368,18 @@ fn joiner_shooting_the_host_knocks_it_out_and_it_respawns_with_shield() {
         spawn_shield: Duration::from_secs(2),
         ..default()
     });
-    host.0.init_resource::<KnockoutsSeen>();
-    host.0.add_observer(
-        |_trigger: On<ShooterKnockedOut>, mut seen: ResMut<KnockoutsSeen>| {
-            seen.0 += 1;
-        },
-    );
+    for app in [&mut host.0, &mut client.0] {
+        app.init_resource::<Seen>();
+        app.add_observer(|hurt: On<ShooterHurt>, mut seen: ResMut<Seen>| {
+            seen.hurt.push(hurt.0);
+        });
+        app.add_observer(|knockout: On<ShooterKnockedOut>, mut seen: ResMut<Seen>| {
+            seen.knockouts.push(*knockout.event());
+        });
+        app.add_observer(|respawned: On<ShooterRespawned>, mut seen: ResMut<Seen>| {
+            seen.respawned.push(respawned.0);
+        });
+    }
     client.0.init_resource::<HitConfirmations>();
     client.0.add_observer(
         |trigger: On<LocalHitConfirmed>, mut hits: ResMut<HitConfirmations>| {
@@ -408,7 +419,6 @@ fn joiner_shooting_the_host_knocks_it_out_and_it_respawns_with_shield() {
     });
     release_mouse(&mut client, MouseButton::Left);
 
-    assert_eq!(host.0.world().resource::<KnockoutsSeen>().0, 1);
     assert_eq!(
         client.0.world().resource::<HitConfirmations>().hits,
         MAX_HEALTH
@@ -422,6 +432,21 @@ fn joiner_shooting_the_host_knocks_it_out_and_it_respawns_with_shield() {
                 && shield_of(app, hosts).is_some_and(|shield| shield.0.is_some())
         })
     });
+
+    // Both peers saw the same things happen, and who did it.
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter()
+            .all(|app| !app.0.world().resource::<Seen>().respawned.is_empty())
+    });
+    for app in [&host, &client] {
+        let seen = app.0.world().resource::<Seen>();
+        assert!(seen.hurt.iter().all(|player| hosts(*player)));
+        assert_eq!(seen.hurt.len() as u32, MAX_HEALTH - 1);
+        assert_eq!(seen.knockouts.len(), 1);
+        assert!(hosts(seen.knockouts[0].victim) && joiners(seen.knockouts[0].shooter));
+        assert_eq!(seen.respawned.len(), 1);
+        assert!(hosts(seen.respawned[0]));
+    }
 }
 
 #[test]

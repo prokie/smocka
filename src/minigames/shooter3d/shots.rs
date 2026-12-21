@@ -521,7 +521,6 @@ fn step_paint_balls(
                             target_shooter,
                             &mut health,
                             &mut respawn_at,
-                            hit.position,
                             ball.shooter,
                             tick,
                             respawn_delay_ticks,

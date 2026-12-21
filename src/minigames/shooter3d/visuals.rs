@@ -1,9 +1,14 @@
 //! Local-only 3D visuals and HUD for 3D Shooter: first-person camera and gun, cursor grab,
 //! lighting, sky, arena meshes, opponent capsules with visors, floating name tags, paint balls,
-//! crosshair, hit marker, health bar, round clock, leader line, and hold-`Tab` scoreboard.
+//! crosshair, hit marker, health bar, round clock, leader line, and hold-`Tab` scoreboard. Camera
+//! kicks and flashes, the kill feed and paint splats have their own files in `visuals/`.
 //!
 //! Spectators get the same view and HUD through the eyes of the player they watch (see
 //! [`spectate`](super::spectate)), and that player's name.
+
+mod feel;
+mod kill_feed;
+mod splats;
 
 use std::f32::consts::FRAC_PI_4;
 
@@ -26,6 +31,7 @@ use super::config::{
 use super::round::{RoundClock, Scoreboard, shooter3d_placements};
 use super::shooter_input::{LookAngles, ShooterInput};
 use super::shots::{LocalHitConfirmed, PaintBall, PaintBallPosition};
+use super::sounds::Shooter3dSoundsPlugin;
 use super::spectate::Watched;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::controls::{ControlAction, Controls, Verb};
@@ -36,6 +42,9 @@ use crate::minigames::countdown::StartTick;
 use crate::minigames::outcome::ordinal;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
+use feel::{Feel, FeelPlugin, GUN_REST, ViewGun};
+use kill_feed::KillFeedPlugin;
+use splats::PaintSplatsPlugin;
 
 const SKY_COLOR: Color = Color::srgb(0.50, 0.76, 0.95);
 const FLOOR_COLOR: Color = Color::srgb(0.76, 0.79, 0.82);
@@ -134,6 +143,12 @@ pub struct Shooter3dVisualsPlugin;
 
 impl Plugin for Shooter3dVisualsPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins((
+            Shooter3dSoundsPlugin,
+            FeelPlugin,
+            KillFeedPlugin,
+            PaintSplatsPlugin,
+        ));
         app.init_resource::<HitMarkerState>();
         app.add_observer(on_local_hit_confirmed);
         app.add_systems(OnEnter(PHASE), (spawn_arena_visuals, spawn_hud));
@@ -258,9 +273,10 @@ fn spawn_arena_visuals(
         .with_children(|camera| {
             // Simple first-person paint marker box held on the right side of the view.
             camera.spawn((
+                ViewGun,
                 Mesh3d(gun_mesh),
                 MeshMaterial3d(gun_material),
-                Transform::from_xyz(0.26, -0.22, -0.46),
+                Transform::from_translation(GUN_REST),
             ));
         });
 
@@ -424,6 +440,7 @@ fn spawn_hud(mut commands: Commands) {
                 left: px(20.0),
                 bottom: px(36.0),
                 flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexStart,
                 row_gap: px(6.0),
                 ..default()
             },
@@ -860,8 +877,10 @@ type ReadyOpponents<'w, 's> = Query<
 
 /// Keep the first-person camera pinned to a player's smoothed eye position. For the local player
 /// it's oriented by the instant local [`LookAngles`], so rollback corrections never jerk the view;
-/// for a player a spectator watches, by where they look.
+/// for a player a spectator watches, by where they look. [`Feel`] shakes it on top of that.
 fn follow_viewed_player(
+    time: Res<Time>,
+    feel: Res<Feel>,
     look: Res<LookAngles>,
     watched: Res<Watched>,
     players: Query<PlayerView, Without<GameplayCamera>>,
@@ -873,12 +892,16 @@ fn follow_viewed_player(
     let (Some((_, state, player, own)), Some(camera)) = (viewed, camera.as_deref_mut()) else {
         return;
     };
-    camera.translation = player.translation + Vec3::Y * EYE_OFFSET_Y;
-    if !own {
-        camera.rotation = look_rotation(state.yaw, state.pitch);
-    } else if look.initialized {
-        camera.rotation = look.rotation();
+    if feel.frozen() {
+        return;
     }
+    camera.translation = player.translation + Vec3::Y * EYE_OFFSET_Y;
+    let looking = if own && look.initialized {
+        look.rotation()
+    } else {
+        look_rotation(state.yaw, state.pitch)
+    };
+    camera.rotation = looking * feel.turn(time.elapsed_secs_wrapped());
 }
 
 /// Attach a coloured capsule, visor and floating name tag to every remote [`Shooter`] once both
@@ -1165,7 +1188,7 @@ mod tests {
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        EYE_OFFSET_Y, follow_viewed_player, format_clock, ramp_mesh, score_line, switch_hint,
+        EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, ramp_mesh, score_line, switch_hint,
         sync_display_settings,
     };
     use crate::camera::GameplayCamera;
@@ -1212,6 +1235,8 @@ mod tests {
     fn camera_sees_through_your_own_eyes_or_the_watched_players() {
         let eye = Vec3::Y * EYE_OFFSET_Y;
         let mut world = World::new();
+        world.init_resource::<Time>();
+        world.init_resource::<Feel>();
         world.init_resource::<LookAngles>();
         world.init_resource::<Watched>();
         world.spawn((GameplayCamera, Transform::from_xyz(9.0, 9.0, 9.0)));
@@ -1247,6 +1272,7 @@ mod tests {
             color: 0,
             knockouts,
             deaths: 0,
+            knocked_out_by: None,
         };
         let board = Scoreboard {
             entries: vec![entry(ADA, "Ada", 4), entry(BO, "Bo", 7)],
