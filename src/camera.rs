@@ -3,21 +3,24 @@
 //! [`gameplay_camera_2d`]) when it starts, which goes away when the minigame ends. A minigame can
 //! pick its own zoom, or a 3D camera and lights, without affecting the menus or other minigames.
 
-use bevy::camera::ScalingMode;
 use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{Hdr, ScalingMode};
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 
 /// The UI camera draws after every gameplay camera (which keep the default order, 0).
 const UI_CAMERA_ORDER: isize = 1;
 
-/// Spawns the [`UiCamera`] and keeps it clearing the window only when no minigame is drawing.
+/// Spawns the [`UiCamera`], and keeps it fit to draw over the minigame being played, if any.
 pub struct CameraPlugin;
 
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_ui_camera);
-        app.add_systems(PostUpdate, clear_only_without_gameplay);
+        app.add_systems(
+            PostUpdate,
+            (clear_only_without_gameplay, match_gameplay_hdr),
+        );
     }
 }
 
@@ -62,8 +65,9 @@ pub fn gameplay_camera_2d<S: States>(phase: S, min_width: f32, min_height: f32) 
 }
 
 /// A 3D gameplay camera for the minigame played in `phase`, despawned when it ends. Uses Bevy's
-/// default perspective projection, MSAA and SDR settings so it matches [`UiCamera`], which draws
-/// menus and HUD over it.
+/// default perspective projection and MSAA, which must match the [`UiCamera`]'s, as it draws menus
+/// and HUD over it. A minigame can add [`Hdr`] (or something that needs it, such as `Bloom`): the
+/// [`UiCamera`] follows.
 pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
     (GameplayCamera, DespawnOnExit(phase), Camera3d::default())
 }
@@ -84,9 +88,26 @@ fn clear_only_without_gameplay(
     }
 }
 
+/// Cameras only draw into the same picture if both or neither use [`Hdr`]. Otherwise the
+/// [`UiCamera`], which doesn't clear its own over a minigame, would show whatever was left in it.
+fn match_gameplay_hdr(
+    ui: Single<(Entity, Has<Hdr>), With<UiCamera>>,
+    gameplay: Query<(), (With<GameplayCamera>, With<Hdr>)>,
+    mut commands: Commands,
+) {
+    let (ui, has_hdr) = *ui;
+    let wants_hdr = !gameplay.is_empty();
+    if wants_hdr && !has_hdr {
+        commands.entity(ui).insert(Hdr);
+    } else if has_hdr && !wants_hdr {
+        commands.entity(ui).remove::<Hdr>();
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{GameplayCamera, UiCamera, clear_only_without_gameplay};
+    use super::{GameplayCamera, UiCamera, clear_only_without_gameplay, match_gameplay_hdr};
+    use bevy::camera::Hdr;
     use bevy::prelude::*;
 
     fn ui_clears(world: &mut World) -> bool {
@@ -114,9 +135,25 @@ mod tests {
     }
 
     #[test]
-    fn gameplay_camera_3d_draws_under_the_ui_camera_with_matching_msaa_and_hdr() {
-        use bevy::camera::Hdr;
+    fn the_ui_camera_uses_hdr_only_over_a_minigame_that_does() {
+        let mut world = World::new();
+        let ui = world.spawn((UiCamera, Camera::default())).id();
+        let gameplay = world.spawn((GameplayCamera, Camera::default())).id();
+        let ui_has_hdr = |world: &mut World| {
+            world.run_system_cached(match_gameplay_hdr).unwrap();
+            world.get::<Hdr>(ui).is_some()
+        };
+        assert!(!ui_has_hdr(&mut world), "over a plain minigame");
 
+        world.entity_mut(gameplay).insert(Hdr);
+        assert!(ui_has_hdr(&mut world), "over one with HDR");
+
+        world.despawn(gameplay);
+        assert!(!ui_has_hdr(&mut world), "back in the menus");
+    }
+
+    #[test]
+    fn gameplay_camera_3d_draws_under_the_ui_camera_with_matching_msaa_and_hdr() {
         use super::{UI_CAMERA_ORDER, gameplay_camera_3d, spawn_ui_camera};
         use crate::minigames::Minigame;
         use crate::session::SessionPhase;

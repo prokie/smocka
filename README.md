@@ -133,10 +133,14 @@ colour tints and layering, and watch sprites hot-reload live whenever you save a
 race to check. Boost pads aren't in the track art: the game draws `racing/boost_pad.png` wherever
 a `Layout` puts one.
 
-3D Shooter has no other art of its own: the game builds its arenas from the blocks and ramps in
-`src/minigames/shooter3d/arena.rs`. The script draws their thumbnails from its own copy of those
-layouts, so change both and run it again. Dodge's arena is built in code too
-(`src/minigames/dodge/visuals.rs`): its only art is `dodge/heart.png`, in white, for the HUD.
+3D Shooter's arenas are built from the blocks and ramps in `src/minigames/shooter3d/arena.rs`, and
+covered in `shooter3d/floor.png`, `wall.png`, `crate.png` (cover), `plate.png` (platforms),
+`chevrons.png` (ramps) and `stripes.png` (along the top of cover). Those are drawn in white and grey
+and have to repeat without a seam (`wall.png` only sideways): the game tints them with each arena's
+own colours, in `src/minigames/shooter3d/visuals/scenery.rs`. The script draws the thumbnails from
+its own copy of the layouts and about the same colours, so change both and run it again. Dodge's
+arena is built in code too (`src/minigames/dodge/visuals.rs`): its only art is `dodge/heart.png`, in
+white, for the HUD.
 
 ## Sound
 

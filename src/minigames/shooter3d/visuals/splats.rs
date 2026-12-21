@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use crate::minigames::shooter3d::PHASE;
-use crate::minigames::shooter3d::arena::{ArenaId, ArenaLayout, Block};
+use crate::minigames::shooter3d::arena::{ArenaId, ArenaLayout, Block, face_normal};
 use crate::minigames::shooter3d::config::PAINT_BALL_RADIUS;
 use crate::minigames::shooter3d::shots::PaintBallWallHit;
 use crate::players::{PLAYER_COLORS, player_color};
@@ -163,11 +163,6 @@ fn fit_on_face(
         }
     }
     Some((center, facing))
-}
-
-/// Which way a flat face looks, given its corners counter-clockwise from the front.
-fn face_normal(face: &[Vec3]) -> Vec3 {
-    (face[1] - face[0]).cross(face[2] - face[0]).normalize()
 }
 
 /// Each edge of a face looking towards `facing`: a corner on it, and the way in from it.

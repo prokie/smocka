@@ -1,5 +1,5 @@
 //! Local display and 3D graphics preferences: fullscreen, `VSync`, live FPS counter, 3D field of
-//! view, and 3D shadows.
+//! view, 3D shadows, and 3D glow.
 //!
 //! Like [`VolumeSettings`](crate::sound::VolumeSettings) and [`Controls`](crate::controls::Controls),
 //! [`DisplaySettings`] defaults to safe values in headless tests; only the real game loads and
@@ -29,6 +29,8 @@ pub enum DisplayToggle {
     ShowFps,
     /// Cast real-time directional shadows in 3D minigames.
     Shadows,
+    /// Let bright things glow in 3D minigames that support it.
+    Glow,
 }
 
 impl DisplayToggle {
@@ -39,6 +41,7 @@ impl DisplayToggle {
             DisplayToggle::Vsync => "VSync",
             DisplayToggle::ShowFps => "Show FPS",
             DisplayToggle::Shadows => "3D Shadows",
+            DisplayToggle::Glow => "3D Glow",
         }
     }
 }
@@ -57,6 +60,8 @@ pub struct DisplaySettings {
     pub fov_degrees: u16,
     /// Render directional shadow maps in 3D minigames.
     pub shadows: bool,
+    /// Blur light around bright things (bloom) in 3D minigames that support it: 3D Shooter.
+    pub glow: bool,
 }
 
 impl Default for DisplaySettings {
@@ -67,6 +72,7 @@ impl Default for DisplaySettings {
             show_fps: false,
             fov_degrees: DEFAULT_FOV_DEGREES,
             shadows: true,
+            glow: true,
         }
     }
 }
@@ -79,6 +85,7 @@ impl DisplaySettings {
             DisplayToggle::Vsync => self.vsync,
             DisplayToggle::ShowFps => self.show_fps,
             DisplayToggle::Shadows => self.shadows,
+            DisplayToggle::Glow => self.glow,
         }
     }
 
@@ -88,6 +95,7 @@ impl DisplaySettings {
             DisplayToggle::Vsync => &mut self.vsync,
             DisplayToggle::ShowFps => &mut self.show_fps,
             DisplayToggle::Shadows => &mut self.shadows,
+            DisplayToggle::Glow => &mut self.glow,
         }
     }
 

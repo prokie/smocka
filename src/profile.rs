@@ -170,7 +170,8 @@ struct SavedSettings {
     controls: Controls,
     /// Mouse and gamepad look sensitivity and Y-axis inversion for 3D Shooter.
     aim: AimSettings,
-    /// Display and 3D graphics preferences (fullscreen, `VSync`, FPS counter, FOV, shadows).
+    /// Display and 3D graphics preferences (fullscreen, `VSync`, FPS counter, FOV, shadows,
+    /// glow).
     display: DisplaySettings,
     /// How loud sound and music are.
     volume: VolumeSettings,
@@ -325,6 +326,7 @@ mod tests {
                 show_fps: true,
                 fov_degrees: 75,
                 shadows: false,
+                glow: false,
             },
             volume: VolumeSettings {
                 master: 7,

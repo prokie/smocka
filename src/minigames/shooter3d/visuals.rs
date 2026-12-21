@@ -1,29 +1,30 @@
 //! Local-only 3D visuals and HUD for 3D Shooter: first-person camera and gun, cursor grab,
-//! lighting, sky, arena meshes, opponent capsules with visors, floating name tags, paint balls,
-//! crosshair, hit marker, health bar, round clock, leader line, and hold-`Tab` scoreboard. Camera
-//! kicks and flashes, the kill feed and paint splats have their own files in `visuals/`.
+//! opponent capsules with visors, floating name tags, paint balls, crosshair, hit marker, health
+//! bar, round clock, leader line, and hold-`Tab` scoreboard. The arena with its sky and light,
+//! camera kicks and flashes, the kill feed and paint splats have their own files in `visuals/`.
 //!
 //! Spectators get the same view and HUD through the eyes of the player they watch (see
 //! [`spectate`](super::spectate)), and that player's name.
 
 mod feel;
 mod kill_feed;
+mod scenery;
 mod splats;
+mod tiles;
 
 use std::f32::consts::FRAC_PI_4;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
 use avian3d::prelude::{Position, Rotation};
-use bevy::asset::RenderAssetUsages;
+use bevy::camera::Hdr;
 use bevy::ecs::system::SystemParam;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
 use super::PHASE;
-use super::arena::{ArenaId, ArenaLayout, BlockKind, Ramp};
 use super::body::{Health, RespawnAt, Shooter, ShooterState, SpawnShield, look_rotation};
 use super::config::{
     ARENA_HALF_X, ARENA_HALF_Z, EYE_HEIGHT, MAX_HEALTH, PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH,
@@ -42,24 +43,32 @@ use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::outcome::ordinal;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
-use crate::players::{local_peer_id, player_color};
+use crate::players::{PLAYER_COLORS, local_peer_id, player_color};
 use feel::{Feel, FeelPlugin, GUN_REST, ViewGun};
 use kill_feed::KillFeedPlugin;
+use scenery::SceneryPlugin;
 use splats::PaintSplatsPlugin;
 
+/// Behind everything until the arena is known, and with it the sky.
 const SKY_COLOR: Color = Color::srgb(0.50, 0.76, 0.95);
-const FLOOR_COLOR: Color = Color::srgb(0.76, 0.79, 0.82);
-const WALL_COLOR: Color = Color::srgb(0.47, 0.52, 0.59);
-const COVER_COLOR: Color = Color::srgb(0.84, 0.56, 0.24);
-const PLATFORM_COLOR: Color = Color::srgb(0.36, 0.62, 0.54);
-const RAMP_COLOR: Color = Color::srgb(0.44, 0.70, 0.61);
 const VISOR_COLOR: Color = Color::srgb(0.11, 0.14, 0.20);
 const GUN_COLOR: Color = Color::srgb(0.18, 0.20, 0.24);
 const HUD_BG: Color = Color::srgba(0.08, 0.10, 0.14, 0.72);
 const SCOREBOARD_BG: Color = Color::srgba(0.08, 0.09, 0.13, 0.90);
 
-const AMBIENT_BRIGHTNESS: f32 = 350.0;
-const SUN_ILLUMINANCE: f32 = 12_000.0;
+/// How bright paint balls are, as a multiple of their player's colour.
+const PAINT_BALL_GLOW: f32 = 3.8;
+/// The glow around bright things. Only what's brighter than anything in plain sunlight gets one, so
+/// the rest stays sharp.
+const GLOW: Bloom = Bloom {
+    intensity: 0.35,
+    prefilter: BloomPrefilter {
+        threshold: 2.6,
+        threshold_softness: 0.15,
+    },
+    composite_mode: BloomCompositeMode::Additive,
+    ..Bloom::NATURAL
+};
 /// Offset from the capsule centre to the player's eye level.
 const EYE_OFFSET_Y: f32 = EYE_HEIGHT - PLAYER_HEIGHT * 0.5;
 /// Height above a player's capsule centre where their floating name tag is anchored.
@@ -70,10 +79,6 @@ const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X, 9.0, -ARENA_HALF_Z);
 /// How long the HUD hit marker flashes after a confirmed hit (seconds).
 const HIT_MARKER_DURATION: f32 = 0.18;
 
-/// Marker on the meshes of the round's arena.
-#[derive(Component)]
-struct ArenaMesh;
-
 /// Marker on opponent [`Shooter`] entities once their 3D capsule mesh and visor have been attached.
 #[derive(Component)]
 struct ShooterVisual;
@@ -81,6 +86,14 @@ struct ShooterVisual;
 /// Marker on [`PaintBall`] entities once their 3D sphere mesh has been attached.
 #[derive(Component)]
 struct PaintBallVisual;
+
+/// What paint balls are made of.
+#[derive(Resource)]
+struct PaintBallLook {
+    mesh: Handle<Mesh>,
+    /// One for each of [`PLAYER_COLORS`], so balls of a colour draw together.
+    materials: Vec<Handle<StandardMaterial>>,
+}
 
 /// Floating UI name tag tracking a remote [`Shooter`] entity.
 #[derive(Component)]
@@ -144,8 +157,8 @@ struct HitMarkerState {
     knockout: bool,
 }
 
-/// Spawns the 3D camera, directional sun with shadows, ambient light, arena meshes, opponent
-/// capsules, paint balls, HUD, and manages cursor grab while in [`PHASE`]. Kept separate from
+/// Spawns the 3D camera, the arena with its sky and light, opponent capsules, paint balls, HUD, and
+/// manages cursor grab while in [`PHASE`]. Kept separate from
 /// [`Shooter3dPlugin`](super::Shooter3dPlugin) so headless tests never touch rendering or windows.
 pub struct Shooter3dVisualsPlugin;
 
@@ -156,11 +169,22 @@ impl Plugin for Shooter3dVisualsPlugin {
             FeelPlugin,
             KillFeedPlugin,
             PaintSplatsPlugin,
+            SceneryPlugin,
         ));
         app.init_resource::<HitMarkerState>();
         app.add_observer(on_local_hit_confirmed);
-        app.add_systems(OnEnter(PHASE), (spawn_camera_and_sun, spawn_hud));
-        app.add_systems(OnExit(PHASE), (release_cursor, reset_hit_marker));
+        app.add_systems(
+            OnEnter(PHASE),
+            (spawn_camera, spawn_hud, prepare_paint_balls),
+        );
+        app.add_systems(
+            OnExit(PHASE),
+            (
+                release_cursor,
+                reset_hit_marker,
+                |mut commands: Commands| commands.remove_resource::<PaintBallLook>(),
+            ),
+        );
         app.add_systems(
             FixedFirst,
             remember_previous_tick::<PaintBallPosition>.run_if(in_state(PHASE)),
@@ -168,7 +192,6 @@ impl Plugin for Shooter3dVisualsPlugin {
         app.add_systems(
             Update,
             (
-                spawn_arena_meshes.run_if(not(any_with_component::<ArenaMesh>)),
                 sync_cursor_grab,
                 sync_display_settings.run_if(
                     resource_exists::<DisplaySettings>
@@ -244,7 +267,7 @@ fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWind
     }
 }
 
-fn spawn_camera_and_sun(
+fn spawn_camera(
     mut commands: Commands,
     display: Option<Res<DisplaySettings>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -259,68 +282,47 @@ fn spawn_camera_and_sun(
         ..default()
     });
 
-    commands
-        .spawn((
-            gameplay_camera_3d(PHASE),
-            Projection::Perspective(PerspectiveProjection {
-                fov: display.fov_radians(),
-                ..default()
-            }),
-            Camera {
-                clear_color: ClearColorConfig::Custom(SKY_COLOR),
-                ..default()
-            },
-            AmbientLight {
-                color: Color::WHITE,
-                brightness: AMBIENT_BRIGHTNESS,
-                ..default()
-            },
-            Transform::from_translation(WAITING_VIEW).looking_at(Vec3::ZERO, Vec3::Y),
-        ))
-        .with_children(|camera| {
-            // Simple first-person paint marker box held on the right side of the view.
-            camera.spawn((
-                ViewGun,
-                Mesh3d(gun_mesh),
-                MeshMaterial3d(gun_material),
-                Transform::from_translation(GUN_REST),
-            ));
-        });
-
-    // Sun angled across the arena so cover blocks, platforms and ramps cast clear shadows.
-    commands.spawn((
-        DirectionalLight {
-            illuminance: SUN_ILLUMINANCE,
-            shadow_maps_enabled: display.shadows,
+    let mut camera = commands.spawn((
+        gameplay_camera_3d(PHASE),
+        Projection::Perspective(PerspectiveProjection {
+            fov: display.fov_radians(),
+            ..default()
+        }),
+        Camera {
+            clear_color: ClearColorConfig::Custom(SKY_COLOR),
             ..default()
         },
-        Transform::from_xyz(14.0, 22.0, 10.0).looking_at(Vec3::ZERO, Vec3::Y),
-        DespawnOnExit(PHASE),
+        Transform::from_translation(WAITING_VIEW).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-}
-
-/// Draw the arena once its [`ArenaId`] is known: immediately on the host, and on a joiner as soon
-/// as the round entity arrives.
-fn spawn_arena_meshes(
-    arena: Option<Single<&ArenaId>>,
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    if let Some(arena) = arena {
-        spawn_layout_meshes(&mut commands, &mut meshes, &mut materials, arena.layout());
+    if display.glow {
+        camera.insert(GLOW);
     }
+    camera.with_children(|camera| {
+        // Simple first-person paint marker box held on the right side of the view.
+        camera.spawn((
+            ViewGun,
+            Mesh3d(gun_mesh),
+            MeshMaterial3d(gun_material),
+            Transform::from_translation(GUN_REST),
+        ));
+    });
 }
 
-/// Apply live changes to [`DisplaySettings::fov_degrees`] and [`DisplaySettings::shadows`] while
-/// playing 3D Shooter.
+/// Apply live changes to [`DisplaySettings::fov_degrees`], [`DisplaySettings::shadows`] and
+/// [`DisplaySettings::glow`] while playing 3D Shooter.
 fn sync_display_settings(
     display: Res<DisplaySettings>,
-    mut cameras: Query<&mut Projection, With<GameplayCamera>>,
+    mut cameras: Query<(Entity, &mut Projection, Has<Bloom>), With<GameplayCamera>>,
     mut lights: Query<&mut DirectionalLight>,
+    mut commands: Commands,
 ) {
     let fov = display.fov_radians();
-    for mut projection in &mut cameras {
+    for (camera, mut projection, glows) in &mut cameras {
+        if display.glow && !glows {
+            commands.entity(camera).insert(GLOW);
+        } else if glows && !display.glow {
+            commands.entity(camera).remove::<(Bloom, Hdr)>();
+        }
         if let Projection::Perspective(ref mut perspective) = *projection
             && (perspective.fov - fov).abs() > 1e-5
         {
@@ -1020,25 +1022,38 @@ fn sync_opponent_appearance(
     }
 }
 
-/// Attach a bright sphere mesh in the shooter's colour to every newly spawned [`PaintBall`].
-fn attach_paint_ball_visuals(
+fn prepare_paint_balls(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let materials = PLAYER_COLORS
+        .map(|color| {
+            materials.add(StandardMaterial {
+                base_color: (color.to_linear() * PAINT_BALL_GLOW).into(),
+                unlit: true,
+                ..default()
+            })
+        })
+        .into();
+    commands.insert_resource(PaintBallLook {
+        mesh: meshes.add(Sphere::new(PAINT_BALL_RADIUS)),
+        materials,
+    });
+}
+
+/// Attach a bright sphere mesh in the shooter's colour to every newly spawned [`PaintBall`].
+fn attach_paint_ball_visuals(
+    mut commands: Commands,
+    look: Res<PaintBallLook>,
     balls: Query<(Entity, &PaintBall, &PaintBallPosition), Without<PaintBallVisual>>,
 ) {
     for (entity, ball, position) in &balls {
-        let color = player_color(ball.color);
-        let mesh = meshes.add(Sphere::new(PAINT_BALL_RADIUS));
-        let material = materials.add(StandardMaterial {
-            base_color: color,
-            unlit: true,
-            ..default()
-        });
+        let material = &look.materials[usize::from(ball.color) % look.materials.len()];
         commands.entity(entity).insert((
             PaintBallVisual,
-            Mesh3d(mesh),
-            MeshMaterial3d(material),
+            Mesh3d(look.mesh.clone()),
+            MeshMaterial3d(material.clone()),
             Transform::from_translation(position.0),
         ));
     }
@@ -1092,130 +1107,22 @@ fn update_name_tags(
     }
 }
 
-fn spawn_layout_meshes(
-    commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
-    layout: &ArenaLayout,
-) {
-    let floor_mat = materials.add(StandardMaterial {
-        base_color: FLOOR_COLOR,
-        perceptual_roughness: 0.9,
-        ..default()
-    });
-    let wall_mat = materials.add(StandardMaterial {
-        base_color: WALL_COLOR,
-        perceptual_roughness: 0.85,
-        ..default()
-    });
-    let cover_mat = materials.add(StandardMaterial {
-        base_color: COVER_COLOR,
-        perceptual_roughness: 0.75,
-        ..default()
-    });
-    let platform_mat = materials.add(StandardMaterial {
-        base_color: PLATFORM_COLOR,
-        perceptual_roughness: 0.8,
-        ..default()
-    });
-    let ramp_mat = materials.add(StandardMaterial {
-        base_color: RAMP_COLOR,
-        perceptual_roughness: 0.8,
-        ..default()
-    });
-
-    for block in layout.blocks() {
-        let size = block.size();
-        let material = match block.kind {
-            BlockKind::Floor => floor_mat.clone(),
-            BlockKind::Wall => wall_mat.clone(),
-            BlockKind::Cover => cover_mat.clone(),
-            BlockKind::Platform => platform_mat.clone(),
-        };
-        commands.spawn((
-            ArenaMesh,
-            Mesh3d(meshes.add(Cuboid::new(size.x, size.y, size.z))),
-            MeshMaterial3d(material),
-            Transform::from_translation(block.center()),
-            DespawnOnExit(PHASE),
-        ));
-    }
-
-    for &ramp in layout.ramps {
-        commands.spawn((
-            ArenaMesh,
-            Mesh3d(meshes.add(ramp_mesh(ramp))),
-            MeshMaterial3d(ramp_mat.clone()),
-            Transform::from_translation(ramp.center()),
-            DespawnOnExit(PHASE),
-        ));
-    }
-}
-
-/// Builds a flat-shaded triangular prism [`Mesh`] from [`Ramp::local_vertices`] so the rendered
-/// ramp matches its Avian3d convex hull vertex-for-vertex.
-fn ramp_mesh(ramp: Ramp) -> Mesh {
-    let v = ramp.local_vertices();
-    let faces: [[usize; 3]; 8] = [
-        // Sloped top (2 triangles)
-        [0, 4, 5],
-        [0, 5, 1],
-        // Vertical back (2 triangles)
-        [2, 3, 5],
-        [2, 5, 4],
-        // Flat bottom (2 triangles)
-        [0, 1, 3],
-        [0, 3, 2],
-        // Side triangles
-        [0, 2, 4],
-        [1, 5, 3],
-    ];
-
-    let mut positions: Vec<[f32; 3]> = Vec::with_capacity(faces.len() * 3);
-    let mut normals: Vec<[f32; 3]> = Vec::with_capacity(faces.len() * 3);
-    let mut indices: Vec<u32> = Vec::with_capacity(faces.len() * 3);
-
-    for [a, b, c] in faces {
-        let pa = v[a];
-        let pb = v[b];
-        let pc = v[c];
-        let normal = (pb - pa).cross(pc - pa).normalize();
-        let base = positions.len() as u32;
-        positions.push(pa.to_array());
-        positions.push(pb.to_array());
-        positions.push(pc.to_array());
-        normals.push(normal.to_array());
-        normals.push(normal.to_array());
-        normals.push(normal.to_array());
-        indices.extend_from_slice(&[base, base + 1, base + 2]);
-    }
-
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
-}
-
 #[cfg(test)]
 mod tests {
-    use bevy::mesh::VertexAttributeValues;
+    use bevy::camera::Hdr;
+    use bevy::post_process::bloom::Bloom;
     use bevy::prelude::*;
     use lightyear::prelude::PeerId;
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, ramp_mesh, score_line, switch_hint,
+        EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, score_line, switch_hint,
         sync_display_settings,
     };
     use crate::camera::GameplayCamera;
     use crate::controls::{Control, ControlAction, Controls, Verb};
     use crate::display::DisplaySettings;
     use crate::minigames::Minigame;
-    use crate::minigames::shooter3d::arena::{Ramp, RampDirection};
     use crate::minigames::shooter3d::body::{Shooter, ShooterState, look_rotation};
     use crate::minigames::shooter3d::round::{ScoreEntry, Scoreboard};
     use crate::minigames::shooter3d::spectate::Watched;
@@ -1325,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_display_settings_updates_camera_fov_and_light_shadows() {
+    fn sync_display_settings_updates_camera_fov_and_glow_and_light_shadows() {
         let mut world = World::new();
         world.insert_resource(DisplaySettings {
             fov_degrees: 80,
@@ -1357,6 +1264,15 @@ mod tests {
                 .unwrap()
                 .shadow_maps_enabled
         );
+        assert!(world.get::<Bloom>(camera).is_some());
+
+        world.resource_mut::<DisplaySettings>().glow = false;
+        world.run_system_cached(sync_display_settings).unwrap();
+        assert!(world.get::<Bloom>(camera).is_none());
+        assert!(
+            world.get::<Hdr>(camera).is_none(),
+            "the UI needn't match it"
+        );
     }
 
     #[test]
@@ -1365,40 +1281,5 @@ mod tests {
         assert_eq!(format_clock(65), "1:05");
         assert_eq!(format_clock(9), "0:09");
         assert_eq!(format_clock(0), "0:00");
-    }
-
-    #[test]
-    fn ramp_mesh_has_outward_facing_normals_for_every_direction() {
-        for rise in [
-            RampDirection::PosX,
-            RampDirection::NegX,
-            RampDirection::PosZ,
-            RampDirection::NegZ,
-        ] {
-            let ramp = Ramp::new(Vec3::new(-2.0, 0.0, -1.5), Vec3::new(2.0, 2.0, 1.5), rise);
-            let centroid = ramp.local_vertices().into_iter().sum::<Vec3>() / 6.0;
-            let mesh = ramp_mesh(ramp);
-            let Some(VertexAttributeValues::Float32x3(positions)) =
-                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
-            else {
-                panic!("missing positions");
-            };
-            let Some(VertexAttributeValues::Float32x3(normals)) =
-                mesh.attribute(Mesh::ATTRIBUTE_NORMAL)
-            else {
-                panic!("missing normals");
-            };
-            for tri in 0..(positions.len() / 3) {
-                let a = Vec3::from_array(positions[tri * 3]);
-                let b = Vec3::from_array(positions[tri * 3 + 1]);
-                let c = Vec3::from_array(positions[tri * 3 + 2]);
-                let face_center = (a + b + c) / 3.0;
-                let normal = Vec3::from_array(normals[tri * 3]);
-                assert!(
-                    normal.dot(face_center - centroid) > 0.0,
-                    "{rise:?} triangle {tri} normal {normal} points inward"
-                );
-            }
-        }
     }
 }

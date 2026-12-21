@@ -1688,10 +1688,24 @@ def shooter3d_platform(x: float, z: float, width: float, depth: float, height: f
 
 
 @dataclass(frozen=True)
+class Shooter3dPalette:
+    """An arena's colours in its thumbnail: about how its ArenaLook comes out in the game (see
+    minigames::shooter3d::visuals::scenery). Tops are drawn in these, sides darker."""
+
+    sky: RGBA
+    floor: RGBA
+    wall: RGBA
+    cover: RGBA
+    platform: RGBA
+    ramp: RGBA
+
+
+@dataclass(frozen=True)
 class Shooter3dArena:
     """Keep in step with minigames::shooter3d::arena::ArenaLayout."""
 
     name: str  # its thumbnail is assets/minigames/shooter3d/<name>_thumbnail.png
+    palette: Shooter3dPalette
     solids: list[Shooter3dSolid]
     spawns: list[Vec3]  # the first four
 
@@ -1707,6 +1721,14 @@ SHOOTER3D_OUTER_SPAWNS: Final[list[Vec3]] = [
 SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
     Shooter3dArena(
         name="courtyard",
+        palette=Shooter3dPalette(
+            sky=(130, 172, 224, 255),
+            floor=(206, 207, 202, 255),
+            wall=(125, 140, 156, 255),
+            cover=(206, 138, 82, 255),
+            platform=(96, 160, 132, 255),
+            ramp=(126, 188, 156, 255),
+        ),
         solids=[
             shooter3d_platform(-12.0, 0.0, 4.0, 8.0, 2.0),
             shooter3d_platform(12.0, 0.0, 4.0, 8.0, 2.0),
@@ -1722,6 +1744,14 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
     ),
     Shooter3dArena(
         name="bridge",
+        palette=Shooter3dPalette(
+            sky=(226, 146, 122, 255),
+            floor=(204, 152, 130, 255),
+            wall=(130, 88, 104, 255),
+            cover=(150, 88, 86, 255),
+            platform=(112, 98, 140, 255),
+            ramp=(142, 124, 166, 255),
+        ),
         solids=[
             shooter3d_block("platform", 0.0, 0.0, 12.0, 3.0, 2.1, 2.4),
             shooter3d_cover(0.0, 0.0, 1.6, 3.0, 2.1),
@@ -1742,6 +1772,14 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
     ),
     Shooter3dArena(
         name="pillars",
+        palette=Shooter3dPalette(
+            sky=(56, 54, 124, 255),
+            floor=(104, 116, 160, 255),
+            wall=(68, 70, 118, 255),
+            cover=(80, 95, 128, 255),
+            platform=(104, 92, 160, 255),
+            ramp=(128, 116, 182, 255),
+        ),
         solids=[
             shooter3d_platform(0.0, 0.0, 4.0, 4.0, 1.2),
             *(
@@ -1760,6 +1798,14 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
     ),
     Shooter3dArena(
         name="pyramid",
+        palette=Shooter3dPalette(
+            sky=(212, 196, 186, 255),
+            floor=(226, 188, 126, 255),
+            wall=(182, 128, 82, 255),
+            cover=(104, 140, 114, 255),
+            platform=(212, 160, 100, 255),
+            ramp=(228, 184, 124, 255),
+        ),
         solids=[
             shooter3d_platform(0.0, 0.0, 14.0, 10.0, 1.2),
             shooter3d_block("platform", 0.0, 0.0, 6.0, 4.0, 1.2, 2.4),
@@ -1780,14 +1826,7 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
     ),
 ]
 
-SHOOTER3D_SKY: Final[RGBA] = (128, 194, 242, 255)
-SHOOTER3D_FLOOR: Final[RGBA] = (212, 218, 224, 255)
-SHOOTER3D_FLOOR_LINE: Final[RGBA] = (190, 199, 208, 255)
-SHOOTER3D_WALL: Final[RGBA] = (140, 152, 168, 255)
 SHOOTER3D_VISOR: Final[RGBA] = (36, 42, 54, 255)
-# The colour of each kind of solid's top. Its sides are darker.
-SHOOTER3D_COLORS: Final[dict[str, RGBA]] = {"cover": (232, 168, 76, 255), "platform": (100, 170, 147, 255)}
-SHOOTER3D_RAMP: Final[RGBA] = (134, 200, 176, 255)
 
 # Where the thumbnails are seen from, and the point in the middle of the picture (metres).
 SHOOTER3D_EYE: Final[Vec3] = (-13.0, 40.0, 42.0)
@@ -1845,16 +1884,20 @@ def shooter3d_back_to_front(solids: list[Shooter3dSolid]) -> list[Shooter3dSolid
     return ordered
 
 
-def draw_shooter3d_solid(canvas: Canvas, solid: Shooter3dSolid) -> None:
-    top = SHOOTER3D_COLORS.get(solid.kind, SHOOTER3D_RAMP)
+def shaded(color: RGBA, shade: float) -> RGBA:
+    red, green, blue, alpha = color
+    return round(red * shade), round(green * shade), round(blue * shade), alpha
+
+
+def draw_shooter3d_solid(canvas: Canvas, solid: Shooter3dSolid, palette: Shooter3dPalette) -> None:
+    top = {"cover": palette.cover, "platform": palette.platform}.get(solid.kind, palette.ramp)
     for normal, corners in solid.faces():
         # Skip the sides that look away. The top always shows from up there.
         seen = sum(n * (eye - at) for n, eye, at in zip(normal, SHOOTER3D_EYE, corners[0])) > 0
         if not seen and normal[1] == 0.0:
             continue
         shade = 1.0 if normal[1] else (0.84 if normal[2] else 0.7)
-        fill = (*(round(part * shade) for part in top[:3]), 255)
-        canvas.polygon([shooter3d_project(corner)[:2] for corner in corners], fill, OUTLINE, 1.4)
+        canvas.polygon([shooter3d_project(corner)[:2] for corner in corners], shaded(top, shade), OUTLINE, 1.4)
 
 
 def draw_shooter3d_player(canvas: Canvas, feet: Vec3, tint: tuple[float, float, float]) -> None:
@@ -1870,26 +1913,106 @@ def draw_shooter3d_player(canvas: Canvas, feet: Vec3, tint: tuple[float, float, 
         )
 
 
+def grey(level: int) -> RGBA:
+    return level, level, level, 255
+
+
+def draw_shooter3d_tiles() -> None:
+    """The textures of 3D Shooter's arenas (see minigames::shooter3d::visuals::tiles). In white and
+    grey: the game tints them with each arena's colours. Each repeats without a seam (the wall only
+    sideways: it's as tall as the walls are), so what touches an edge has to go on at the opposite
+    one."""
+    folder = ASSETS / "shooter3d"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def plate(canvas: Canvas, x: float, y: float, gap: float, seam: RGBA, face: RGBA) -> None:
+        """A square plate 128 across with a lit edge, and half of the seam to the next one."""
+        canvas.rect(x - 64.0, y - 64.0, x + 64.0, y + 64.0, seam)
+        near = 64.0 - gap
+        canvas.rect(x - near, y - near, x + near, y + near, grey(250), radius=gap * 1.5)
+        near -= gap * 1.2
+        canvas.rect(x - near, y - near, x + near, y + near, face, radius=gap)
+
+    # The floor: four slabs, each a slightly different shade. 4 m across.
+    canvas = Canvas(256.0, 256.0)
+    for x, y, level in ((-64.0, 64.0, 236), (64.0, 64.0, 226), (-64.0, -64.0, 228), (64.0, -64.0, 240)):
+        plate(canvas, x, y, 1.4, grey(172), grey(level))
+        for dx, dy in ((-54.0, -54.0), (-54.0, 54.0), (54.0, -54.0), (54.0, 54.0)):
+            cx, cy = x + dx, y + dy
+            canvas.ellipse(cx - 2.0, cy - 2.0, cx + 2.0, cy + 2.0, grey(190), grey(190), 0.0)
+    canvas.save(folder / "floor.png")
+
+    # The outer walls, floor to top: a skirting, tall panels, and a rail over them. 4 m across.
+    canvas = Canvas(256.0, 256.0, grey(206))
+    canvas.rect(-128.0, -128.0, 128.0, -100.0, grey(150))
+    canvas.rect(-128.0, -100.0, 128.0, -96.0, grey(236))
+    for x in (-64.0, 64.0):
+        canvas.rect(x - 57.0, -86.0, x + 57.0, 80.0, grey(168), radius=9.0)
+        canvas.rect(x - 54.0, -83.0, x + 54.0, 76.0, grey(228), radius=7.0)
+        for level in (-52.0, -40.0, -28.0):
+            canvas.rect(x - 36.0, level - 2.2, x + 36.0, level + 2.2, grey(178), radius=2.0)
+    canvas.rect(-128.0, 90.0, 128.0, 94.0, grey(170))
+    canvas.rect(-128.0, 94.0, 128.0, 128.0, grey(218))
+    canvas.save(folder / "wall.png")
+
+    # Cover: a crate's side, with a brace across it. 1 m across.
+    canvas = Canvas(128.0, 128.0)
+    plate(canvas, 0.0, 0.0, 2.0, grey(120), grey(222))
+    canvas.rect(-46.0, -46.0, 46.0, 46.0, grey(176), radius=5.0)
+    canvas.rect(-43.0, -46.0, 46.0, 43.0, grey(206), radius=4.0)
+    canvas.line(-41.0, -41.0, 41.0, 41.0, grey(176), 17.0)
+    canvas.line(-41.0, -41.0, 41.0, 41.0, grey(232), 12.0)
+    for x in (-52.0, 52.0):
+        for y in (-52.0, 52.0):
+            canvas.ellipse(x - 3.2, y - 3.2, x + 3.2, y + 3.2, grey(156), grey(156), 0.0)
+    canvas.save(folder / "crate.png")
+
+    # Platforms: a metal plate with a raised grip. 1 m across.
+    canvas = Canvas(128.0, 128.0)
+    plate(canvas, 0.0, 0.0, 1.4, grey(160), grey(228))
+    for column in range(4):
+        for row in range(4):
+            x, y = (column - 1.5) * 28.0, (row - 1.5) * 28.0
+            lean = 6.0 if (column + row) % 2 else -6.0
+            canvas.line(x - 6.0, y - lean, x + 6.0, y + lean, grey(200), 3.6)
+    canvas.save(folder / "plate.png")
+
+    # Ramps: chevrons pointing up. 1 m across.
+    canvas = Canvas(128.0, 128.0)
+    plate(canvas, 0.0, 0.0, 1.4, grey(170), grey(214))
+    arrow = [(-44.0, 0.0), (0.0, 26.0), (44.0, 0.0), (44.0, 16.0), (0.0, 42.0), (-44.0, 16.0)]
+    for bottom in (-50.0, 6.0):
+        canvas.polygon([(x, bottom + y) for x, y in arrow], grey(252))
+    canvas.save(folder / "chevrons.png")
+
+    # The warning stripes along the top of cover, two to a tile.
+    canvas = Canvas(64.0, 32.0, WHITE)
+    for x in (-64.0, -32.0, 0.0, 32.0):
+        canvas.polygon([(x, -16.0), (x + 16.0, -16.0), (x + 48.0, 16.0), (x + 32.0, 16.0)], grey(48))
+    canvas.save(folder / "stripes.png")
+
+
 def draw_shooter3d_thumbnails() -> None:
     """Each arena from up in the air, over its near wall. Four players, at their spawns."""
     folder = ASSETS / "shooter3d"
     folder.mkdir(parents=True, exist_ok=True)
     hx, hz, wall = SHOOTER3D_HALF_X, SHOOTER3D_HALF_Z, SHOOTER3D_WALL_HEIGHT
     for arena in SHOOTER3D_ARENAS:
-        canvas = Canvas(VIEW_W, VIEW_H, SHOOTER3D_SKY, supersample=2)
+        palette = arena.palette
+        canvas = Canvas(VIEW_W, VIEW_H, palette.sky, supersample=2)
 
         def flat(points: list[Vec3], fill: RGBA) -> None:
             canvas.polygon([shooter3d_project(point)[:2] for point in points], fill, OUTLINE, 1.8)
 
-        flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, 0.0, hz), (-hx, 0.0, hz)], SHOOTER3D_FLOOR)
+        flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, 0.0, hz), (-hx, 0.0, hz)], palette.floor)
         lines = [((x, 0.0, -hz), (x, 0.0, hz)) for x in range(-12, 16, 4)]
         lines += [((-hx, 0.0, z), (hx, 0.0, z)) for z in range(-8, 12, 4)]
         for start, end in lines:
-            canvas.line(*shooter3d_project(start)[:2], *shooter3d_project(end)[:2], SHOOTER3D_FLOOR_LINE, 1.2)
+            line = shaded(palette.floor, 0.9)
+            canvas.line(*shooter3d_project(start)[:2], *shooter3d_project(end)[:2], line, 1.2)
         # The walls at the back. The near ones would be in the way.
-        flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, wall, -hz), (-hx, wall, -hz)], SHOOTER3D_WALL)
-        side = tuple(round(part * 0.82) for part in SHOOTER3D_WALL[:3])
-        flat([(hx, 0.0, -hz), (hx, 0.0, hz), (hx, wall, hz), (hx, wall, -hz)], (*side, 255))
+        flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, wall, -hz), (-hx, wall, -hz)], palette.wall)
+        flat([(hx, 0.0, -hz), (hx, 0.0, hz), (hx, wall, hz), (hx, wall, -hz)], shaded(palette.wall, 0.82))
 
         # Players take their turn among the solids, as boxes just big enough to stand in.
         players = {}
@@ -1900,7 +2023,7 @@ def draw_shooter3d_thumbnails() -> None:
             if solid in players:
                 draw_shooter3d_player(canvas, *players[solid])
             else:
-                draw_shooter3d_solid(canvas, solid)
+                draw_shooter3d_solid(canvas, solid, palette)
         save_thumbnail(canvas.image, folder / f"{arena.name}_thumbnail.png")
 
 
@@ -2731,6 +2854,7 @@ def main() -> None:
     draw_curvefever_backdrop()
     draw_curvefever_sprites()
     draw_heart()
+    draw_shooter3d_tiles()
     draw_avatars()
     # After the art they're made from.
     draw_pong_thumbnail()

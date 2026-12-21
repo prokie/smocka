@@ -1,5 +1,5 @@
 //! The Display screen, shown over the main menu or the in-session Escape menu: live FPS counter
-//! toggle, fullscreen, `VSync`, 3D field of view, and 3D shadows.
+//! toggle, fullscreen, `VSync`, 3D field of view, 3D shadows, and 3D glow.
 
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
@@ -141,6 +141,7 @@ impl Command for OpenDisplay {
                     });
 
                 spawn_toggle_row(screen, DisplayToggle::Shadows, false);
+                spawn_toggle_row(screen, DisplayToggle::Glow, false);
 
                 screen.spawn(label(HINT, 16.0, HINT_COLOR));
                 screen
@@ -318,6 +319,7 @@ mod tests {
             show_fps: true,
             fov_degrees: MIN_FOV_DEGREES,
             shadows: false,
+            glow: true,
         });
         world.commands().queue(OpenDisplay);
         world.flush();
@@ -336,6 +338,7 @@ mod tests {
         assert_eq!(toggle_text(&mut world, DisplayToggle::Fullscreen), "On");
         assert_eq!(toggle_text(&mut world, DisplayToggle::Vsync), "Off");
         assert_eq!(toggle_text(&mut world, DisplayToggle::Shadows), "Off");
+        assert_eq!(toggle_text(&mut world, DisplayToggle::Glow), "On");
 
         let fov = world
             .query_filtered::<&Text, With<FovValueText>>()

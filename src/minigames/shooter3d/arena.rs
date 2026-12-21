@@ -69,7 +69,7 @@ impl ArenaId {
     }
 }
 
-/// What kind of surface a [`Block`] is, used to colour its material.
+/// What kind of surface a [`Block`] is, which decides what it looks like.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
     Floor,
@@ -123,6 +123,12 @@ impl Block {
     }
 }
 
+/// Which way a flat face looks, given its corners counter-clockwise from the front, as
+/// [`Block::faces`] and [`Ramp::faces`] have them.
+pub fn face_normal(face: &[Vec3]) -> Vec3 {
+    (face[1] - face[0]).cross(face[2] - face[0]).normalize()
+}
+
 /// Which horizontal axis a [`Ramp`] climbs toward its high edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RampDirection {
@@ -156,8 +162,8 @@ impl Ramp {
     /// - `2`, `3`: high edge (bottom), matching `0`, `1`
     /// - `4`, `5`: high edge (top), directly above `2`, `3`
     ///
-    /// Both the Avian3d [`Collider::convex_hull`] and the 3D mesh are built from these exact
-    /// vertices so visuals and physics match vertex-for-vertex.
+    /// Both the Avian3d [`Collider::convex_hull`] and the 3D mesh (by way of [`Self::faces`]) are
+    /// built from these exact vertices so visuals and physics match vertex-for-vertex.
     pub fn local_vertices(self) -> [Vec3; 6] {
         let half = (self.max - self.min) * 0.5;
         let (x, y, z) = (half.x, half.y, half.z);
