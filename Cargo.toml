@@ -51,7 +51,8 @@ bevy_enhanced_input = { version = "0.27.2", default-features = false, features =
     "serialize",
 ] }
 rand = "0.10.4"
-lightyear = { version = "0.31.0", features = [
+# Our fork: 0.31.0 with dependencies bumped to match the rest of the tree. See `[patch.crates-io]`.
+lightyear = { version = "0.31.0", git = "https://github.com/prokie/lightyear", branch = "aligned-deps-0.31.0", features = [
     "client",
     "server",
     "replication",
@@ -71,6 +72,16 @@ toml = "1.2.3"
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
 self-replace = "1.5.1"
 cpal = "0.17.3"
+
+# Forks of the released versions that only bump dependencies, so fewer crates are compiled twice.
+# Drop each one once a release with the same bumps is out:
+# - petgraph: hashbrown 0.17 (already on its main branch)
+# - png: miniz_oxide 0.9
+# - winit: rustix 1 and a newer Wayland toolkit (already in the 0.31 betas)
+[patch.crates-io]
+petgraph = { git = "https://github.com/prokie/petgraph", branch = "aligned-deps-0.8.3" }
+png = { git = "https://github.com/prokie/image-png", branch = "aligned-deps-0.18.1" }
+winit = { git = "https://github.com/prokie/winit", branch = "aligned-deps-0.30.13" }
 
 [profile.dev]
 opt-level = 1
