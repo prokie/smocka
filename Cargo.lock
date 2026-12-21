@@ -2538,19 +2538,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "chrono"
-version = "0.4.46"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
-dependencies = [
- "iana-time-zone",
- "js-sys",
- "num-traits",
- "wasm-bindgen",
- "windows-link 0.2.1",
-]
-
-[[package]]
 name = "ciborium"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3922,30 +3909,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "iana-time-zone"
-version = "0.1.65"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470"
-dependencies = [
- "android_system_properties",
- "core-foundation-sys",
- "iana-time-zone-haiku",
- "js-sys",
- "log",
- "wasm-bindgen",
- "windows-core",
-]
-
-[[package]]
-name = "iana-time-zone-haiku"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
-dependencies = [
- "cc",
-]
-
-[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4515,7 +4478,7 @@ dependencies = [
 [[package]]
 name = "lightyear"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "aeronet_io",
  "bevy_app",
@@ -4563,7 +4526,7 @@ dependencies = [
 [[package]]
 name = "lightyear_aeronet"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "aeronet_io",
  "bevy_app",
@@ -4577,7 +4540,7 @@ dependencies = [
 [[package]]
 name = "lightyear_avian2d"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "arrayvec",
  "avian2d",
@@ -4602,7 +4565,7 @@ dependencies = [
 [[package]]
 name = "lightyear_avian3d"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "avian3d",
  "bevy_app",
@@ -4626,7 +4589,7 @@ dependencies = [
 [[package]]
 name = "lightyear_connection"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -4645,7 +4608,7 @@ dependencies = [
 [[package]]
 name = "lightyear_core"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_derive",
@@ -4654,7 +4617,6 @@ dependencies = [
  "bevy_reflect",
  "bevy_time",
  "bytes",
- "chrono",
  "fixed",
  "lightyear_serde",
  "lightyear_utils",
@@ -4665,7 +4627,7 @@ dependencies = [
 [[package]]
 name = "lightyear_deterministic_replication"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -4688,7 +4650,7 @@ dependencies = [
 [[package]]
 name = "lightyear_frame_interpolation"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_curve",
@@ -4709,7 +4671,7 @@ dependencies = [
 [[package]]
 name = "lightyear_inputs"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -4733,7 +4695,7 @@ dependencies = [
 [[package]]
 name = "lightyear_inputs_bei"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -4755,7 +4717,7 @@ dependencies = [
 [[package]]
 name = "lightyear_inputs_leafwing"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_derive",
@@ -4776,7 +4738,7 @@ dependencies = [
 [[package]]
 name = "lightyear_inputs_native"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_derive",
@@ -4791,7 +4753,7 @@ dependencies = [
 [[package]]
 name = "lightyear_interpolation"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_curve",
@@ -4819,7 +4781,7 @@ dependencies = [
 [[package]]
 name = "lightyear_link"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -4835,7 +4797,7 @@ dependencies = [
 [[package]]
 name = "lightyear_messages"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -4857,7 +4819,7 @@ dependencies = [
 [[package]]
 name = "lightyear_metrics"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_color",
@@ -4876,7 +4838,7 @@ dependencies = [
 [[package]]
 name = "lightyear_netcode"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "aeronet_io",
  "bevy_app",
@@ -4901,7 +4863,7 @@ dependencies = [
 [[package]]
 name = "lightyear_p2p"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -4923,7 +4885,7 @@ dependencies = [
 [[package]]
 name = "lightyear_prediction"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_curve",
@@ -4955,7 +4917,7 @@ dependencies = [
 [[package]]
 name = "lightyear_raw_connection"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "aeronet_io",
  "bevy_app",
@@ -4970,7 +4932,7 @@ dependencies = [
 [[package]]
 name = "lightyear_replication"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "avian2d",
  "avian3d",
@@ -5007,7 +4969,7 @@ dependencies = [
 [[package]]
 name = "lightyear_serde"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_derive",
  "bevy_ecs",
@@ -5028,7 +4990,7 @@ dependencies = [
 [[package]]
 name = "lightyear_steam"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "aeronet_io",
  "aeronet_steam",
@@ -5045,7 +5007,7 @@ dependencies = [
 [[package]]
 name = "lightyear_sync"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_derive",
@@ -5068,7 +5030,7 @@ dependencies = [
 [[package]]
 name = "lightyear_tools"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_color",
@@ -5097,7 +5059,7 @@ dependencies = [
 [[package]]
 name = "lightyear_transport"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -5125,7 +5087,7 @@ dependencies = [
 [[package]]
 name = "lightyear_udp"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "aeronet_io",
  "bevy_app",
@@ -5142,7 +5104,7 @@ dependencies = [
 [[package]]
 name = "lightyear_utils"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_ecs",
  "bevy_platform",
@@ -5157,7 +5119,7 @@ dependencies = [
 [[package]]
 name = "lightyear_web"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
@@ -5169,7 +5131,7 @@ dependencies = [
 [[package]]
 name = "lightyear_websocket"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "aeronet_io",
  "aeronet_websocket",
@@ -5186,7 +5148,7 @@ dependencies = [
 [[package]]
 name = "lightyear_webtransport"
 version = "0.31.0"
-source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#fb270af1946a896f793fd6ecd310315c3de98424"
+source = "git+https://github.com/prokie/lightyear?branch=aligned-deps-0.31.0#91a86ce2c9e802bb6a02bf00cfc54f5d5a321539"
 dependencies = [
  "aeronet_io",
  "aeronet_webtransport",
