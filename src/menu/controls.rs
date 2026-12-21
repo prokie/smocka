@@ -637,13 +637,18 @@ mod tests {
     use bevy::input_focus::InputFocus;
     use bevy::prelude::*;
     use bevy::ui_widgets::ScrollArea;
+    use bevy_enhanced_input::prelude::{Action, TriggerState};
 
     use super::{
         Captured, CloseControls, ControlsScreen, OpenControls, Rebinding, ResetControls,
         StartRebinding, capture_control, captured_input, slot_label, update_control_labels,
     };
-    use crate::controls::{Control, ControlAction, Controls, SLOTS, Verb};
+    use crate::app_state::AppState;
+    use crate::controls::{
+        Control, ControlAction, Controls, ControlsPlugin, SLOTS, Verb, actions, fired,
+    };
     use crate::minigames::Minigame;
+    use crate::session::SessionPhase;
 
     const THROTTLE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Throttle);
     const BRAKE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Brake);
@@ -818,6 +823,79 @@ mod tests {
             .map(|(_, children)| children[0])
             .unwrap();
         world.get::<Text>(child).unwrap().0.clone()
+    }
+
+    /// Whether the minigame sees its Fire control held.
+    fn firing(app: &mut App) -> bool {
+        app.world_mut()
+            .query_filtered::<&TriggerState, With<Action<actions::Fire>>>()
+            .single(app.world())
+            .is_ok_and(fired)
+    }
+
+    #[test]
+    fn clicks_in_an_open_menu_do_not_fire_in_the_minigame() {
+        for game in [Minigame::Shootout, Minigame::Shooter3d] {
+            let mut app = App::new();
+            app.add_plugins((
+                MinimalPlugins,
+                bevy::input::InputPlugin,
+                bevy::state::app::StatesPlugin,
+                ControlsPlugin,
+            ));
+            app.init_state::<AppState>();
+            app.add_sub_state::<SessionPhase>();
+            app.finish();
+            app.cleanup();
+            app.world_mut()
+                .resource_mut::<NextState<AppState>>()
+                .set(AppState::InSession);
+            app.update();
+            app.world_mut()
+                .resource_mut::<NextState<SessionPhase>>()
+                .set(SessionPhase::Playing(game));
+            app.update();
+
+            let click = |app: &mut App, down: bool| {
+                let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+                if down {
+                    mouse.press(MouseButton::Left);
+                } else {
+                    mouse.release(MouseButton::Left);
+                }
+                app.update();
+            };
+            click(&mut app, true);
+            assert!(firing(&mut app), "{game:?}: fires while playing");
+
+            // Opening a menu lets go of what's held, and clicks in it are only for the menu.
+            app.world_mut().commands().queue(OpenControls);
+            app.update();
+            app.update();
+            assert!(!firing(&mut app), "{game:?}: stops when a menu opens");
+            click(&mut app, false);
+            click(&mut app, true);
+            assert!(!firing(&mut app), "{game:?}: a click in the menu fired");
+
+            // Changing a control there rebuilds them all, which mustn't wake them up.
+            app.world_mut().resource_mut::<Controls>().bind(
+                ControlAction::new(game, Verb::Fire),
+                1,
+                Control::Key(KeyCode::KeyK),
+            );
+            app.update();
+            app.update();
+            assert!(!firing(&mut app), "{game:?}: rebinding in the menu fired");
+
+            // The click that closes it acts on release, so it doesn't fire either.
+            click(&mut app, false);
+            app.world_mut().commands().queue(CloseControls);
+            app.update();
+            app.update();
+            assert!(!firing(&mut app), "{game:?}: closing the menu fired");
+            click(&mut app, true);
+            assert!(firing(&mut app), "{game:?}: fires again once it's closed");
+        }
     }
 
     #[test]

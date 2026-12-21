@@ -18,12 +18,13 @@ use std::collections::BTreeMap;
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::{
-    Action, ActionOf, Binding, BindingOf, Clamp, Down, EnhancedInputPlugin, InputAction,
-    InputContextAppExt, TriggerState,
+    Action, ActionOf, Binding, BindingOf, Clamp, ContextActivity, Down, EnhancedInputPlugin,
+    InputAction, InputContextAppExt, TriggerState,
 };
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::menu::MenuOverlay;
 use crate::minigames::Minigame;
 use crate::session::SessionPhase;
 
@@ -730,7 +731,7 @@ pub mod actions {
 }
 
 /// Local only: the active minigame's [`Controls`], read by that minigame's input buffer each tick.
-/// Spawned on every peer while playing. A spectator's is only read in 3D Shooter, to switch between
+/// Spawned on every peer while playing, and paused while a menu is open. A spectator's is only read in 3D Shooter, to switch between
 /// players (see [`spectate`](crate::minigames::shooter3d::spectate)).
 #[derive(Component)]
 struct MinigameControls;
@@ -761,6 +762,8 @@ impl Plugin for ControlsPlugin {
                     .and_then(not(resource_added::<Controls>)),
             ),
         );
+        // After the menus and rebuilt controls of this frame, before the next one reads any input.
+        app.add_systems(PostUpdate, pause_controls_in_menus);
         app.add_systems(
             PreUpdate,
             log_gamepad_connections.run_if(on_message::<GamepadConnectionEvent>),
@@ -806,6 +809,23 @@ fn spawn_minigame_controls(
             control.verb,
             controls.get(ControlAction::new(game, control.verb)),
         );
+    }
+}
+
+/// Ignore the minigame's controls while a menu is open, so what's clicked and pressed there doesn't
+/// also play the game.
+fn pause_controls_in_menus(
+    menus: Query<(), MenuOverlay>,
+    contexts: Query<(Entity, &ContextActivity<MinigameControls>)>,
+    mut commands: Commands,
+) {
+    let active = menus.is_empty();
+    for (entity, activity) in &contexts {
+        if **activity != active {
+            commands
+                .entity(entity)
+                .insert(ContextActivity::<MinigameControls>::new(active));
+        }
     }
 }
 

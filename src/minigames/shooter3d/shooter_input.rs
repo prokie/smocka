@@ -16,6 +16,7 @@ use super::PHASE;
 use super::body::{Shooter, ShooterState, clamp_pitch, look_rotation, normalize_angle};
 use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
 use crate::controls::{AimSettings, actions, fired};
+use crate::menu::MenuOverlay;
 use crate::minigames::mark_controlled;
 
 /// What a player is doing in 3D Shooter this tick.
@@ -171,7 +172,8 @@ fn seed_look_angles(
 }
 
 /// Update [`LookAngles`] in `Update` for instant local camera responsiveness: mouse motion when
-/// the cursor is grabbed, and connected gamepads' right sticks.
+/// the cursor is grabbed, and connected gamepads' right sticks. Neither turns the view while a menu
+/// is open.
 fn update_look_angles(
     mut look: ResMut<LookAngles>,
     time: Res<Time>,
@@ -179,7 +181,11 @@ fn update_look_angles(
     mouse_motion: Option<Res<AccumulatedMouseMotion>>,
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     gamepads: Query<&Gamepad>,
+    menus: Query<(), MenuOverlay>,
 ) {
+    if !menus.is_empty() {
+        return;
+    }
     let aim = aim.map(|aim| *aim).unwrap_or_default();
     let grabbed = cursor.is_some_and(|cursor| cursor.grab_mode != CursorGrabMode::None);
     if grabbed
