@@ -13,7 +13,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
-use super::body::{Shooter, ShooterState, clamp_pitch, normalize_angle};
+use super::body::{Shooter, ShooterState, clamp_pitch, look_rotation, normalize_angle};
 use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
 use crate::controls::{AimSettings, actions, fired};
 use crate::minigames::mark_controlled;
@@ -125,7 +125,7 @@ impl LookAngles {
 
     /// Camera orientation quaternion matching `(yaw, pitch)`.
     pub fn rotation(self) -> Quat {
-        Quat::from_euler(EulerRot::YXZ, self.yaw, self.pitch, 0.0)
+        look_rotation(self.yaw, self.pitch)
     }
 }
 

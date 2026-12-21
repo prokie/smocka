@@ -219,9 +219,14 @@ pub fn eye_position(body_center: Vec3) -> Vec3 {
     body_center + Vec3::Y * (EYE_HEIGHT - PLAYER_HEIGHT * 0.5)
 }
 
+/// Camera orientation for someone looking along `(yaw, pitch)`.
+pub fn look_rotation(yaw: f32, pitch: f32) -> Quat {
+    Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)
+}
+
 /// Unit aim direction in world space for `(yaw, pitch)`.
 pub fn look_direction(yaw: f32, pitch: f32) -> Vec3 {
-    Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0) * Vec3::NEG_Z
+    look_rotation(yaw, pitch) * Vec3::NEG_Z
 }
 
 /// The capsule collider shared by every simulated player body.

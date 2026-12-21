@@ -7,6 +7,7 @@ pub mod movement;
 pub mod round;
 pub mod shooter_input;
 pub mod shots;
+pub mod spectate;
 mod visuals;
 
 pub use shooter_input::{LookAngles, ShooterInput};
@@ -99,8 +100,8 @@ pub enum Shooter3dSystems {
     Finish,
 }
 
-/// Registers 3D Shooter's arena colliders, replicated player bodies, input, movement and round
-/// lifecycle.
+/// Registers 3D Shooter's arena colliders, replicated player bodies, input, movement, round
+/// lifecycle and who spectators watch.
 pub struct Shooter3dPlugin;
 
 impl Plugin for Shooter3dPlugin {
@@ -113,6 +114,7 @@ impl Plugin for Shooter3dPlugin {
             movement::MovementPlugin,
             shots::ShotsPlugin,
             round::RoundPlugin,
+            spectate::SpectatePlugin,
         ));
         app.configure_sets(
             FixedUpdate,

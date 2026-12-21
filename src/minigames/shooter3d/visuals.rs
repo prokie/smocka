@@ -1,6 +1,9 @@
 //! Local-only 3D visuals and HUD for 3D Shooter: first-person camera and gun, cursor grab,
 //! lighting, sky, arena meshes, opponent capsules with visors, floating name tags, paint balls,
 //! crosshair, hit marker, health bar, round clock, leader line, and hold-`Tab` scoreboard.
+//!
+//! Spectators get the same view and HUD through the eyes of the player they watch (see
+//! [`spectate`](super::spectate)), and that player's name.
 
 use std::f32::consts::FRAC_PI_4;
 
@@ -12,20 +15,23 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use lightyear::prelude::input::native::InputMarker;
-use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
+use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
 use super::PHASE;
 use super::arena::{ArenaLayout, BlockKind, COURTYARD, Ramp};
-use super::body::{Health, RespawnAt, Shooter, SpawnShield};
+use super::body::{Health, RespawnAt, Shooter, ShooterState, SpawnShield, look_rotation};
 use super::config::{
     EYE_HEIGHT, MAX_HEALTH, PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
 };
 use super::round::{RoundClock, Scoreboard, shooter3d_placements};
 use super::shooter_input::{LookAngles, ShooterInput};
 use super::shots::{LocalHitConfirmed, PaintBall, PaintBallPosition};
+use super::spectate::Watched;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
+use crate::controls::{ControlAction, Controls, Verb};
 use crate::display::DisplaySettings;
 use crate::menu::MenuOverlay;
+use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::outcome::ordinal;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
@@ -77,7 +83,7 @@ struct HitMarkerTick;
 #[derive(Component)]
 struct ClockText;
 
-/// Top-centre your-knockouts text (`You: 4 / 10`).
+/// Top-centre knockouts text for the player whose eyes this peer sees through (`You: 4 / 10`).
 #[derive(Component)]
 struct ScoreText;
 
@@ -88,6 +94,19 @@ struct LeaderText;
 /// Status banner above the health bar (respawn countdown or spawn shield).
 #[derive(Component)]
 struct StatusText;
+
+/// Bottom-centre lines naming the player a spectator watches, and how to switch. Hidden while
+/// playing.
+#[derive(Component)]
+struct WatchedPanel;
+
+/// The watched player's name inside [`WatchedPanel`], in their colour.
+#[derive(Component)]
+struct WatchedName;
+
+/// The line inside [`WatchedPanel`] saying which controls switch players.
+#[derive(Component)]
+struct WatchedHint;
 
 /// Root container for the hold-`Tab` full scoreboard overlay.
 #[derive(Component)]
@@ -137,6 +156,7 @@ impl Plugin for Shooter3dVisualsPlugin {
                 sync_paint_ball_transforms,
                 update_health_and_status_hud,
                 update_round_hud,
+                update_watched_panel,
                 update_scoreboard_overlay,
                 update_hit_marker,
             )
@@ -144,7 +164,7 @@ impl Plugin for Shooter3dVisualsPlugin {
         );
         app.add_systems(
             PostUpdate,
-            follow_local_player_camera
+            follow_viewed_player
                 .after(PhysicsTransformSystems::PositionToTransform)
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(PHASE)),
@@ -168,15 +188,17 @@ fn reset_hit_marker(mut marker: ResMut<HitMarkerState>) {
 }
 
 /// Grab the cursor while actively playing in a focused window with no overlay menu open; release
-/// it immediately on Esc/menu, focus loss, or leaving the phase.
+/// it immediately on Esc/menu, focus loss, or leaving the phase. Spectators, who don't aim, keep
+/// theirs.
 fn sync_cursor_grab(
     mut window: Option<Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>>,
     overlays: Query<(), MenuOverlay>,
+    own_player: Query<(), With<InputMarker<ShooterInput>>>,
 ) {
     let Some((window, cursor)) = window.as_deref_mut() else {
         return;
     };
-    let should_grab = window.focused && overlays.is_empty();
+    let should_grab = window.focused && overlays.is_empty() && !own_player.is_empty();
     let target_mode = if should_grab {
         CursorGrabMode::Locked
     } else {
@@ -279,7 +301,8 @@ fn sync_display_settings(
 }
 
 /// Spawn the FPS HUD: top-centre round clock / score / leader bar, centre crosshair + hit marker,
-/// bottom-left health pips + status banner, and hidden hold-`Tab` scoreboard overlay.
+/// bottom-left health pips + status banner, bottom-centre watched player (for spectators), and
+/// hidden hold-`Tab` scoreboard overlay.
 fn spawn_hud(mut commands: Commands) {
     // Top-centre status strip: round clock, your knockouts, and current leader.
     commands
@@ -439,6 +462,48 @@ fn spawn_hud(mut commands: Commands) {
                 });
         });
 
+    // Bottom-centre watched player, above the "Watching" line every minigame shows.
+    commands
+        .spawn((
+            WatchedPanel,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(48.0),
+                width: percent(100.0),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            DespawnOnExit(PHASE),
+        ))
+        .with_children(|bottom| {
+            bottom
+                .spawn((
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        padding: UiRect::axes(px(16.0), px(6.0)),
+                        border_radius: BorderRadius::all(px(8.0)),
+                        ..default()
+                    },
+                    BackgroundColor(SCOREBOARD_BG),
+                ))
+                .with_children(|panel| {
+                    panel.spawn((
+                        WatchedName,
+                        Text::new(""),
+                        TextFont::from_font_size(22.0),
+                        TextColor(Color::WHITE),
+                    ));
+                    panel.spawn((
+                        WatchedHint,
+                        Text::new(""),
+                        TextFont::from_font_size(14.0),
+                        TextColor(Color::srgb(0.72, 0.76, 0.82)),
+                    ));
+                });
+        });
+
     // Hold-Tab full scoreboard overlay (hidden by default).
     commands
         .spawn((
@@ -494,26 +559,33 @@ fn spawn_hud(mut commands: Commands) {
         });
 }
 
-type LocalStatusQuery<'w, 's> = Single<
-    'w,
-    's,
-    (&'static Health, &'static RespawnAt, &'static SpawnShield),
-    With<InputMarker<ShooterInput>>,
->;
+/// Every player's status, and whether it's this peer's own.
+type PlayerStatus = (
+    &'static Shooter,
+    &'static Health,
+    &'static RespawnAt,
+    &'static SpawnShield,
+    Has<InputMarker<ShooterInput>>,
+);
 
+/// Show the health, respawn countdown and spawn shield of the player whose eyes this peer sees
+/// through.
 fn update_health_and_status_hud(
     timeline: Res<LocalTimeline>,
     fixed: Res<Time<Fixed>>,
-    local_player: Option<LocalStatusQuery>,
+    watched: Res<Watched>,
+    players: Query<PlayerStatus>,
     mut pips: Query<(&HealthPip, &mut BackgroundColor)>,
     mut status: Single<(&mut Text, &mut TextColor, &mut Visibility), With<StatusText>>,
 ) {
     let tick = timeline.tick();
-    let Some(local_player) = local_player else {
+    let Some((_, health, respawn_at, shield, _)) = players
+        .iter()
+        .find(|(shooter, _, _, _, own)| watched.sees_through(shooter, *own))
+    else {
         status.2.set_if_neq(Visibility::Hidden);
         return;
     };
-    let (health, respawn_at, shield) = *local_player;
     let remaining = health.remaining;
     let fill = match remaining {
         0..=1 => Color::srgb(0.92, 0.28, 0.28),
@@ -564,6 +636,7 @@ fn update_round_hud(
     timeline: Res<LocalTimeline>,
     fixed: Res<Time<Fixed>>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    watched: Res<Watched>,
     round: Option<Single<(&StartTick, &RoundClock, &Scoreboard)>>,
     mut texts: RoundHudTexts,
 ) {
@@ -580,10 +653,7 @@ fn update_round_hud(
     };
 
     let you = local_peer_id(&local_client);
-    let my_ko = you
-        .and_then(|id| scoreboard.entry(id))
-        .map_or(0, |entry| entry.knockouts);
-    texts.score.0 = format!("You: {my_ko} / {}", clock.target_knockouts);
+    texts.score.0 = score_line(scoreboard, you, *watched, clock.target_knockouts);
 
     let ranked = scoreboard.ranked();
     texts.leader.0 = match ranked.as_slice() {
@@ -594,6 +664,80 @@ fn update_round_hud(
         }
         [first, ..] => format!("Leader: {} {}", first.name, first.knockouts),
     };
+}
+
+/// Knockouts of the player whose eyes this peer sees through, out of the `target` that wins:
+/// "You: 4 / 10" while playing, "Ada: 4 / 10" while watching Ada. Empty with nobody to show.
+fn score_line(
+    scoreboard: &Scoreboard,
+    you: Option<PeerId>,
+    watched: Watched,
+    target: u32,
+) -> String {
+    let Some(entry) = watched.0.or(you).and_then(|id| scoreboard.entry(id)) else {
+        return String::new();
+    };
+    let name = if watched.0.is_some() {
+        entry.name.as_str()
+    } else {
+        "You"
+    };
+    format!("{name}: {} / {target}", entry.knockouts)
+}
+
+type WatchedNameQuery<'w, 's> = Single<
+    'w,
+    's,
+    (&'static mut Text, &'static mut TextColor),
+    (With<WatchedName>, Without<WatchedHint>),
+>;
+
+#[derive(SystemParam)]
+struct WatchedPanelUi<'w, 's> {
+    panel: Single<'w, 's, &'static mut Visibility, With<WatchedPanel>>,
+    name: WatchedNameQuery<'w, 's>,
+    hint: Single<'w, 's, &'static mut Text, (With<WatchedHint>, Without<WatchedName>)>,
+}
+
+/// Name the player a spectator watches, and the controls that switch to another.
+fn update_watched_panel(
+    watched: Res<Watched>,
+    controls: Res<Controls>,
+    shooters: Query<&Shooter>,
+    mut ui: WatchedPanelUi,
+) {
+    if !watched.is_changed() && !controls.is_changed() {
+        return;
+    }
+    let Some(shooter) = shooters
+        .iter()
+        .find(|shooter| watched.sees_through(shooter, false))
+    else {
+        ui.panel.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    ui.panel.set_if_neq(Visibility::Inherited);
+    ui.name.0.0.clone_from(&shooter.name);
+    ui.name.1.0 = player_color(shooter.color);
+    ui.hint.0 = switch_hint(&controls);
+}
+
+/// "A / D: switch player", with the first control bound to each of Strafe left and right. Just
+/// one of them if the other is unbound, and empty if both are.
+fn switch_hint(controls: &Controls) -> String {
+    let bound: Vec<String> = [Verb::Left, Verb::Right]
+        .into_iter()
+        .filter_map(|verb| {
+            controls
+                .get(ControlAction::new(Minigame::Shooter3d, verb))
+                .first()
+        })
+        .map(|control| control.name())
+        .collect();
+    if bound.is_empty() {
+        return String::new();
+    }
+    format!("{}: switch player", bound.join(" / "))
 }
 
 /// Format whole seconds as `M:SS`.
@@ -699,8 +843,13 @@ fn update_hit_marker(
     }
 }
 
-type LocalPlayerTransform<'w, 's> =
-    Single<'w, 's, &'static Transform, (With<InputMarker<ShooterInput>>, Without<GameplayCamera>)>;
+/// Every player's drawn position and look angles, and whether it's this peer's own.
+type PlayerView = (
+    &'static Shooter,
+    &'static ShooterState,
+    &'static Transform,
+    Has<InputMarker<ShooterInput>>,
+);
 
 type ReadyOpponents<'w, 's> = Query<
     'w,
@@ -709,18 +858,25 @@ type ReadyOpponents<'w, 's> = Query<
     (With<Position>, With<Rotation>, Without<ShooterVisual>),
 >;
 
-/// Keep the first-person camera pinned to the local player's smoothed eye position, oriented by the
-/// instant local [`LookAngles`] so rollback corrections never jerk the view.
-fn follow_local_player_camera(
+/// Keep the first-person camera pinned to a player's smoothed eye position. For the local player
+/// it's oriented by the instant local [`LookAngles`], so rollback corrections never jerk the view;
+/// for a player a spectator watches, by where they look.
+fn follow_viewed_player(
     look: Res<LookAngles>,
-    local_player: Option<LocalPlayerTransform>,
+    watched: Res<Watched>,
+    players: Query<PlayerView, Without<GameplayCamera>>,
     mut camera: Option<Single<&mut Transform, With<GameplayCamera>>>,
 ) {
-    let (Some(player), Some(camera)) = (local_player, camera.as_deref_mut()) else {
+    let viewed = players
+        .iter()
+        .find(|(shooter, _, _, own)| watched.sees_through(shooter, *own));
+    let (Some((_, state, player, own)), Some(camera)) = (viewed, camera.as_deref_mut()) else {
         return;
     };
     camera.translation = player.translation + Vec3::Y * EYE_OFFSET_Y;
-    if look.initialized {
+    if !own {
+        camera.rotation = look_rotation(state.yaw, state.pitch);
+    } else if look.initialized {
         camera.rotation = look.rotation();
     }
 }
@@ -788,24 +944,27 @@ fn attach_opponent_visuals(
     }
 }
 
+/// What decides how an opponent looks, and what shows it.
+type OpponentAppearance = (
+    &'static Shooter,
+    &'static Health,
+    &'static SpawnShield,
+    &'static MeshMaterial3d<StandardMaterial>,
+    &'static mut Visibility,
+);
+
 /// Hide knocked-out opponents' capsules until they respawn, and give spawn-shielded opponents a
-/// subtle cyan emissive glow so players can see spawn protection.
+/// subtle cyan emissive glow so players can see spawn protection. The player a spectator watches
+/// is hidden too: the camera is inside them.
 fn sync_opponent_appearance(
     timeline: Res<LocalTimeline>,
+    watched: Res<Watched>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut opponents: Query<
-        (
-            &Health,
-            &SpawnShield,
-            &MeshMaterial3d<StandardMaterial>,
-            &mut Visibility,
-        ),
-        With<ShooterVisual>,
-    >,
+    mut opponents: Query<OpponentAppearance, With<ShooterVisual>>,
 ) {
     let tick = timeline.tick();
-    for (health, shield, mat_handle, mut visibility) in &mut opponents {
-        *visibility = if health.is_alive() {
+    for (shooter, health, shield, mat_handle, mut visibility) in &mut opponents {
+        *visibility = if health.is_alive() && !watched.sees_through(shooter, false) {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -856,12 +1015,13 @@ fn sync_paint_ball_transforms(
 }
 
 /// Project each alive opponent's head position into screen coordinates for its floating
-/// [`NameTag`], hiding it when knocked out or behind the camera and despawning it once the
-/// opponent leaves.
+/// [`NameTag`], hiding it when knocked out, behind the camera, or being watched through, and
+/// despawning it once the opponent leaves.
 fn update_name_tags(
     mut commands: Commands,
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
-    targets: Query<(&GlobalTransform, &Health), With<Shooter>>,
+    watched: Res<Watched>,
+    targets: Query<(&GlobalTransform, &Health, &Shooter)>,
     mut tags: Query<(Entity, &NameTag, &mut Node, &mut Visibility)>,
 ) {
     let Some(camera) = camera else {
@@ -869,11 +1029,11 @@ fn update_name_tags(
     };
     let (camera, camera_transform) = *camera;
     for (tag_entity, tag, mut node, mut visibility) in &mut tags {
-        let Ok((target_transform, health)) = targets.get(tag.target) else {
+        let Ok((target_transform, health, shooter)) = targets.get(tag.target) else {
             commands.entity(tag_entity).despawn();
             continue;
         };
-        if !health.is_alive() {
+        if !health.is_alive() || watched.sees_through(shooter, false) {
             *visibility = Visibility::Hidden;
             continue;
         }
@@ -1001,11 +1161,122 @@ fn ramp_mesh(ramp: Ramp) -> Mesh {
 mod tests {
     use bevy::mesh::VertexAttributeValues;
     use bevy::prelude::*;
+    use lightyear::prelude::PeerId;
+    use lightyear::prelude::input::native::InputMarker;
 
-    use super::{format_clock, ramp_mesh, sync_display_settings};
+    use super::{
+        EYE_OFFSET_Y, follow_viewed_player, format_clock, ramp_mesh, score_line, switch_hint,
+        sync_display_settings,
+    };
     use crate::camera::GameplayCamera;
+    use crate::controls::{Control, ControlAction, Controls, Verb};
     use crate::display::DisplaySettings;
+    use crate::minigames::Minigame;
     use crate::minigames::shooter3d::arena::{Ramp, RampDirection};
+    use crate::minigames::shooter3d::body::{Shooter, ShooterState, look_rotation};
+    use crate::minigames::shooter3d::round::{ScoreEntry, Scoreboard};
+    use crate::minigames::shooter3d::spectate::Watched;
+    use crate::minigames::shooter3d::{LookAngles, ShooterInput};
+
+    const ADA: PeerId = PeerId::Netcode(1);
+    const BO: PeerId = PeerId::Netcode(2);
+
+    fn spawn_player(world: &mut World, owner: PeerId, at: Vec3, yaw: f32) -> Entity {
+        world
+            .spawn((
+                Shooter {
+                    owner,
+                    name: String::new(),
+                    color: 0,
+                },
+                ShooterState {
+                    yaw,
+                    pitch: 0.2,
+                    grounded: true,
+                    life: 0,
+                },
+                Transform::from_translation(at),
+            ))
+            .id()
+    }
+
+    fn camera_after_following(world: &mut World) -> Transform {
+        world.run_system_cached(follow_viewed_player).unwrap();
+        *world
+            .query_filtered::<&Transform, With<GameplayCamera>>()
+            .single(world)
+            .unwrap()
+    }
+
+    #[test]
+    fn camera_sees_through_your_own_eyes_or_the_watched_players() {
+        let eye = Vec3::Y * EYE_OFFSET_Y;
+        let mut world = World::new();
+        world.init_resource::<LookAngles>();
+        world.init_resource::<Watched>();
+        world.spawn((GameplayCamera, Transform::from_xyz(9.0, 9.0, 9.0)));
+        let ada = spawn_player(&mut world, ADA, Vec3::new(1.0, 0.9, 2.0), 0.5);
+        spawn_player(&mut world, BO, Vec3::new(-3.0, 0.9, 4.0), -1.0);
+
+        // Nobody to look through yet: the camera stays put.
+        let camera = camera_after_following(&mut world);
+        assert_eq!(camera.translation, Vec3::splat(9.0));
+
+        // Watching Bo: from Bo's eyes, looking where Bo does.
+        world.resource_mut::<Watched>().0 = Some(BO);
+        let camera = camera_after_following(&mut world);
+        assert_eq!(camera.translation, Vec3::new(-3.0, 0.9, 4.0) + eye);
+        assert!(camera.rotation.angle_between(look_rotation(-1.0, 0.2)) < 1e-3);
+
+        // Playing as Ada: from Ada's eyes, looking along this peer's own look angles.
+        world.resource_mut::<Watched>().0 = None;
+        world
+            .entity_mut(ada)
+            .insert(InputMarker::<ShooterInput>::default());
+        world.resource_mut::<LookAngles>().set(1.5, -0.3);
+        let camera = camera_after_following(&mut world);
+        assert_eq!(camera.translation, Vec3::new(1.0, 0.9, 2.0) + eye);
+        assert!(camera.rotation.angle_between(look_rotation(1.5, -0.3)) < 1e-3);
+    }
+
+    #[test]
+    fn score_line_is_yours_or_the_watched_players() {
+        let entry = |player, name: &str, knockouts| ScoreEntry {
+            player,
+            name: name.into(),
+            color: 0,
+            knockouts,
+            deaths: 0,
+        };
+        let board = Scoreboard {
+            entries: vec![entry(ADA, "Ada", 4), entry(BO, "Bo", 7)],
+        };
+        let spectator = PeerId::Netcode(3);
+        assert_eq!(
+            score_line(&board, Some(ADA), Watched(None), 10),
+            "You: 4 / 10"
+        );
+        assert_eq!(
+            score_line(&board, Some(spectator), Watched(Some(BO)), 10),
+            "Bo: 7 / 10"
+        );
+        assert_eq!(score_line(&board, Some(spectator), Watched(None), 10), "");
+    }
+
+    #[test]
+    fn switch_hint_names_the_bound_controls() {
+        let left = ControlAction::new(Minigame::Shooter3d, Verb::Left);
+        let right = ControlAction::new(Minigame::Shooter3d, Verb::Right);
+        let mut controls = Controls::default();
+        assert_eq!(switch_hint(&controls), "A / D: switch player");
+
+        controls.bind(right, 0, Control::Key(KeyCode::KeyK));
+        while controls.clear(left, 0).is_some() {}
+        assert_eq!(switch_hint(&controls), "K: switch player");
+
+        while controls.clear(right, 0).is_some() {}
+        assert_eq!(switch_hint(&controls), "");
+    }
 
     #[test]
     fn sync_display_settings_updates_camera_fov_and_light_shadows() {

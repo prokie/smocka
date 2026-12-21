@@ -730,7 +730,8 @@ pub mod actions {
 }
 
 /// Local only: the active minigame's [`Controls`], read by that minigame's input buffer each tick.
-/// Spawned on every peer while playing; a spectator's is never read.
+/// Spawned on every peer while playing. A spectator's is only read in 3D Shooter, to switch between
+/// players (see [`spectate`](crate::minigames::shooter3d::spectate)).
 #[derive(Component)]
 struct MinigameControls;
 

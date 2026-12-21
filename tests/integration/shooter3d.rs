@@ -1,13 +1,13 @@
 //! 3D Shooter integration tests: starting the arena, player spawning/replication, walking,
 //! jumping, look angles, firing, damage, knockouts, respawning, spawn shield, settings, winning
-//! by knockouts, ending on time, and abandoning.
+//! by knockouts, ending on time, watching, and abandoning.
 
 use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
 
 use avian3d::prelude::{Physics, PhysicsTime, Position, RigidBody};
 use bevy::prelude::*;
-use lightyear::prelude::{Interpolated, PeerId, Predicted};
+use lightyear::prelude::{Client, Connected, Interpolated, LocalId, PeerId, Predicted};
 use smocka::minigames::Minigame;
 use smocka::minigames::countdown::StartTick;
 use smocka::minigames::outcome::MinigameResult;
@@ -18,13 +18,14 @@ use smocka::minigames::shooter3d::body::{
 };
 use smocka::minigames::shooter3d::config::MAX_HEALTH;
 use smocka::minigames::shooter3d::round::{RoundClock, Scoreboard, Shooter3dRules};
-use smocka::minigames::shooter3d::shots::LocalHitConfirmed;
+use smocka::minigames::shooter3d::shots::{LocalHitConfirmed, PaintBall};
+use smocka::minigames::shooter3d::spectate::Watched;
 use smocka::minigames::shooter3d::{
     KNOCKOUTS_TO_WIN_SETTING, LookAngles, PHASE, TIME_LIMIT_SETTING,
 };
 use smocka::session::SessionPhase;
 
-use crate::common::{TestApp, connected_pair, update_until};
+use crate::common::{TestApp, connected_pair, update_for, update_until};
 
 fn arena_colliders(app: &mut TestApp) -> usize {
     app.0
@@ -152,6 +153,44 @@ fn release_mouse(app: &mut TestApp, button: MouseButton) {
         .world_mut()
         .resource_mut::<ButtonInput<MouseButton>>()
         .release(button);
+}
+
+/// The peer `app` is in its session.
+fn own_id(app: &mut TestApp) -> Option<PeerId> {
+    app.0
+        .world_mut()
+        .query_filtered::<&LocalId, (With<Client>, With<Connected>)>()
+        .iter(app.0.world())
+        .next()
+        .map(|id| id.0)
+}
+
+/// Who `app` watches, or `None` if it plays.
+fn watched(app: &TestApp) -> Option<PeerId> {
+    app.0.world().resource::<Watched>().0
+}
+
+/// The players whose paint balls are in flight, as `app` sees it.
+fn paint_ball_shooters(app: &mut TestApp) -> Vec<PeerId> {
+    app.0
+        .world_mut()
+        .query::<&PaintBall>()
+        .iter(app.0.world())
+        .map(|ball| ball.shooter)
+        .collect()
+}
+
+/// Join `host`'s round as a new peer, once it sees all `players` shooters and watches one.
+fn watcher_joins(host: &mut TestApp, others: &mut [&mut TestApp], players: usize) -> TestApp {
+    let mut watcher = TestApp::join(host.host_addr());
+    let mut apps = vec![&mut watcher, host];
+    apps.extend(others.iter_mut().map(|app| &mut **app));
+    update_until(&mut apps, |apps| {
+        apps[0].phase() == Some(PHASE)
+            && shooters(apps[0]).len() == players
+            && watched(apps[0]).is_some()
+    });
+    watcher
 }
 
 /// Place host and joiner 6 m apart in the open north lane (`z = -9.5`) with the joiner aimed
@@ -471,4 +510,104 @@ fn host_settings_set_knockout_target_and_time_limit_for_both_peers() {
         // 4 minutes at 128 Hz = 30,720 ticks.
         assert_eq!(clock.end_tick - start.0, 4 * 60 * 128);
     }
+}
+
+#[test]
+fn a_late_joiner_watches_the_players_and_switches_between_them() {
+    let (mut host, mut client) = shooter3d_pair_with(Shooter3dRules {
+        countdown: Duration::ZERO,
+        knockouts_to_win_override: Some(1),
+        ..default()
+    });
+    let mut watcher = watcher_joins(&mut host, &mut [&mut client], 2);
+
+    // The watcher only sees the players: it has no shooter, and simulates nobody's.
+    for (owner, _, _, _, predicted, has_body) in shooters(&mut watcher) {
+        assert!(!predicted && !has_body, "{owner:?}");
+    }
+    assert_eq!(shooters(&mut host).len(), 2);
+    assert_eq!(watched(&host), None);
+    assert_eq!(watched(&client), None);
+
+    // Strafe right, Fire and Strafe left each switch once per press, however long they're held.
+    let first = watched(&watcher).unwrap();
+    assert!(hosts(first), "the host has the first seat, not {first:?}");
+    let mut all = [&mut watcher, &mut host, &mut client];
+    hold(all[0], KeyCode::KeyD);
+    update_until(&mut all, |apps| watched(apps[0]).is_some_and(joiners));
+    update_for(&mut all, Duration::from_millis(100));
+    assert!(watched(all[0]).is_some_and(joiners));
+    release(all[0], KeyCode::KeyD);
+
+    hold_mouse(all[0], MouseButton::Left);
+    update_until(&mut all, |apps| watched(apps[0]).is_some_and(hosts));
+    update_for(&mut all, Duration::from_millis(100));
+    assert!(watched(all[0]).is_some_and(hosts));
+    // Fire only switched players: a watcher can't shoot.
+    assert!(
+        all.iter_mut()
+            .all(|app| paint_ball_shooters(app).is_empty())
+    );
+    release_mouse(all[0], MouseButton::Left);
+
+    hold(all[0], KeyCode::KeyA);
+    update_until(&mut all, |apps| watched(apps[0]).is_some_and(joiners));
+    release(all[0], KeyCode::KeyA);
+
+    // It sees the joiner's shots and the host's health, and follows the round to its result.
+    line_up_joiner_shot(&mut host, &mut client);
+    hold_mouse(&mut client, MouseButton::Left);
+    let mut all = [&mut watcher, &mut host, &mut client];
+    update_until(&mut all, |apps| {
+        paint_ball_shooters(apps[0]).into_iter().any(joiners)
+    });
+    update_until(&mut all, |apps| {
+        health_of(apps[0], hosts).is_some_and(|health| health < MAX_HEALTH)
+    });
+    update_until(&mut all, |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Results) && result(app).is_some())
+    });
+    let result = result(&mut watcher).unwrap();
+    assert_eq!(result.placements.len(), 2, "the watcher isn't placed");
+    assert_eq!(watched(&watcher), None);
+}
+
+#[test]
+fn a_watcher_moves_on_when_the_player_they_watch_leaves() {
+    let (mut host, mut client, addr) = connected_pair();
+    let mut third = TestApp::join(addr);
+    host.0.world_mut().insert_resource(Shooter3dRules {
+        countdown: Duration::ZERO,
+        ..default()
+    });
+    update_until(&mut [&mut host, &mut client, &mut third], |apps| {
+        apps[0].players() == 3
+    });
+    host.start_minigame(Minigame::Shooter3d);
+    update_until(&mut [&mut host, &mut client, &mut third], |apps| {
+        apps.iter_mut().all(|app| shooters(app).len() == 3)
+    });
+    let mut watcher = watcher_joins(&mut host, &mut [&mut client, &mut third], 3);
+
+    // Watch the last seat: whoever that is, it isn't the host.
+    let mut all = [&mut watcher, &mut host, &mut client, &mut third];
+    hold(all[0], KeyCode::KeyA);
+    update_until(&mut all, |apps| watched(apps[0]).is_some_and(joiners));
+    release(all[0], KeyCode::KeyA);
+    let leaver = watched(&watcher).unwrap();
+
+    let (gone, kept) = if own_id(&mut client) == Some(leaver) {
+        (&mut client, &mut third)
+    } else {
+        (&mut third, &mut client)
+    };
+    assert_eq!(own_id(gone), Some(leaver));
+    gone.leave();
+    update_until(&mut [&mut watcher, &mut host, kept, gone], |apps| {
+        shooters(apps[0]).len() == 2 && watched(apps[0]).is_some_and(hosts)
+    });
+    // Two players are left, so the round goes on.
+    assert_eq!(host.phase(), Some(PHASE));
+    assert_eq!(watcher.phase(), Some(PHASE));
 }

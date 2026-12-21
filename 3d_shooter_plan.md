@@ -47,6 +47,7 @@ The layout mirrors `shootout/`. Every file has a `//!` doc comment.
 - `shots.rs`: firing, `ShotFired`, stepping paint balls, and hit detection via Avian's
   `SpatialQuery` (`cast_ray` / `cast_shape`) with `CollisionLayers`.
 - `round.rs`: the director: health, knockouts, the scoreboard, the clock, the end with placements.
+- `spectate.rs`: which player a spectator watches. Local only.
 - `visuals.rs` (+ `visuals/`): camera, meshes, lights, HUD, effects. Local only.
 - `sounds.rs`: local only.
 
@@ -229,11 +230,13 @@ Notes:
 
 ### Step 5: watching and spectators
 
-- Players beyond `max_players`, and anyone watching, get a camera that follows a player (a key
-  or button cycles through them) with that player's HUD name shown. Reuse `menu/watching.rs`
-  for the "Watching" line.
-- **Tests:** integration: a third peer with `max_players` lowered in a test watches instead of
-  playing.
+- Players beyond `max_players`, and anyone who joins mid-round, see through a player's eyes, with
+  that player's health, status and knockouts on the HUD and their name above the "Watching" line
+  (`menu/watching.rs`, unchanged). Strafe left/right or Fire switches player; if the watched
+  player leaves, it moves on to another.
+- Knocked-out players don't watch others: their camera stays where they went down (step 4).
+- **Tests:** integration: a peer that joins mid-round watches instead of playing, switches
+  players, and moves on when the watched one leaves.
 
 ### Step 6: feel
 
