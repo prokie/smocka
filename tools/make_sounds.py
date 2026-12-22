@@ -3,7 +3,8 @@ thumps.
 
 Each sound is built from sine tones and noise, shaped by a quick fade in and a decay, and saved as
 a 16-bit mono WAV file next to the minigame's art (assets/minigames/<minigame>/), or in
-assets/menu/. The engine sound loops, so it holds a whole number of cycles of every tone in it.
+assets/menu/. The engine sound loops, so it holds a whole number of cycles of every tone in it, and
+noise that loops fades from its end into its start (`looped`).
 Mimic's clips are real recordings fetched by `tools/fetch_mimic_sounds.py` instead, and music
 isn't made here. Run from the repository root:
 
@@ -415,6 +416,86 @@ def dodge_sounds() -> dict[str, Signal]:
     }
 
 
+def looped(seconds: float, smoothing: float, seed: int) -> Signal:
+    """Steady noise that loops without a seam: what comes after its end is faded into its start."""
+    length, fade = round(seconds * RATE), round(0.35 * RATE)
+    clamped_smoothing = max(0.0, min(0.999, smoothing))
+    rng = random.Random(seed)
+    level = 0.0
+    raw: Signal = []
+    for _ in range(length + fade):
+        level = clamped_smoothing * level + (1.0 - clamped_smoothing) * rng.uniform(-1.0, 1.0)
+        raw.append(level)
+    out = raw[:length]
+    for i in range(fade):
+        # Noise adds up by its power, so this keeps it as loud all the way through.
+        share = i / fade * math.pi / 2.0
+        out[i] = raw[i] * math.sin(share) + raw[length + i] * math.cos(share)
+    peak = max(abs(value) for value in out)
+    return [value / peak for value in out]
+
+
+def swelling(signal: Signal, depth: float, waves: Sequence[tuple[int, float]]) -> Signal:
+    """`signal`, `depth` (0 to 1) quieter and louder in turns. `waves` are how many times each wave
+    does so over the whole signal, and where in it it starts, so it still loops."""
+    length = len(signal)
+    out: Signal = []
+    for i, value in enumerate(signal):
+        wave_sum = sum(math.sin(2.0 * math.pi * (times * i / length + shift)) for times, shift in waves)
+        out.append(value * (1.0 - depth * (0.5 + 0.5 * wave_sum / len(waves))))
+    return out
+
+
+def skiing_sounds() -> dict[str, Signal]:
+    return {
+        # Skis hissing over the snow under the wind. Loops, as loud as you're fast.
+        "skis": mix(
+            scaled(0.42, swelling(looped(3.0, 0.25, seed=61), 0.35, ((5, 0.0), (8, 0.3)))),
+            scaled(0.55, swelling(looped(3.0, 0.93, seed=62), 0.45, ((2, 0.1), (3, 0.6)))),
+        ),
+        # The avalanche: a deep rumble with cracks of snow in it. Loops, as loud as it's near.
+        "rumble": mix(
+            scaled(0.75, swelling(looped(4.0, 0.985, seed=63), 0.4, ((3, 0.0), (7, 0.4)))),
+            scaled(0.30, swelling(looped(4.0, 0.9, seed=64), 0.7, ((9, 0.2), (13, 0.7)))),
+        ),
+        # A quick swish as skis leave the snow.
+        "jump": mix(
+            scaled(0.6, noise(0.2, 0.07, smoothing=0.5, seed=65)),
+            scaled(0.35, tone(240.0, 0.18, 0.07, SOFT, glide=1.8, bright_decay=0.03)),
+        ),
+        # A soft thump and a spray of snow.
+        "land": mix(
+            scaled(0.7, noise(0.3, 0.09, smoothing=0.7, seed=66)),
+            tone(120.0, 0.16, 0.045, SOFT, glide=0.55, bright_decay=0.02),
+        ),
+        # A knock on wood, then tumbling through the snow.
+        "crash": mix(
+            scaled(0.8, tone(210.0, 0.12, 0.03, BRIGHT, glide=0.7, bright_decay=0.015)),
+            scaled(0.9, tone(85.0, 0.25, 0.07, SOFT, glide=0.5, bright_decay=0.03)),
+            scaled(0.75, noise(0.5, 0.16, smoothing=0.75, seed=67)),
+            at(0.2, scaled(0.45, noise(0.3, 0.09, smoothing=0.85, seed=68))),
+            at(0.42, scaled(0.3, noise(0.3, 0.09, smoothing=0.85, seed=69))),
+        ),
+        # Two bright notes and a rush of air through a gate.
+        "boost": mix(
+            scaled(0.5, noise(0.45, 0.18, smoothing=0.5, seed=70)),
+            scaled(0.6, tone(G5, 0.14, 0.06, SOFT, bright_decay=0.03)),
+            at(0.07, scaled(0.6, tone(D6, 0.3, 0.12, SOFT, bright_decay=0.05))),
+        ),
+        # Padded jackets knocking together.
+        "bump": mix(
+            noise(0.14, 0.035, smoothing=0.9, seed=71),
+            scaled(0.7, tone(130.0, 0.14, 0.04, SOFT, glide=0.6, bright_decay=0.02)),
+        ),
+        # Over the line: a rising arpeggio with sleigh bells on top.
+        "finish": mix(
+            *(at(0.09 * i, tone(note, 0.2, 0.09, BRIGHT, bright_decay=0.04)) for i, note in enumerate((G5, C6, E6))),
+            at(0.27, tone(2.0 * G5, 0.7, 0.32, BRIGHT, bright_decay=0.1)),
+            *(at(0.27 + 0.11 * i, scaled(0.18, noise(0.07, 0.02, smoothing=0.0, seed=72 + i))) for i in range(4)),
+        ),
+    }
+
+
 SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "two_player_pong": pong_sounds,
     ASSETS / "racing": racing_sounds,
@@ -422,6 +503,7 @@ SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "sumo": sumo_sounds,
     ASSETS / "curvefever": curvefever_sounds,
     ASSETS / "dodge": dodge_sounds,
+    ASSETS / "skiing": skiing_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

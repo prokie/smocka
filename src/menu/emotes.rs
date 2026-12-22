@@ -43,6 +43,7 @@ use crate::minigames::shooter3d::body::{Health, Shooter};
 use crate::minigames::shooter3d::config::PLAYER_HEIGHT;
 use crate::minigames::shooter3d::spectate::Viewpoint;
 use crate::minigames::shootout::gunner::Gunner;
+use crate::minigames::skiing::skier::Skier;
 use crate::minigames::sumo::wrestler::SumoWrestler;
 use crate::minigames::two_player_pong::paddles::Paddle as PongPaddle;
 use crate::players::player_color;
@@ -110,6 +111,8 @@ const DODGER_BUBBLE_HEIGHT: f32 = dodge::config::PLAYER_HEIGHT + 1.3;
 const SUMO_BUBBLE_HEIGHT: f32 = 1.65;
 /// How high above a 3D Racing car the bubble sits.
 const RACING_BUBBLE_HEIGHT: f32 = 0.95;
+/// How high above a skier's skis the bubble sits, clear of the name tag.
+const SKIER_BUBBLE_HEIGHT: f32 = 2.6;
 
 /// Where the emote feed starts from the top, and where it does in 3D Shooter: below the kill feed.
 const FEED_TOP: Val = Val::Px(56.0);
@@ -424,6 +427,7 @@ pub(super) struct HeadBubbles<'w, 's> {
     dodgers: Query<'w, 's, (Entity, &'static Dodger, &'static Transform)>,
     sumo_wrestlers: Query<'w, 's, (Entity, &'static SumoWrestler, &'static Transform)>,
     racing_cars: Query<'w, 's, (Entity, &'static Car, &'static Transform)>,
+    skiers: Query<'w, 's, (Entity, &'static Skier, &'static Transform)>,
     existing: Query<'w, 's, (Entity, &'static HeadEmoteBubble)>,
     meshes: Option<ResMut<'w, Assets<Mesh>>>,
     materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
@@ -458,7 +462,17 @@ impl HeadBubbles<'_, '_> {
                 .find(|(_, car, _)| car.owner == player)
                 .map(|(entity, _, at)| (entity, at.translation, RACING_BUBBLE_HEIGHT))
         };
-        shooter.or_else(dodger).or_else(wrestler).or_else(car)
+        let skier = || {
+            self.skiers
+                .iter()
+                .find(|(_, skier, _)| skier.owner == player)
+                .map(|(entity, _, at)| (entity, at.translation, SKIER_BUBBLE_HEIGHT))
+        };
+        shooter
+            .or_else(dodger)
+            .or_else(wrestler)
+            .or_else(car)
+            .or_else(skier)
     }
 
     /// Pop `icon` over `player`'s head in the minigame played in `phase`, replacing the last one.

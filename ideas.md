@@ -88,6 +88,8 @@ every peer can work it out the same way from what it already has.
 - [x] **Sumo**: racing's car bump physics on a round platform that shrinks. Last car on it wins. (Done: see `minigames/sumo.rs`.)
 - [x] **Dodge**: lasers to jump over, cannonballs and bombs to run from, in 3D. Last one standing
       wins. (Done: see `minigames/dodge.rs`.)
+- [x] **Skiing**: a 3D race down a new slope every time, around trees and over ramps, ahead of an
+      avalanche. (Done: see `minigames/skiing.rs`.)
 - [ ] **Pong Royale: a second ball** once three or four are playing, if one feels slow.
 - [ ] **King of the Hill**: Shootout's movement with no guns, just shoving. Points for time spent
       in a zone that moves.

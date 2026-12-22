@@ -9,8 +9,8 @@ use lightyear::prelude::input::native::InputMarker;
 
 use super::characters::CharacterLook;
 use super::feel::Feel;
-use super::model::{Model, Rounded};
 use super::paint::flash_size;
+use crate::minigames::model::{Model, Rounded};
 use crate::minigames::shooter3d::body::{Shooter, ShooterState};
 use crate::minigames::shooter3d::config::WALK_SPEED;
 use crate::minigames::shooter3d::spectate::Watched;

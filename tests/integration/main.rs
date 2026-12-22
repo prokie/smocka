@@ -17,5 +17,6 @@ mod relay;
 mod session;
 mod shooter3d;
 mod shootout;
+mod skiing;
 mod sumo;
 mod tournament;

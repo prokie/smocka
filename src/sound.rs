@@ -183,6 +183,11 @@ impl Sound {
             volume,
         }
     }
+
+    /// Play it at `volume` from now on. For loops that get louder and quieter.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume;
+    }
 }
 
 /// The speeds [`play_varied_sound`] picks from: up to 3% faster or slower, which raises or lowers
@@ -276,10 +281,7 @@ impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<VolumeSettings>();
         app.add_observer(set_starting_volume);
-        app.add_systems(
-            Update,
-            follow_volume_settings.run_if(resource_changed::<VolumeSettings>),
-        );
+        app.add_systems(Update, follow_volume_settings);
     }
 }
 
@@ -295,15 +297,18 @@ fn set_starting_volume(
     }
 }
 
-/// When the settings change, change the volume of every sound already playing. Bevy only applies
-/// the [`GlobalVolume`] as a sound starts, so it's applied here too.
+/// When the settings change, or a sound's own volume, change how loud what's already playing is.
+/// Bevy only applies the [`GlobalVolume`] as a sound starts, so it's applied here too.
 fn follow_volume_settings(
     settings: Res<VolumeSettings>,
     global: Option<Res<GlobalVolume>>,
-    mut playing: Query<(&Sound, &mut AudioSink)>,
+    mut playing: Query<(Ref<Sound>, &mut AudioSink)>,
 ) {
     let global = global.map_or(1.0, |global| global.volume.to_linear());
     for (sound, mut sink) in &mut playing {
+        if !settings.is_changed() && !sound.is_changed() {
+            continue;
+        }
         sink.set_volume(Volume::Linear(
             sound.volume * settings.level(sound.kind) * global,
         ));

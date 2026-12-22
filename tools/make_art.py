@@ -2571,6 +2571,165 @@ def draw_heart() -> None:
     canvas.save(folder / "heart.png")
 
 
+# Skiing: seen from down the slope, unlike the game's own camera, so the thumbnail shows both the
+# skiers and what's behind them.
+SKIING_EYE: Final[Vec3] = (0.6, 2.5, 9.5)
+SKIING_LOOK_AT: Final[Vec3] = (0.0, 2.9, 0.0)
+SKIING_ZOOM: Final[float] = 330.0
+SKIING_GRADE: Final[float] = 0.34  # minigames::skiing::config::GRADE
+SKIING_SKY: Final[RGBA] = (112, 178, 236, 255)
+SKIING_HAZE: Final[RGBA] = (178, 215, 246, 255)
+SKIING_PEAK: Final[RGBA] = (120, 142, 178, 255)
+SKIING_SNOW: Final[RGBA] = (240, 246, 255, 255)
+SKIING_DEEP_SNOW: Final[RGBA] = (212, 226, 246, 255)
+SKIING_TRACK: Final[RGBA] = (186, 206, 236, 255)
+SKIING_AVALANCHE: Final[RGBA] = (250, 252, 255, 255)
+SKIING_AVALANCHE_SHADE: Final[RGBA] = (196, 212, 236, 255)
+SKIING_PINE: Final[RGBA] = (34, 92, 68, 255)
+SKIING_BARK: Final[RGBA] = (92, 62, 42, 255)
+SKIING_RED: Final[RGBA] = (226, 48, 48, 255)
+SKIING_TROUSERS: Final[RGBA] = (42, 48, 74, 255)
+SKIING_GOGGLES: Final[RGBA] = (255, 176, 58, 255)
+
+
+def skiing_project(x: float, up: float, away: float) -> tuple[float, float, float]:
+    """`up` over the snow, `away` up the slope."""
+    return project((x, SKIING_GRADE * away + up, -away), SKIING_EYE, SKIING_LOOK_AT, SKIING_ZOOM)
+
+
+def draw_skiing_tree(canvas: Canvas, x: float, away: float, height: float) -> None:
+    left, bottom, scale = skiing_project(x, 0.0, away)
+    tall, wide = height * scale, height * 0.24 * scale
+    canvas.rect(left - 0.12 * wide, bottom, left + 0.12 * wide, bottom + 0.3 * tall, SKIING_BARK)
+    for base, top, share in ((0.12, 0.55, 1.0), (0.36, 0.78, 0.78), (0.6, 1.0, 0.54)):
+        half, low, high = wide * share, bottom + base * tall, bottom + top * tall
+        canvas.polygon([(left - half, low), (left + half, low), (left, high)], SKIING_PINE, OUTLINE, 1.4)
+        cap = 0.45
+        at = high - cap * (high - low)
+        canvas.polygon([(left - half * cap, at), (left + half * cap, at), (left, high)], SKIING_SNOW)
+
+
+def draw_skiing_skier(
+    canvas: Canvas, x: float, up: float, away: float, tint: tuple[float, float, float], lean: float
+) -> None:
+    """A skier coming towards us, crouching, leaning `lean` of their height to the right. Bigger than
+    life so they show."""
+    feet_x, feet_y, scale = skiing_project(x, up, away)
+    size = 3.0 * scale
+
+    def at(across: float, height: float) -> tuple[float, float]:
+        return feet_x + (across + lean * height) * size, feet_y + height * size
+
+    if up > 0.0:
+        shade_x, shade_y, _ = skiing_project(x, 0.0, away)
+        canvas.ellipse(
+            shade_x - 0.34 * size, shade_y - 0.05 * size, shade_x + 0.34 * size, shade_y + 0.05 * size,
+            SKIING_TRACK, SKIING_TRACK, 0.0,
+        )
+    jacket = (*(round(255 * part) for part in tint), 255)
+    dark = (*(round(170 * part) for part in tint), 255)
+    for side in (-1.0, 1.0):
+        # Skis towards us, their tips up.
+        tip, tail = at(side * 0.20, -0.17), at(side * 0.13, 0.08)
+        canvas.line(*tail, *tip, OUTLINE, 0.105 * size)
+        canvas.line(*tail, *tip, jacket, 0.065 * size)
+        canvas.line(*at(side * 0.12, 0.05), *at(side * 0.17, 0.30), OUTLINE, 0.18 * size)
+        canvas.line(*at(side * 0.12, 0.05), *at(side * 0.17, 0.30), SKIING_TROUSERS, 0.14 * size)
+        canvas.line(*at(side * 0.17, 0.30), *at(side * 0.08, 0.42), SKIING_TROUSERS, 0.16 * size)
+        # Poles, held out and trailing behind.
+        canvas.line(*at(side * 0.36, 0.42), *at(side * 0.52, 0.14), OUTLINE, 0.03 * size)
+    left, bottom = at(-0.20, 0.34)
+    right, top = at(0.20, 0.72)
+    canvas.rect(left, bottom, right, top, jacket, radius=0.15 * size, outline=OUTLINE, width=1.8)
+    for side in (-1.0, 1.0):
+        canvas.line(*at(side * 0.20, 0.63), *at(side * 0.36, 0.42), OUTLINE, 0.15 * size)
+        canvas.line(*at(side * 0.20, 0.63), *at(side * 0.36, 0.42), dark, 0.11 * size)
+        hand_x, hand_y = at(side * 0.36, 0.42)
+        half = 0.06 * size
+        canvas.ellipse(hand_x - half, hand_y - half, hand_x + half, hand_y + half, OUTLINE, OUTLINE, 0.0)
+    head_x, head_y = at(0.0, 0.83)
+    half = 0.17 * size
+    canvas.ellipse(head_x - half, head_y - half, head_x + half, head_y + half, jacket, OUTLINE, 1.8)
+    canvas.rect(
+        head_x - 0.8 * half, head_y - 0.42 * half, head_x + 0.8 * half, head_y + 0.28 * half,
+        SKIING_GOGGLES, radius=0.3 * half, outline=OUTLINE, width=1.5,
+    )
+
+
+def draw_skiing_thumbnail() -> None:
+    """Four skiers racing down between the trees, one of them in the air, with an avalanche behind."""
+    canvas = Canvas(VIEW_W, VIEW_H, SKIING_SKY, supersample=2)
+    far = 46.0
+    ridge = skiing_project(0.0, 0.0, far)[1]
+    canvas.rect(-VIEW_W / 2, ridge - 20.0, VIEW_W / 2, ridge + 46.0, SKIING_HAZE)
+    for x, height, half in ((-265.0, 92.0, 120.0), (-120.0, 62.0, 100.0), (118.0, 70.0, 104.0), (262.0, 104.0, 128.0)):
+        top = ridge + height
+        canvas.polygon([(x - half, ridge - 5.0), (x + half, ridge - 5.0), (x, top)], SKIING_PEAK)
+        cap = 0.42
+        low = top - cap * (height + 5.0)
+        teeth = [(x + cap * half * share, low + dip) for share, dip in ((1.0, 0.0), (0.45, 9.0), (0.0, -4.0), (-0.45, 8.0))]
+        canvas.polygon([(x - cap * half, low), (x, top), *teeth], SKIING_SNOW)
+
+    def strip(x0: float, x1: float, fill: RGBA) -> None:
+        near = -5.5
+        corners = [(x0, near), (x1, near), (x1, far), (x0, far)]
+        canvas.polygon([skiing_project(x, 0.0, away)[:2] for x, away in corners], fill)
+
+    canvas.rect(-VIEW_W / 2, -VIEW_H / 2, VIEW_W / 2, ridge, SKIING_DEEP_SNOW)
+    strip(-9.0, 9.0, SKIING_SNOW)
+
+    # The avalanche, over the top and down towards them: shade first, then the snow it's under.
+    puffs = [
+        (-15.0, 40.0, 5.2), (-8.0, 42.0, 6.6), (0.0, 43.0, 7.4), (8.5, 42.0, 6.4), (16.0, 40.0, 5.4),
+        (-20.0, 34.0, 3.6), (-12.5, 34.0, 4.2), (-5.0, 35.0, 4.8), (3.5, 35.0, 4.6), (11.5, 34.0, 4.3), (19.5, 34.0, 3.5),
+        (-15.5, 29.0, 2.6), (-9.0, 29.0, 2.9), (-2.0, 30.0, 3.1), (5.5, 29.5, 3.0), (13.0, 29.0, 2.7),
+    ]
+    for x, away, radius in puffs:
+        middle_x, middle_y, scale = skiing_project(x, radius * 0.55, away)
+        half = radius * scale
+        canvas.ellipse(
+            middle_x - half, middle_y - half, middle_x + half, middle_y + half, SKIING_AVALANCHE_SHADE, OUTLINE, 1.2
+        )
+        half *= 0.86
+        middle_x, middle_y = middle_x - 0.05 * half, middle_y + 0.12 * half
+        canvas.ellipse(
+            middle_x - half, middle_y - half, middle_x + half, middle_y + half, SKIING_AVALANCHE, SKIING_AVALANCHE, 0.0
+        )
+
+    for x, away, height in (
+        (-13.5, 24.0, 7.0), (12.8, 25.0, 7.5), (-17.5, 19.0, 7.5), (16.8, 18.0, 7.0),
+        (-12.6, 15.0, 6.5), (12.6, 13.0, 6.5), (-10.4, 8.0, 5.6), (11.2, 6.5, 5.4),
+    ):  # fmt: skip
+        draw_skiing_tree(canvas, x, away, height)
+
+    # Their tracks, back up the slope to where they came from.
+    skiers = [(-4.6, 0.0, 12.0, 3, -0.14), (5.0, 0.0, 6.0, 2, 0.18), (0.9, 1.5, 5.0, 1, 0.05), (-2.6, 0.0, 1.6, 0, -0.2)]
+    for x, _, away, _, lean in skiers:
+        for ski in (-0.16, 0.16):
+            path = []
+            for step in range(25):
+                back = step / 24
+                sway = lean * 9.0 * math.sin(back * 5.0) * back
+                path.append(skiing_project(x + ski + sway, 0.0, away + back * (28.0 - away))[:2])
+            for start, end in zip(path, path[1:]):
+                canvas.line(*start, *end, SKIING_TRACK, 1.6)
+
+    # A gate around the one in the air.
+    for side in (-1.0, 1.0):
+        foot_x, foot_y, scale = skiing_project(0.9 + side * 2.9, 0.0, 7.5)
+        out = side * 0.95 * scale
+        for pole in (0.0, out):
+            canvas.line(foot_x + pole, foot_y, foot_x + pole, foot_y + 2.1 * scale, SKIING_RED, 0.09 * scale)
+        canvas.rect(foot_x, foot_y + 1.0 * scale, foot_x + out, foot_y + 2.0 * scale, SKIING_RED, outline=OUTLINE, width=1.4)
+        canvas.rect(foot_x, foot_y + 1.36 * scale, foot_x + out, foot_y + 1.64 * scale, SKIING_SNOW)
+
+    for x, up, away, tint, lean in skiers:
+        draw_skiing_skier(canvas, x, up, away, PLAYER_TINTS[tint], lean)
+    folder = ASSETS / "skiing"
+    folder.mkdir(parents=True, exist_ok=True)
+    save_thumbnail(canvas.image, folder / "thumbnail.png")
+
+
 def main() -> None:
     for track in TRACKS:
         draw_track(track)
@@ -2607,6 +2766,7 @@ def main() -> None:
     draw_curvefever_thumbnail()
     draw_shooter3d_thumbnails()
     draw_dodge_thumbnail()
+    draw_skiing_thumbnail()
     draw_gear()
     draw_leaf()
     draw_frond()

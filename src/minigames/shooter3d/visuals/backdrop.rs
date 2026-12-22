@@ -14,8 +14,8 @@ use bevy::prelude::*;
 use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
-use super::model::{Model, Rounded};
 use super::scenery::{SKY_BRIGHTNESS, look};
+use crate::minigames::model::{Model, Rounded};
 use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::arena::ArenaId;
 use crate::minigames::shooter3d::config::{ARENA_HALF_X, ARENA_HALF_Z};

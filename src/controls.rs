@@ -8,8 +8,9 @@
 //! [`RoyaleInput`](crate::minigames::pong_royale::RoyaleInput),
 //! [`SumoInput`](crate::minigames::sumo::SumoInput),
 //! [`CurveInput`](crate::minigames::curvefever::CurveInput),
-//! [`DodgeInput`](crate::minigames::dodge::DodgeInput)) and sends that to the host, so
-//! the network never sees which controls anyone uses.
+//! [`DodgeInput`](crate::minigames::dodge::DodgeInput),
+//! [`SkiInput`](crate::minigames::skiing::SkiInput)) and sends that to the host, so the network
+//! never sees which controls anyone uses.
 //!
 //! Players change them on the main menu's Controls screen, and they're remembered between launches
 //! (see [`Controls::load`]).

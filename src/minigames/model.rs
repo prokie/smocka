@@ -1,6 +1,6 @@
-//! Builds 3D Shooter's players, guns and backdrops out of simple rounded shapes. A [`Model`] is any
-//! number of shapes in any colours, drawn as one mesh: the colours are at its corners, so models
-//! can share one white material.
+//! Builds things in the 3D minigames out of simple rounded shapes: 3D Shooter's players, guns and
+//! backdrops, and Skiing's skiers and forest. A [`Model`] is any number of shapes in any colours,
+//! drawn as one mesh: the colours are at its corners, so models can share one white material.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -35,7 +35,7 @@ impl Model {
             points(Mesh::ATTRIBUTE_NORMAL),
             shape.indices(),
         ) else {
-            error!("A 3D Shooter model has a shape without corners, normals or triangles");
+            error!("A model has a shape without corners, normals or triangles");
             return;
         };
         let first = self.positions.len() as u32;
@@ -109,6 +109,14 @@ impl Model {
                 color.green * light.green,
                 color.blue * light.blue,
             );
+        }
+    }
+
+    /// Mix `color` into it, as much as `amount` says at each corner, from 0 to 1: haze painted on
+    /// things far away.
+    pub(super) fn fade_to(&mut self, color: LinearRgba, amount: impl Fn(Vec3) -> f32) {
+        for (position, own) in self.positions.iter().zip(&mut self.colors) {
+            *own = own.mix(&color, amount(*position)).with_alpha(1.0);
         }
     }
 

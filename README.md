@@ -89,6 +89,11 @@ that minigame's, and its **Defaults** button resets only those.
 - **Dodge:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump. Jump over
   the laser arms and the cannonballs, and run from the marked lanes and circles before something
   lands on them. The host picks how many hearts everyone has and which hazards come.
+- **Skiing:** `A` / `D` / `←` / `→` / left stick turn, `W` / `↑` / right trigger tuck (faster, but
+  turns wider), `S` / `↓` / left trigger brake, `Space` / gamepad `A` jump. Gates and ramps boost
+  you, deep snow slows you down, and logs can be jumped. First down wins, and the avalanche buries
+  whoever it catches. The host picks how long the run is, how much is in the way, and whether
+  there's an avalanche. Every run is on a new slope.
 - **Mimic:** no controls, just a microphone (the system's default input). Listen to the sound,
   then copy it when the screen says *Mimic it now!*. Bars show how loud the sound is over time,
   after half a second of quiet: while you record, a line sweeps across them and your own bars
@@ -149,12 +154,17 @@ walls (`backdrop.rs`).
 Dodge's arena is built in code too (`src/minigames/dodge/visuals.rs`): its only art is
 `dodge/heart.png`, in white, for the HUD.
 
+Everything in Skiing is built in code (`src/minigames/skiing/visuals/`), so its only art is the
+thumbnail.
+
 ## Sound
 
 Sounds are 16-bit WAV files next to each minigame's art in `assets/minigames/<minigame>/`, plus
 `assets/minigames/minigame_won.wav` for the jingle when any minigame is won. To replace one,
 overwrite the WAV with the same name. `racing/engine.wav` loops, and the game plays it faster the
 faster your car goes, so it should be a short, steady hum that loops without a click.
+`skiing/skis.wav` and `skiing/rumble.wav` (the avalanche) loop too, and get louder with speed and as
+the avalanche gets closer.
 
 The placeholders come from `python3 tools/make_sounds.py`, which needs nothing outside Python's
 standard library.

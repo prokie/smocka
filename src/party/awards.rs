@@ -42,6 +42,7 @@ pub struct PlayerStats {
     pub runner_ups: u32,
     pub won_final_round: bool,
     pub bumps: u32,
+    pub crashes: u32,
     pub sumo_dashes: u32,
     pub shots_fired: u32,
     pub shots_hit: u32,
@@ -81,12 +82,17 @@ impl PartyStats {
         }
     }
 
-    /// Record a car-to-car bump between `a` and `b` in Racing or Sumo.
+    /// Record a bump between `a` and `b` in Racing, Sumo or Skiing.
     pub fn record_bump(&mut self, a: PeerId, b: PeerId) {
         self.entry(a).bumps += 1;
         if b != a {
             self.entry(b).bumps += 1;
         }
+    }
+
+    /// Record a skier running into a tree, a rock or a log in Skiing.
+    pub fn record_crash(&mut self, player: PeerId) {
+        self.entry(player).crashes += 1;
     }
 
     /// Record a Ram Dash in Sumo.
@@ -180,7 +186,7 @@ impl PartyStats {
             ));
         }
 
-        // 2. Bully: most bumps across Racing and Sumo (at least 3).
+        // 2. Bully: most bumps across Racing, Sumo and Skiing (at least 3).
         if let Some((player, bumps)) = best_by(&sorted, |p| stats_of(p).bumps, 3) {
             candidates.push(award("Bully", format!("{bumps} bumps"), player));
         }
@@ -219,12 +225,21 @@ impl PartyStats {
             ));
         }
 
-        // 9. Salty: most Spicy emotes (at least 3).
+        // 9. Tree Hugger: ran into the most things in Skiing (at least 3).
+        if let Some((player, crashes)) = best_by(&sorted, |p| stats_of(p).crashes, 3) {
+            candidates.push(award(
+                "Tree Hugger",
+                format!("Fell {crashes} times skiing"),
+                player,
+            ));
+        }
+
+        // 10. Salty: most Spicy emotes (at least 3).
         if let Some((player, salt)) = best_by(&sorted, |p| stats_of(p).salt_emotes, 3) {
             candidates.push(award("Salty", format!("{salt} spicy emotes"), player));
         }
 
-        // 10. Trigger Happy: most paint balls fired (at least 10, distinct from Sharpshooter).
+        // 11. Trigger Happy: most paint balls fired (at least 10, distinct from Sharpshooter).
         if let Some((player, fired)) = best_by(
             &sorted,
             |p| {
@@ -243,12 +258,12 @@ impl PartyStats {
             ));
         }
 
-        // 11. Chatterbox: most total quick emotes (at least 4).
+        // 12. Chatterbox: most total quick emotes (at least 4).
         if let Some((player, emotes)) = best_by(&sorted, |p| stats_of(p).emotes_sent, 4) {
             candidates.push(award("Chatterbox", format!("{emotes} emotes"), player));
         }
 
-        // 12. Clutch Finisher: won the final round of the party.
+        // 13. Clutch Finisher: won the final round of the party.
         if let Some(player) = sorted.iter().copied().find(|p| stats_of(p).won_final_round) {
             candidates.push(award(
                 "Clutch Finisher",
@@ -257,7 +272,7 @@ impl PartyStats {
             ));
         }
 
-        // 13. Always the Bridesmaid: most 2nd-place finishes (at least 2).
+        // 14. Always the Bridesmaid: most 2nd-place finishes (at least 2).
         if let Some((player, seconds)) = best_by(&sorted, |p| stats_of(p).runner_ups, 2) {
             candidates.push(award(
                 "Silver Collector",
@@ -266,7 +281,7 @@ impl PartyStats {
             ));
         }
 
-        // 14. Dominator: most round wins (at least 2).
+        // 15. Dominator: most round wins (at least 2).
         if let Some((player, wins)) = best_by(&sorted, |p| stats_of(p).rounds_won, 2) {
             candidates.push(award("Dominator", format!("Won {wins} rounds"), player));
         }
@@ -404,5 +419,23 @@ mod tests {
         assert!(titles.contains(&"Salty"), "{titles:?}");
         assert!(titles.contains(&"Clutch Finisher"), "{titles:?}");
         assert!(titles.contains(&"Silver Collector") || titles.contains(&"Chatterbox"));
+    }
+
+    #[test]
+    fn whoever_falls_most_while_skiing_hugs_trees() {
+        let (ada, bo) = (player(1, "Ada"), player(2, "Bo"));
+        let mut stats = PartyStats::default();
+        for _ in 0..2 {
+            stats.record_crash(ada.id);
+            stats.record_crash(bo.id);
+        }
+        let players = [ada, bo.clone()];
+        assert!(stats.pick_awards(&players).is_empty());
+        stats.record_crash(bo.id);
+        let awards = stats.pick_awards(&players);
+        assert_eq!(awards.len(), 1);
+        assert_eq!(awards[0].title, "Tree Hugger");
+        assert_eq!(awards[0].detail, "Fell 3 times skiing");
+        assert_eq!(awards[0].player, bo.id);
     }
 }

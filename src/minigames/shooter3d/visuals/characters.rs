@@ -13,9 +13,9 @@ use bevy::render::render_resource::Face;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
 use super::gun::{Muzzle, gun_model, muzzle, view_gun_material};
-use super::model::{Model, Rounded, surface};
 use super::paint::{flash_size, glowing_paint};
 use crate::avatars::AVATARS;
+use crate::minigames::model::{Model, Rounded, surface};
 use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::body::{Health, Shooter, ShooterState, SpawnShield};
 use crate::minigames::shooter3d::config::{PLAYER_HEIGHT, WALK_SPEED};

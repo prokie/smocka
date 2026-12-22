@@ -11,7 +11,6 @@ mod characters;
 mod feel;
 mod gun;
 mod kill_feed;
-mod model;
 mod paint;
 mod scenery;
 mod splats;
