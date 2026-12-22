@@ -2,7 +2,8 @@
 //! their colour and is theirs alone while there are colours enough to go round. Each is drawn in
 //! two layers: a body in white and grey that the game tints in the player's colour, and a face
 //! drawn as it is. Every avatar has the same [`MOUTH_IMAGE`] over that, at [`MOUTH_OFFSET`], which
-//! a minigame can open and close. The images are made by `tools/make_art.py`.
+//! a minigame can open and close. The images are made by `tools/make_art.py`. 3D Shooter has a 3D
+//! figure of each, in `shooter3d/visuals/characters.rs`.
 
 use bevy::prelude::*;
 

@@ -57,7 +57,7 @@ every peer can work it out the same way from what it already has.
       hits.
 - [ ] **Cover that breaks** as paint hits it.
 - [ ] **Third-person camera** as a display option.
-- [ ] **Models** in place of the capsules.
+- [x] **Models** in place of the capsules. (Done: see `minigames/shooter3d/visuals/characters.rs`.)
 
 ## Dodge
 

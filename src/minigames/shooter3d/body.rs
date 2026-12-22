@@ -435,7 +435,7 @@ type TrackedLives<'w, 's> = Query<
 >;
 
 /// Clear Lightyear's visual-correction offset whenever a shooter respawns (`life` increments) so
-/// its camera or capsule snaps cleanly to the new spawn, re-seed local [`LookAngles`] to face the
+/// its camera or body snaps cleanly to the new spawn, re-seed local [`LookAngles`] to face the
 /// arena centre from the new spawn point, and trigger [`ShooterRespawned`].
 fn snap_on_respawn(
     mut commands: Commands,

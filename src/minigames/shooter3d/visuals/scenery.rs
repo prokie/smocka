@@ -8,6 +8,7 @@
 use std::f32::consts::{PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
+use bevy::camera::Exposure;
 use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -35,7 +36,7 @@ const BASE_SHADE: f32 = 0.62;
 const HAZE_DENSITY: f32 = 0.009;
 /// How bright the sky and the haze are, as a multiple of their colours: drawing them on the screen
 /// dulls them.
-const SKY_BRIGHTNESS: f32 = 1.7;
+pub(super) const SKY_BRIGHTNESS: f32 = 1.7;
 /// How far away the sky and the sun are (metres). Anything well past the arena looks the same.
 const SKY_DISTANCE: f32 = 400.0;
 const SUN_DISTANCE: f32 = 380.0;
@@ -49,7 +50,7 @@ const SHADOW_DISTANCE: f32 = 45.0;
 const SHARP_SHADOW_DISTANCE: f32 = 9.0;
 
 /// An arena's colours and light. `tools/make_art.py` has about the same colours for its thumbnail.
-struct ArenaLook {
+pub(super) struct ArenaLook {
     /// The sky overhead, and at the horizon. The haze is the horizon's colour.
     zenith: Color,
     horizon: Color,
@@ -149,12 +150,22 @@ const PYRAMID_LOOK: ArenaLook = ArenaLook {
     trim: Color::srgb(0.30, 0.95, 0.85),
 };
 
-const fn look(arena: ArenaId) -> &'static ArenaLook {
+pub(super) const fn look(arena: ArenaId) -> &'static ArenaLook {
     match arena {
         ArenaId::Courtyard => &COURTYARD_LOOK,
         ArenaId::Bridge => &BRIDGE_LOOK,
         ArenaId::Pillars => &PILLARS_LOOK,
         ArenaId::Pyramid => &PYRAMID_LOOK,
+    }
+}
+
+impl ArenaLook {
+    /// How much light falls on something in the open that looks towards `normal`, as the arena's
+    /// lights have it: the sun and the light in the shade. For drawing things without them.
+    pub(super) fn light_on(&self, normal: Vec3) -> LinearRgba {
+        let sun = normal.dot(self.sun_toward.normalize()).max(0.0) * self.sunlight / PI;
+        let light = self.sun.to_linear() * sun + self.shade.to_linear() * self.shade_brightness;
+        light * Exposure::default().exposure()
     }
 }
 
@@ -228,13 +239,7 @@ fn build_scenery(
             brightness: look.shade_brightness,
             ..default()
         },
-        DistanceFog {
-            color: (look.horizon.to_linear() * SKY_BRIGHTNESS).into(),
-            falloff: FogFalloff::ExponentialSquared {
-                density: HAZE_DENSITY,
-            },
-            ..default()
-        },
+        haze(look),
     ));
 
     let mut sky = |mesh: Mesh, color: Color, at: Vec3| {
@@ -258,6 +263,19 @@ fn build_scenery(
         (look.sun.to_linear() * SUN_BRIGHTNESS).into(),
         toward_sun * SUN_DISTANCE,
     );
+}
+
+/// Haze that turns everything into the horizon in the distance.
+fn haze(look: &ArenaLook) -> DistanceFog {
+    let color = look.horizon.to_linear() * SKY_BRIGHTNESS;
+    DistanceFog {
+        // Multiplying a colour also multiplies its alpha, which is how much the haze can hide.
+        color: color.with_alpha(1.0).into(),
+        falloff: FogFalloff::ExponentialSquared {
+            density: HAZE_DENSITY,
+        },
+        ..default()
+    }
 }
 
 /// The colour of `look`'s sky towards `direction` (of length 1).
@@ -496,7 +514,7 @@ impl Shape {
 mod tests {
     use bevy::prelude::*;
 
-    use super::{Shape, Surface, arena_shapes, look, sky_color};
+    use super::{SKY_BRIGHTNESS, Shape, Surface, arena_shapes, haze, look, sky_color};
     use crate::minigames::shooter3d::arena::{ArenaId, face_normal};
 
     /// The corners of each triangle of `shape`, as indexes.
@@ -583,8 +601,10 @@ mod tests {
             let look = look(arena);
             // Away from the sun, which lights up the sky around it.
             let away = -look.sun_toward.with_y(0.0).normalize();
-            let sky = sky_color(look, away).to_vec3();
-            assert!(sky.distance(look.horizon.to_linear().to_vec3()) < 1e-3);
+            let sky = sky_color(look, away).to_vec3() * SKY_BRIGHTNESS;
+            let haze = haze(look).color.to_linear();
+            assert!(sky.distance(haze.to_vec3()) < 1e-3);
+            assert!((haze.alpha - 1.0).abs() < 1e-6);
         }
     }
 }

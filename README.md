@@ -138,9 +138,13 @@ covered in `shooter3d/floor.png`, `wall.png`, `crate.png` (cover), `plate.png` (
 `chevrons.png` (ramps) and `stripes.png` (along the top of cover). Those are drawn in white and grey
 and have to repeat without a seam (`wall.png` only sideways): the game tints them with each arena's
 own colours, in `src/minigames/shooter3d/visuals/scenery.rs`. The script draws the thumbnails from
-its own copy of the layouts and about the same colours, so change both and run it again. Dodge's
-arena is built in code too (`src/minigames/dodge/visuals.rs`): its only art is `dodge/heart.png`, in
-white, for the HUD.
+its own copy of the layouts and about the same colours, so change both and run it again. Everything
+else in 3D Shooter is built in code out of simple shapes, in the same folder: the players
+(`characters.rs`, one 3D figure for each avatar), the paint gun (`gun.rs`), and what's beyond the
+walls (`backdrop.rs`).
+
+Dodge's arena is built in code too (`src/minigames/dodge/visuals.rs`): its only art is
+`dodge/heart.png`, in white, for the HUD.
 
 ## Sound
 

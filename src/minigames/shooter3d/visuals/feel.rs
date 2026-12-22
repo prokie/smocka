@@ -1,6 +1,6 @@
-//! What shooting and being shot feel like through the player's eyes: the gun and camera kick when
-//! firing, a red flash at the screen's edges when hit, and on a knockout a moment's freeze and a
-//! shake.
+//! What shooting and being shot feel like through the player's eyes: the camera and the gun (see
+//! [`gun`](super::gun)) kick when firing, a red flash at the screen's edges when hit, and on a
+//! knockout a moment's freeze and a shake.
 //!
 //! Only the view moves. [`LookAngles`](crate::minigames::shooter3d::LookAngles) and the simulation
 //! never see any of it, so it can't spoil anyone's aim for longer than it shows.
@@ -16,8 +16,6 @@ use crate::minigames::shooter3d::spectate::Viewpoint;
 const KICK_TIME: f32 = 0.14;
 /// How far up a shot kicks the camera (radians).
 const KICK_PITCH: f32 = 0.5_f32.to_radians();
-/// How far back a shot kicks the gun (metres).
-const KICK_BACK: f32 = 0.08;
 
 /// How long a full shake takes to settle (seconds).
 const SHAKE_TIME: f32 = 0.5;
@@ -38,13 +36,6 @@ const FLASH_COLOR: Color = Color::srgba(0.85, 0.05, 0.05, 0.75);
 /// (percent of the way to a corner).
 const FLASH_CLEAR_PERCENT: f32 = 40.0;
 
-/// Where the gun rests in front of the camera.
-pub(super) const GUN_REST: Vec3 = Vec3::new(0.26, -0.22, -0.46);
-
-/// Marker on the first-person gun, a child of the camera.
-#[derive(Component)]
-pub(super) struct ViewGun;
-
 /// The red edges of the screen when hit.
 #[derive(Component)]
 struct DamageFlash;
@@ -63,6 +54,11 @@ impl Feel {
     /// Whether the camera should stay exactly as it is.
     pub(super) fn frozen(self) -> bool {
         self.freeze > 0.0
+    }
+
+    /// How much of the last shot's kick is left, from 1 to 0.
+    pub(super) fn kick(self) -> f32 {
+        self.kick
     }
 
     /// How far the camera is turned off where the player looks, `time` seconds into the app.
@@ -103,9 +99,7 @@ impl Plugin for FeelPlugin {
         app.add_observer(settle_on_respawn);
         app.add_systems(
             Update,
-            (fade_feel, (kick_gun, show_flash))
-                .chain()
-                .run_if(in_state(PHASE)),
+            (fade_feel, show_flash).chain().run_if(in_state(PHASE)),
         );
     }
 }
@@ -194,12 +188,6 @@ fn settle_on_respawn(
 
 fn fade_feel(time: Res<Time>, mut feel: ResMut<Feel>) {
     feel.fade(time.delta_secs());
-}
-
-fn kick_gun(feel: Res<Feel>, mut guns: Query<&mut Transform, With<ViewGun>>) {
-    for mut gun in &mut guns {
-        gun.translation = GUN_REST + Vec3::Z * (feel.kick * KICK_BACK);
-    }
 }
 
 fn show_flash(

@@ -1,13 +1,18 @@
-//! Local-only 3D visuals and HUD for 3D Shooter: first-person camera and gun, cursor grab,
-//! opponent capsules with visors, floating name tags, paint balls, crosshair, hit marker, health
-//! bar, round clock, leader line, and hold-`Tab` scoreboard. The arena with its sky and light,
-//! camera kicks and flashes, the kill feed and paint splats have their own files in `visuals/`.
+//! Local-only 3D visuals and HUD for 3D Shooter: first-person camera, cursor grab, floating name
+//! tags, crosshair, hit marker, health bar, round clock, leader line, and hold-`Tab` scoreboard.
+//! The arena with its sky and light, what's beyond its walls, opponents, guns, flying paint and its
+//! splats, camera kicks and flashes, and the kill feed have their own files in `visuals/`.
 //!
 //! Spectators get the same view and HUD through the eyes of the player they watch (see
 //! [`spectate`](super::spectate)), and that player's name.
 
+mod backdrop;
+mod characters;
 mod feel;
+mod gun;
 mod kill_feed;
+mod model;
+mod paint;
 mod scenery;
 mod splats;
 mod tiles;
@@ -15,7 +20,6 @@ mod tiles;
 use std::f32::consts::FRAC_PI_4;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
-use avian3d::prelude::{Position, Rotation};
 use bevy::camera::Hdr;
 use bevy::ecs::system::SystemParam;
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
@@ -26,13 +30,10 @@ use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
 use super::PHASE;
 use super::body::{Health, RespawnAt, Shooter, ShooterState, SpawnShield, look_rotation};
-use super::config::{
-    ARENA_HALF_X, ARENA_HALF_Z, EYE_HEIGHT, MAX_HEALTH, PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH,
-    PLAYER_HEIGHT, PLAYER_RADIUS,
-};
+use super::config::{ARENA_HALF_X, ARENA_HALF_Z, EYE_HEIGHT, MAX_HEALTH, PLAYER_HEIGHT};
 use super::round::{RoundClock, Scoreboard, shooter3d_placements};
 use super::shooter_input::{LookAngles, ShooterInput};
-use super::shots::{LocalHitConfirmed, PaintBall, PaintBallPosition};
+use super::shots::LocalHitConfirmed;
 use super::sounds::Shooter3dSoundsPlugin;
 use super::spectate::Watched;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
@@ -42,22 +43,21 @@ use crate::menu::MenuOverlay;
 use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::outcome::ordinal;
-use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
-use crate::players::{PLAYER_COLORS, local_peer_id, player_color};
-use feel::{Feel, FeelPlugin, GUN_REST, ViewGun};
+use crate::players::{local_peer_id, player_color};
+use backdrop::BackdropPlugin;
+use characters::{Character, CharactersPlugin};
+use feel::{Feel, FeelPlugin};
+use gun::{ViewGunPlugin, view_gun};
 use kill_feed::KillFeedPlugin;
+use paint::PaintPlugin;
 use scenery::SceneryPlugin;
 use splats::PaintSplatsPlugin;
 
 /// Behind everything until the arena is known, and with it the sky.
 const SKY_COLOR: Color = Color::srgb(0.50, 0.76, 0.95);
-const VISOR_COLOR: Color = Color::srgb(0.11, 0.14, 0.20);
-const GUN_COLOR: Color = Color::srgb(0.18, 0.20, 0.24);
 const HUD_BG: Color = Color::srgba(0.08, 0.10, 0.14, 0.72);
 const SCOREBOARD_BG: Color = Color::srgba(0.08, 0.09, 0.13, 0.90);
 
-/// How bright paint balls are, as a multiple of their player's colour.
-const PAINT_BALL_GLOW: f32 = 3.8;
 /// The glow around bright things. Only what's brighter than anything in plain sunlight gets one, so
 /// the rest stays sharp.
 const GLOW: Bloom = Bloom {
@@ -78,22 +78,6 @@ const NAME_TAG_HEIGHT: f32 = PLAYER_HEIGHT * 0.5 + 0.35;
 const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X, 9.0, -ARENA_HALF_Z);
 /// How long the HUD hit marker flashes after a confirmed hit (seconds).
 const HIT_MARKER_DURATION: f32 = 0.18;
-
-/// Marker on opponent [`Shooter`] entities once their 3D capsule mesh and visor have been attached.
-#[derive(Component)]
-struct ShooterVisual;
-
-/// Marker on [`PaintBall`] entities once their 3D sphere mesh has been attached.
-#[derive(Component)]
-struct PaintBallVisual;
-
-/// What paint balls are made of.
-#[derive(Resource)]
-struct PaintBallLook {
-    mesh: Handle<Mesh>,
-    /// One for each of [`PLAYER_COLORS`], so balls of a colour draw together.
-    materials: Vec<Handle<StandardMaterial>>,
-}
 
 /// Floating UI name tag tracking a remote [`Shooter`] entity.
 #[derive(Component)]
@@ -157,7 +141,7 @@ struct HitMarkerState {
     knockout: bool,
 }
 
-/// Spawns the 3D camera, the arena with its sky and light, opponent capsules, paint balls, HUD, and
+/// Spawns the 3D camera, the arena with its sky and light, opponents, paint balls, HUD, and
 /// manages cursor grab while in [`PHASE`]. Kept separate from
 /// [`Shooter3dPlugin`](super::Shooter3dPlugin) so headless tests never touch rendering or windows.
 pub struct Shooter3dVisualsPlugin;
@@ -168,27 +152,17 @@ impl Plugin for Shooter3dVisualsPlugin {
             Shooter3dSoundsPlugin,
             FeelPlugin,
             KillFeedPlugin,
+            CharactersPlugin,
+            ViewGunPlugin,
+            PaintPlugin,
             PaintSplatsPlugin,
             SceneryPlugin,
+            BackdropPlugin,
         ));
         app.init_resource::<HitMarkerState>();
         app.add_observer(on_local_hit_confirmed);
-        app.add_systems(
-            OnEnter(PHASE),
-            (spawn_camera, spawn_hud, prepare_paint_balls),
-        );
-        app.add_systems(
-            OnExit(PHASE),
-            (
-                release_cursor,
-                reset_hit_marker,
-                |mut commands: Commands| commands.remove_resource::<PaintBallLook>(),
-            ),
-        );
-        app.add_systems(
-            FixedFirst,
-            remember_previous_tick::<PaintBallPosition>.run_if(in_state(PHASE)),
-        );
+        app.add_systems(OnEnter(PHASE), (spawn_camera, spawn_hud));
+        app.add_systems(OnExit(PHASE), (release_cursor, reset_hit_marker));
         app.add_systems(
             Update,
             (
@@ -197,10 +171,7 @@ impl Plugin for Shooter3dVisualsPlugin {
                     resource_exists::<DisplaySettings>
                         .and_then(resource_changed::<DisplaySettings>),
                 ),
-                attach_opponent_visuals,
-                sync_opponent_appearance,
-                attach_paint_ball_visuals,
-                sync_paint_ball_transforms,
+                attach_name_tags,
                 update_health_and_status_hud,
                 update_round_hud,
                 update_watched_panel,
@@ -267,21 +238,8 @@ fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWind
     }
 }
 
-fn spawn_camera(
-    mut commands: Commands,
-    display: Option<Res<DisplaySettings>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
+fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
     let display = display.map(|display| *display).unwrap_or_default();
-    let gun_mesh = meshes.add(Cuboid::new(0.10, 0.12, 0.44));
-    let gun_material = materials.add(StandardMaterial {
-        base_color: GUN_COLOR,
-        perceptual_roughness: 0.45,
-        metallic: 0.2,
-        ..default()
-    });
-
     let mut camera = commands.spawn((
         gameplay_camera_3d(PHASE),
         Projection::Perspective(PerspectiveProjection {
@@ -297,15 +255,7 @@ fn spawn_camera(
     if display.glow {
         camera.insert(GLOW);
     }
-    camera.with_children(|camera| {
-        // Simple first-person paint marker box held on the right side of the view.
-        camera.spawn((
-            ViewGun,
-            Mesh3d(gun_mesh),
-            MeshMaterial3d(gun_material),
-            Transform::from_translation(GUN_REST),
-        ));
-    });
+    camera.with_child(view_gun());
 }
 
 /// Apply live changes to [`DisplaySettings::fov_degrees`], [`DisplaySettings::shadows`] and
@@ -888,13 +838,6 @@ type PlayerView = (
     Has<InputMarker<ShooterInput>>,
 );
 
-type ReadyOpponents<'w, 's> = Query<
-    'w,
-    's,
-    (Entity, &'static Shooter),
-    (With<Position>, With<Rotation>, Without<ShooterVisual>),
->;
-
 /// Keep the first-person camera pinned to a player's smoothed eye position. For the local player
 /// it's oriented by the instant local [`LookAngles`], so rollback corrections never jerk the view;
 /// for a player a spectator watches, by where they look. [`Feel`] shakes it on top of that.
@@ -924,52 +867,12 @@ fn follow_viewed_player(
     camera.rotation = looking * feel.turn(time.elapsed_secs_wrapped());
 }
 
-/// Attach a coloured capsule, visor and floating name tag to every remote [`Shooter`] once both
-/// `Position` and `Rotation` have arrived (avoiding a 1-frame flash at the origin on interpolated
-/// peers). The local player's own body is not drawn.
-fn attach_opponent_visuals(
+/// Give every opponent a floating name tag along with their [`Character`].
+fn attach_name_tags(
     mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
-    shooters: ReadyOpponents,
+    characters: Query<(Entity, &Shooter), Added<Character>>,
 ) {
-    let local_owner = local_peer_id(&local_client);
-    for (entity, shooter) in &shooters {
-        if Some(shooter.owner) == local_owner {
-            continue;
-        }
-        let body_color = player_color(shooter.color);
-        let body_mesh = meshes.add(Capsule3d::new(PLAYER_RADIUS, PLAYER_CAPSULE_LENGTH));
-        let body_mat = materials.add(StandardMaterial {
-            base_color: body_color,
-            perceptual_roughness: 0.6,
-            ..default()
-        });
-        let visor_mesh = meshes.add(Cuboid::new(0.50, 0.16, 0.18));
-        let visor_mat = materials.add(StandardMaterial {
-            base_color: VISOR_COLOR,
-            perceptual_roughness: 0.25,
-            ..default()
-        });
-
-        commands
-            .entity(entity)
-            .insert((
-                ShooterVisual,
-                Mesh3d(body_mesh),
-                MeshMaterial3d(body_mat),
-                Visibility::default(),
-            ))
-            .with_children(|body| {
-                // Visor on the `-Z` face (matching yaw = 0 forward).
-                body.spawn((
-                    Mesh3d(visor_mesh),
-                    MeshMaterial3d(visor_mat),
-                    Transform::from_xyz(0.0, EYE_OFFSET_Y, -(PLAYER_RADIUS * 0.82)),
-                ));
-            });
-
+    for (entity, shooter) in &characters {
         commands.spawn((
             NameTag { target: entity },
             Text::new(shooter.name.clone()),
@@ -984,89 +887,6 @@ fn attach_opponent_visuals(
             Visibility::Hidden,
             DespawnOnExit(PHASE),
         ));
-    }
-}
-
-/// What decides how an opponent looks, and what shows it.
-type OpponentAppearance = (
-    &'static Shooter,
-    &'static Health,
-    &'static SpawnShield,
-    &'static MeshMaterial3d<StandardMaterial>,
-    &'static mut Visibility,
-);
-
-/// Hide knocked-out opponents' capsules until they respawn, and give spawn-shielded opponents a
-/// subtle cyan emissive glow so players can see spawn protection. The player a spectator watches
-/// is hidden too: the camera is inside them.
-fn sync_opponent_appearance(
-    timeline: Res<LocalTimeline>,
-    watched: Res<Watched>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut opponents: Query<OpponentAppearance, With<ShooterVisual>>,
-) {
-    let tick = timeline.tick();
-    for (shooter, health, shield, mat_handle, mut visibility) in &mut opponents {
-        *visibility = if health.is_alive() && !watched.sees_through(shooter, false) {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        };
-        if let Some(mut material) = materials.get_mut(&mat_handle.0) {
-            material.emissive = if shield.active(tick) {
-                LinearRgba::new(0.15, 0.55, 0.75, 1.0)
-            } else {
-                LinearRgba::BLACK
-            };
-        }
-    }
-}
-
-fn prepare_paint_balls(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let materials = PLAYER_COLORS
-        .map(|color| {
-            materials.add(StandardMaterial {
-                base_color: (color.to_linear() * PAINT_BALL_GLOW).into(),
-                unlit: true,
-                ..default()
-            })
-        })
-        .into();
-    commands.insert_resource(PaintBallLook {
-        mesh: meshes.add(Sphere::new(PAINT_BALL_RADIUS)),
-        materials,
-    });
-}
-
-/// Attach a bright sphere mesh in the shooter's colour to every newly spawned [`PaintBall`].
-fn attach_paint_ball_visuals(
-    mut commands: Commands,
-    look: Res<PaintBallLook>,
-    balls: Query<(Entity, &PaintBall, &PaintBallPosition), Without<PaintBallVisual>>,
-) {
-    for (entity, ball, position) in &balls {
-        let material = &look.materials[usize::from(ball.color) % look.materials.len()];
-        commands.entity(entity).insert((
-            PaintBallVisual,
-            Mesh3d(look.mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::from_translation(position.0),
-        ));
-    }
-}
-
-/// Smoothly interpolate each [`PaintBall`]'s rendered `Transform` between fixed ticks.
-fn sync_paint_ball_transforms(
-    fixed: Res<Time<Fixed>>,
-    mut balls: Query<Smoothed<PaintBallPosition>, With<PaintBallVisual>>,
-) {
-    let overstep = fixed.overstep_fraction();
-    for (current, previous, mut transform) in &mut balls {
-        transform.translation = smoothed(current, previous, overstep).0;
     }
 }
 
