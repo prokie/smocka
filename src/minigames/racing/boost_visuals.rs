@@ -1,7 +1,11 @@
-//! What boosts look like: the track's boost pads, a flame behind a boosted car, and streaks of
-//! wind beside a car in a slipstream (see [`slipstream`](super::slipstream)). Local to each peer,
-//! from the track's data and the car states it sees, so nothing extra is sent.
+//! What boosts look like in 3D: raised glowing boost pads on the track, flickering exhaust flames
+//! behind a boosted car, and translucent wind streaks beside a car in a slipstream (see
+//! [`slipstream`](super::slipstream)). Local to each peer, from the track's data and the car
+//! states it sees, so nothing extra is sent.
 
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use lightyear::prelude::DisableReplicateHierarchy;
 use lightyear::prelude::input::native::InputMarker;
@@ -11,62 +15,107 @@ use super::RacingInput;
 use super::car::{Car, CarState};
 use super::config::CAR_LENGTH;
 use super::track::TrackId;
+use super::visuals::{WORLD_SCALE, car_rotation, to_world};
 
-const BOOST_PAD_IMAGE: &str = "minigames/racing/boost_pad.png";
-/// Points left, away from the car's nose.
-const FLAME_IMAGE: &str = "minigames/racing/flame.png";
-/// Streaks either side of a car pointing right, trailing off to the left.
-const SLIPSTREAM_IMAGE: &str = "minigames/racing/slipstream.png";
+const PAD_BASE_COLOR: Color = Color::srgb(0.11, 0.14, 0.22);
+const PAD_CHEVRON_COLOR: Color = Color::srgba(1.0, 0.72, 0.18, 0.92);
+const FLAME_COLOR: Color = Color::srgb(1.0, 0.62, 0.14);
+const SLIPSTREAM_COLOR: Color = Color::srgba(0.82, 0.94, 1.0, 0.55);
 
-/// The flame's size in world units. Keep `tools/make_art.py` in step.
-const FLAME_SIZE: Vec2 = Vec2::new(10.0, 7.0);
-/// The streaks' size in world units: wider than a car, so they run beside it. Keep
-/// `tools/make_art.py` in step.
-const SLIPSTREAM_SIZE: Vec2 = Vec2::new(24.0, 16.0);
-/// Where the flame and the streaks are drawn, relative to a car pointing right: the flame just
-/// behind its tail, the streaks along its sides and behind it, both under the car.
-const FLAME_OFFSET: Vec3 = Vec3::new(-CAR_LENGTH / 2.0 - FLAME_SIZE.x / 2.0 + 1.0, 0.0, -0.1);
-const SLIPSTREAM_OFFSET: Vec3 = Vec3::new(-8.0, 0.0, -0.2);
-/// Above the track, under skid marks and cars.
-const BOOST_PAD_Z: f32 = 0.3;
+const PAD_Y: f32 = 0.025;
+const FLAME_OFFSET: Vec3 = Vec3::new(-(CAR_LENGTH * 0.5 + 4.0) * WORLD_SCALE, 0.14, 0.0);
+const STREAK_X: f32 = -0.35;
+const STREAK_Y: f32 = 0.18;
+const STREAK_Z: f32 = 0.36;
+
 /// The flame flickers between this much shorter and longer, this many times a second.
-const FLICKER: f32 = 0.2;
+const FLICKER: f32 = 0.22;
 const FLICKER_HZ: f32 = 9.0;
+const PAD_PULSE_HZ: f32 = 3.2;
 
-/// One of the track's boost pads, drawn.
+/// One of the track's 3D boost pads.
 #[derive(Component)]
-struct BoostPadSprite;
+struct BoostPadVisual;
 
-/// The flame behind a car, shown while it's boosted.
+/// Shared glowing chevron material on boost pads so they pulse together.
+#[derive(Resource)]
+struct BoostAssets {
+    pad_chevron_mat: Handle<StandardMaterial>,
+    flame_mesh: Handle<Mesh>,
+    flame_mat: Handle<StandardMaterial>,
+    streak_mesh: Handle<Mesh>,
+    streak_mat: Handle<StandardMaterial>,
+}
+
+/// The flame cone behind a car, shown while it's boosted.
 #[derive(Component)]
 struct Flame;
 
-/// The streaks beside a car, shown while it's in a slipstream.
+/// The wind streaks beside a car, shown while it's in a slipstream.
 #[derive(Component)]
 struct SlipstreamStreaks;
 
-/// Draws boost pads and boosted cars. Added by
+/// Draws 3D boost pads and boosted cars. Added by
 /// [`RacingVisualsPlugin`](super::RacingVisualsPlugin).
 pub struct BoostVisualsPlugin;
 
 impl Plugin for BoostVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_observer(add_boost_sprites);
+        app.add_systems(OnEnter(PHASE), load_boost_assets);
+        app.add_systems(OnExit(PHASE), |mut commands: Commands| {
+            commands.remove_resource::<BoostAssets>();
+        });
         app.add_systems(
             Update,
-            (spawn_boost_pads, show_boosts, log_own_slipstream).run_if(in_state(PHASE)),
+            (
+                spawn_boost_pads,
+                attach_car_boost_visuals,
+                show_boosts,
+                log_own_slipstream,
+            )
+                .run_if(in_state(PHASE)),
         );
     }
 }
 
-/// Draw the race's boost pads once its [`TrackId`] is known, as with the track's art.
+fn load_boost_assets(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.insert_resource(BoostAssets {
+        pad_chevron_mat: materials.add(StandardMaterial {
+            base_color: PAD_CHEVRON_COLOR,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        }),
+        flame_mesh: meshes.add(Cone::new(0.11, 0.44).mesh().resolution(12)),
+        flame_mat: materials.add(StandardMaterial {
+            base_color: FLAME_COLOR,
+            unlit: true,
+            ..default()
+        }),
+        streak_mesh: meshes.add(Cuboid::new(1.05, 0.03, 0.06)),
+        streak_mat: materials.add(StandardMaterial {
+            base_color: SLIPSTREAM_COLOR,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        }),
+    });
+}
+
+/// Draw the race's 3D boost pads once its [`TrackId`] is known.
 fn spawn_boost_pads(
     track: Option<Single<&TrackId>>,
-    drawn: Query<(), With<BoostPadSprite>>,
-    assets: Res<AssetServer>,
+    assets: Option<Res<BoostAssets>>,
+    drawn: Query<(), With<BoostPadVisual>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
-    let Some(track) = track.map(|track| **track) else {
+    let (Some(track), Some(assets)) = (track.map(|track| **track), assets) else {
         return;
     };
     if !drawn.is_empty() {
@@ -74,52 +123,101 @@ fn spawn_boost_pads(
     }
     let pads = track.track().boost_pads();
     debug!(
-        "Drawing the {} track's {} boost pads",
+        "Drawing the {} track's {} 3D boost pads",
         track.name(),
         pads.len()
     );
+    let base_mat = materials.add(StandardMaterial {
+        base_color: PAD_BASE_COLOR,
+        perceptual_roughness: 0.45,
+        metallic: 0.25,
+        ..default()
+    });
+    let bar_mesh = meshes.add(Cuboid::new(0.32, 0.03, 0.09));
     for pad in pads {
-        commands.spawn((
-            BoostPadSprite,
-            DespawnOnExit(PHASE),
-            Sprite {
-                custom_size: Some(pad.size()),
-                ..Sprite::from_image(assets.load(BOOST_PAD_IMAGE))
-            },
-            Transform::from_translation(pad.center().extend(BOOST_PAD_Z))
-                .with_rotation(Quat::from_rotation_z(pad.heading())),
-        ));
+        let size = pad.size() * WORLD_SCALE;
+        let root = commands
+            .spawn((
+                BoostPadVisual,
+                DespawnOnExit(PHASE),
+                Mesh3d(meshes.add(Cuboid::new(size.x, 0.04, size.y))),
+                MeshMaterial3d(base_mat.clone()),
+                NotShadowCaster,
+                Transform::from_translation(to_world(pad.center(), PAD_Y))
+                    .with_rotation(car_rotation(pad.heading())),
+            ))
+            .id();
+
+        // Three glowing chevron arrows pointing along +X.
+        for offset_x in [-0.36_f32, 0.0, 0.36] {
+            for side in [-1.0_f32, 1.0] {
+                commands.spawn((
+                    Mesh3d(bar_mesh.clone()),
+                    MeshMaterial3d(assets.pad_chevron_mat.clone()),
+                    NotShadowCaster,
+                    Transform::from_xyz(offset_x, 0.025, side * 0.115)
+                        .with_rotation(Quat::from_rotation_y(side * FRAC_PI_4)),
+                    ChildOf(root),
+                ));
+            }
+        }
     }
 }
 
-/// Give each car a flame and streaks, hidden until it's boosted or in a slipstream. Every peer
-/// draws its own, so the host doesn't replicate them with the car.
-fn add_boost_sprites(trigger: On<Add<Car>>, assets: Res<AssetServer>, mut commands: Commands) {
-    commands.entity(trigger.entity).with_children(|car| {
-        car.spawn((
-            Flame,
-            DisableReplicateHierarchy,
-            Sprite {
-                custom_size: Some(FLAME_SIZE),
-                ..Sprite::from_image(assets.load(FLAME_IMAGE))
-            },
-            Transform::from_translation(FLAME_OFFSET),
-            Visibility::Hidden,
-        ));
-        car.spawn((
-            SlipstreamStreaks,
-            DisableReplicateHierarchy,
-            Sprite {
-                custom_size: Some(SLIPSTREAM_SIZE),
-                ..Sprite::from_image(assets.load(SLIPSTREAM_IMAGE))
-            },
-            Transform::from_translation(SLIPSTREAM_OFFSET),
-            Visibility::Hidden,
-        ));
-    });
+/// Marker on cars that already have their local boost flame and slipstream streaks attached.
+#[derive(Component)]
+struct HasBoostVisuals;
+
+fn attach_car_boost_visuals(
+    cars: Query<Entity, (With<Car>, Without<HasBoostVisuals>)>,
+    assets: Option<Res<BoostAssets>>,
+    mut commands: Commands,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    for entity in &cars {
+        commands.entity(entity).insert(HasBoostVisuals);
+        let flame = commands
+            .spawn((
+                Flame,
+                DisableReplicateHierarchy,
+                Mesh3d(assets.flame_mesh.clone()),
+                MeshMaterial3d(assets.flame_mat.clone()),
+                NotShadowCaster,
+                Transform::from_translation(FLAME_OFFSET)
+                    .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                Visibility::Hidden,
+            ))
+            .id();
+        let streaks = commands
+            .spawn((
+                SlipstreamStreaks,
+                DisableReplicateHierarchy,
+                Transform::default(),
+                Visibility::Hidden,
+                children![
+                    (
+                        Mesh3d(assets.streak_mesh.clone()),
+                        MeshMaterial3d(assets.streak_mat.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(STREAK_X, STREAK_Y, -STREAK_Z),
+                        DisableReplicateHierarchy,
+                    ),
+                    (
+                        Mesh3d(assets.streak_mesh.clone()),
+                        MeshMaterial3d(assets.streak_mat.clone()),
+                        NotShadowCaster,
+                        Transform::from_xyz(STREAK_X, STREAK_Y, STREAK_Z),
+                        DisableReplicateHierarchy,
+                    ),
+                ],
+            ))
+            .id();
+        commands.entity(entity).add_children(&[flame, streaks]);
+    }
 }
 
-/// `Visible` if `shown`, otherwise hidden.
 fn visibility(shown: bool) -> Visibility {
     if shown {
         Visibility::Inherited
@@ -128,24 +226,24 @@ fn visibility(shown: bool) -> Visibility {
     }
 }
 
-/// A car's slipstream streaks, apart from its flame.
 type StreaksOnly = (With<SlipstreamStreaks>, Without<Flame>);
 
-/// Show each car's flame while it's boosted, flickering, and its streaks while it's in a
-/// slipstream but not boosted.
 fn show_boosts(
     time: Res<Time>,
+    assets: Option<Res<BoostAssets>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     cars: Query<&CarState, With<Car>>,
     mut flames: Query<(&ChildOf, &mut Visibility, &mut Transform), With<Flame>>,
     mut streaks: Query<(&ChildOf, &mut Visibility), StreaksOnly>,
 ) {
-    let flicker = 1.0 + FLICKER * (time.elapsed_secs() * FLICKER_HZ * std::f32::consts::TAU).sin();
+    let elapsed = time.elapsed_secs();
+    let flicker = 1.0 + FLICKER * (elapsed * FLICKER_HZ * TAU).sin();
     for (car, mut shown, mut transform) in &mut flames {
         let Ok(state) = cars.get(car.parent()) else {
             continue;
         };
         shown.set_if_neq(visibility(state.boost > 0.0));
-        transform.scale.x = flicker;
+        transform.scale = Vec3::new(1.0, flicker, 1.0);
     }
     for (car, mut shown) in &mut streaks {
         let Ok(state) = cars.get(car.parent()) else {
@@ -153,10 +251,15 @@ fn show_boosts(
         };
         shown.set_if_neq(visibility(state.draft > 0.0 && state.boost <= 0.0));
     }
+    if let Some(assets) = assets
+        && let Some(mut mat) = materials.get_mut(&assets.pad_chevron_mat)
+    {
+        let pulse = 0.5 + 0.5 * (elapsed * PAD_PULSE_HZ * TAU).sin();
+        mat.base_color.set_alpha(0.55 + 0.42 * pulse);
+    }
 }
 
-/// Log when your own car gets into a slipstream, so each peer's log shows what it saw. (Boost pads
-/// are logged with their sound: see [`sounds`](super::sounds).)
+/// Log when your own car gets into a slipstream, so each peer's log shows what it saw.
 fn log_own_slipstream(
     own_car: Query<&CarState, With<InputMarker<RacingInput>>>,
     mut was_drafting: Local<bool>,

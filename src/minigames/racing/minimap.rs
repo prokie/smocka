@@ -11,7 +11,7 @@ use super::PHASE;
 use super::RacingInput;
 use super::car::Car;
 use super::track::{Track, TrackId};
-use super::visuals::sync_car_transform;
+use super::visuals::{from_world, sync_car_transform};
 use crate::players::player_color;
 
 /// Size of the minimap in screen pixels (16:9, matching the tracks).
@@ -216,7 +216,7 @@ fn sync_minimap_dots(
             continue;
         };
         let size = if own { OWN_DOT_SIZE } else { OTHER_DOT_SIZE };
-        let pos = world_to_minimap(transform.translation.truncate(), track_size, map_size);
+        let pos = world_to_minimap(from_world(transform.translation), track_size, map_size);
         node.left = px(pos.x - size / 2.0);
         node.top = px(pos.y - size / 2.0);
         mapped_cars.push(dot.car);
@@ -237,7 +237,7 @@ fn sync_minimap_dots(
                 ZIndex(1),
             )
         };
-        let pos = world_to_minimap(transform.translation.truncate(), track_size, map_size);
+        let pos = world_to_minimap(from_world(transform.translation), track_size, map_size);
         commands.entity(map_entity).with_children(|parent| {
             parent.spawn((
                 MinimapDot { car: car_entity },

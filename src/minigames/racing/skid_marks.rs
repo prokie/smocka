@@ -1,12 +1,14 @@
 //! Skid marks: dark strips behind a car's rear wheels when it corners or brakes hard, or slides
-//! after a bump, fading away after a few seconds. Local to each peer and worked out from the car states it sees, so nothing
-//! extra is sent over the network.
+//! after a bump, fading away after a few seconds. Local to each peer and worked out from the car
+//! states it sees, so nothing extra is sent over the network.
 
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
 use super::PHASE;
 use super::car::{Car, CarState};
 use super::track::{Surface, TrackId};
+use super::visuals::{WORLD_SCALE, car_rotation, to_world};
 
 /// Cornering this hard (speed × turn rate, world units/s²) leaves marks. At full steering that's
 /// from about two thirds of top speed.
@@ -22,13 +24,17 @@ const SLIDING: f32 = 40.0;
 /// say): don't draw a mark across the jump.
 const MAX_STEP: f32 = 12.0;
 
-/// The rear wheels, relative to the car's centre with the car pointing right. Matches `car.png`.
+/// The rear wheels, relative to the car's centre with the car pointing right.
 const REAR_WHEELS: [Vec2; 2] = [Vec2::new(-4.1, 4.2), Vec2::new(-4.1, -4.2)];
 const WIDTH: f32 = 1.6;
 const COLOR: Color = Color::srgba(0.07, 0.07, 0.09, 0.45);
 const FADE_SECONDS: f32 = 3.0;
-/// Above the track, below the cars.
-const Z: f32 = 0.5;
+/// Just above the road plane, under the cars.
+const Y: f32 = 0.012;
+
+/// Shared unit quad mesh for all skid marks.
+#[derive(Resource)]
+struct SkidMarkMesh(Handle<Mesh>);
 
 /// Where a car was last frame, to tell how it is moving.
 #[derive(Component, Debug, Default)]
@@ -40,20 +46,31 @@ struct SkidTrail {
 #[derive(Component, Debug)]
 struct SkidMark {
     fade: Timer,
+    material: Handle<StandardMaterial>,
 }
 
-/// Leaves and fades skid marks during races. Added by
+/// Leaves and fades 3D skid marks during races. Added by
 /// [`RacingVisualsPlugin`](super::RacingVisualsPlugin).
 pub struct SkidMarksPlugin;
 
 impl Plugin for SkidMarksPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(PHASE), load_mesh);
+        app.add_systems(OnExit(PHASE), |mut commands: Commands| {
+            commands.remove_resource::<SkidMarkMesh>();
+        });
         app.add_observer(track_car);
         app.add_systems(
             Update,
             (leave_skid_marks, fade_skid_marks).run_if(in_state(PHASE)),
         );
     }
+}
+
+fn load_mesh(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+    commands.insert_resource(SkidMarkMesh(
+        meshes.add(Plane3d::default().mesh().size(1.0, 1.0)),
+    ));
 }
 
 fn track_car(trigger: On<Add<Car>>, mut commands: Commands) {
@@ -81,10 +98,12 @@ pub fn is_skidding(before: CarState, after: CarState, dt: f32) -> bool {
 fn leave_skid_marks(
     time: Res<Time>,
     track: Option<Single<&TrackId>>,
+    mesh: Option<Res<SkidMarkMesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut cars: Query<(&CarState, &mut SkidTrail)>,
     mut commands: Commands,
 ) {
-    let Some(track) = track.map(|id| id.track()) else {
+    let (Some(track), Some(mesh)) = (track.map(|id| id.track()), mesh) else {
         return;
     };
     for (state, mut trail) in &mut cars {
@@ -101,37 +120,56 @@ fn leave_skid_marks(
         for wheel in REAR_WHEELS {
             let from = before.position + Vec2::from_angle(before.heading).rotate(wheel);
             let to = state.position + Vec2::from_angle(state.heading).rotate(wheel);
-            spawn_mark(&mut commands, from, to);
+            spawn_mark(&mut commands, &mesh.0, &mut materials, from, to);
         }
     }
 }
 
-fn spawn_mark(commands: &mut Commands, from: Vec2, to: Vec2) {
+fn spawn_mark(
+    commands: &mut Commands,
+    mesh: &Handle<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    from: Vec2,
+    to: Vec2,
+) {
     let along = to - from;
     // A little longer than the gap, so strips meet without seams.
     let length = along.length() + WIDTH / 2.0;
+    let material = materials.add(StandardMaterial {
+        base_color: COLOR,
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
     commands.spawn((
         SkidMark {
             fade: Timer::from_seconds(FADE_SECONDS, TimerMode::Once),
+            material: material.clone(),
         },
         DespawnOnExit(PHASE),
-        Sprite::from_color(COLOR, Vec2::new(length, WIDTH)),
-        Transform::from_translation(((from + to) / 2.0).extend(Z))
-            .with_rotation(Quat::from_rotation_z(along.to_angle())),
+        Mesh3d(mesh.clone()),
+        MeshMaterial3d(material),
+        NotShadowCaster,
+        Transform::from_translation(to_world((from + to) / 2.0, Y))
+            .with_rotation(car_rotation(along.to_angle()))
+            .with_scale(Vec3::new(length * WORLD_SCALE, 1.0, WIDTH * WORLD_SCALE)),
     ));
 }
 
 fn fade_skid_marks(
     time: Res<Time>,
-    mut marks: Query<(Entity, &mut SkidMark, &mut Sprite)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut marks: Query<(Entity, &mut SkidMark)>,
     mut commands: Commands,
 ) {
-    for (entity, mut mark, mut sprite) in &mut marks {
+    for (entity, mut mark) in &mut marks {
         mark.fade.tick(time.delta());
         if mark.fade.is_finished() {
             commands.entity(entity).despawn();
-        } else {
-            sprite.color = COLOR.with_alpha(COLOR.alpha() * mark.fade.fraction_remaining());
+        } else if let Some(mut material) = materials.get_mut(&mark.material) {
+            material
+                .base_color
+                .set_alpha(COLOR.alpha() * mark.fade.fraction_remaining());
         }
     }
 }

@@ -1,5 +1,17 @@
+//! Local-only 3D visuals for Racing: an angled diorama of the textured track ground plane with
+//! perimeter guardrails, a checkered start/finish gantry arch, trackside trees, corner tire stacks
+//! and spectator grandstands, stylized 3D arcade race cars with cosmetic pitch and body roll, 3D
+//! `F3` track gizmos, and the screen-space lap/position/status HUD.
+//!
+//! Simulation stays 2D (`Vec2`); this module maps `(x, y)` to `(x, 0, -y)` scaled by
+//! [`WORLD_SCALE`] so nothing in the netcode or physics changes.
+
+use std::f32::consts::FRAC_PI_2;
+
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
+use lightyear::prelude::{Client, Connected, DisableReplicateHierarchy, LocalId};
 
 use super::LAPS_SETTING;
 use super::PHASE;
@@ -8,26 +20,22 @@ use super::boost_visuals::BoostVisualsPlugin;
 use super::camera::RacingCameraPlugin;
 use super::car::{Car, CarState};
 use super::checkpoint_guide::CheckpointGuidePlugin;
-use super::config::{CAR_LENGTH, CAR_WIDTH};
 use super::minimap::MinimapPlugin;
 use super::progress::{RaceProgress, lap_label, position_label, running_order};
 use super::race::{RaceStatus, status_label};
 use super::skid_marks::SkidMarksPlugin;
 use super::sounds::RacingSoundsPlugin;
-use super::track::TrackId;
+use super::track::{Track, TrackId};
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
-use crate::players::player_color;
+use crate::players::{local_peer_id, player_color};
 
-/// Points right. Drawn in white/grey and tinted per player.
-const CAR_IMAGE: &str = "minigames/racing/car.png";
-
-/// Draw order: higher values are drawn on top.
-const TRACK_Z: f32 = 0.0;
-const CAR_Z: f32 = 1.0;
+/// Metres per 2D world unit (20 2D units = 1.0 m).
+pub(super) const WORLD_SCALE: f32 = 0.05;
 
 /// Toggles [`TrackGizmos`].
 const TRACK_GIZMOS_KEY: KeyCode = KeyCode::F3;
+const GIZMO_Y: f32 = 0.08;
 const ROAD_EDGE_GIZMO_COLOR: Color = Color::srgb(1.0, 0.9, 0.2);
 const START_LINE_GIZMO_COLOR: Color = Color::srgb(1.0, 0.3, 1.0);
 const CHECKPOINT_GIZMO_COLOR: Color = Color::srgb(0.3, 0.9, 1.0);
@@ -39,10 +47,56 @@ const LAP_TEXT_MARGIN: f32 = 16.0;
 /// How long the race has left, in the middle of the screen, in screen pixels.
 const STATUS_TEXT_SIZE: f32 = 72.0;
 
-/// The race's track art, sized to [`Layout::size`](super::track::Layout::size) (see
-/// [`Layout::image`](super::track::Layout::image)).
+const MEADOW_COLOR: Color = Color::srgb(0.32, 0.65, 0.29);
+const RAIL_COLOR: Color = Color::srgb(0.76, 0.79, 0.84);
+const POST_RED_COLOR: Color = Color::srgb(0.84, 0.22, 0.20);
+const POST_WHITE_COLOR: Color = Color::srgb(0.95, 0.95, 0.97);
+const GANTRY_DARK_COLOR: Color = Color::srgb(0.14, 0.16, 0.22);
+const TRUNK_COLOR: Color = Color::srgb(0.42, 0.27, 0.16);
+const FOLIAGE_COLORS: [Color; 3] = [
+    Color::srgb(0.16, 0.48, 0.22),
+    Color::srgb(0.20, 0.56, 0.25),
+    Color::srgb(0.25, 0.60, 0.27),
+];
+const GRANDSTAND_BASE_COLOR: Color = Color::srgb(0.72, 0.74, 0.78);
+const GRANDSTAND_ROOF_COLOR: Color = Color::srgb(0.86, 0.24, 0.22);
+
+const CANOPY_COLOR: Color = Color::srgb(0.08, 0.10, 0.16);
+const TIRE_COLOR: Color = Color::srgb(0.12, 0.12, 0.15);
+const RIM_COLOR: Color = Color::srgb(0.82, 0.85, 0.90);
+const HEADLIGHT_COLOR: Color = Color::srgb(1.0, 0.96, 0.76);
+const TAILLIGHT_COLOR: Color = Color::srgb(1.0, 0.18, 0.16);
+const SHADOW_COLOR: Color = Color::srgba(0.02, 0.03, 0.04, 0.52);
+
+const BOOST_PITCH_RAD: f32 = 0.06;
+const MAX_ROLL_RAD: f32 = 0.12;
+const ROLL_PER_SLIDE: f32 = 0.0008;
+const ROLL_PER_TURN_SPEED: f32 = 0.015;
+const TILT_RATE: f32 = 12.0;
+
+/// Maps a 2D simulation position to 3D diorama coordinates at height `y`.
+pub(super) fn to_world(pos: Vec2, y: f32) -> Vec3 {
+    Vec3::new(pos.x * WORLD_SCALE, y, -pos.y * WORLD_SCALE)
+}
+
+/// Maps a 3D diorama coordinate back to 2D simulation coordinates.
+pub(super) fn from_world(pos: Vec3) -> Vec2 {
+    Vec2::new(pos.x / WORLD_SCALE, -pos.z / WORLD_SCALE)
+}
+
+/// Converts a 2D anticlockwise heading (`0` = `+x`) to a 3D Y-axis rotation.
+pub(super) fn car_rotation(heading: f32) -> Quat {
+    Quat::from_rotation_y(heading)
+}
+
+/// Lies a flat 2D primitive mesh (such as `Circle` or `Annulus`) flat on the XZ floor.
+pub(super) fn flat_on_floor() -> Quat {
+    Quat::from_rotation_x(-FRAC_PI_2)
+}
+
+/// Marker on the spawned 3D track root so [`spawn_track`] runs once the [`TrackId`] arrives.
 #[derive(Component)]
-pub struct TrackSprite;
+pub struct TrackWorld;
 
 /// Shows the lap this player's car is on.
 #[derive(Component)]
@@ -56,12 +110,45 @@ pub struct PositionText;
 #[derive(Component)]
 pub struct StatusText;
 
-/// Whether to draw the track's road edges, start line, checkpoints and boost pads over the art, to
-/// check the two line up.
+/// Whether to draw the track's road edges, start line, checkpoints and boost pads in 3D, to check
+/// the art lines up with the simulation.
 #[derive(Resource, Debug, Default)]
 pub struct TrackGizmos(pub bool);
 
-/// Local-only sprites, text and sounds for racing.
+/// Shared meshes and materials for spawning 3D arcade race cars.
+#[derive(Resource)]
+struct RacingCarAssets {
+    body: Handle<Mesh>,
+    nose: Handle<Mesh>,
+    stripe: Handle<Mesh>,
+    canopy: Handle<Mesh>,
+    spoiler_wing: Handle<Mesh>,
+    spoiler_strut: Handle<Mesh>,
+    wheel: Handle<Mesh>,
+    rim: Handle<Mesh>,
+    light: Handle<Mesh>,
+    shadow: Handle<Mesh>,
+    local_ring: Handle<Mesh>,
+    stripe_mat: Handle<StandardMaterial>,
+    canopy_mat: Handle<StandardMaterial>,
+    tire_mat: Handle<StandardMaterial>,
+    rim_mat: Handle<StandardMaterial>,
+    headlight_mat: Handle<StandardMaterial>,
+    taillight_mat: Handle<StandardMaterial>,
+    shadow_mat: Handle<StandardMaterial>,
+    local_ring_mat: Handle<StandardMaterial>,
+}
+
+/// Local visual state on each car entity for cosmetic body pitch and roll.
+#[derive(Component)]
+struct CarVisual {
+    body_pivot: Entity,
+    prev_heading: f32,
+    pitch: f32,
+    roll: f32,
+}
+
+/// Local-only 3D visuals, text and sounds for racing.
 pub struct RacingVisualsPlugin;
 
 impl Plugin for RacingVisualsPlugin {
@@ -77,13 +164,22 @@ impl Plugin for RacingVisualsPlugin {
         app.init_resource::<TrackGizmos>();
         app.add_systems(
             OnEnter(PHASE),
-            (spawn_lap_text, spawn_position_text, spawn_status_text),
+            (
+                load_car_assets,
+                spawn_lap_text,
+                spawn_position_text,
+                spawn_status_text,
+            ),
         );
-        app.add_observer(add_car_sprite);
+        app.add_systems(OnExit(PHASE), |mut commands: Commands| {
+            commands.remove_resource::<RacingCarAssets>();
+        });
         app.add_systems(
             Update,
             (
                 spawn_track,
+                attach_car_visuals,
+                update_car_tilt,
                 toggle_track_gizmos,
                 draw_track_gizmos.run_if(|show: Res<TrackGizmos>| show.0),
                 update_lap_text,
@@ -106,31 +202,654 @@ impl Plugin for RacingVisualsPlugin {
     }
 }
 
-/// Draw the race's track once its [`TrackId`] is known: at once on the host, and on a joiner when
-/// the race's entity arrives.
+fn load_car_assets(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    commands.insert_resource(RacingCarAssets {
+        body: meshes.add(Cuboid::new(0.62, 0.14, 0.40)),
+        nose: meshes.add(Cuboid::new(0.22, 0.09, 0.34)),
+        stripe: meshes.add(Cuboid::new(0.76, 0.012, 0.09)),
+        canopy: meshes.add(Cuboid::new(0.32, 0.12, 0.28)),
+        spoiler_wing: meshes.add(Cuboid::new(0.11, 0.03, 0.44)),
+        spoiler_strut: meshes.add(Cuboid::new(0.05, 0.11, 0.035)),
+        wheel: meshes.add(Cylinder::new(0.095, 0.09).mesh().resolution(14)),
+        rim: meshes.add(Cylinder::new(0.05, 0.095).mesh().resolution(10)),
+        light: meshes.add(Cuboid::new(0.03, 0.045, 0.085)),
+        shadow: meshes.add(Circle::new(0.45)),
+        local_ring: meshes.add(Annulus::new(0.50, 0.58).mesh().resolution(48)),
+        stripe_mat: materials.add(StandardMaterial {
+            base_color: Color::srgb(0.96, 0.96, 0.98),
+            perceptual_roughness: 0.35,
+            ..default()
+        }),
+        canopy_mat: materials.add(StandardMaterial {
+            base_color: CANOPY_COLOR,
+            metallic: 0.45,
+            perceptual_roughness: 0.18,
+            ..default()
+        }),
+        tire_mat: materials.add(StandardMaterial {
+            base_color: TIRE_COLOR,
+            perceptual_roughness: 0.92,
+            ..default()
+        }),
+        rim_mat: materials.add(StandardMaterial {
+            base_color: RIM_COLOR,
+            metallic: 0.65,
+            perceptual_roughness: 0.32,
+            ..default()
+        }),
+        headlight_mat: materials.add(StandardMaterial {
+            base_color: HEADLIGHT_COLOR,
+            unlit: true,
+            ..default()
+        }),
+        taillight_mat: materials.add(StandardMaterial {
+            base_color: TAILLIGHT_COLOR,
+            unlit: true,
+            ..default()
+        }),
+        shadow_mat: materials.add(StandardMaterial {
+            base_color: SHADOW_COLOR,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
+            ..default()
+        }),
+        local_ring_mat: materials.add(StandardMaterial {
+            base_color: Color::WHITE,
+            unlit: true,
+            ..default()
+        }),
+    });
+}
+
+/// Build the 3D track world once its [`TrackId`] is known: textured track ground plane, green
+/// meadow skirt, perimeter guardrails, start/finish gantry arch, trees, tire stacks and stands.
 fn spawn_track(
-    track: Option<Single<&TrackId>>,
-    drawn: Query<(), With<TrackSprite>>,
+    track_id: Option<Single<&TrackId>>,
+    drawn: Query<(), With<TrackWorld>>,
     assets: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
-    let Some(track) = track.map(|track| **track) else {
+    let Some(track_id) = track_id.map(|id| **id) else {
         return;
     };
     if !drawn.is_empty() {
         return;
     }
+    let track = track_id.track();
     let layout = track.layout();
-    debug!("Drawing the {} track", track.name());
+    let size_3d = layout.size * WORLD_SCALE;
+    debug!("Building the 3D {} track", track_id.name());
+
+    let track_mat = materials.add(StandardMaterial {
+        base_color_texture: Some(assets.load(layout.image)),
+        perceptual_roughness: 0.92,
+        ..default()
+    });
+    let meadow_mat = materials.add(StandardMaterial {
+        base_color: MEADOW_COLOR,
+        perceptual_roughness: 0.96,
+        ..default()
+    });
+    let rail_mat = materials.add(StandardMaterial {
+        base_color: RAIL_COLOR,
+        metallic: 0.45,
+        perceptual_roughness: 0.45,
+        ..default()
+    });
+    let post_red = materials.add(StandardMaterial {
+        base_color: POST_RED_COLOR,
+        perceptual_roughness: 0.7,
+        ..default()
+    });
+    let post_white = materials.add(StandardMaterial {
+        base_color: POST_WHITE_COLOR,
+        perceptual_roughness: 0.7,
+        ..default()
+    });
+    let gantry_dark = materials.add(StandardMaterial {
+        base_color: GANTRY_DARK_COLOR,
+        perceptual_roughness: 0.65,
+        metallic: 0.25,
+        ..default()
+    });
+
     commands.spawn((
-        TrackSprite,
+        TrackWorld,
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(size_3d.x, size_3d.y))),
+        MeshMaterial3d(track_mat),
+        Transform::from_xyz(0.0, 0.0, 0.0),
         DespawnOnExit(PHASE),
-        Sprite {
-            custom_size: Some(layout.size),
-            ..Sprite::from_image(assets.load(layout.image))
-        },
-        Transform::from_xyz(0.0, 0.0, TRACK_Z),
     ));
+
+    // Surrounding meadow skirt so the angled camera never reveals void past the track edge.
+    let skirt_x = (layout.size.x + 1800.0) * WORLD_SCALE;
+    let skirt_y = (layout.size.y + 1800.0) * WORLD_SCALE;
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(skirt_x, skirt_y))),
+        MeshMaterial3d(meadow_mat),
+        NotShadowCaster,
+        Transform::from_xyz(0.0, -0.05, 0.0),
+        DespawnOnExit(PHASE),
+    ));
+
+    spawn_guardrails(
+        &mut commands,
+        &mut meshes,
+        size_3d,
+        rail_mat,
+        post_red.clone(),
+        post_white.clone(),
+    );
+    spawn_start_gantry(
+        &mut commands,
+        &mut meshes,
+        track,
+        gantry_dark,
+        post_white.clone(),
+    );
+    spawn_scenery(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        track,
+        post_red,
+        post_white,
+    );
+}
+
+fn spawn_guardrails(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    size_3d: Vec2,
+    rail_mat: Handle<StandardMaterial>,
+    post_red: Handle<StandardMaterial>,
+    post_white: Handle<StandardMaterial>,
+) {
+    let half_x = size_3d.x * 0.5;
+    let half_z = size_3d.y * 0.5;
+    let rail_h = 0.28;
+    let rail_x_mesh = meshes.add(Cuboid::new(size_3d.x + 0.3, 0.14, 0.14));
+    let rail_z_mesh = meshes.add(Cuboid::new(0.14, 0.14, size_3d.y + 0.3));
+    for z in [-half_z, half_z] {
+        commands.spawn((
+            Mesh3d(rail_x_mesh.clone()),
+            MeshMaterial3d(rail_mat.clone()),
+            Transform::from_xyz(0.0, rail_h, z),
+            DespawnOnExit(PHASE),
+        ));
+    }
+    for x in [-half_x, half_x] {
+        commands.spawn((
+            Mesh3d(rail_z_mesh.clone()),
+            MeshMaterial3d(rail_mat.clone()),
+            Transform::from_xyz(x, rail_h, 0.0),
+            DespawnOnExit(PHASE),
+        ));
+    }
+
+    let post_mesh = meshes.add(Cuboid::new(0.18, 0.44, 0.18));
+    let step = 3.2_f32;
+    let count_x = (size_3d.x / step).round() as i32;
+    for i in 0..=count_x {
+        let x = -half_x + (i as f32 / count_x as f32) * size_3d.x;
+        let mat = if i % 2 == 0 {
+            post_red.clone()
+        } else {
+            post_white.clone()
+        };
+        for z in [-half_z, half_z] {
+            commands.spawn((
+                Mesh3d(post_mesh.clone()),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(x, 0.22, z),
+                DespawnOnExit(PHASE),
+            ));
+        }
+    }
+    let count_z = (size_3d.y / step).round() as i32;
+    for i in 1..count_z {
+        let z = -half_z + (i as f32 / count_z as f32) * size_3d.y;
+        let mat = if i % 2 == 0 {
+            post_red.clone()
+        } else {
+            post_white.clone()
+        };
+        for x in [-half_x, half_x] {
+            commands.spawn((
+                Mesh3d(post_mesh.clone()),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(x, 0.22, z),
+                DespawnOnExit(PHASE),
+            ));
+        }
+    }
+}
+
+fn spawn_start_gantry(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    track: &Track,
+    dark_mat: Handle<StandardMaterial>,
+    white_mat: Handle<StandardMaterial>,
+) {
+    let layout = track.layout();
+    let half_span = (layout.road_half_width + 6.0) * WORLD_SCALE;
+    let arch_h = 1.9;
+    let root = commands
+        .spawn((
+            Transform::from_translation(to_world(layout.start_line, 0.0))
+                .with_rotation(car_rotation(layout.start_heading)),
+            Visibility::default(),
+            DespawnOnExit(PHASE),
+        ))
+        .id();
+
+    let pillar_mesh = meshes.add(Cuboid::new(0.28, arch_h, 0.28));
+    for side in [-1.0_f32, 1.0] {
+        commands.spawn((
+            Mesh3d(pillar_mesh.clone()),
+            MeshMaterial3d(dark_mat.clone()),
+            Transform::from_xyz(0.0, arch_h * 0.5, side * half_span),
+            ChildOf(root),
+        ));
+    }
+
+    let beam_span = half_span * 2.0 + 0.34;
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::new(0.32, 0.34, beam_span))),
+        MeshMaterial3d(dark_mat.clone()),
+        Transform::from_xyz(0.0, arch_h, 0.0),
+        ChildOf(root),
+    ));
+
+    // Checkered alternating blocks along both faces of the overhead gantry beam.
+    let tiles = 12usize;
+    let tile_w = beam_span / tiles as f32;
+    let tile_mesh = meshes.add(Cuboid::new(0.36, 0.14, tile_w));
+    for i in 0..tiles {
+        let z = -beam_span * 0.5 + (i as f32 + 0.5) * tile_w;
+        for row in 0..2 {
+            let mat = if (i + row) % 2 == 0 {
+                white_mat.clone()
+            } else {
+                dark_mat.clone()
+            };
+            let y = arch_h - 0.07 + row as f32 * 0.14;
+            commands.spawn((
+                Mesh3d(tile_mesh.clone()),
+                MeshMaterial3d(mat),
+                Transform::from_xyz(0.0, y, z),
+                ChildOf(root),
+            ));
+        }
+    }
+}
+
+fn spawn_scenery(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    track: &Track,
+    tire_red: Handle<StandardMaterial>,
+    tire_white: Handle<StandardMaterial>,
+) {
+    let layout = track.layout();
+    let half_road = layout.road_half_width;
+
+    // Stylized low-poly trees scattered deterministically across grass and outer meadow.
+    let trunk_mesh = meshes.add(Cylinder::new(0.11, 0.58).mesh().resolution(8));
+    let canopy_low = meshes.add(Cone::new(0.56, 0.95).mesh().resolution(9));
+    let canopy_high = meshes.add(Cone::new(0.42, 0.80).mesh().resolution(9));
+    let trunk_mat = materials.add(StandardMaterial {
+        base_color: TRUNK_COLOR,
+        perceptual_roughness: 0.95,
+        ..default()
+    });
+    let foliage_mats = FOLIAGE_COLORS.map(|color| {
+        materials.add(StandardMaterial {
+            base_color: color,
+            perceptual_roughness: 0.88,
+            ..default()
+        })
+    });
+
+    let bounds_x = layout.size.x * 0.5 + 360.0;
+    let bounds_y = layout.size.y * 0.5 + 320.0;
+    let cell = 84.0_f32;
+    let cols = (2.0 * bounds_x / cell) as i32;
+    let rows = (2.0 * bounds_y / cell) as i32;
+    let mut tree_count = 0usize;
+
+    for r in 0..=rows {
+        for c in 0..=cols {
+            let seed =
+                ((r as u32).wrapping_mul(73_856_093)) ^ ((c as u32).wrapping_mul(19_349_663));
+            let jx = ((seed & 0xFF) as f32 / 255.0 - 0.5) * 34.0;
+            let jy = (((seed >> 8) & 0xFF) as f32 / 255.0 - 0.5) * 34.0;
+            let pos = Vec2::new(
+                -bounds_x + c as f32 * cell + jx,
+                -bounds_y + r as f32 * cell + jy,
+            );
+            if ((seed >> 16) & 0x3) == 0 {
+                continue;
+            }
+            // Keep trees clear of the road AND avoid placing them directly south of a road where
+            // the angled camera would look through them at cars.
+            let dist = track.distance_from_centre_line(pos);
+            let north_dist = track.distance_from_centre_line(pos + Vec2::new(0.0, 24.0));
+            if dist < half_road + 26.0 || north_dist < half_road + 12.0 {
+                continue;
+            }
+            // Avoid crowding the trackside grandstands north of the start straight.
+            let stand_zone = layout.start_line + Vec2::new(0.0, half_road + 46.0);
+            if pos.distance(stand_zone) < 95.0 {
+                continue;
+            }
+            // Avoid clipping right onto the perimeter fence.
+            let on_fence_x = (pos.x.abs() - layout.size.x * 0.5).abs() < 16.0
+                && pos.y.abs() <= layout.size.y * 0.5 + 16.0;
+            let on_fence_y = (pos.y.abs() - layout.size.y * 0.5).abs() < 16.0
+                && pos.x.abs() <= layout.size.x * 0.5 + 16.0;
+            if on_fence_x || on_fence_y {
+                continue;
+            }
+
+            let scale = 0.80 + (((seed >> 20) & 0xFF) as f32 / 255.0) * 0.60;
+            let foliage = foliage_mats[tree_count % foliage_mats.len()].clone();
+            let base = to_world(pos, 0.0);
+            commands.spawn((
+                Transform::from_translation(base).with_scale(Vec3::splat(scale)),
+                Visibility::default(),
+                DespawnOnExit(PHASE),
+                children![
+                    (
+                        Mesh3d(trunk_mesh.clone()),
+                        MeshMaterial3d(trunk_mat.clone()),
+                        Transform::from_xyz(0.0, 0.29, 0.0),
+                    ),
+                    (
+                        Mesh3d(canopy_low.clone()),
+                        MeshMaterial3d(foliage.clone()),
+                        Transform::from_xyz(0.0, 0.90, 0.0),
+                    ),
+                    (
+                        Mesh3d(canopy_high.clone()),
+                        MeshMaterial3d(foliage),
+                        Transform::from_xyz(0.0, 1.38, 0.0),
+                    ),
+                ],
+            ));
+            tree_count += 1;
+        }
+    }
+
+    // Trackside red/white tire stacks tucked outside the road outline.
+    let tire_mesh = meshes.add(Cylinder::new(0.20, 0.16).mesh().resolution(12));
+    let outline = track.outline(half_road + 11.5, 42.0);
+    for (i, &pos) in outline.iter().enumerate() {
+        if i % 3 != 0 {
+            continue;
+        }
+        if track.distance_from_centre_line(pos) < half_road + 9.0 {
+            continue;
+        }
+        if pos.distance(layout.start_line) < 60.0 {
+            continue;
+        }
+        if layout.crossing.is_some_and(|c| pos.distance(c) < 68.0) {
+            continue;
+        }
+        let mat = if (i / 3) % 2 == 0 {
+            tire_red.clone()
+        } else {
+            tire_white.clone()
+        };
+        let base = to_world(pos, 0.0);
+        commands.spawn((
+            Mesh3d(tire_mesh.clone()),
+            MeshMaterial3d(mat.clone()),
+            Transform::from_xyz(base.x, 0.08, base.z),
+            DespawnOnExit(PHASE),
+        ));
+        commands.spawn((
+            Mesh3d(tire_mesh.clone()),
+            MeshMaterial3d(if (i / 3) % 2 == 0 {
+                tire_white.clone()
+            } else {
+                tire_red.clone()
+            }),
+            Transform::from_xyz(base.x, 0.24, base.z),
+            DespawnOnExit(PHASE),
+        ));
+    }
+
+    // A pair of spectator grandstands just north of the start straight (behind the cars).
+    let stand_base = materials.add(StandardMaterial {
+        base_color: GRANDSTAND_BASE_COLOR,
+        perceptual_roughness: 0.82,
+        ..default()
+    });
+    let stand_roof = materials.add(StandardMaterial {
+        base_color: GRANDSTAND_ROOF_COLOR,
+        perceptual_roughness: 0.65,
+        ..default()
+    });
+    let stand_body_mesh = meshes.add(Cuboid::new(3.6, 0.9, 1.4));
+    let stand_roof_mesh = meshes.add(Cuboid::new(3.9, 0.14, 1.65));
+    let north = Vec2::from_angle(layout.start_heading).perp();
+    for along_offset in [-56.0_f32, 34.0] {
+        let pos = layout.start_line
+            + Vec2::from_angle(layout.start_heading) * along_offset
+            + north * (half_road + 42.0);
+        if track.distance_from_centre_line(pos) < half_road + 28.0 {
+            continue;
+        }
+        commands.spawn((
+            Transform::from_translation(to_world(pos, 0.0))
+                .with_rotation(car_rotation(layout.start_heading)),
+            Visibility::default(),
+            DespawnOnExit(PHASE),
+            children![
+                (
+                    Mesh3d(stand_body_mesh.clone()),
+                    MeshMaterial3d(stand_base.clone()),
+                    Transform::from_xyz(0.0, 0.45, 0.0),
+                ),
+                (
+                    Mesh3d(stand_roof_mesh.clone()),
+                    MeshMaterial3d(stand_roof.clone()),
+                    Transform::from_xyz(0.0, 1.38, 0.0),
+                ),
+            ],
+        ));
+    }
+}
+
+fn attach_car_visuals(
+    cars: Query<(Entity, &Car, &CarState), Without<CarVisual>>,
+    assets: Option<Res<RacingCarAssets>>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    let Some(assets) = assets else {
+        return;
+    };
+    let local_id = local_peer_id(&local_client);
+
+    for (entity, car, state) in &cars {
+        let color = player_color(car.color);
+        let hull_mat = materials.add(StandardMaterial {
+            base_color: color,
+            perceptual_roughness: 0.36,
+            metallic: 0.20,
+            ..default()
+        });
+
+        let pivot = commands
+            .spawn((
+                Transform::default(),
+                Visibility::default(),
+                DisableReplicateHierarchy,
+            ))
+            .id();
+
+        let mut add_part =
+            |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, transform: Transform| {
+                commands.spawn((
+                    Mesh3d(mesh),
+                    MeshMaterial3d(mat),
+                    transform,
+                    ChildOf(pivot),
+                    DisableReplicateHierarchy,
+                ));
+            };
+
+        // Main chassis, tapered nose, center racing stripe, and cockpit canopy.
+        add_part(
+            assets.body.clone(),
+            hull_mat.clone(),
+            Transform::from_xyz(-0.04, 0.145, 0.0),
+        );
+        add_part(
+            assets.nose.clone(),
+            hull_mat.clone(),
+            Transform::from_xyz(0.30, 0.115, 0.0),
+        );
+        add_part(
+            assets.stripe.clone(),
+            assets.stripe_mat.clone(),
+            Transform::from_xyz(-0.01, 0.218, 0.0),
+        );
+        add_part(
+            assets.canopy.clone(),
+            assets.canopy_mat.clone(),
+            Transform::from_xyz(-0.05, 0.255, 0.0),
+        );
+
+        // Raised rear wing spoiler on twin struts.
+        add_part(
+            assets.spoiler_wing.clone(),
+            hull_mat,
+            Transform::from_xyz(-0.34, 0.30, 0.0),
+        );
+        for side in [-1.0_f32, 1.0] {
+            add_part(
+                assets.spoiler_strut.clone(),
+                assets.canopy_mat.clone(),
+                Transform::from_xyz(-0.33, 0.24, side * 0.14),
+            );
+        }
+
+        // Four chunky rubber wheels with metallic hubs (axles along Z).
+        let wheel_rot = Quat::from_rotation_x(FRAC_PI_2);
+        for (wx, wz) in [(-0.21, -0.21), (0.21, -0.21), (-0.21, 0.21), (0.21, 0.21)] {
+            add_part(
+                assets.wheel.clone(),
+                assets.tire_mat.clone(),
+                Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
+            );
+            add_part(
+                assets.rim.clone(),
+                assets.rim_mat.clone(),
+                Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
+            );
+        }
+
+        // Headlights (+X) and taillights (-X).
+        for side in [-1.0_f32, 1.0] {
+            add_part(
+                assets.light.clone(),
+                assets.headlight_mat.clone(),
+                Transform::from_xyz(0.41, 0.125, side * 0.115),
+            );
+            add_part(
+                assets.light.clone(),
+                assets.taillight_mat.clone(),
+                Transform::from_xyz(-0.355, 0.155, side * 0.13),
+            );
+        }
+
+        // Grounded blob shadow.
+        let shadow = commands
+            .spawn((
+                Mesh3d(assets.shadow.clone()),
+                MeshMaterial3d(assets.shadow_mat.clone()),
+                NotShadowCaster,
+                Transform::from_xyz(0.0, 0.015, 0.0)
+                    .with_rotation(flat_on_floor())
+                    .with_scale(Vec3::new(1.12, 0.78, 1.0)),
+                DisableReplicateHierarchy,
+            ))
+            .id();
+
+        commands
+            .entity(entity)
+            .insert((
+                CarVisual {
+                    body_pivot: pivot,
+                    prev_heading: state.heading,
+                    pitch: 0.0,
+                    roll: 0.0,
+                },
+                Transform::from_translation(to_world(state.position, 0.0))
+                    .with_rotation(car_rotation(state.heading)),
+                Visibility::default(),
+            ))
+            .add_children(&[pivot, shadow]);
+
+        if local_id == Some(car.owner) {
+            commands.spawn((
+                Mesh3d(assets.local_ring.clone()),
+                MeshMaterial3d(assets.local_ring_mat.clone()),
+                NotShadowCaster,
+                Transform::from_xyz(0.0, 0.02, 0.0).with_rotation(flat_on_floor()),
+                ChildOf(entity),
+                DisableReplicateHierarchy,
+            ));
+        }
+    }
+}
+
+fn update_car_tilt(
+    time: Res<Time>,
+    mut cars: Query<(&CarState, &mut CarVisual), With<Car>>,
+    mut pivots: Query<&mut Transform, Without<Car>>,
+) {
+    let dt = time.delta_secs();
+    let alpha = 1.0 - (-TILT_RATE * dt.max(0.0)).exp();
+    for (state, mut visual) in &mut cars {
+        let turn_rate = if dt > 1e-4 {
+            Vec2::from_angle(visual.prev_heading).angle_to(Vec2::from_angle(state.heading)) / dt
+        } else {
+            0.0
+        };
+        visual.prev_heading = state.heading;
+
+        let forward = Vec2::from_angle(state.heading);
+        let right = Vec2::new(forward.y, -forward.x);
+        let slide_right = state.slide.dot(right);
+        let target_pitch = if state.boost > 0.0 {
+            BOOST_PITCH_RAD
+        } else {
+            0.0
+        };
+        let target_roll = (slide_right * ROLL_PER_SLIDE
+            + turn_rate * state.speed.abs() * ROLL_PER_TURN_SPEED * 0.01)
+            .clamp(-MAX_ROLL_RAD, MAX_ROLL_RAD);
+        visual.pitch += (target_pitch - visual.pitch) * alpha;
+        visual.roll += (target_roll - visual.roll) * alpha;
+        if let Ok(mut pivot) = pivots.get_mut(visual.body_pivot) {
+            pivot.rotation =
+                Quat::from_rotation_z(visual.pitch) * Quat::from_rotation_x(visual.roll);
+        }
+    }
 }
 
 fn spawn_lap_text(mut commands: Commands) {
@@ -164,7 +883,6 @@ fn update_lap_text(
         _ => String::new(),
     };
     if text.0 != shown {
-        // On every peer, so a joiner's log shows what it saw of its own car's laps.
         if !shown.is_empty() {
             debug!("Your lap counter: {shown}");
         }
@@ -198,10 +916,8 @@ type CarStandings = (
     Has<InputMarker<RacingInput>>,
 );
 
-/// Show where this player's car is in the running order. Worked out here from the replicated
-/// progress and the positions this app sees, so it can be a moment off for close cars. Empty
-/// once the car has finished (the lap counter shows its place), if this player has no car, or
-/// until the race's track is known.
+/// Show where this player's car is in the running order. Empty once the car has finished, if this
+/// player has no car, or until the race's track is known.
 fn update_position_text(
     track: Option<Single<&TrackId>>,
     cars: Query<CarStandings, With<Car>>,
@@ -274,49 +990,58 @@ fn toggle_track_gizmos(keys: Res<ButtonInput<KeyCode>>, mut show: ResMut<TrackGi
     }
 }
 
+fn draw_rect_3d(gizmos: &mut Gizmos, centre: Vec2, heading: f32, size: Vec2, y: f32, color: Color) {
+    let half = size * 0.5;
+    let rot = Rot2::radians(heading);
+    let corners = [
+        Vec2::new(-half.x, -half.y),
+        Vec2::new(half.x, -half.y),
+        Vec2::new(half.x, half.y),
+        Vec2::new(-half.x, half.y),
+        Vec2::new(-half.x, -half.y),
+    ]
+    .map(|local| to_world(centre + rot * local, y));
+    gizmos.linestrip(corners, color);
+}
+
 fn draw_track_gizmos(track: Option<Single<&TrackId>>, mut gizmos: Gizmos) {
     let Some(track) = track.map(|id| id.track()) else {
         return;
     };
     let layout = track.layout();
     for offset in [-layout.road_half_width, layout.road_half_width] {
-        gizmos.linestrip_2d(track.outline(offset, 4.0), ROAD_EDGE_GIZMO_COLOR);
+        let points = track
+            .outline(offset, 4.0)
+            .into_iter()
+            .map(|p| to_world(p, GIZMO_Y));
+        gizmos.linestrip(points, ROAD_EDGE_GIZMO_COLOR);
     }
     let across = Vec2::from_angle(layout.start_heading).perp() * layout.road_half_width;
-    gizmos.line_2d(
-        layout.start_line - across,
-        layout.start_line + across,
+    gizmos.line(
+        to_world(layout.start_line - across, GIZMO_Y),
+        to_world(layout.start_line + across, GIZMO_Y),
         START_LINE_GIZMO_COLOR,
     );
     for checkpoint in track.checkpoints() {
-        gizmos.rect_2d(
-            checkpoint.isometry(),
+        draw_rect_3d(
+            &mut gizmos,
+            checkpoint.center(),
+            checkpoint.heading(),
             checkpoint.size(),
+            GIZMO_Y,
             CHECKPOINT_GIZMO_COLOR,
         );
     }
     for pad in track.boost_pads() {
-        gizmos.rect_2d(pad.isometry(), pad.size(), BOOST_PAD_GIZMO_COLOR);
+        draw_rect_3d(
+            &mut gizmos,
+            pad.center(),
+            pad.heading(),
+            pad.size(),
+            GIZMO_Y,
+            BOOST_PAD_GIZMO_COLOR,
+        );
     }
-}
-
-fn add_car_sprite(
-    trigger: On<Add<Car>>,
-    cars: Query<&Car>,
-    assets: Res<AssetServer>,
-    mut commands: Commands,
-) {
-    let Ok(car) = cars.get(trigger.entity) else {
-        return;
-    };
-    commands.entity(trigger.entity).insert((
-        Sprite {
-            color: player_color(car.color),
-            custom_size: Some(Vec2::new(CAR_LENGTH, CAR_WIDTH)),
-            ..Sprite::from_image(assets.load(CAR_IMAGE))
-        },
-        Transform::from_xyz(0.0, 0.0, CAR_Z),
-    ));
 }
 
 /// Draw each car between its last two ticks (see [`smoothing`](crate::minigames::smoothing)).
@@ -326,8 +1051,39 @@ pub(super) fn sync_car_transform(
 ) {
     for (state, previous, mut transform) in &mut cars {
         let shown = smoothed(state, previous, time.overstep_fraction());
-        transform.translation.x = shown.position.x;
-        transform.translation.y = shown.position.y;
-        transform.rotation = Quat::from_rotation_z(shown.heading);
+        transform.translation = to_world(shown.position, 0.0);
+        transform.rotation = car_rotation(shown.heading);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    use bevy::math::{Vec2, Vec3};
+
+    use super::{car_rotation, from_world, to_world};
+
+    #[test]
+    fn world_coordinate_round_trip() {
+        for pos in [
+            Vec2::ZERO,
+            Vec2::new(120.0, -80.0),
+            Vec2::new(-320.0, 210.0),
+        ] {
+            assert!(from_world(to_world(pos, 0.5)).distance(pos) < 1e-4);
+        }
+    }
+
+    #[test]
+    fn heading_rotation_matches_2d_forward_vector() {
+        for heading in [0.0, 0.4, FRAC_PI_2, PI, -FRAC_PI_2, -1.1] {
+            let expected = to_world(Vec2::from_angle(heading), 0.0).normalize();
+            let actual = car_rotation(heading) * Vec3::X;
+            assert!(
+                expected.distance(actual) < 1e-5,
+                "heading {heading}: expected {expected}, got {actual}"
+            );
+        }
     }
 }

@@ -1,14 +1,15 @@
-//! Shows a driver where to go: a pulsing strip of chevrons in their car's colour lies across the
-//! road at the checkpoint their car needs next, pointing the way to drive. If their car goes
-//! through a checkpoint out of order (cutting across the grass, or turning the wrong way at the
-//! crossing), a message says so and an arrow by the car points to the checkpoint it still needs.
+//! Shows a driver where to go in 3D: a pulsing strip of glowing chevrons in their car's colour
+//! lies across the road at the checkpoint their car needs next, pointing the way to drive. If
+//! their car goes through a checkpoint out of order, a message says so and a floating 3D arrow by
+//! the car points to the checkpoint it still needs.
 //!
 //! Local to each peer, for its own car only: worked out from that car's replicated
 //! [`RaceProgress`] and where this peer sees it, so nothing extra is sent. Spectators see none of
 //! it.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_4, TAU};
 
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
@@ -17,28 +18,24 @@ use super::RacingInput;
 use super::car::{Car, CarState};
 use super::progress::RaceProgress;
 use super::track::TrackId;
-use super::visuals::sync_car_transform;
+use super::visuals::{WORLD_SCALE, car_rotation, from_world, sync_car_transform, to_world};
 use crate::players::player_color;
 
-/// Points right (+x). Drawn white with a dark outline, and tinted with the player's colour.
-const CHEVRON_IMAGE: &str = "minigames/racing/chevron.png";
-/// `chevron.png`'s size in world units: along the way it points, then across.
-const CHEVRON_SIZE: Vec2 = Vec2::new(10.0, 12.0);
 /// How many chevrons the marker has, spread across the road.
 const MARKER_CHEVRONS: usize = 3;
-/// Above the track and the skid marks, below the cars.
-const MARKER_Z: f32 = 0.6;
+/// Slightly above the track and skid marks, below the cars.
+const MARKER_Y: f32 = 0.04;
 /// How often the marker pulses, per second.
 const PULSE_PER_SECOND: f32 = 1.5;
 /// How see-through the marker gets, at the faintest and the strongest of a pulse.
 const MARKER_ALPHA: (f32, f32) = (0.35, 0.85);
 
-/// How far from the car's centre the arrow sits, towards the checkpoint it needs.
+/// How far from the car's centre the arrow sits (in 2D world units), towards the checkpoint it
+/// needs.
 const ARROW_DISTANCE: f32 = 22.0;
-/// The arrow is a chevron this many times its size.
-const ARROW_SCALE: f32 = 1.3;
-/// Above the cars.
-const ARROW_Z: f32 = 2.0;
+const ARROW_SCALE: f32 = 1.25;
+/// Above the road and slightly lifted next to the car.
+const ARROW_Y: f32 = 0.42;
 
 const MESSAGE: &str = "Missed a checkpoint! Follow the arrow";
 /// In screen pixels: the message's size, and how far below the top of the screen it is.
@@ -62,6 +59,13 @@ pub struct MissedCheckpointArrow;
 #[derive(Component)]
 pub struct MissedCheckpointText;
 
+/// Shared materials for the pulsing checkpoint chevrons and the missed-checkpoint arrow.
+#[derive(Resource)]
+struct GuideMaterials {
+    marker: Handle<StandardMaterial>,
+    arrow: Handle<StandardMaterial>,
+}
+
 /// What this peer has seen of its own car's way round the track.
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
 pub struct CheckpointGuide {
@@ -81,6 +85,9 @@ impl Plugin for CheckpointGuidePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CheckpointGuide>();
         app.add_systems(OnEnter(PHASE), spawn_guide);
+        app.add_systems(OnExit(PHASE), |mut commands: Commands| {
+            commands.remove_resource::<GuideMaterials>();
+        });
         app.add_systems(Update, follow_own_car.run_if(in_state(PHASE)));
         app.add_systems(
             PostUpdate,
@@ -100,42 +107,81 @@ pub fn out_of_order(entered: usize, next: usize, count: usize) -> bool {
     entered != next && entered != just_reached
 }
 
+/// Spawns a chevron shape (`>`) pointing along `+X` made of two angled flat bars.
+fn spawn_chevron_bars(
+    parent: Entity,
+    bar_mesh: &Handle<Mesh>,
+    material: &Handle<StandardMaterial>,
+    commands: &mut Commands,
+) {
+    for side in [-1.0_f32, 1.0] {
+        commands.spawn((
+            Mesh3d(bar_mesh.clone()),
+            MeshMaterial3d(material.clone()),
+            NotShadowCaster,
+            Transform::from_xyz(0.0, 0.0, side * 0.145)
+                .with_rotation(Quat::from_rotation_y(side * FRAC_PI_4)),
+            ChildOf(parent),
+        ));
+    }
+}
+
 fn spawn_guide(
-    assets: Res<AssetServer>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut guide: ResMut<CheckpointGuide>,
     mut commands: Commands,
 ) {
     *guide = CheckpointGuide::default();
-    let chevron = assets.load(CHEVRON_IMAGE);
-    commands
+    let marker_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let arrow_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        unlit: true,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let bar_mesh = meshes.add(Cuboid::new(0.42, 0.04, 0.11));
+
+    let marker = commands
         .spawn((
             NextCheckpointMarker,
             DespawnOnExit(PHASE),
-            Transform::from_xyz(0.0, 0.0, MARKER_Z),
+            Transform::from_xyz(0.0, MARKER_Y, 0.0),
             Visibility::Hidden,
         ))
-        .with_children(|marker| {
-            for index in 0..MARKER_CHEVRONS {
-                marker.spawn((
-                    MarkerChevron(index),
-                    Sprite {
-                        custom_size: Some(CHEVRON_SIZE),
-                        ..Sprite::from_image(chevron.clone())
-                    },
-                    Transform::default(),
-                ));
-            }
-        });
-    commands.spawn((
-        MissedCheckpointArrow,
-        DespawnOnExit(PHASE),
-        Sprite {
-            custom_size: Some(CHEVRON_SIZE * ARROW_SCALE),
-            ..Sprite::from_image(chevron)
-        },
-        Transform::from_xyz(0.0, 0.0, ARROW_Z),
-        Visibility::Hidden,
-    ));
+        .id();
+    for index in 0..MARKER_CHEVRONS {
+        let chevron = commands
+            .spawn((
+                MarkerChevron(index),
+                Transform::default(),
+                Visibility::Inherited,
+                ChildOf(marker),
+            ))
+            .id();
+        spawn_chevron_bars(chevron, &bar_mesh, &marker_mat, &mut commands);
+    }
+
+    let arrow = commands
+        .spawn((
+            MissedCheckpointArrow,
+            DespawnOnExit(PHASE),
+            Transform::from_xyz(0.0, ARROW_Y, 0.0).with_scale(Vec3::splat(ARROW_SCALE)),
+            Visibility::Hidden,
+        ))
+        .id();
+    spawn_chevron_bars(arrow, &bar_mesh, &arrow_mat, &mut commands);
+
+    commands.insert_resource(GuideMaterials {
+        marker: marker_mat,
+        arrow: arrow_mat,
+    });
+
     commands.spawn((
         DespawnOnExit(PHASE),
         Node {
@@ -157,32 +203,34 @@ fn spawn_guide(
     ));
 }
 
-/// The arrow's parts that [`point_arrow`] sets.
-type ArrowParts = (
-    &'static mut Transform,
-    &'static mut Visibility,
-    &'static mut Sprite,
-);
-
-/// This player's car: its driver, where it is, and how far round it has got.
 type OwnCar = (&'static Car, &'static CarState, &'static RaceProgress);
+type MarkerParts = (&'static mut Transform, &'static mut Visibility);
+type ArrowFilter = (With<MissedCheckpointArrow>, Without<Car>);
 
-/// Put the marker on this player's next checkpoint, notice when their car misses one, and show
-/// or clear the message. Everything hides when there's no car of theirs still racing, or until
-/// the race's track is known.
+#[derive(bevy::ecs::system::SystemParam)]
+struct GuideMarker<'w, 's> {
+    mats: Option<Res<'w, GuideMaterials>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    marker: Single<'w, 's, MarkerParts, With<NextCheckpointMarker>>,
+    chevrons: Query<
+        'w,
+        's,
+        (&'static MarkerChevron, &'static mut Transform),
+        Without<NextCheckpointMarker>,
+    >,
+}
+
+/// Put the 3D marker on this player's next checkpoint, notice when their car misses one, and show
+/// or clear the message.
 fn follow_own_car(
     time: Res<Time>,
     track: Option<Single<&TrackId>>,
     own_car: Query<OwnCar, With<InputMarker<RacingInput>>>,
     mut guide: ResMut<CheckpointGuide>,
-    marker: Single<(&mut Transform, &mut Visibility), With<NextCheckpointMarker>>,
-    mut chevrons: Query<
-        (&MarkerChevron, &mut Sprite, &mut Transform),
-        Without<NextCheckpointMarker>,
-    >,
+    mut marker_ui: GuideMarker,
     mut message: Single<&mut Text, With<MissedCheckpointText>>,
 ) {
-    let (mut marker_transform, mut marker_visibility) = marker.into_inner();
+    let (mut marker_transform, mut marker_visibility) = marker_ui.marker.into_inner();
     let racing = track
         .map(|id| id.track())
         .zip(own_car.single().ok())
@@ -199,7 +247,6 @@ fn follow_own_car(
     let count = track.checkpoints().len();
     let next = progress.next_checkpoint;
     if guide.next != Some(next) {
-        // Reached the checkpoint it needed (or the race just began): back on course.
         guide.next = Some(next);
         guide.missed = false;
     }
@@ -219,18 +266,22 @@ fn follow_own_car(
     }
 
     let checkpoint = track.checkpoints()[next];
-    marker_transform.translation = checkpoint.center().extend(MARKER_Z);
-    marker_transform.rotation = Quat::from_rotation_z(checkpoint.heading());
+    marker_transform.translation = to_world(checkpoint.center(), MARKER_Y);
+    marker_transform.rotation = car_rotation(checkpoint.heading());
     marker_visibility.set_if_neq(Visibility::Inherited);
     let pulse = (time.elapsed_secs() * PULSE_PER_SECOND * TAU).sin() * 0.5 + 0.5;
     let alpha = MARKER_ALPHA.0 + (MARKER_ALPHA.1 - MARKER_ALPHA.0) * pulse;
-    let color = player_color(car.color).with_alpha(alpha);
-    // Spread evenly across the road, a third of its width apart.
-    let spacing = 2.0 * track.layout().road_half_width / MARKER_CHEVRONS as f32;
-    for (MarkerChevron(index), mut sprite, mut transform) in &mut chevrons {
+    if let Some(mats) = marker_ui.mats
+        && let Some(mut mat) = marker_ui.materials.get_mut(&mats.marker)
+    {
+        mat.base_color = player_color(car.color).with_alpha(alpha);
+    }
+
+    // Spread evenly across the road along local Z (which maps from 2D perpendicular).
+    let spacing = 2.0 * track.layout().road_half_width / MARKER_CHEVRONS as f32 * WORLD_SCALE;
+    for (MarkerChevron(index), mut transform) in &mut marker_ui.chevrons {
         let from_middle = *index as f32 - (MARKER_CHEVRONS - 1) as f32 / 2.0;
-        transform.translation = Vec3::new(0.0, from_middle * spacing, 0.0);
-        sprite.color = color;
+        transform.translation = Vec3::new(0.0, 0.0, from_middle * spacing);
     }
 
     let shown = if guide.missed { MESSAGE } else { "" };
@@ -239,16 +290,17 @@ fn follow_own_car(
     }
 }
 
-/// While this player's car has missed a checkpoint, point the arrow from where the car is drawn
-/// to the checkpoint it needs. Runs once the car's drawn position is set for this frame, so the
-/// arrow keeps up with it.
+/// While this player's car has missed a checkpoint, point the 3D arrow from where the car is drawn
+/// to the checkpoint it needs.
 fn point_arrow(
     guide: Res<CheckpointGuide>,
     track: Option<Single<&TrackId>>,
     own_car: Query<(&Car, &RaceProgress, &Transform), With<InputMarker<RacingInput>>>,
-    arrow: Single<ArrowParts, (With<MissedCheckpointArrow>, Without<Car>)>,
+    guide_mats: Option<Res<GuideMaterials>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    arrow: Single<MarkerParts, ArrowFilter>,
 ) {
-    let (mut transform, mut visibility, mut sprite) = arrow.into_inner();
+    let (mut transform, mut visibility) = arrow.into_inner();
     let shown = track
         .map(|id| id.track())
         .zip(own_car.single().ok())
@@ -257,12 +309,16 @@ fn point_arrow(
         visibility.set_if_neq(Visibility::Hidden);
         return;
     };
-    let from = car_transform.translation.truncate();
+    let from = from_world(car_transform.translation);
     let to = track.checkpoints()[progress.next_checkpoint].center();
     let direction = (to - from).normalize_or(Vec2::X);
-    transform.translation = (from + direction * ARROW_DISTANCE).extend(ARROW_Z);
-    transform.rotation = Quat::from_rotation_z(direction.to_angle());
-    sprite.color = player_color(car.color);
+    transform.translation = to_world(from + direction * ARROW_DISTANCE, ARROW_Y);
+    transform.rotation = car_rotation(direction.to_angle());
+    if let Some(mats) = guide_mats
+        && let Some(mut mat) = materials.get_mut(&mats.arrow)
+    {
+        mat.base_color = player_color(car.color);
+    }
     visibility.set_if_neq(Visibility::Inherited);
 }
 
@@ -282,6 +338,7 @@ mod tests {
     use crate::minigames::racing::car::{Car, CarState};
     use crate::minigames::racing::progress::RaceProgress;
     use crate::minigames::racing::track::{Track, TrackId};
+    use crate::minigames::racing::visuals::{WORLD_SCALE, from_world, to_world};
 
     const TRACK: TrackId = TrackId::FigureEight;
 
@@ -289,11 +346,10 @@ mod tests {
         TRACK.track()
     }
 
-    /// A race on [`TRACK`] with this player's car at `position`, with `progress`, and the guide's
-    /// marker, chevrons and message as `spawn_guide` makes them.
     fn race(progress: RaceProgress, position: Vec2) -> (World, Entity) {
         let mut world = World::new();
         world.insert_resource(Time::<()>::default());
+        world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<CheckpointGuide>();
         world.spawn(TRACK);
         let car = world
@@ -306,7 +362,7 @@ mod tests {
                 CarState::parked(position, 0.0),
                 progress,
                 InputMarker::<RacingInput>::default(),
-                Transform::from_translation(position.extend(1.0)),
+                Transform::from_translation(to_world(position, 0.0)),
             ))
             .id();
         world.spawn((
@@ -315,16 +371,11 @@ mod tests {
             Visibility::Hidden,
         ));
         for index in 0..MARKER_CHEVRONS {
-            world.spawn((
-                MarkerChevron(index),
-                Sprite::default(),
-                Transform::default(),
-            ));
+            world.spawn((MarkerChevron(index), Transform::default()));
         }
         world.spawn((MissedCheckpointText, Text::new("")));
         world.spawn((
             MissedCheckpointArrow,
-            Sprite::default(),
             Transform::default(),
             Visibility::Hidden,
         ));
@@ -354,7 +405,7 @@ mod tests {
 
     fn move_car(world: &mut World, car: Entity, position: Vec2) {
         *world.get_mut::<CarState>(car).unwrap() = CarState::parked(position, 0.0);
-        world.get_mut::<Transform>(car).unwrap().translation = position.extend(1.0);
+        world.get_mut::<Transform>(car).unwrap().translation = to_world(position, 0.0);
     }
 
     #[test]
@@ -365,19 +416,21 @@ mod tests {
         let next = track().checkpoints()[1];
         let (transform, visibility) = marker(&mut world);
         assert_eq!(visibility, Visibility::Inherited);
-        assert!(transform.translation.truncate().distance(next.center()) < 1e-3);
-        // The chevrons point right (+x) before turning.
-        let pointing = (transform.rotation * Vec3::X).truncate();
+        assert!(from_world(transform.translation).distance(next.center()) < 1e-3);
+        // The chevrons point along +X before turning.
+        let pointing = from_world(transform.rotation * Vec3::X);
         assert!(pointing.angle_to(Vec2::from_angle(next.heading())).abs() < 1e-3);
-        // Spread across the road, the middle one in the middle.
-        let spacing = 2.0 * track().layout().road_half_width / MARKER_CHEVRONS as f32;
+        // Spread across the road along local Z, the middle one in the middle.
+        let spacing = 2.0 * track().layout().road_half_width / MARKER_CHEVRONS as f32 * WORLD_SCALE;
         let mut across: Vec<f32> = world
             .query_filtered::<&Transform, With<MarkerChevron>>()
             .iter(&world)
-            .map(|transform| transform.translation.y)
+            .map(|transform| transform.translation.z)
             .collect();
         across.sort_by(f32::total_cmp);
-        assert_eq!(across, [-spacing, 0.0, spacing]);
+        assert!((across[0] + spacing).abs() < 1e-5);
+        assert!(across[1].abs() < 1e-5);
+        assert!((across[2] - spacing).abs() < 1e-5);
         assert_eq!(message(&mut world), "");
     }
 
@@ -453,7 +506,7 @@ mod tests {
         assert_eq!(visibility, Visibility::Inherited);
         let towards = (track().checkpoints()[1].center() - from).normalize();
         let expected = from + towards * ARROW_DISTANCE;
-        assert!(transform.translation.truncate().distance(expected) < 1e-3);
+        assert!(from_world(transform.translation).distance(expected) < 1e-3);
     }
 
     #[test]
@@ -475,5 +528,34 @@ mod tests {
         assert!(out_of_order(4, 2, 7));
         assert!(out_of_order(1, 3, 7));
         assert!(out_of_order(0, 2, 7));
+    }
+
+    #[test]
+    fn chevron_bars_meet_at_positive_x_tip() {
+        let mut world = World::new();
+        let parent = world.spawn_empty().id();
+        let bar = Handle::default();
+        let mat = Handle::default();
+        super::spawn_chevron_bars(parent, &bar, &mat, &mut world.commands());
+        world.flush();
+
+        let half_len = 0.21;
+        let transforms: Vec<Transform> = world
+            .query_filtered::<&Transform, With<ChildOf>>()
+            .iter(&world)
+            .copied()
+            .collect();
+        assert_eq!(transforms.len(), 2);
+
+        let tip_gap = (transforms[0].transform_point(Vec3::X * half_len)
+            - transforms[1].transform_point(Vec3::X * half_len))
+        .length();
+        let tail_gap = (transforms[0].transform_point(Vec3::NEG_X * half_len)
+            - transforms[1].transform_point(Vec3::NEG_X * half_len))
+        .length();
+        assert!(
+            tip_gap < tail_gap,
+            "chevron bars should converge at +X tip (tip_gap={tip_gap}, tail_gap={tail_gap})"
+        );
     }
 }

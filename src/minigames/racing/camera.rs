@@ -1,7 +1,8 @@
-//! Racing's panning camera: follows your own car smoothly with velocity look-ahead so upcoming
-//! corners come into view in time, clamped to the track's edges so the void outside never shows.
-//! Spectators follow the race leader the same way.
+//! Racing's 3D angled follow camera: glides over the track looking down at your car (or the race
+//! leader for spectators) with velocity look-ahead so upcoming corners come into view in time,
+//! clamped to the track's bounds so the meadow never runs empty.
 
+use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
@@ -10,31 +11,53 @@ use super::RacingInput;
 use super::car::{Car, CarState};
 use super::progress::{RaceProgress, running_order};
 use super::track::TrackId;
-use super::visuals::sync_car_transform;
-use crate::camera::gameplay_camera_2d;
+use super::visuals::{from_world, sync_car_transform, to_world};
+use crate::camera::gameplay_camera_3d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
+use crate::display::DisplaySettings;
 
 /// How far ahead (in seconds of current velocity) the camera looks.
 const LOOK_AHEAD_TIME: f32 = 0.35;
-/// Furthest the camera looks ahead of the car, in world units, so boosted cars stay well in view.
+/// Furthest the camera looks ahead of the car, in 2D world units, so boosted cars stay in view.
 const MAX_LOOK_AHEAD: f32 = 90.0;
 /// Exponential follow rate (per second): higher tracks tighter, lower glides softer.
 const FOLLOW_RATE: f32 = 7.0;
 
-/// Racing's gameplay camera and its snapping state.
+/// Camera offset from the ground focus point in 3D metres (pitch ≈ 53.7°).
+pub(super) const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 17.0, 12.5);
+/// Vertical field of view of the angled diorama camera, in degrees.
+const CAMERA_FOV_DEGREES: f32 = 44.0;
+const SKY_COLOR: Color = Color::srgb(0.42, 0.68, 0.92);
+const AMBIENT_BRIGHTNESS: f32 = 650.0;
+const SUN_ILLUMINANCE: f32 = 14_000.0;
+const SHADOW_DISTANCE: f32 = 85.0;
+const SHARP_SHADOW_DISTANCE: f32 = 32.0;
+
+/// Racing's 3D gameplay camera and its smooth ground-tracking state.
 #[derive(Component, Default)]
 pub struct RacingCamera {
     initialized: bool,
     snapped_to_own: bool,
+    /// Current smoothed 2D focus point on the track plane.
+    focus: Vec2,
 }
 
-/// Spawns and updates the panning racing camera. Added by
+/// Spawns and updates the 3D racing camera and outdoor sunlight. Added by
 /// [`RacingVisualsPlugin`](super::RacingVisualsPlugin).
 pub struct RacingCameraPlugin;
 
 impl Plugin for RacingCameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(PHASE), spawn_camera);
+        app.add_systems(
+            Update,
+            sync_shadows
+                .run_if(
+                    resource_exists::<DisplaySettings>
+                        .and_then(resource_changed::<DisplaySettings>),
+                )
+                .run_if(in_state(PHASE)),
+        );
         app.add_systems(
             PostUpdate,
             follow_car
@@ -45,12 +68,49 @@ impl Plugin for RacingCameraPlugin {
     }
 }
 
-fn spawn_camera(mut commands: Commands) {
-    debug!("Spawning the racing camera");
+fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
+    let shadows = display.is_none_or(|display| display.shadows);
+    debug!("Spawning the 3D racing camera and sunlight");
     commands.spawn((
         RacingCamera::default(),
-        gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT),
+        gameplay_camera_3d(PHASE),
+        Projection::Perspective(PerspectiveProjection {
+            fov: CAMERA_FOV_DEGREES.to_radians(),
+            ..default()
+        }),
+        Camera {
+            clear_color: ClearColorConfig::Custom(SKY_COLOR),
+            ..default()
+        },
+        AmbientLight {
+            color: Color::srgb(0.95, 0.97, 1.0),
+            brightness: AMBIENT_BRIGHTNESS,
+            ..default()
+        },
+        Transform::from_translation(CAMERA_OFFSET).looking_at(Vec3::ZERO, Vec3::Y),
     ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: SUN_ILLUMINANCE,
+            color: Color::srgb(1.0, 0.98, 0.92),
+            shadow_maps_enabled: shadows,
+            ..default()
+        },
+        CascadeShadowConfigBuilder {
+            maximum_distance: SHADOW_DISTANCE,
+            first_cascade_far_bound: SHARP_SHADOW_DISTANCE,
+            ..default()
+        }
+        .build(),
+        Transform::from_xyz(18.0, 34.0, 14.0).looking_at(Vec3::ZERO, Vec3::Y),
+        DespawnOnExit(PHASE),
+    ));
+}
+
+fn sync_shadows(display: Res<DisplaySettings>, mut lights: Query<&mut DirectionalLight>) {
+    for mut light in &mut lights {
+        light.shadow_maps_enabled = display.shadows;
+    }
 }
 
 /// Where the camera wants to aim for a car at `position` moving at `velocity`: slightly ahead of
@@ -80,13 +140,13 @@ type FocusCar = (
     Has<InputMarker<RacingInput>>,
 );
 
-/// Pan the racing camera to follow this player's car (or the race leader for spectators), smoothly
-/// with velocity look-ahead and clamped inside the track.
+/// Pan the 3D racing camera to follow this player's car (or the race leader for spectators),
+/// smoothly with velocity look-ahead and clamped inside the track.
 fn follow_car(
     time: Res<Time>,
     track: Option<Single<&TrackId>>,
     cars: Query<FocusCar, With<Car>>,
-    camera: Single<(&mut Transform, &Projection, &mut RacingCamera), Without<Car>>,
+    camera: Single<(&mut Transform, &mut RacingCamera), Without<Car>>,
 ) {
     let Some(track) = track.map(|id| id.track()) else {
         return;
@@ -106,21 +166,10 @@ fn follow_car(
         return;
     };
 
-    let (mut cam_transform, projection, mut follow) = camera.into_inner();
-    let view_size = match projection {
-        Projection::Orthographic(ortho) => {
-            let area = ortho.area.size();
-            if area.x > 0.0 && area.y > 0.0 {
-                area
-            } else {
-                Vec2::new(VIEW_WIDTH, VIEW_HEIGHT)
-            }
-        }
-        _ => Vec2::new(VIEW_WIDTH, VIEW_HEIGHT),
-    };
-
+    let (mut cam_transform, mut follow) = camera.into_inner();
+    let view_size = Vec2::new(VIEW_WIDTH, VIEW_HEIGHT);
     let desired = clamp_camera(
-        camera_target(car_transform.translation.truncate(), state.velocity()),
+        camera_target(from_world(car_transform.translation), state.velocity()),
         track.size(),
         view_size,
     );
@@ -130,15 +179,16 @@ fn follow_car(
         follow.snapped_to_own = is_own;
         desired
     } else {
-        let current = cam_transform.translation.truncate();
         clamp_camera(
-            step_camera(current, desired, time.delta_secs()),
+            step_camera(follow.focus, desired, time.delta_secs()),
             track.size(),
             view_size,
         )
     };
-    cam_transform.translation.x = next.x;
-    cam_transform.translation.y = next.y;
+    follow.focus = next;
+    let ground = to_world(next, 0.0);
+    *cam_transform =
+        Transform::from_translation(ground + CAMERA_OFFSET).looking_at(ground, Vec3::Y);
 }
 
 #[cfg(test)]
@@ -151,14 +201,14 @@ mod tests {
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        LOOK_AHEAD_TIME, MAX_LOOK_AHEAD, RacingCamera, camera_target, clamp_camera, follow_car,
-        step_camera,
+        CAMERA_OFFSET, LOOK_AHEAD_TIME, MAX_LOOK_AHEAD, RacingCamera, camera_target, clamp_camera,
+        follow_car, step_camera,
     };
-    use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
     use crate::minigames::racing::RacingInput;
     use crate::minigames::racing::car::{Car, CarState};
     use crate::minigames::racing::progress::RaceProgress;
     use crate::minigames::racing::track::TrackId;
+    use crate::minigames::racing::visuals::to_world;
 
     #[test]
     fn look_ahead_leads_the_car_and_caps_at_max() {
@@ -208,14 +258,7 @@ mod tests {
         world.insert_resource(time);
         world.spawn(TrackId::FigureEight);
         let camera = world
-            .spawn((
-                RacingCamera::default(),
-                Transform::default(),
-                Projection::Orthographic(OrthographicProjection {
-                    area: Rect::from_center_size(Vec2::ZERO, Vec2::new(VIEW_WIDTH, VIEW_HEIGHT)),
-                    ..OrthographicProjection::default_2d()
-                }),
-            ))
+            .spawn((RacingCamera::default(), Transform::default()))
             .id();
         (world, camera)
     }
@@ -234,31 +277,30 @@ mod tests {
                 CarState::parked(start, 0.0),
                 RaceProgress::on_grid(),
                 InputMarker::<RacingInput>::default(),
-                Transform::from_translation(start.extend(1.0)),
+                Transform::from_translation(to_world(start, 0.0)),
             ))
             .id();
 
         world.run_system_once(follow_car).unwrap();
-        assert_eq!(
+        let expected_start = to_world(start, 0.0) + CAMERA_OFFSET;
+        assert!(
             world
                 .get::<Transform>(camera)
                 .unwrap()
                 .translation
-                .truncate(),
-            start
+                .distance(expected_start)
+                < 1e-4
         );
 
         // Move the car forward: next frame pans smoothly rather than teleporting.
         let moved = start + Vec2::new(80.0, 0.0);
-        world.get_mut::<Transform>(car).unwrap().translation = moved.extend(1.0);
+        world.get_mut::<Transform>(car).unwrap().translation = to_world(moved, 0.0);
         world.get_mut::<CarState>(car).unwrap().speed = 200.0;
         world.run_system_once(follow_car).unwrap();
-        let pos = world
-            .get::<Transform>(camera)
-            .unwrap()
-            .translation
-            .truncate();
-        assert!(pos.x > start.x && pos.x < moved.x, "{pos}");
+        let cam_x = world.get::<Transform>(camera).unwrap().translation.x;
+        let start_x = to_world(start, 0.0).x;
+        let moved_x = to_world(moved, 0.0).x;
+        assert!(cam_x > start_x && cam_x < moved_x, "{cam_x}");
     }
 
     #[test]
@@ -274,7 +316,7 @@ mod tests {
             },
             CarState::parked(behind_pos, 0.0),
             RaceProgress::on_grid(),
-            Transform::from_translation(behind_pos.extend(1.0)),
+            Transform::from_translation(to_world(behind_pos, 0.0)),
         ));
         world.spawn((
             Car {
@@ -287,17 +329,18 @@ mod tests {
                 laps: 1,
                 ..RaceProgress::on_grid()
             },
-            Transform::from_translation(leader_pos.extend(1.0)),
+            Transform::from_translation(to_world(leader_pos, 0.0)),
         ));
 
         world.run_system_once(follow_car).unwrap();
-        assert_eq!(
+        let expected = to_world(leader_pos, 0.0) + CAMERA_OFFSET;
+        assert!(
             world
                 .get::<Transform>(camera)
                 .unwrap()
                 .translation
-                .truncate(),
-            leader_pos
+                .distance(expected)
+                < 1e-4
         );
     }
 }
