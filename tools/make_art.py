@@ -1116,410 +1116,171 @@ def draw_shootout_thumbnails() -> None:
         save_thumbnail(base, folder / f"{arena.name}_thumbnail.png")
 
 
-# Sumo
+# Sumo (3D diorama thumbnail)
 
-SUMO_INITIAL_RADIUS: Final[float] = 172.0  # minigames::sumo::config::INITIAL_RADIUS
-SUMO_SPAWN_RADIUS: Final[float] = 108.0  # minigames::sumo::config::SPAWN_RADIUS
-SUMO_RAMMER_LENGTH: Final[float] = 16.0  # minigames::sumo::config::CAR_LENGTH
-SUMO_RAMMER_WIDTH: Final[float] = 10.0  # minigames::sumo::config::CAR_WIDTH
-SUMO_PIT: Final[RGBA] = (16, 18, 28, 255)
-SUMO_PIT_LEDGE_A: Final[RGBA] = (22, 26, 40, 255)
-SUMO_PIT_LEDGE_B: Final[RGBA] = (19, 22, 34, 255)
-SUMO_PIT_RING: Final[RGBA] = (34, 40, 58, 255)
-SUMO_PIT_SPOKE: Final[RGBA] = (27, 31, 46, 255)
-SUMO_LANTERN_GLOW: Final[RGBA] = (196, 86, 56, 38)
-SUMO_LANTERN_CORE: Final[RGBA] = (232, 146, 78, 255)
-SUMO_LANTERN_RIM: Final[RGBA] = (146, 54, 46, 255)
-SUMO_CLAY_OUTER: Final[RGBA] = (86, 62, 52, 255)
-SUMO_CLAY_MAIN: Final[RGBA] = (98, 78, 64, 255)
-SUMO_CLAY_INNER: Final[RGBA] = (110, 88, 72, 255)
-SUMO_CLAY_GROOVE: Final[RGBA] = (74, 58, 48, 255)
-SUMO_TAWARA_LIGHT: Final[RGBA] = (226, 186, 108, 255)
-SUMO_TAWARA_DARK: Final[RGBA] = (188, 146, 76, 255)
+SUMO_ARENA_RADIUS: Final[float] = 172.0 * 0.05  # minigames::sumo::visuals::ARENA_RADIUS
+SUMO_SPAWN_RADIUS_3D: Final[float] = 108.0 * 0.05
+SUMO_BACKDROP: Final[RGBA] = (15, 16, 28, 255)
+SUMO_PIT_RING: Final[RGBA] = (28, 33, 51, 255)
+SUMO_PILLAR: Final[RGBA] = (41, 44, 62, 255)
+SUMO_PILLAR_CAP: Final[RGBA] = (62, 57, 72, 255)
+SUMO_EMBER: Final[RGBA] = (255, 144, 52, 255)
+SUMO_CLAY_OUTER: Final[RGBA] = (79, 59, 48, 255)
+SUMO_CLAY_MAIN: Final[RGBA] = (100, 79, 64, 255)
+SUMO_CLAY_INNER: Final[RGBA] = (115, 92, 74, 255)
+SUMO_PEDESTAL: Final[RGBA] = (41, 38, 51, 255)
+SUMO_TAWARA: Final[RGBA] = (220, 176, 97, 255)
 SUMO_CRIMSON: Final[RGBA] = (192, 58, 50, 255)
-SUMO_CRIMSON_DARK: Final[RGBA] = (134, 36, 34, 255)
 SUMO_IVORY: Final[RGBA] = (238, 228, 206, 255)
-SUMO_STEEL_DARK: Final[RGBA] = (92, 98, 114, 255)
-SUMO_STEEL_MID: Final[RGBA] = (168, 176, 192, 255)
-SUMO_STEEL_BRIGHT: Final[RGBA] = (224, 230, 240, 255)
-SUMO_STEEL_SPEC: Final[RGBA] = (250, 252, 255, 255)
-SUMO_HEADLIGHT: Final[RGBA] = (255, 234, 146, 255)
-SUMO_TREAD_RIB: Final[RGBA] = (54, 56, 66, 255)
+SUMO_STEEL: Final[RGBA] = (196, 206, 222, 255)
+SUMO_WINDSHIELD: Final[RGBA] = (26, 33, 52, 255)
 SUMO_SPARK_OUTER: Final[RGBA] = (255, 168, 52, 255)
 SUMO_SPARK_INNER: Final[RGBA] = (255, 246, 192, 255)
-SUMO_DUST_FILL: Final[RGBA] = (188, 162, 134, 215)
-SUMO_DUST_LIGHT: Final[RGBA] = (218, 196, 168, 195)
+
+SUMO_EYE: Final[Vec3] = (0.0, 14.5, 16.5)
+SUMO_LOOK_AT: Final[Vec3] = (0.0, -0.2, 0.5)
+SUMO_ZOOM: Final[float] = 610.0
 
 
-def draw_sumo_backdrop() -> None:
-    """Deep sunken dojo pit beneath the floating Sumo dohyō, with stepped stone tiers, radial
-    support beams, and warm corner lantern accents."""
-    (ASSETS / "sumo").mkdir(parents=True, exist_ok=True)
-    canvas = Canvas(VIEW_W, VIEW_H, SUMO_PIT, supersample=2)
-
-    # Stepped concentric pit terraces getting deeper toward the centre.
-    terraces = [
-        (300.0, SUMO_PIT_LEDGE_A),
-        (246.0, SUMO_PIT_LEDGE_B),
-        (196.0, SUMO_PIT_LEDGE_A),
-        (148.0, SUMO_PIT_LEDGE_B),
-        (102.0, SUMO_PIT),
-        (58.0, (13, 15, 24, 255)),
-    ]
-    for r, fill in terraces:
-        canvas.ellipse(-r, -r, r, r, fill, SUMO_PIT_RING, 1.4)
-
-    # 8 subtle structural ribs radiating across the pit floor.
-    for i in range(8):
-        angle = i * math.pi / 4.0 + math.pi / 8.0
-        x0, y0 = math.cos(angle) * 58.0, math.sin(angle) * 58.0
-        x1, y1 = math.cos(angle) * 340.0, math.sin(angle) * 340.0
-        canvas.line(x0, y0, x1, y1, SUMO_PIT_SPOKE, 2.4)
-
-    # Corner stone lantern pillars outside the ring, adding warm dojo framing to the 16:9 pit.
-    glow_layer = Canvas(VIEW_W, VIEW_H, (0, 0, 0, 0), supersample=2)
-    for sx in (-1.0, 1.0):
-        for sy in (-1.0, 1.0):
-            lx, ly = sx * 256.0, sy * 132.0
-            # Soft warm glow halo drawn on a separate layer and alpha-composited.
-            for gr, alpha in ((44.0, 16), (28.0, 26), (16.0, 42)):
-                glow = (SUMO_LANTERN_GLOW[0], SUMO_LANTERN_GLOW[1], SUMO_LANTERN_GLOW[2], alpha)
-                glow_layer.ellipse(lx - gr, ly - gr, lx + gr, ly + gr, glow, glow, 0.0)
-    canvas.image.alpha_composite(glow_layer.image)
-
-    for sx in (-1.0, 1.0):
-        for sy in (-1.0, 1.0):
-            lx, ly = sx * 256.0, sy * 132.0
-            # Stone base & lantern housing.
-            canvas.rect(
-                lx - 9.0,
-                ly - 9.0,
-                lx + 9.0,
-                ly + 9.0,
-                (36, 40, 54, 255),
-                radius=2.5,
-                outline=OUTLINE,
-                width=1.2,
-            )
-            canvas.ellipse(lx - 5.2, ly - 5.2, lx + 5.2, ly + 5.2, SUMO_LANTERN_RIM, OUTLINE, 0.9)
-            canvas.ellipse(lx - 2.6, ly - 2.6, lx + 2.6, ly + 2.6, SUMO_LANTERN_CORE, SUMO_LANTERN_CORE, 0.0)
-
-    canvas.save(ASSETS / "sumo/backdrop.png")
+def sumo_project(point: Vec3) -> tuple[float, float, float]:
+    return project(point, SUMO_EYE, SUMO_LOOK_AT, SUMO_ZOOM)
 
 
-def draw_sumo_platform() -> None:
-    """The round Sumo dohyō platform with a woven straw tawara border, packed earthen clay floor,
-    cardinal markers, and twin ivory shikiri-sen starting lines."""
-    r = SUMO_INITIAL_RADIUS
-    canvas = Canvas(2.0 * r, 2.0 * r, supersample=2)
+def sumo_circle(x: float, z: float, radius: float, y: float = 0.0) -> list[tuple[float, float]]:
+    turns = (2.0 * math.pi * step / 84 for step in range(84))
+    return [sumo_project((x + radius * math.cos(a), y, z + radius * math.sin(a)))[:2] for a in turns]
 
-    # Outer crimson rim and crisp dark border.
-    outer = r - 0.8
-    canvas.ellipse(-outer, -outer, outer, outer, SUMO_CRIMSON, OUTLINE, 2.2)
 
-    # Woven tawara straw-rope ring built from 36 alternating braided bales.
-    rope_outer = r - 4.2
-    rope_inner = r - 13.0
-    bales = 36
-    for i in range(bales):
-        a0 = 2.0 * math.pi * i / bales
-        a1 = 2.0 * math.pi * (i + 1) / bales
-        am = 0.5 * (a0 + a1)
-        fill = SUMO_TAWARA_LIGHT if i % 2 == 0 else SUMO_TAWARA_DARK
-        pts = [
-            (math.cos(a0) * rope_inner, math.sin(a0) * rope_inner),
-            (math.cos(a0) * rope_outer, math.sin(a0) * rope_outer),
-            (math.cos(am) * (rope_outer + 0.6), math.sin(am) * (rope_outer + 0.6)),
-            (math.cos(a1) * rope_outer, math.sin(a1) * rope_outer),
-            (math.cos(a1) * rope_inner, math.sin(a1) * rope_inner),
-            (math.cos(am) * (rope_inner - 0.4), math.sin(am) * (rope_inner - 0.4)),
+def draw_sumo_rammer_3d(
+    canvas: Canvas,
+    pos: tuple[float, float],
+    heading: float,
+    tint: tuple[float, float, float],
+) -> None:
+    """A chunky 3D-projected armored Sumo rammer with cab, windshield, tires, and steel plow."""
+    cx, cz = pos
+    fx, fz = math.cos(heading), -math.sin(heading)
+    rx, rz = -fz, fx
+
+    def world(lx: float, ly: float, lz: float) -> tuple[float, float]:
+        wx = cx + fx * lx + rx * lz
+        wz = cz + fz * lx + rz * lz
+        return sumo_project((wx, ly, wz))[:2]
+
+    def box(
+        x0: float, x1: float, y0: float, y1: float, z0: float, z1: float,
+        top: RGBA, side: RGBA, front: RGBA,
+    ) -> None:
+        faces = [
+            ([(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)], side),
+            ([(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)], side),
+            ([(x1, y0, z0), (x1, y0, z1), (x1, y1, z1), (x1, y1, z0)], front),
+            ([(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)], front),
+            ([(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)], top),
         ]
-        canvas.polygon(pts, fill, outline=SUMO_CRIMSON_DARK, width=0.9)
+        # Draw faces back-to-front by average distance to camera.
+        def depth(pts: list[Vec3]) -> float:
+            total = 0.0
+            for lx, ly, lz in pts:
+                wx = cx + fx * lx + rx * lz
+                wz = cz + fz * lx + rz * lz
+                total += (wx - SUMO_EYE[0]) ** 2 + (ly - SUMO_EYE[1]) ** 2 + (wz - SUMO_EYE[2]) ** 2
+            return total / len(pts)
 
-    # Inner rope edge ring.
-    canvas.ellipse(-rope_outer, -rope_outer, rope_outer, rope_outer, None, OUTLINE, 1.3)
-    canvas.ellipse(-rope_inner, -rope_inner, rope_inner, rope_inner, SUMO_CLAY_OUTER, OUTLINE, 1.6)
+        for pts, color in sorted(faces, key=lambda item: depth(item[0]), reverse=True):
+            canvas.polygon([world(*p) for p in pts], color, OUTLINE, 1.3)
 
-    # Main packed earthen clay arena floor inside the danger apron.
-    main_r = r - 28.0
-    canvas.ellipse(-main_r, -main_r, main_r, main_r, SUMO_CLAY_MAIN, SUMO_CLAY_GROOVE, 1.6)
+    # Ground shadow.
+    canvas.polygon(sumo_circle(cx, cz, 0.72, 0.02), (48, 38, 32, 165))
 
-    # Subtle radial dojo floor seams across the clay.
-    for i in range(8):
-        angle = i * math.pi / 4.0
-        canvas.line(
-            math.cos(angle) * 34.0,
-            math.sin(angle) * 34.0,
-            math.cos(angle) * (rope_inner - 1.5),
-            math.sin(angle) * (rope_inner - 1.5),
-            SUMO_CLAY_GROOVE,
-            0.9,
-        )
+    def shade(factor: float) -> RGBA:
+        return (*(max(0, min(255, round(c * 255 * factor))) for c in tint), 255)
 
-    # Concentric swept-clay texture ring and inner battle zone.
-    swept_r = r * 0.68
-    canvas.ellipse(-swept_r, -swept_r, swept_r, swept_r, None, SUMO_CLAY_GROOVE, 1.0)
-    inner_r = r * 0.50
-    canvas.ellipse(-inner_r, -inner_r, inner_r, inner_r, SUMO_CLAY_INNER, SUMO_IVORY, 1.8)
-    medallion_r = 34.0
-    canvas.ellipse(-medallion_r, -medallion_r, medallion_r, medallion_r, None, SUMO_CLAY_GROOVE, 1.2)
-
-    # Four cardinal crimson diamond markers in the outer danger apron.
-    marker_r = r - 20.5
-    for angle in (0.0, math.pi / 2.0, math.pi, 3.0 * math.pi / 2.0):
-        cx, cy = math.cos(angle) * marker_r, math.sin(angle) * marker_r
-        rx, ry = math.cos(angle), math.sin(angle)
-        tx, ty = -ry, rx
-        diamond = [
-            (cx + rx * 4.5, cy + ry * 4.5),
-            (cx + tx * 3.5, cy + ty * 3.5),
-            (cx - rx * 4.5, cy - ry * 4.5),
-            (cx - tx * 3.5, cy - ty * 3.5),
-        ]
-        canvas.polygon(diamond, SUMO_CRIMSON, outline=SUMO_IVORY, width=0.8)
-
-    # Twin ivory shikiri-sen (starting bars) flanking the centre with dark bevel outlines.
-    for sx in (-13.5, 13.5):
-        canvas.rect(
-            sx - 1.7,
-            -23.0,
-            sx + 1.7,
-            23.0,
-            SUMO_IVORY,
-            radius=1.0,
-            outline=SUMO_CLAY_GROOVE,
-            width=0.9,
-        )
-
-    canvas.save(ASSETS / "sumo/platform.png")
-
-
-def draw_sumo_rammer() -> None:
-    """Heavy armored Sumo rammer rig, pointing right (+x), in two layers:
-    - `sumo/rammer.png`: white/light-grey armored body + chunky treads, tinted per player in-game.
-    - `sumo/rammer_trim.png`: untinted steel bull-bar ramming plow, headlights, roll-bars and
-      rear exhaust stubs, layered over the tinted body."""
-    half_l, half_w = SUMO_RAMMER_LENGTH / 2.0, SUMO_RAMMER_WIDTH / 2.0
-
-    # Layer 1: Tinted armored chassis + wide knobby treads.
-    body = Canvas(SUMO_RAMMER_LENGTH, SUMO_RAMMER_WIDTH)
-    # Chunky treads peeking out along both flanks (rear slightly wider/longer than front).
-    treads = [
-        (-6.4, -2.0, half_w - 1.9, half_w - 0.1),
-        (-6.4, -2.0, -half_w + 0.1, -half_w + 1.9),
-        (1.0, 4.8, half_w - 1.8, half_w - 0.1),
-        (1.0, 4.8, -half_w + 0.1, -half_w + 1.8),
-    ]
-    for x0, x1, y0, y1 in treads:
-        body.rect(x0, y0, x1, y1, TYRE, radius=0.65, outline=OUTLINE, width=0.35)
-        # Subtle tread notches.
-        step = 1.15
-        x = x0 + 0.8
-        while x < x1 - 0.4:
-            body.line(x, y0 + 0.25, x, y1 - 0.25, SUMO_TREAD_RIB, 0.35)
-            x += step
-
-    # Beveled armored hull — stocky, broad-shouldered demolition silhouette.
-    hull = [
-        (-6.9, 2.5),
-        (-5.7, 3.65),
-        (4.0, 3.85),
-        (5.8, 2.95),
-        (5.8, -2.95),
-        (4.0, -3.85),
-        (-5.7, -3.65),
-        (-6.9, -2.5),
-    ]
-    body.polygon(hull, WHITE, outline=OUTLINE, width=0.75)
-
-    # Shaded front armor hood plate.
-    hood = [
-        (2.1, 2.75),
-        (5.1, 2.35),
-        (5.1, -2.35),
-        (2.1, -2.75),
-    ]
-    body.polygon(hood, LIGHT, outline=OUTLINE, width=0.4)
-    # Twin hood intake vents.
-    for vy in (-1.2, 1.2):
-        body.line(2.8, vy, 4.5, vy, OUTLINE, 0.42)
-
-    # Armored narrow slit windshield with central steel divider.
-    body.rect(0.4, -2.6, 2.0, 2.6, GLASS, radius=0.45, outline=OUTLINE, width=0.4)
-    body.rect(0.4, -0.28, 2.0, 0.28, WHITE)
-
-    # Raised armored cab roof.
-    body.rect(-4.1, -2.55, 0.3, 2.55, LIGHT, radius=0.65, outline=OUTLINE, width=0.45)
-    body.rect(-3.4, -1.75, -0.4, 1.75, WHITE, radius=0.4)
-
-    # Rear engine deck louvers.
-    for vy in (-1.7, 0.0, 1.7):
-        body.line(-6.0, vy, -4.7, vy, TYRE, 0.5)
-
-    body.save(ASSETS / "sumo/rammer.png")
-
-    # Layer 2: Untinted brushed steel bull-bar plow, warm headlights, roll-cage & exhausts.
-    trim = Canvas(SUMO_RAMMER_LENGTH, SUMO_RAMMER_WIDTH)
-
-    # Twin rear chrome exhaust stubs.
-    for ey in (-1.65, 1.65):
-        trim.rect(-7.75, ey - 0.5, -6.55, ey + 0.5, SUMO_STEEL_MID, radius=0.25, outline=OUTLINE, width=0.35)
-
-    # Twin warm headlights tucked just behind the bull-bar.
-    for hy in (-2.25, 2.25):
-        trim.rect(4.95, hy - 0.65, 6.1, hy + 0.65, SUMO_HEADLIGHT, radius=0.3, outline=OUTLINE, width=0.35)
-
-    # Steel push struts bracing the front plow.
-    for sy in (-1.55, 1.55):
-        trim.line(5.2, sy, 6.65, sy * 1.15, SUMO_STEEL_DARK, 0.9)
-
-    # Curved steel ramming bull-bar / dozer bumper wrapping the nose.
-    plow = [
-        (5.75, 4.25),
-        (6.95, 3.25),
-        (7.75, 1.35),
-        (7.85, 0.0),
-        (7.75, -1.35),
-        (6.95, -3.25),
-        (5.75, -4.25),
-        (5.25, -3.55),
-        (6.15, -2.45),
-        (6.65, -0.95),
-        (6.7, 0.0),
-        (6.65, 0.95),
-        (6.15, 2.45),
-        (5.25, 3.55),
-    ]
-    trim.polygon(plow, SUMO_STEEL_BRIGHT, outline=OUTLINE, width=0.55)
-    # Leading-edge metallic specular glint on the plow.
-    trim.line(7.2, 2.1, 7.55, 0.0, SUMO_STEEL_SPEC, 0.45)
-    trim.line(7.55, 0.0, 7.2, -2.1, SUMO_STEEL_SPEC, 0.45)
-
-    # Metallic roll-cage crossbars across the roof.
-    for rx in (-3.35, -0.45):
-        trim.rect(rx - 0.32, -2.3, rx + 0.32, 2.3, SUMO_STEEL_MID, radius=0.2, outline=OUTLINE, width=0.28)
-
-    trim.save(ASSETS / "sumo/rammer_trim.png")
-
-
-def draw_sumo_danger_ring() -> None:
-    """Glowing crimson warning halo drawn around the platform rim while it is shrinking."""
-    size = 2.0 * (SUMO_INITIAL_RADIUS + 14.0)
-    canvas = Canvas(size, size, supersample=2)
-    r = SUMO_INITIAL_RADIUS + 3.5
-    for width, alpha in ((11.0, 46), (6.5, 92), (3.0, 175)):
-        canvas.ellipse(
-            -r,
-            -r,
-            r,
-            r,
-            None,
-            (255, 78, 52, alpha),
-            width,
-        )
-    canvas.save(ASSETS / "sumo/danger_ring.png")
-
-
-def draw_sumo_fx() -> None:
-    """Local visual effect sprites for Sumo: golden bump impact starburst and clay dust puff."""
-    # Impact starburst: crisp bright comic burst with warm orange rim and white-gold core.
-    spark = Canvas(14.0, 14.0)
-    spikes = 6
-    pts_rim: list[tuple[float, float]] = []
-    pts_outer: list[tuple[float, float]] = []
-    pts_inner: list[tuple[float, float]] = []
-    for i in range(spikes * 2):
-        angle = math.pi * i / spikes
-        pts_rim.append(
-            (math.cos(angle) * (6.4 if i % 2 == 0 else 3.1), math.sin(angle) * (6.4 if i % 2 == 0 else 3.1)),
-        )
-        pts_outer.append(
-            (math.cos(angle) * (5.6 if i % 2 == 0 else 2.6), math.sin(angle) * (5.6 if i % 2 == 0 else 2.6)),
-        )
-        pts_inner.append(
-            (math.cos(angle) * (3.6 if i % 2 == 0 else 1.7), math.sin(angle) * (3.6 if i % 2 == 0 else 1.7)),
-        )
-    spark.polygon(pts_rim, (214, 74, 34, 255))
-    spark.polygon(pts_outer, SUMO_SPARK_OUTER)
-    spark.polygon(pts_inner, SUMO_SPARK_INNER)
-    spark.save(ASSETS / "sumo/spark.png")
-
-    # Clay dust puff for hard shoves and slides.
-    dust = Canvas(12.0, 12.0)
-    for cx, cy, cr in ((0.0, 0.0, 3.1), (2.2, 0.9, 2.0), (-2.1, 0.7, 1.9), (-0.7, -1.9, 1.8), (1.7, -1.5, 1.5)):
-        dust.ellipse(cx - cr, cy - cr, cx + cr, cy + cr, SUMO_DUST_FILL, SUMO_DUST_FILL, 0.0)
-    for cx, cy, cr in ((-0.3, 0.4, 1.7), (1.2, 0.5, 1.1)):
-        dust.ellipse(cx - cr, cy - cr, cx + cr, cy + cr, SUMO_DUST_LIGHT, SUMO_DUST_LIGHT, 0.0)
-    dust.save(ASSETS / "sumo/dust.png")
-
-    # Twin rear exhaust flames for Ram Dash, pointing left behind the twin exhaust stubs (y = ±1.65).
-    burst = Canvas(12.0, 10.0)
-    for ey in (-1.65, 1.65):
-        # Outer orange flame plume.
-        burst.polygon([(5.4, ey + 1.15), (-5.4, ey), (5.4, ey - 1.15)], FLAME_OUTER)
-        burst.ellipse(4.1, ey - 1.15, 5.7, ey + 1.15, FLAME_OUTER, FLAME_OUTER, 0.0)
-        # Inner bright white-gold jet core.
-        burst.polygon([(5.2, ey + 0.55), (-1.4, ey), (5.2, ey - 0.55)], SUMO_SPARK_INNER)
-    burst.save(ASSETS / "sumo/dash_burst.png")
-
-    # Glowing charged energy arc hugging the front bull-bar plow during a Ram Dash.
-    glow = Canvas(SUMO_RAMMER_LENGTH, SUMO_RAMMER_WIDTH)
-    outer_arc = [
-        (5.9, 4.7),
-        (7.4, 3.5),
-        (8.0, 1.5),
-        (8.0, -1.5),
-        (7.4, -3.5),
-        (5.9, -4.7),
-        (5.3, -3.7),
-        (6.4, -2.5),
-        (6.9, 0.0),
-        (6.4, 2.5),
-        (5.3, 3.7),
-    ]
-    inner_arc = [
-        (6.1, 4.1),
-        (7.2, 3.0),
-        (7.7, 1.1),
-        (7.7, -1.1),
-        (7.2, -3.0),
-        (6.1, -4.1),
-        (5.75, -3.5),
-        (6.65, -2.2),
-        (7.05, 0.0),
-        (6.65, 2.2),
-        (5.75, 3.5),
-    ]
-    glow.polygon(outer_arc, (255, 168, 52, 165))
-    glow.polygon(inner_arc, (255, 246, 192, 235))
-    glow.save(ASSETS / "sumo/plow_glow.png")
+    # Bigger-than-life for thumbnail readability.
+    s = 1.45
+    # Chunky tires peeking out at the sides.
+    for wx in (-0.28 * s, 0.24 * s):
+        for wz in (-0.27 * s, 0.27 * s):
+            box(wx - 0.13 * s, wx + 0.13 * s, 0.0, 0.24 * s, wz - 0.06 * s, wz + 0.06 * s,
+                (48, 48, 58, 255), (34, 34, 42, 255), (38, 38, 48, 255))
+    # Armored hull.
+    box(-0.38 * s, 0.34 * s, 0.08 * s, 0.33 * s, -0.24 * s, 0.24 * s,
+        shade(1.0), shade(0.76), shade(0.84))
+    # Raised cab & windshield.
+    box(-0.22 * s, 0.12 * s, 0.32 * s, 0.50 * s, -0.17 * s, 0.17 * s,
+        shade(0.88), shade(0.68), SUMO_WINDSHIELD)
+    # Heavy steel bull-bar plow on the nose (+X).
+    box(0.34 * s, 0.44 * s, 0.08 * s, 0.28 * s, -0.31 * s, 0.31 * s,
+        SUMO_STEEL, (132, 140, 156, 255), (168, 176, 192, 255))
 
 
 def draw_sumo_thumbnail() -> None:
-    """Needs sumo/backdrop.png, sumo/platform.png, sumo/rammer.png, sumo/rammer_trim.png and
-    sumo/spark.png. Four Sumo rammers clashing on the dohyō."""
+    """3D-projected diorama thumbnail of four chunky armored rammers clashing on the dohyō."""
     folder = ASSETS / "sumo"
-    base = Image.open(folder / "backdrop.png").convert("RGBA")
-    platform = Image.open(folder / "platform.png").convert("RGBA")
-    rammer = Image.open(folder / "rammer.png").convert("RGBA")
-    trim = Image.open(folder / "rammer_trim.png").convert("RGBA")
-    spark = Image.open(folder / "spark.png").convert("RGBA")
-    place(base, platform, 0.0, 0.0, 0.0, scale=1.0)
-    rammers = [
-        (-46.0, 6.0, -8.0),
-        (16.0, -6.0, 172.0),
-        (-16.0, 86.0, -96.0),
-        (36.0, -82.0, 108.0),
-    ]
-    rammer_scale = THUMBNAIL_SPRITE_SCALE * 1.15
-    for tint, (x, y, degrees) in zip(PLAYER_TINTS, rammers):
-        composite = tinted(rammer, tint)
-        composite.alpha_composite(trim)
-        place(base, composite, x, y, degrees, scale=rammer_scale)
-    # Clashing bump starburst between blue and red near centre.
-    place(base, spark, -15.0, 0.0, 18.0, scale=1.9)
-    save_thumbnail(base, folder / "thumbnail.png")
+    folder.mkdir(parents=True, exist_ok=True)
+    canvas = Canvas(VIEW_W, VIEW_H, SUMO_BACKDROP, supersample=2)
 
+    # Corner stone braziers peeking behind the floating ring.
+    for px, pz in ((-9.8, -7.2), (9.8, -7.2)):
+        top_x, top_y, scale = sumo_project((px, 0.85, pz))
+        bot_x, bot_y, bot_scale = sumo_project((px, -4.5, pz))
+        hw_top = 0.82 * scale
+        hw_bot = 0.82 * bot_scale
+        canvas.polygon(
+            [(bot_x - hw_bot, bot_y), (bot_x + hw_bot, bot_y), (top_x + hw_top, top_y), (top_x - hw_top, top_y)],
+            SUMO_PILLAR,
+            OUTLINE,
+            1.4,
+        )
+        canvas.polygon(sumo_circle(px, pz, 1.05, 0.85), SUMO_PILLAR_CAP, OUTLINE, 1.4)
+        er = 0.55 * scale
+        canvas.ellipse(top_x - er, top_y - er * 0.5, top_x + er, top_y + er * 1.4, SUMO_EMBER, OUTLINE, 1.2)
+
+    # Heavy floating pedestal and crimson collar band.
+    canvas.polygon(sumo_circle(0.0, 0.0, SUMO_ARENA_RADIUS + 0.18, -1.65), SUMO_PEDESTAL, OUTLINE, 1.8)
+    canvas.polygon(sumo_circle(0.0, 0.0, SUMO_ARENA_RADIUS + 0.20, -0.32), SUMO_CRIMSON, OUTLINE, 1.6)
+
+    # Straw-gold woven tawara rim and clay deck rings.
+    canvas.polygon(sumo_circle(0.0, 0.0, SUMO_ARENA_RADIUS + 0.18, 0.04), SUMO_TAWARA, OUTLINE, 1.8)
+    canvas.polygon(sumo_circle(0.0, 0.0, SUMO_ARENA_RADIUS - 0.18, 0.02), SUMO_CLAY_OUTER)
+    canvas.polygon(sumo_circle(0.0, 0.0, SUMO_ARENA_RADIUS - 0.82, 0.02), SUMO_CLAY_MAIN)
+    canvas.polygon(sumo_circle(0.0, 0.0, SUMO_SPAWN_RADIUS_3D + 0.08, 0.02), SUMO_IVORY)
+    canvas.polygon(sumo_circle(0.0, 0.0, SUMO_SPAWN_RADIUS_3D - 0.08, 0.02), SUMO_CLAY_INNER)
+    canvas.polygon(sumo_circle(0.0, 0.0, 1.65, 0.02), SUMO_IVORY)
+    canvas.polygon(sumo_circle(0.0, 0.0, 1.53, 0.02), SUMO_CLAY_INNER)
+
+    # Shikiri-sen starting bars.
+    for x in (-0.72, 0.72):
+        pts = [sumo_project((x + dx, 0.02, dz))[:2] for dx, dz in ((-0.08, -0.82), (0.08, -0.82), (0.08, 0.82), (-0.08, 0.82))]
+        canvas.polygon(pts, SUMO_IVORY)
+
+    # Four crimson cardinal markers on the rim.
+    for angle in (0.0, math.pi / 2.0, math.pi, 3.0 * math.pi / 2.0):
+        mx = math.cos(angle) * SUMO_ARENA_RADIUS
+        mz = math.sin(angle) * SUMO_ARENA_RADIUS
+        canvas.polygon(sumo_circle(mx, mz, 0.36, 0.18), SUMO_CRIMSON, OUTLINE, 1.2)
+
+    # Draw rammers back-to-front by Z coordinate.
+    rammers = [
+        ((-1.2, -4.4), -1.42, PLAYER_TINTS[2]),   # green (back)
+        ((-1.85, -0.15), -0.06, PLAYER_TINTS[0]), # blue (left, clashing)
+        ((1.85, 0.15), math.pi - 0.06, PLAYER_TINTS[1]), # red (right, clashing)
+        ((2.2, 4.1), 1.92, PLAYER_TINTS[3]),      # yellow (front)
+    ]
+    for pos, heading, tint in sorted(rammers, key=lambda r: r[0][1]):
+        draw_sumo_rammer_3d(canvas, pos, heading, tint)
+
+    # Clashing bump starburst between blue and red near centre.
+    sx, sy, ss = sumo_project((0.0, 0.42, 0.0))
+    for outer, color in ((1.0, SUMO_SPARK_OUTER), (0.58, SUMO_SPARK_INNER)):
+        pts = []
+        for i in range(16):
+            a = 2.0 * math.pi * i / 16.0 + 0.18
+            rad = (1.15 if i % 2 == 0 else 0.42) * outer * ss
+            pts.append((sx + math.cos(a) * rad, sy + math.sin(a) * rad))
+        canvas.polygon(pts, color)
+
+    save_thumbnail(canvas.image, folder / "thumbnail.png")
 
 # Mimic
 
@@ -2845,11 +2606,6 @@ def main() -> None:
     draw_paint_splat()
     draw_pickups()
     draw_buff_ring()
-    draw_sumo_backdrop()
-    draw_sumo_platform()
-    draw_sumo_rammer()
-    draw_sumo_danger_ring()
-    draw_sumo_fx()
     draw_mimic_backdrop()
     draw_curvefever_backdrop()
     draw_curvefever_sprites()

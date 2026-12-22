@@ -4,9 +4,9 @@
 
 use std::time::Duration;
 
-/// Rammer length (nose to tail) in world units. Matches `minigames/sumo/rammer.png`.
+/// Rammer length (nose to tail) in world units.
 pub const CAR_LENGTH: f32 = 16.0;
-/// Rammer width in world units. Matches `minigames/sumo/rammer.png`.
+/// Rammer width in world units.
 pub const CAR_WIDTH: f32 = 10.0;
 
 /// Top speed going forwards.
