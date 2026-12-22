@@ -157,6 +157,12 @@ Dodge's arena is built in code too (`src/minigames/dodge/visuals.rs`): its only 
 Everything in Skiing is built in code (`src/minigames/skiing/visuals/`), so its only art is the
 thumbnail.
 
+The 3D minigames (Dodge, Sumo, Racing, 3D Shooter and Skiing) share how they're lit and how hits
+feel. In code, get the sun, its shadows, the fill light and glow from `src/minigames/lighting.rs`,
+which follows the **Display** settings, the materials of particles from
+`src/minigames/effect_materials.rs`, and shakes and freezes from `src/minigames/impact.rs`, which
+most 2D minigames use too.
+
 ## Sound
 
 Sounds are 16-bit WAV files next to each minigame's art in `assets/minigames/<minigame>/`, plus
@@ -190,11 +196,13 @@ should start. It loops until `StopMusic` or the next `PlayMusic`, at the music v
 ## Development
 
 ```sh
-cargo fmt
-cargo clippy --all-targets -- -D warnings
-cargo test
-cargo doc --no-deps
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo doc --workspace --no-deps
 ```
+
+`--workspace` includes the relay server in `crates/smocka-relay`.
 
 GitHub Actions runs these checks on every push to `main` and every pull request
 (`.github/workflows/ci.yml`).

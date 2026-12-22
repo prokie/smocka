@@ -29,7 +29,7 @@ pub enum DisplayToggle {
     ShowFps,
     /// Cast real-time directional shadows in 3D minigames.
     Shadows,
-    /// Let bright things glow in 3D minigames that support it.
+    /// Let bright things glow in 3D minigames.
     Glow,
 }
 
@@ -60,7 +60,7 @@ pub struct DisplaySettings {
     pub fov_degrees: u16,
     /// Render directional shadow maps in 3D minigames.
     pub shadows: bool,
-    /// Blur light around bright things (bloom) in 3D minigames that support it: 3D Shooter.
+    /// Blur light around bright things (bloom) in 3D minigames.
     pub glow: bool,
 }
 

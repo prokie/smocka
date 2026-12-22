@@ -5,8 +5,8 @@
 //! holds what's drawn, by skipping the systems that draw and animate ([`unfrozen`]), and then
 //! the picture catches up.
 //!
-//! 3D Shooter is first-person and has its own (see `shooter3d/visuals/feel.rs`), as its camera
-//! also kicks and flashes.
+//! A camera that sees through a player's eyes turns instead of moving
+//! ([`ShakyCamera::turning`]), as moving could take it into a wall.
 
 use bevy::prelude::*;
 use bevy::time::TimeSystems;
@@ -59,12 +59,16 @@ impl Impact {
         }
     }
 
-    /// How far off its place the camera is at `time` (in seconds), as a share of its reach.
-    fn sway(self, time: f32) -> Vec2 {
+    /// How far off its place the camera is at `time` (in seconds), as a share of its reach: to the
+    /// side and up. The third is how far it tips over, which only one that turns does.
+    fn sway(self, time: f32) -> Vec3 {
         if self.is_frozen() {
-            return Vec2::ZERO;
+            return Vec3::ZERO;
         }
-        Vec2::new((time * 71.0).sin(), (time * 57.0 + 1.0).sin()) * self.shake * self.shake
+        // Unrelated speeds, so they never line up into a visible circle.
+        let sway = [(71.0, 0.0), (57.0, 1.0), (43.0, 2.1)]
+            .map(|(speed, start)| (time * speed + start).sin());
+        Vec3::from_array(sway) * self.shake * self.shake
     }
 }
 
@@ -93,8 +97,10 @@ pub fn fast_hit_shake(speed: f32, max_speed: f32) -> Option<f32> {
 pub struct ShakyCamera {
     /// How far it moves at a shake of 1, in world units.
     reach: f32,
+    /// How far it turns at a shake of 1, in radians.
+    turn: f32,
     /// Its place, while it's off it.
-    place: Option<Vec3>,
+    place: Option<Transform>,
     offset: Vec3,
 }
 
@@ -103,8 +109,17 @@ impl ShakyCamera {
     pub fn reaching(reach: f32) -> Self {
         Self {
             reach,
+            turn: 0.0,
             place: None,
             offset: Vec3::ZERO,
+        }
+    }
+
+    /// A camera that stays where it is, and turns `turn` radians at a shake of 1.
+    pub fn turning(turn: f32) -> Self {
+        Self {
+            turn,
+            ..Self::reaching(0.0)
         }
     }
 
@@ -166,10 +181,12 @@ fn shake_cameras(
 ) {
     let sway = impact.sway(time.elapsed_secs());
     for (mut transform, mut camera) in &mut cameras {
-        let offset = transform.rotation * (sway * camera.reach).extend(0.0);
-        if offset != Vec3::ZERO {
-            camera.place = Some(transform.translation);
+        let offset = transform.rotation * (sway * camera.reach).with_z(0.0);
+        if sway != Vec3::ZERO {
+            camera.place = Some(*transform);
             transform.translation += offset;
+            let turn = sway * camera.turn;
+            transform.rotation *= Quat::from_euler(EulerRot::YXZ, turn.x, turn.y, turn.z);
         }
         if offset != camera.offset {
             camera.offset = offset;
@@ -183,7 +200,7 @@ fn steady_cameras(mut cameras: Query<(&mut Transform, &mut ShakyCamera)>) {
         if camera.place.is_some()
             && let Some(place) = camera.place.take()
         {
-            transform.translation = place;
+            *transform = place;
         }
     }
 }
@@ -239,6 +256,28 @@ mod tests {
         assert!((0.1..=1.0).contains(&furthest), "{furthest}");
         assert_eq!(drawn_at(&app, camera), PLACE);
         assert_eq!(*app.world().resource::<Impact>(), Impact::default());
+    }
+
+    #[test]
+    fn a_camera_in_someones_head_turns_a_little_and_never_moves() {
+        const TURN: f32 = 0.05;
+        let (mut app, camera) = app_with_camera();
+        let looking = Quat::from_euler(EulerRot::YXZ, 0.8, -0.3, 0.0);
+        app.world_mut().entity_mut(camera).insert((
+            Transform::from_translation(PLACE).with_rotation(looking),
+            ShakyCamera::turning(TURN),
+        ));
+        app.world_mut().resource_mut::<Impact>().shake(1.0);
+        let mut furthest: f32 = 0.0;
+        for _ in 0..60 {
+            app.update();
+            assert_eq!(drawn_at(&app, camera), PLACE);
+            let drawn = app.world().get::<GlobalTransform>(camera).unwrap();
+            furthest = furthest.max(drawn.rotation().angle_between(looking));
+        }
+        assert!((0.2 * TURN..2.0 * TURN).contains(&furthest), "{furthest}");
+        let rotation = app.world().get::<Transform>(camera).unwrap().rotation;
+        assert_eq!(rotation, looking);
     }
 
     #[test]

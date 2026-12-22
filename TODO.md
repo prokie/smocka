@@ -6,27 +6,6 @@ APIs noted below were checked against the Lightyear 0.31 / Bevy 0.20.1 sources i
 
 ## Priority 4 — Important
 
-- [ ] **[4/5] Skid marks depend on the frame rate.** `leave_skid_marks` runs in `Update` and divides
-      each change in `CarState` by the frame's `delta_secs`. Cars driven in `FixedUpdate` (all
-      of them on the host and on a driver's machine) only change on 128 Hz ticks. On a 144–240 Hz
-      screen, a frame with a tick sees 7.8 ms of driving in a 4–7 ms frame, so cornering and
-      braking look up to ~1.9× harder and marks start too easily. At 60 Hz, 2 or 3 ticks per
-      frame make it swing between 0.9× and 1.4×. Moving the system to `FixedUpdate` would break
-      interpolated cars (every car, for a spectator), which change every frame. Divide by
-      the time the change covers instead: ticks run × the fixed timestep for driven cars, the
-      frame time for interpolated ones. Or read the state the car is drawn at
-      (`smoothed`, in `minigames/smoothing.rs`): it moves on by exactly the frame's time for
-      every car, so dividing by `delta_secs` is right, and marks line up with the drawn car.
-
-      How many marks there are, and how dark they look, depends on the frame rate too.
-      `leave_skid_marks` spawns one sprite per rear wheel per frame, and `fade_skid_marks`
-      rewrites every mark's colour every frame: up to ~3,500 live sprites with 4 skidding cars
-      at 144 Hz, ~11,500 with 8 at 240 Hz. Each strip reaches `WIDTH / 4` past both ends, so
-      neighbours overlap by 0.8 units. At 240 Hz a car at top speed moves ~0.83 units a frame,
-      so almost the whole mark is drawn twice (alpha ~0.70 instead of 0.45), and slower skids
-      three times. At 60 Hz only ~24% is. Lay a strip only once the wheel has moved a set
-      distance (2–3 units, keeping the last point per wheel in `SkidTrail`), and cap how many
-      there are.
 - [ ] **[4/5] Music.** Everything is ready (`PlayMusic` / `StopMusic` in `sound.rs`, the Sound
       screen's Music volume slider, Ogg Vorbis support) except the tracks. Pick where each starts,
       e.g. a theme on `OnEnter(AppState::MainMenu)`. Switching tracks cuts straight over; fading

@@ -11,7 +11,7 @@ mod hud;
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
-use bevy::light::NotShadowCaster;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use lightyear::prelude::{Client, Connected, DisableReplicateHierarchy, LocalId};
 
@@ -22,8 +22,9 @@ use super::sounds::SumoSoundsPlugin;
 use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::config::network::TICK_RATE;
-use crate::display::DisplaySettings;
+use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{ShakyCamera, unfrozen};
+use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
 use effects::EffectsPlugin;
@@ -62,8 +63,27 @@ const EYE_COLOR: Color = Color::srgb(0.09, 0.09, 0.12);
 const CHARGE_AURA_COLOR: Color = Color::srgba(1.0, 0.68, 0.18, 0.78);
 const SHADOW_COLOR: Color = Color::srgba(0.02, 0.02, 0.04, 0.55);
 
-const AMBIENT_BRIGHTNESS: f32 = 440.0;
+const AMBIENT_BRIGHTNESS: f32 = 340.0;
+const SUN_COLOR: Color = Color::srgb(1.0, 0.96, 0.89);
 const SUN_ILLUMINANCE: f32 = 9_800.0;
+const SUN_FROM: Vec3 = Vec3::new(6.0, 22.0, 8.0);
+/// Moonlight on the side of the wrestlers away from the sun.
+const FILL_COLOR: Color = Color::srgb(0.50, 0.64, 1.0);
+const FILL_ILLUMINANCE: f32 = 2_200.0;
+const FILL_FROM: Vec3 = Vec3::new(-12.0, 9.0, 4.0);
+
+/// What's brighter than this glows: a little more than chalk in the sun.
+const GLOW: Glow = Glow {
+    above: 4.0,
+    strength: 0.35,
+};
+/// How much brighter than their colours the things that glow are.
+const EMBER_GLOW: f32 = 7.0;
+const CHARGE_AURA_GLOW: f32 = 6.0;
+
+/// The pit fades into the dark between these distances from the camera, in metres. Everything on
+/// the dohyō is nearer.
+const PIT_FADE: (f32, f32) = (30.0, 47.0);
 
 /// Fixed angled diorama camera: high enough to read the whole circular ring cleanly, low enough to
 /// show the chunky 3D wrestlers, *mawashi* belts, topknots, and dramatic ring-outs.
@@ -183,10 +203,6 @@ impl Plugin for SumoVisualsPlugin {
         app.add_systems(
             Update,
             (
-                sync_shadows.run_if(
-                    resource_exists::<DisplaySettings>
-                        .and_then(resource_changed::<DisplaySettings>),
-                ),
                 fit_view,
                 attach_wrestler_visuals,
                 (sync_platform_visuals, animate_wrestlers, animate_braziers).run_if(unfrozen),
@@ -266,7 +282,7 @@ fn load_wrestler_assets(
             ..default()
         }),
         charge_aura_mat: materials.add(StandardMaterial {
-            base_color: CHARGE_AURA_COLOR,
+            base_color: brighter(CHARGE_AURA_COLOR, CHARGE_AURA_GLOW),
             unlit: true,
             alpha_mode: AlphaMode::Blend,
             ..default()
@@ -285,8 +301,7 @@ fn load_wrestler_assets(
     });
 }
 
-fn spawn_camera_and_sun(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
-    let display = display.map(|display| *display).unwrap_or_default();
+fn spawn_camera_and_sun(mut commands: Commands) {
     debug!("Spawning the 3D Sumo camera and lighting");
     commands.spawn((
         gameplay_camera_3d(PHASE),
@@ -304,16 +319,23 @@ fn spawn_camera_and_sun(mut commands: Commands, display: Option<Res<DisplaySetti
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        DistanceFog {
+            color: BACKDROP_COLOR,
+            falloff: FogFalloff::Linear {
+                start: PIT_FADE.0,
+                end: PIT_FADE.1,
+            },
+            ..default()
+        },
+        GLOW,
         camera_at_rest(),
     ));
     commands.spawn((
-        DirectionalLight {
-            illuminance: SUN_ILLUMINANCE,
-            shadow_maps_enabled: display.shadows,
-            color: Color::srgb(1.0, 0.96, 0.89),
-            ..default()
-        },
-        Transform::from_xyz(6.0, 22.0, 8.0).looking_at(Vec3::ZERO, Vec3::Y),
+        sunlight(SUN_COLOR, SUN_ILLUMINANCE, SUN_FROM, arena_shadows()),
+        DespawnOnExit(PHASE),
+    ));
+    commands.spawn((
+        fill_light(FILL_COLOR, FILL_ILLUMINANCE, FILL_FROM),
         DespawnOnExit(PHASE),
     ));
 }
@@ -342,12 +364,6 @@ fn fit_view(mut cameras: Query<&mut Projection, With<GameplayCamera>>) {
     }
 }
 
-fn sync_shadows(display: Res<DisplaySettings>, mut lights: Query<&mut DirectionalLight>) {
-    for mut light in &mut lights {
-        light.shadow_maps_enabled = display.shadows;
-    }
-}
-
 fn spawn_arena(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -365,6 +381,8 @@ fn spawn_arena(
     commands.spawn((
         Mesh3d(meshes.add(Circle::new(34.0))),
         MeshMaterial3d(matte(&mut materials, PIT_FLOOR_COLOR, 0.98)),
+        // It's further away than the shadows reach (see `arena_shadows`): they'd be cut off.
+        NotShadowReceiver,
         Transform::from_xyz(0.0, PIT_Y, 0.0).with_rotation(flat_on_floor()),
         DespawnOnExit(PHASE),
     ));
@@ -396,7 +414,7 @@ fn spawn_arena(
     let pillar_mat = matte(&mut materials, PILLAR_COLOR, 0.92);
     let pillar_cap_mat = matte(&mut materials, PILLAR_CAP_COLOR, 0.85);
     let ember_mat = materials.add(StandardMaterial {
-        base_color: BRAZIER_EMBER_COLOR,
+        base_color: brighter(BRAZIER_EMBER_COLOR, EMBER_GLOW),
         unlit: true,
         ..default()
     });
@@ -1012,9 +1030,10 @@ mod tests {
     use bevy::math::{Vec2, Vec3};
 
     use super::{
-        ARENA_RADIUS, VIEW_ASPECT, WRESTLER_TOP_HEIGHT, camera_at_rest, facing_rotation, to_world,
-        view_angle,
+        ARENA_RADIUS, PIT_FADE, VIEW_ASPECT, WRESTLER_TOP_HEIGHT, camera_at_rest, facing_rotation,
+        to_world, view_angle,
     };
+    use crate::minigames::lighting::ARENA_SHADOW_DISTANCE;
 
     #[test]
     fn the_whole_arena_is_in_view_on_any_screen() {
@@ -1024,6 +1043,10 @@ mod tests {
             [0.0, WRESTLER_TOP_HEIGHT + 0.35].map(|height| Vec3::new(at.x, height, at.y))
         });
         let seen: Vec<Vec3> = rim.map(|point| camera.transform_point3(point)).collect();
+        for at in &seen {
+            assert!(-at.z < ARENA_SHADOW_DISTANCE, "{at} is too far for shadows");
+            assert!(at.length() < PIT_FADE.0, "{at} fades like the pit");
+        }
         for aspect in [1.0, 4.0 / 3.0, VIEW_ASPECT, 21.0 / 9.0] {
             let half_height = (view_angle(aspect) * 0.5).tan();
             for at in &seen {

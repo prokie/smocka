@@ -1,0 +1,208 @@
+//! How every 3D minigame is lit: [`sunlight`] that casts the shadows, a dim [`fill_light`] for
+//! what's in the shade, and a [`Glow`] around bright things. [`DisplaySettings`] turns shadows and
+//! glow on and off, also while playing.
+
+use bevy::camera::Hdr;
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
+use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+use bevy::prelude::*;
+
+use crate::display::DisplaySettings;
+
+/// How far from the camera [`arena_shadows`] reach, in metres.
+pub const ARENA_SHADOW_DISTANCE: f32 = 30.0;
+/// The nearer part of them, which gets a sharper shadow map of its own.
+const ARENA_SHARP_SHADOW_DISTANCE: f32 = 22.0;
+
+/// On a minigame's camera: what's brighter than `above` glows, unless [`DisplaySettings::glow`] is
+/// off.
+///
+/// White in full sunlight is about `illuminance / 3000`. Keep `above` over that, and only what's
+/// [made brighter](brighter) glows, while the rest stays sharp.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct Glow {
+    pub above: f32,
+    /// How strong it is, from 0 to 1. A bright scene needs more for it to show.
+    pub strength: f32,
+}
+
+impl Glow {
+    fn bloom(self) -> Bloom {
+        Bloom {
+            intensity: self.strength,
+            prefilter: BloomPrefilter {
+                threshold: self.above,
+                threshold_softness: 0.15,
+            },
+            composite_mode: BloomCompositeMode::Additive,
+            ..Bloom::NATURAL
+        }
+    }
+}
+
+/// Marker on [`sunlight`], the only light that casts shadows.
+#[derive(Component)]
+struct Sun;
+
+/// Applies [`DisplaySettings`] to every [`Glow`] and to all [`sunlight`].
+pub struct LightingPlugin;
+
+impl Plugin for LightingPlugin {
+    fn build(&self, app: &mut App) {
+        // Every frame, so it also applies to a minigame that just started.
+        app.add_systems(Update, (apply_glow, apply_shadows));
+    }
+}
+
+fn apply_glow(
+    display: Option<Res<DisplaySettings>>,
+    cameras: Query<(Entity, &Glow, Has<Bloom>)>,
+    mut commands: Commands,
+) {
+    let wanted = display.map(|display| *display).unwrap_or_default().glow;
+    for (camera, glow, glows) in &cameras {
+        if wanted && !glows {
+            commands.entity(camera).insert(glow.bloom());
+        } else if glows && !wanted {
+            commands.entity(camera).remove::<(Bloom, Hdr)>();
+        }
+    }
+}
+
+fn apply_shadows(
+    display: Option<Res<DisplaySettings>>,
+    mut suns: Query<&mut DirectionalLight, With<Sun>>,
+) {
+    let wanted = display.map(|display| *display).unwrap_or_default().shadows;
+    for mut sun in &mut suns {
+        if sun.shadow_maps_enabled != wanted {
+            sun.shadow_maps_enabled = wanted;
+        }
+    }
+}
+
+/// A minigame's main light, shining from `from` towards the middle. It casts `shadows`, unless
+/// [`DisplaySettings::shadows`] is off.
+pub fn sunlight(
+    color: Color,
+    illuminance: f32,
+    from: Vec3,
+    shadows: CascadeShadowConfig,
+) -> impl Bundle {
+    (
+        Sun,
+        DirectionalLight {
+            color,
+            illuminance,
+            ..default()
+        },
+        shadows,
+        Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
+    )
+}
+
+/// Shadows for a camera that moves through its world. They reach `distance` metres from it, and
+/// are sharpest nearer than `sharp`.
+pub fn shadows(sharp: f32, distance: f32) -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        first_cascade_far_bound: sharp,
+        maximum_distance: distance,
+        ..default()
+    }
+    .build()
+}
+
+/// Shadows for a small arena that a camera sees all of from one place. Bevy's own reach 150 m, in
+/// four shadow maps. These end just past the arena, so they need only two, both sharper.
+pub fn arena_shadows() -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        num_cascades: 2,
+        first_cascade_far_bound: ARENA_SHARP_SHADOW_DISTANCE,
+        maximum_distance: ARENA_SHADOW_DISTANCE,
+        ..default()
+    }
+    .build()
+}
+
+/// A dim light shining from `from` towards the middle, so that the sides [`sunlight`] doesn't reach
+/// keep their shape. It casts no shadows, which makes it nearly free.
+pub fn fill_light(color: Color, illuminance: f32, from: Vec3) -> impl Bundle {
+    (
+        DirectionalLight {
+            color,
+            illuminance,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
+    )
+}
+
+/// `color`, `times` as bright: brighter than white, it [glows](Glow). Just as see-through as
+/// before.
+pub fn brighter(color: Color, times: f32) -> Color {
+    let color = color.to_linear();
+    (color * times).with_alpha(color.alpha).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::camera::Hdr;
+    use bevy::post_process::bloom::Bloom;
+    use bevy::prelude::*;
+
+    use super::{Glow, LightingPlugin, arena_shadows, brighter, fill_light, sunlight};
+    use crate::display::DisplaySettings;
+
+    const GLOW: Glow = Glow {
+        above: 4.0,
+        strength: 0.35,
+    };
+
+    #[test]
+    fn glow_and_shadows_follow_the_display_settings() {
+        let mut app = App::new();
+        app.add_plugins(LightingPlugin);
+        let world = app.world_mut();
+        let camera = world.spawn(GLOW).id();
+        let plain_camera = world.spawn(Camera::default()).id();
+        let sun = world
+            .spawn(sunlight(Color::WHITE, 1.0, Vec3::Y, arena_shadows()))
+            .id();
+        let fill = world.spawn(fill_light(Color::WHITE, 1.0, Vec3::ONE)).id();
+        let casts = |app: &App, light| {
+            let light = app.world().get::<DirectionalLight>(light);
+            light.unwrap().shadow_maps_enabled
+        };
+
+        // On by default.
+        app.update();
+        assert!(app.world().get::<Bloom>(camera).is_some());
+        assert!(app.world().get::<Bloom>(plain_camera).is_none());
+        assert!(casts(&app, sun));
+        assert!(!casts(&app, fill), "only the sun casts shadows");
+
+        app.insert_resource(DisplaySettings {
+            glow: false,
+            shadows: false,
+            ..default()
+        });
+        app.update();
+        assert!(app.world().get::<Bloom>(camera).is_none());
+        let hdr = app.world().get::<Hdr>(camera);
+        assert!(hdr.is_none(), "the UI needn't match it");
+        assert!(!casts(&app, sun));
+
+        app.insert_resource(DisplaySettings::default());
+        app.update();
+        assert!(app.world().get::<Bloom>(camera).is_some());
+        assert!(casts(&app, sun));
+        assert!(!casts(&app, fill), "turning shadows on is for the sun only");
+    }
+
+    #[test]
+    fn brighter_keeps_how_see_through_a_color_is() {
+        let color = brighter(Color::linear_rgba(0.5, 0.25, 0.0, 0.4), 6.0).to_linear();
+        assert_eq!(color, LinearRgba::new(3.0, 1.5, 0.0, 0.4));
+    }
+}

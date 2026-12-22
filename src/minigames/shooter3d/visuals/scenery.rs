@@ -9,13 +9,13 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::Exposure;
-use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
+use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
 use super::tiles::{Tile, Tiles, TilesPlugin, tiles_ready};
 use crate::camera::GameplayCamera;
-use crate::display::DisplaySettings;
+use crate::minigames::lighting::{fill_light, shadows, sunlight};
 use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::arena::{
     ArenaId, ArenaLayout, Block, BlockKind, Ramp, face_normal,
@@ -48,6 +48,11 @@ const SUN_BRIGHTNESS: f32 = 8.0;
 /// Shadows reach right across the arena, and are sharpest this near the camera (metres).
 const SHADOW_DISTANCE: f32 = 45.0;
 const SHARP_SHADOW_DISTANCE: f32 = 9.0;
+/// How brightly the light opposite the sun shines, in lux for each unit of the light in the shade.
+/// It gives what's in the shade its shape.
+const FILL: f32 = 1.5;
+/// How high that light is, as a share of how high the sun is.
+const FILL_HEIGHT: f32 = 0.4;
 
 /// An arena's colours and light. `tools/make_art.py` has about the same colours for its thumbnail.
 pub(super) struct ArenaLook {
@@ -83,7 +88,7 @@ const COURTYARD_LOOK: ArenaLook = ArenaLook {
     sun_radius: 11.0,
     sunlight: 8_800.0,
     shade: Color::srgb(0.80, 0.90, 1.0),
-    shade_brightness: 1_050.0,
+    shade_brightness: 890.0,
     floor: Color::srgb(0.74, 0.77, 0.80),
     wall: Color::srgb(0.50, 0.57, 0.67),
     cover: Color::srgb(0.80, 0.52, 0.24),
@@ -102,7 +107,7 @@ const BRIDGE_LOOK: ArenaLook = ArenaLook {
     sun_radius: 20.0,
     sunlight: 8_800.0,
     shade: Color::srgb(0.78, 0.72, 1.0),
-    shade_brightness: 1_100.0,
+    shade_brightness: 935.0,
     floor: Color::srgb(0.76, 0.68, 0.64),
     wall: Color::srgb(0.54, 0.44, 0.52),
     cover: Color::srgb(0.46, 0.30, 0.34),
@@ -121,7 +126,7 @@ const PILLARS_LOOK: ArenaLook = ArenaLook {
     sun_radius: 16.0,
     sunlight: 4_300.0,
     shade: Color::srgb(0.74, 0.77, 1.00),
-    shade_brightness: 1_050.0,
+    shade_brightness: 890.0,
     floor: Color::srgb(0.42, 0.45, 0.55),
     wall: Color::srgb(0.32, 0.34, 0.48),
     cover: Color::srgb(0.30, 0.35, 0.44),
@@ -140,7 +145,7 @@ const PYRAMID_LOOK: ArenaLook = ArenaLook {
     sun_radius: 13.0,
     sunlight: 9_200.0,
     shade: Color::srgb(1.0, 0.92, 0.84),
-    shade_brightness: 1_020.0,
+    shade_brightness: 870.0,
     floor: Color::srgb(0.80, 0.69, 0.51),
     wall: Color::srgb(0.68, 0.49, 0.34),
     cover: Color::srgb(0.26, 0.46, 0.47),
@@ -161,11 +166,23 @@ pub(super) const fn look(arena: ArenaId) -> &'static ArenaLook {
 
 impl ArenaLook {
     /// How much light falls on something in the open that looks towards `normal`, as the arena's
-    /// lights have it: the sun and the light in the shade. For drawing things without them.
+    /// lights have it: the sun, the one opposite it and the light in the shade. For drawing things
+    /// without them.
     pub(super) fn light_on(&self, normal: Vec3) -> LinearRgba {
-        let sun = normal.dot(self.sun_toward.normalize()).max(0.0) * self.sunlight / PI;
-        let light = self.sun.to_linear() * sun + self.shade.to_linear() * self.shade_brightness;
+        let from = |toward: Vec3, lux: f32| normal.dot(toward.normalize()).max(0.0) * lux / PI;
+        let sun = from(self.sun_toward, self.sunlight);
+        let shade = self.shade_brightness + from(self.fill_toward(), self.fill());
+        let light = self.sun.to_linear() * sun + self.shade.to_linear() * shade;
         light * Exposure::default().exposure()
+    }
+
+    /// Which way the light opposite the sun is, and how bright (lux).
+    fn fill_toward(&self) -> Vec3 {
+        self.sun_toward * Vec3::new(-1.0, FILL_HEIGHT, -1.0)
+    }
+
+    fn fill(&self) -> f32 {
+        self.shade_brightness * FILL
     }
 }
 
@@ -195,7 +212,6 @@ impl Plugin for SceneryPlugin {
 fn build_scenery(
     arena: Option<Single<&ArenaId>>,
     camera: Option<Single<Entity, With<GameplayCamera>>>,
-    display: Option<Res<DisplaySettings>>,
     tiles: Res<Tiles>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -216,21 +232,17 @@ fn build_scenery(
         ));
     }
 
-    let shadows = display.is_none_or(|display| display.shadows);
     commands.spawn((
-        DirectionalLight {
-            color: look.sun,
-            illuminance: look.sunlight,
-            shadow_maps_enabled: shadows,
-            ..default()
-        },
-        CascadeShadowConfigBuilder {
-            maximum_distance: SHADOW_DISTANCE,
-            first_cascade_far_bound: SHARP_SHADOW_DISTANCE,
-            ..default()
-        }
-        .build(),
-        Transform::from_translation(toward_sun).looking_at(Vec3::ZERO, Vec3::Y),
+        sunlight(
+            look.sun,
+            look.sunlight,
+            look.sun_toward,
+            shadows(SHARP_SHADOW_DISTANCE, SHADOW_DISTANCE),
+        ),
+        DespawnOnExit(PHASE),
+    ));
+    commands.spawn((
+        fill_light(look.shade, look.fill(), look.fill_toward()),
         DespawnOnExit(PHASE),
     ));
     commands.entity(*camera).insert((

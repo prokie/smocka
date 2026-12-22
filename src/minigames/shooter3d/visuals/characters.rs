@@ -15,6 +15,8 @@ use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 use super::gun::{Muzzle, gun_model, muzzle, view_gun_material};
 use super::paint::{flash_size, glowing_paint};
 use crate::avatars::AVATARS;
+use crate::minigames::effect_materials::EffectMaterials;
+use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded, surface};
 use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::body::{Health, Shooter, ShooterState, SpawnShield};
@@ -428,6 +430,7 @@ pub(super) fn prepare_characters(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut effects: ResMut<EffectMaterials>,
 ) {
     let mut bodies = Vec::new();
     let mut feet = Vec::new();
@@ -455,7 +458,9 @@ pub(super) fn prepare_characters(
         held_guns,
         view_gun: materials.add(view_gun_material()),
         flash: meshes.add(Sphere::new(0.075)),
-        flash_materials: glowing_paint(&mut materials),
+        flash_materials: PLAYER_COLORS
+            .map(|color| effects.glowing(&mut materials, glowing_paint(color)))
+            .into(),
         skin: materials.add(StandardMaterial {
             perceptual_roughness: 0.45,
             ..default()
@@ -497,8 +502,7 @@ impl Plugin for CharactersPlugin {
                 attach_characters,
                 hide_characters,
                 show_shields,
-                move_characters,
-                flash_held_guns,
+                (move_characters, flash_held_guns).chain().run_if(unfrozen),
             )
                 .chain()
                 .run_if(in_state(PHASE)),
@@ -771,6 +775,7 @@ mod tests {
         hide_characters, prepare_characters,
     };
     use crate::avatars::AVATARS;
+    use crate::minigames::effect_materials::EffectMaterials;
     use crate::minigames::shooter3d::body::{Health, Shooter};
     use crate::minigames::shooter3d::config::{
         PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS, WALK_SPEED,
@@ -898,6 +903,7 @@ mod tests {
         let mut world = World::new();
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<EffectMaterials>();
         world.insert_resource(Watched(Some(PeerId::Netcode(2))));
         world.run_system_cached(prepare_characters).unwrap();
         let players: Vec<Entity> = (0..PLAYER_COLORS.len() as u8)

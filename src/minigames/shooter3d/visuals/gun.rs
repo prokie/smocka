@@ -10,6 +10,7 @@ use lightyear::prelude::input::native::InputMarker;
 use super::characters::CharacterLook;
 use super::feel::Feel;
 use super::paint::flash_size;
+use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded};
 use crate::minigames::shooter3d::body::{Shooter, ShooterState};
 use crate::minigames::shooter3d::config::WALK_SPEED;
@@ -64,7 +65,11 @@ impl Plugin for ViewGunPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (color_view_gun, move_view_gun, flash_view_gun).run_if(in_state(PHASE)),
+            (
+                color_view_gun,
+                (move_view_gun, flash_view_gun).run_if(unfrozen),
+            )
+                .run_if(in_state(PHASE)),
         );
     }
 }
@@ -260,12 +265,14 @@ mod tests {
 
     use super::super::characters::{CharacterLook, prepare_characters};
     use super::{Muzzle, color_view_gun, view_gun};
+    use crate::minigames::effect_materials::EffectMaterials;
     use crate::minigames::shooter3d::body::Shooter;
     use crate::minigames::shooter3d::spectate::Watched;
 
     #[test]
     fn your_gun_has_the_colour_of_the_player_you_see_through() {
         let mut world = World::new();
+        world.init_resource::<EffectMaterials>();
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<StandardMaterial>>();
         world.init_resource::<Watched>();

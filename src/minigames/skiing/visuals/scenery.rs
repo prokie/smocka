@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::light::{CascadeShadowConfigBuilder, NotShadowCaster};
+use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -17,7 +17,8 @@ use rand::{RngExt, SeedableRng};
 
 use super::FollowSkiers;
 use crate::camera::GameplayCamera;
-use crate::display::DisplaySettings;
+use crate::minigames::effect_materials::EffectMaterials;
+use crate::minigames::lighting::{brighter, fill_light, shadows, sunlight};
 use crate::minigames::mipmaps::add_mipmaps;
 use crate::minigames::model::{Model, Rounded};
 use crate::minigames::skiing::PHASE;
@@ -67,7 +68,10 @@ const TOWARD_SUN: Vec3 = Vec3::new(-0.74, 0.70, 0.20);
 const SUN_COLOR: Color = Color::srgb(1.0, 0.97, 0.91);
 const SUNLIGHT: f32 = 14_500.0;
 const SHADE_COLOR: Color = Color::srgb(0.62, 0.76, 1.0);
-const SHADE_BRIGHTNESS: f32 = 1_300.0;
+const SHADE_BRIGHTNESS: f32 = 1_100.0;
+/// Light off the slopes opposite the sun, which gives what's in the shade its shape.
+const FILL_FROM: Vec3 = Vec3::new(0.74, 0.18, -0.25);
+const FILL_ILLUMINANCE: f32 = 1_500.0;
 const SHADOW_DISTANCE: f32 = 95.0;
 const SHARP_SHADOW_DISTANCE: f32 = 22.0;
 
@@ -82,7 +86,11 @@ const WOOD: Color = Color::srgb(0.47, 0.29, 0.16);
 const CUT_WOOD: Color = Color::srgb(0.82, 0.62, 0.38);
 const RAMP_LIGHT: Color = Color::srgb(0.60, 0.82, 1.0);
 const RAMP_DARK: Color = Color::srgb(0.22, 0.52, 0.92);
-const LIP: Color = Color::srgb(1.0, 0.55, 0.12);
+const LIP: Color = Color::srgb(1.0, 0.42, 0.06);
+const LAMPLIGHT: Color = Color::srgb(1.0, 0.72, 0.30);
+/// How much brighter than their colours the ends of ramps and the cabins' windows are, to glow.
+const LIP_GLOW: f32 = 9.0;
+const LAMPLIGHT_GLOW: f32 = 9.0;
 const RED: Color = Color::srgb(0.88, 0.14, 0.16);
 const BLUE: Color = Color::srgb(0.12, 0.34, 0.90);
 const EDGE_POLE: Color = Color::srgb(1.0, 0.45, 0.10);
@@ -136,10 +144,10 @@ fn horizon_light() -> LinearRgba {
 fn build_mountain(
     course: Option<Single<&Course>>,
     camera: Option<Single<Entity, With<GameplayCamera>>>,
-    display: Option<Res<DisplaySettings>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut effects: ResMut<EffectMaterials>,
     mut images: ResMut<Assets<Image>>,
 ) {
     let (Some(course), Some(camera)) = (course, camera) else {
@@ -172,7 +180,7 @@ fn build_mountain(
     };
     let right: Vec<f32> = BESIDE.to_vec();
     let left: Vec<f32> = BESIDE.iter().rev().map(|offset| -offset).collect();
-    let things = things_on(course, &mut rng);
+    let (things, glowing) = things_on(course, &mut rng);
     for (index, things) in things.into_iter().enumerate() {
         let from = index as f32 * PIECE - ABOVE;
         let rows = from..from + PIECE;
@@ -195,19 +203,25 @@ fn build_mountain(
     }
 
     commands.spawn((
-        DirectionalLight {
-            color: SUN_COLOR,
-            illuminance: SUNLIGHT,
-            shadow_maps_enabled: display.is_none_or(|display| display.shadows),
-            ..default()
-        },
-        CascadeShadowConfigBuilder {
-            maximum_distance: SHADOW_DISTANCE,
-            first_cascade_far_bound: SHARP_SHADOW_DISTANCE,
-            ..default()
-        }
-        .build(),
-        Transform::from_translation(TOWARD_SUN).looking_at(Vec3::ZERO, Vec3::Y),
+        Mountain,
+        Mesh3d(meshes.add(glowing.build())),
+        // White, for the model to colour.
+        MeshMaterial3d(effects.glowing(&mut materials, Color::WHITE)),
+        NotShadowCaster,
+        DespawnOnExit(PHASE),
+    ));
+
+    commands.spawn((
+        sunlight(
+            SUN_COLOR,
+            SUNLIGHT,
+            TOWARD_SUN,
+            shadows(SHARP_SHADOW_DISTANCE, SHADOW_DISTANCE),
+        ),
+        DespawnOnExit(PHASE),
+    ));
+    commands.spawn((
+        fill_light(SHADE_COLOR, FILL_ILLUMINANCE, FILL_FROM),
         DespawnOnExit(PHASE),
     ));
     commands.entity(*camera).insert((
@@ -365,8 +379,10 @@ fn deep_texture(rng: &mut StdRng) -> Image {
     texture(move |x, y| 0.84 + 0.08 * soft(x, y) + 0.06 * rough(x, y) + 0.02 * fine(x, y))
 }
 
-/// What's on each piece of the mountain, from the top down.
-fn things_on(course: &Course, rng: &mut StdRng) -> Vec<Model> {
+/// What's on each piece of the mountain, from the top down, and everything on it that glows. There's
+/// so little of that, that it's all in one.
+fn things_on(course: &Course, rng: &mut StdRng) -> (Vec<Model>, Model) {
+    let mut glowing = Model::default();
     let pieces = ((ABOVE + course.length() + BELOW) / PIECE).ceil() as usize;
     let mut things = vec![Model::default(); pieces];
     let mut add = |down: f32, thing: Model| {
@@ -381,7 +397,7 @@ fn things_on(course: &Course, rng: &mut StdRng) -> Vec<Model> {
         add(gate.down, gate_model(course, *gate, color));
     }
     for ramp in course.ramps() {
-        add(ramp.down, ramp_model(course, *ramp));
+        add(ramp.down, ramp_model(course, *ramp, &mut glowing));
     }
     let end = course.length() + BELOW - 1.0;
 
@@ -422,7 +438,8 @@ fn things_on(course: &Course, rng: &mut StdRng) -> Vec<Model> {
     for (side, past) in [(-1.0, 20.0), (1.0, 27.0)] {
         let down = course.length() + past;
         let x = course.middle(down) + side * (PISTE_HALF_WIDTH + 9.0);
-        add(down, cabin(Vec3::new(x, course.snow(x, down), -down), side));
+        let place = Vec3::new(x, course.snow(x, down), -down);
+        add(down, cabin(place, side, &mut glowing));
     }
     for (side, past) in [(1.0, 10.0), (1.0, 14.0), (-1.0, 9.0), (-1.0, 46.0)] {
         let down = course.length() + past;
@@ -430,7 +447,7 @@ fn things_on(course: &Course, rng: &mut StdRng) -> Vec<Model> {
         let place = Vec3::new(x, course.snow(x, down), -down);
         add(down, snowman(place, -side * 0.8));
     }
-    things
+    (things, glowing)
 }
 
 fn obstacle_model(course: &Course, obstacle: Obstacle, rng: &mut StdRng) -> Model {
@@ -591,8 +608,8 @@ fn add_paint(
     model.add(mesh, color, Transform::IDENTITY);
 }
 
-/// A wedge of snow in stripes, with a bright lip.
-fn ramp_model(course: &Course, ramp: Ramp) -> Model {
+/// A wedge of snow in stripes, with a `glowing` lip.
+fn ramp_model(course: &Course, ramp: Ramp, glowing: &mut Model) -> Model {
     const STRIPES: u32 = 7;
     const ACROSS: [f32; 6] = [-1.0, -0.79, -0.3, 0.3, 0.79, 1.0];
     let mut model = Model::default();
@@ -636,7 +653,7 @@ fn ramp_model(course: &Course, ramp: Ramp) -> Model {
     let bottom = ACROSS.map(|x| corner(x, 1.0001)).to_vec();
     add(&[top, bottom], RAMP_DARK);
     let lip = [-0.79, 0.79].map(|x| corner(x, 0.985) + Vec3::Y * 0.03);
-    model.add_stick(lip[0], lip[1], 0.07, LIP);
+    glowing.add_stick(lip[0], lip[1], 0.07, brighter(LIP, LIP_GLOW));
     model
 }
 
@@ -711,8 +728,9 @@ fn finish_model(course: &Course) -> Model {
     model
 }
 
-/// A log cabin with snow on its roof, its door towards the run. `side` is which side it's on.
-fn cabin(place: Vec3, side: f32) -> Model {
+/// A log cabin with snow on its roof, its door and its `glowing` windows towards the run. `side` is
+/// which side it's on.
+fn cabin(place: Vec3, side: f32, glowing: &mut Model) -> Model {
     let mut model = Model::default();
     let at = |x: f32, y: f32, z: f32| Transform::from_translation(place + Vec3::new(x, y, z));
     let facing = -side;
@@ -730,10 +748,9 @@ fn cabin(place: Vec3, side: f32) -> Model {
         at(facing * 2.52, 1.4, 0.0),
     );
     for window in [-2.0, 2.0] {
-        let glass = Color::srgb(1.0, 0.83, 0.42).to_linear() * 1.6;
-        model.add(
+        glowing.add(
             Cuboid::new(0.1, 0.9, 1.0),
-            glass,
+            brighter(LAMPLIGHT, LAMPLIGHT_GLOW),
             at(facing * 2.52, 1.9, window),
         );
     }
@@ -940,7 +957,7 @@ mod tests {
             obstacles: Obstacles::Many,
             avalanche: true,
         });
-        let pieces = things_on(&course, &mut StdRng::seed_from_u64(1));
+        let (pieces, _) = things_on(&course, &mut StdRng::seed_from_u64(1));
         for (index, piece) in pieces.iter().enumerate() {
             assert!(!piece.positions.is_empty(), "nothing on piece {index}");
             let down = |corner: &Vec3| -corner.z;

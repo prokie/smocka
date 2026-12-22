@@ -8,7 +8,8 @@ use lightyear::prelude::input::native::InputMarker;
 use super::{Drawn, FollowSkiers, approach};
 use crate::camera::gameplay_camera_3d;
 use crate::display::{DEFAULT_FOV_DEGREES, DisplaySettings};
-use crate::minigames::impact::ShakyCamera;
+use crate::minigames::impact::{ShakyCamera, unfrozen};
+use crate::minigames::lighting::Glow;
 use crate::minigames::skiing::config::{BOOST_SPEED, CRUISE_SPEED, GRADE};
 use crate::minigames::skiing::run::{RunStatus, running_order};
 use crate::minigames::skiing::skier::SkierState;
@@ -43,6 +44,12 @@ const LEAN: f32 = 0.05;
 /// How far a hard hit can shake it, in metres.
 const SHAKE_REACH: f32 = 0.45;
 
+/// What's brighter than this glows: a little more than snow facing the sun.
+const GLOW: Glow = Glow {
+    above: 6.5,
+    strength: 0.5,
+};
+
 /// How long it stays on a skier who just finished, or was just buried, in seconds.
 const LINGER: f32 = 0.7;
 /// How long it takes to turn round at the finish, in seconds.
@@ -70,15 +77,9 @@ pub(super) struct SkiCameraPlugin;
 impl Plugin for SkiCameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(PHASE), spawn_camera);
-        app.add_systems(PostUpdate, follow_skier.in_set(FollowSkiers));
         app.add_systems(
-            Update,
-            sync_shadows
-                .run_if(
-                    resource_exists::<DisplaySettings>
-                        .and_then(resource_changed::<DisplaySettings>),
-                )
-                .run_if(in_state(PHASE)),
+            PostUpdate,
+            follow_skier.in_set(FollowSkiers).run_if(unfrozen),
         );
     }
 }
@@ -88,18 +89,13 @@ fn spawn_camera(mut commands: Commands) {
         SkiCamera::default(),
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(SHAKE_REACH),
+        GLOW,
         Projection::Perspective(PerspectiveProjection {
             fov: f32::from(DEFAULT_FOV_DEGREES).to_radians(),
             ..default()
         }),
         Transform::from_xyz(0.0, 5.0, 8.0).looking_at(Vec3::new(0.0, -3.0, -10.0), Vec3::Y),
     ));
-}
-
-fn sync_shadows(display: Res<DisplaySettings>, mut lights: Query<&mut DirectionalLight>) {
-    for mut light in &mut lights {
-        light.shadow_maps_enabled = display.shadows;
-    }
 }
 
 /// Which skier to watch: this player's own, until they've been buried for a moment, and otherwise

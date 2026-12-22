@@ -1,12 +1,13 @@
 //! What shooting and being shot feel like through the player's eyes: the camera and the gun (see
-//! [`gun`](super::gun)) kick when firing, a red flash at the screen's edges when hit, and on a
-//! knockout a moment's freeze and a shake.
+//! [`gun`](super::gun)) kick when firing, the screen's edges flash red when hit, and a knockout
+//! freezes and shakes the view like in every minigame (see [`impact`](crate::minigames::impact)).
 //!
 //! Only the view moves. [`LookAngles`](crate::minigames::shooter3d::LookAngles) and the simulation
 //! never see any of it, so it can't spoil anyone's aim for longer than it shows.
 
 use bevy::prelude::*;
 
+use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::body::{ShooterHurt, ShooterKnockedOut, ShooterRespawned};
 use crate::minigames::shooter3d::shots::PaintBall;
@@ -17,14 +18,9 @@ const KICK_TIME: f32 = 0.14;
 /// How far up a shot kicks the camera (radians).
 const KICK_PITCH: f32 = 0.5_f32.to_radians();
 
-/// How long a full shake takes to settle (seconds).
-const SHAKE_TIME: f32 = 0.5;
-/// How far a full shake turns the camera (radians).
-const SHAKE_ANGLE: f32 = 2.5_f32.to_radians();
-/// How hard the camera shakes for a player who knocks someone out. Being knocked out is 1.
+/// How hard the camera shakes for a player who's knocked out, and for whoever did it.
+const KNOCKED_OUT_SHAKE: f32 = 1.0;
 const SCORED_SHAKE: f32 = 0.5;
-/// How long the view freezes when knocked out (seconds): three frames at 60 Hz.
-const FREEZE_TIME: f32 = 0.05;
 
 /// How long a full flash takes to fade (seconds).
 const FLASH_TIME: f32 = 0.6;
@@ -40,48 +36,27 @@ const FLASH_CLEAR_PERCENT: f32 = 40.0;
 #[derive(Component)]
 struct DamageFlash;
 
-/// How much of each effect is left. Each goes from 1 (or less) down to 0, except `freeze`, which
-/// is in seconds.
+/// How much of each effect is left. Each goes from 1 (or less) down to 0.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub(super) struct Feel {
     kick: f32,
-    shake: f32,
     flash: f32,
-    freeze: f32,
 }
 
 impl Feel {
-    /// Whether the camera should stay exactly as it is.
-    pub(super) fn frozen(self) -> bool {
-        self.freeze > 0.0
-    }
-
     /// How much of the last shot's kick is left, from 1 to 0.
     pub(super) fn kick(self) -> f32 {
         self.kick
     }
 
-    /// How far the camera is turned off where the player looks, `time` seconds into the app.
-    pub(super) fn turn(self, time: f32) -> Quat {
-        let shake = self.shake * self.shake * SHAKE_ANGLE;
-        // Unrelated speeds, so the three never line up into a visible circle.
-        let wobble = |speed: f32, start: f32| shake * (time * speed + start).sin();
-        Quat::from_euler(
-            EulerRot::YXZ,
-            wobble(47.0, 0.0),
-            wobble(61.0, 1.3) + self.kick * self.kick * KICK_PITCH,
-            wobble(37.0, 2.1),
-        )
+    /// How far the kick turns the camera up from where the player looks.
+    pub(super) fn turn(self) -> Quat {
+        Quat::from_rotation_x(self.kick * self.kick * KICK_PITCH)
     }
 
-    /// Let `dt` seconds pass. While frozen, nothing else fades.
+    /// Let `dt` seconds pass.
     fn fade(&mut self, dt: f32) {
-        if self.frozen() {
-            self.freeze -= dt;
-            return;
-        }
         self.kick = (self.kick - dt / KICK_TIME).max(0.0);
-        self.shake = (self.shake - dt / SHAKE_TIME).max(0.0);
         self.flash = (self.flash - dt / FLASH_TIME).max(0.0);
     }
 }
@@ -99,7 +74,9 @@ impl Plugin for FeelPlugin {
         app.add_observer(settle_on_respawn);
         app.add_systems(
             Update,
-            (fade_feel, show_flash).chain().run_if(in_state(PHASE)),
+            (fade_feel.run_if(unfrozen), show_flash)
+                .chain()
+                .run_if(in_state(PHASE)),
         );
     }
 }
@@ -165,14 +142,14 @@ fn shake_on_knockout(
     knockout: On<ShooterKnockedOut>,
     viewpoint: Viewpoint,
     mut feel: ResMut<Feel>,
+    mut impact: ResMut<Impact>,
 ) {
     let viewed = viewpoint.player();
     if viewed == Some(knockout.victim) {
-        feel.freeze = FREEZE_TIME;
-        feel.shake = 1.0;
+        impact.knockout(KNOCKED_OUT_SHAKE);
         feel.flash = 1.0;
     } else if viewed == Some(knockout.shooter) {
-        feel.shake = feel.shake.max(SCORED_SHAKE);
+        impact.shake(SCORED_SHAKE);
     }
 }
 
@@ -209,33 +186,24 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        FLASH_TIME, FREEZE_TIME, Feel, KICK_PITCH, SHAKE_ANGLE, flash_when_hurt, shake_on_knockout,
+        FLASH_TIME, Feel, KICK_PITCH, KNOCKED_OUT_SHAKE, SCORED_SHAKE, flash_when_hurt,
+        shake_on_knockout,
     };
+    use crate::minigames::impact::Impact;
     use crate::minigames::shooter3d::body::{ShooterHurt, ShooterKnockedOut};
     use crate::minigames::shooter3d::spectate::Watched;
 
     #[test]
-    fn a_still_view_is_not_turned() {
-        assert!(Feel::default().turn(12.3).angle_between(Quat::IDENTITY) < 1e-4);
-    }
-
-    #[test]
-    fn a_kick_turns_the_view_up_and_shaking_stays_small() {
-        let kicked = Feel {
+    fn a_kick_turns_the_view_up_and_then_fades_away_like_the_flash() {
+        let mut feel = Feel {
             kick: 1.0,
-            ..default()
+            flash: 1.0,
         };
-        let forward = kicked.turn(0.0) * Vec3::NEG_Z;
+        let forward = feel.turn() * Vec3::NEG_Z;
         assert!((forward.y - KICK_PITCH.sin()).abs() < 1e-5, "{forward}");
-
-        let shaken = Feel {
-            shake: 1.0,
-            ..default()
-        };
-        for step in 0..200 {
-            let turned = shaken.turn(step as f32 * 0.01);
-            assert!(turned.angle_between(Quat::IDENTITY) < SHAKE_ANGLE * 2.0);
-        }
+        feel.fade(FLASH_TIME);
+        assert_eq!(feel, Feel::default());
+        assert_eq!(feel.turn(), Quat::IDENTITY);
     }
 
     #[test]
@@ -243,6 +211,7 @@ mod tests {
         let [ada, bo, cy] = [1, 2, 3].map(PeerId::Netcode);
         let mut world = World::new();
         world.init_resource::<Feel>();
+        world.init_resource::<Impact>();
         world.insert_resource(Watched(Some(ada)));
         world.add_observer(flash_when_hurt);
         world.add_observer(shake_on_knockout);
@@ -253,6 +222,7 @@ mod tests {
             shooter: cy,
         });
         assert_eq!(*world.resource::<Feel>(), Feel::default());
+        assert_eq!(*world.resource::<Impact>(), Impact::default());
 
         world.trigger(ShooterHurt(ada));
         assert!(world.resource::<Feel>().flash > 0.0);
@@ -262,29 +232,15 @@ mod tests {
             victim: bo,
             shooter: ada,
         });
-        let scored = *world.resource::<Feel>();
-        assert!(scored.shake > 0.0 && !scored.frozen());
+        let mut expected = Impact::default();
+        expected.shake(SCORED_SHAKE);
+        assert_eq!(*world.resource::<Impact>(), expected);
         world.trigger(ShooterKnockedOut {
             victim: ada,
             shooter: bo,
         });
-        let down = *world.resource::<Feel>();
-        assert!(down.shake > scored.shake && down.frozen());
-    }
-
-    #[test]
-    fn effects_wait_for_the_freeze_then_fade_away() {
-        let mut feel = Feel {
-            kick: 1.0,
-            shake: 1.0,
-            flash: 1.0,
-            freeze: FREEZE_TIME,
-        };
-        feel.fade(FREEZE_TIME);
-        assert!(!feel.frozen());
-        assert!((feel.shake - 1.0).abs() < 1e-6);
-        feel.fade(FLASH_TIME);
-        assert!(feel.turn(1.0).angle_between(Quat::IDENTITY) < 1e-4);
-        assert!(feel.flash <= 0.0);
+        expected.knockout(KNOCKED_OUT_SHAKE);
+        assert_eq!(*world.resource::<Impact>(), expected);
+        assert!(expected.is_frozen());
     }
 }

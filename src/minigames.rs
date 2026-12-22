@@ -5,7 +5,9 @@
 pub mod countdown;
 pub mod curvefever;
 pub mod dodge;
+mod effect_materials;
 pub mod impact;
+mod lighting;
 pub mod mimic;
 mod mipmaps;
 mod model;
@@ -180,9 +182,11 @@ pub struct MinigameVisualsPlugin;
 
 impl Plugin for MinigameVisualsPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<effect_materials::EffectMaterials>();
         app.add_plugins((
             sounds::MinigameSoundsPlugin,
             impact::ImpactPlugin,
+            lighting::LightingPlugin,
             countdown::CountdownVisualsPlugin,
             two_player_pong::PongVisualsPlugin,
             racing::RacingVisualsPlugin,

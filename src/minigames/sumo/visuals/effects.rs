@@ -10,10 +10,11 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use super::{
-    SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D, facing_rotation, spawn_wrestler_meshes,
-    to_world,
+    EffectMaterials, SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D, facing_rotation,
+    spawn_wrestler_meshes, to_world,
 };
 use crate::minigames::impact::{Impact, unfrozen};
+use crate::minigames::lighting::brighter;
 use crate::minigames::sumo::PHASE;
 use crate::minigames::sumo::bumps::SumoWrestlersClashed;
 use crate::minigames::sumo::config::CHARGE_SPEED;
@@ -30,6 +31,9 @@ const FALL_UP_SPEED: f32 = 3.8;
 const CLASH_MIN_IMPACT: f32 = 24.0;
 const CLASH_FLASH_COLOR: Color = Color::srgba(1.0, 0.90, 0.50, 0.90);
 const CLASH_SHARD_COLOR: Color = Color::srgb(1.0, 0.74, 0.24);
+/// How much brighter than their colours the flash and the shards are, to glow.
+const CLASH_FLASH_GLOW: f32 = 4.0;
+const CLASH_SHARD_GLOW: f32 = 7.0;
 const CLASH_SHARD_LIFE: f32 = 0.42;
 const CLASH_SHARD_SIZE: f32 = 0.11;
 
@@ -63,8 +67,7 @@ struct Puff {
     lasts: f32,
     radius: (f32, f32),
     velocity: Vec3,
-    alpha: f32,
-    material: Handle<StandardMaterial>,
+    color: Color,
 }
 
 #[derive(Component)]
@@ -120,6 +123,7 @@ struct Effects<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: Option<Res<'w, EffectMeshes>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
+    shared: ResMut<'w, EffectMaterials>,
 }
 
 impl Effects<'_, '_> {
@@ -127,20 +131,14 @@ impl Effects<'_, '_> {
         let Some(meshes) = &self.meshes else {
             return;
         };
-        let material = self.materials.add(StandardMaterial {
-            base_color: color,
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        });
+        let material = self.shared.fading(&mut self.materials, color, 1.0);
         self.commands.spawn((
             Puff {
                 age: 0.0,
                 lasts,
                 radius,
                 velocity,
-                alpha: color.alpha(),
-                material: material.clone(),
+                color,
             },
             Mesh3d(meshes.sphere.clone()),
             MeshMaterial3d(material),
@@ -162,11 +160,7 @@ impl Effects<'_, '_> {
         let Some(meshes) = &self.meshes else {
             return;
         };
-        let material = self.materials.add(StandardMaterial {
-            base_color: color,
-            unlit: true,
-            ..default()
-        });
+        let material = self.shared.glowing(&mut self.materials, color);
         let mut rng = rand::rng();
         for _ in 0..count {
             let out = Vec2::from_angle(rng.random_range(0.0..TAU))
@@ -287,7 +281,7 @@ fn spawn_clash_sparks(
     let at = to_world(trigger.position, 0.58);
     effects.puff(
         at,
-        CLASH_FLASH_COLOR,
+        brighter(CLASH_FLASH_COLOR, CLASH_FLASH_GLOW),
         (0.18 * intensity, 0.70 * intensity),
         Vec3::Y * 0.45,
         0.20,
@@ -295,7 +289,7 @@ fn spawn_clash_sparks(
     let count = (8.0 * intensity).round().clamp(6.0, 14.0) as usize;
     effects.shards(
         at,
-        CLASH_SHARD_COLOR,
+        brighter(CLASH_SHARD_COLOR, CLASH_SHARD_GLOW),
         count,
         (2.0, 5.2 * intensity),
         (2.6, 6.4 * intensity),
@@ -349,11 +343,17 @@ fn spawn_slide_dust(
 fn animate_puffs(
     time: Res<Time>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut puffs: Query<(Entity, &mut Puff, &mut Transform)>,
+    mut shared: ResMut<EffectMaterials>,
+    mut puffs: Query<(
+        Entity,
+        &mut Puff,
+        &mut Transform,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
     mut commands: Commands,
 ) {
     let dt = time.delta_secs();
-    for (entity, mut puff, mut transform) in &mut puffs {
+    for (entity, mut puff, mut transform, mut material) in &mut puffs {
         puff.age += dt;
         let progress = puff.age / puff.lasts;
         if progress >= 1.0 {
@@ -363,9 +363,8 @@ fn animate_puffs(
         transform.translation += puff.velocity * dt;
         let swelled = 1.0 - (1.0 - progress).powi(3);
         transform.scale = Vec3::splat(puff.radius.0.lerp(puff.radius.1, swelled));
-        if let Some(mut material) = materials.get_mut(&puff.material) {
-            material.base_color.set_alpha(puff.alpha * (1.0 - progress));
-        }
+        let faded = shared.fading(&mut materials, puff.color, 1.0 - progress);
+        material.set_if_neq(MeshMaterial3d(faded));
     }
 }
 

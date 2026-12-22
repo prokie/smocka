@@ -27,8 +27,8 @@ use super::dodge_input::DodgeInput;
 use super::dodger::{Dodger, DodgerState, Hearts};
 use super::sounds::DodgeSoundsPlugin;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
-use crate::display::DisplaySettings;
 use crate::minigames::impact::{ShakyCamera, unfrozen};
+use crate::minigames::lighting::{Glow, arena_shadows, fill_light, sunlight};
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
 use effects::EffectsPlugin;
@@ -44,8 +44,27 @@ const RIM_COLOR: Color = Color::srgb(0.90, 0.64, 0.20);
 const HUB_COLOR: Color = Color::srgb(0.22, 0.24, 0.38);
 const VISOR_COLOR: Color = Color::srgb(0.11, 0.14, 0.20);
 
-const AMBIENT_BRIGHTNESS: f32 = 420.0;
+const AMBIENT_BRIGHTNESS: f32 = 320.0;
+const SUN_COLOR: Color = Color::srgb(1.0, 0.97, 0.92);
 const SUN_ILLUMINANCE: f32 = 9_000.0;
+const SUN_FROM: Vec3 = Vec3::new(5.0, 24.0, 7.0);
+/// On the side of things away from the sun.
+const FILL_COLOR: Color = Color::srgb(0.46, 0.58, 1.0);
+const FILL_ILLUMINANCE: f32 = 2_000.0;
+const FILL_FROM: Vec3 = Vec3::new(-12.0, 9.0, 5.0);
+
+/// What's brighter than this glows: a little more than anything in the sun.
+const GLOW: Glow = Glow {
+    above: 4.0,
+    strength: 0.35,
+};
+
+/// The shaft under the platform: rings this wide (their radius) this far down, in metres.
+const SHAFT_RINGS: [(f32, f32); 4] = [(13.0, -6.0), (15.0, -11.0), (17.0, -17.0), (19.0, -24.0)];
+const SHAFT_COLOR: Color = Color::srgb(0.19, 0.19, 0.34);
+/// It fades into the dark between these distances from the camera, in metres. Everything in the
+/// arena is nearer.
+const SHAFT_FADE: (f32, f32) = (29.0, 50.0);
 
 /// Where the camera is and what it looks at: high enough to judge where everyone stands, low
 /// enough to see them jump.
@@ -105,10 +124,6 @@ impl Plugin for DodgeVisualsPlugin {
         app.add_systems(
             Update,
             (
-                sync_shadows.run_if(
-                    resource_exists::<DisplaySettings>
-                        .and_then(resource_changed::<DisplaySettings>),
-                ),
                 fit_view,
                 attach_dodger_visuals,
                 draw_dodgers.run_if(unfrozen),
@@ -152,8 +167,7 @@ impl ViewClock<'_, '_> {
     }
 }
 
-fn spawn_camera_and_sun(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
-    let display = display.map(|display| *display).unwrap_or_default();
+fn spawn_camera_and_sun(mut commands: Commands) {
     commands.spawn((
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(CAMERA_SHAKE_REACH),
@@ -170,15 +184,23 @@ fn spawn_camera_and_sun(mut commands: Commands, display: Option<Res<DisplaySetti
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        DistanceFog {
+            color: BACKDROP_COLOR,
+            falloff: FogFalloff::Linear {
+                start: SHAFT_FADE.0,
+                end: SHAFT_FADE.1,
+            },
+            ..default()
+        },
+        GLOW,
         camera_at_rest(),
     ));
     commands.spawn((
-        DirectionalLight {
-            illuminance: SUN_ILLUMINANCE,
-            shadow_maps_enabled: display.shadows,
-            ..default()
-        },
-        Transform::from_xyz(5.0, 24.0, 7.0).looking_at(Vec3::ZERO, Vec3::Y),
+        sunlight(SUN_COLOR, SUN_ILLUMINANCE, SUN_FROM, arena_shadows()),
+        DespawnOnExit(PHASE),
+    ));
+    commands.spawn((
+        fill_light(FILL_COLOR, FILL_ILLUMINANCE, FILL_FROM),
         DespawnOnExit(PHASE),
     ));
 }
@@ -206,13 +228,6 @@ fn fit_view(mut cameras: Query<&mut Projection, With<GameplayCamera>>) {
         {
             perspective.fov = angle;
         }
-    }
-}
-
-/// Apply the 3D shadows setting while playing.
-fn sync_shadows(display: Res<DisplaySettings>, mut lights: Query<&mut DirectionalLight>) {
-    for mut light in &mut lights {
-        light.shadow_maps_enabled = display.shadows;
     }
 }
 
@@ -302,6 +317,21 @@ fn spawn_arena(
         line,
         Transform::from_xyz(0.0, LASER_HEIGHT, 0.0),
     );
+
+    let shaft = materials.add(StandardMaterial {
+        base_color: SHAFT_COLOR,
+        unlit: true,
+        ..default()
+    });
+    for (radius, height) in SHAFT_RINGS {
+        commands.spawn((
+            Mesh3d(meshes.add(tube(radius, 0.09))),
+            MeshMaterial3d(shaft.clone()),
+            NotShadowCaster,
+            Transform::from_xyz(0.0, height, 0.0),
+            DespawnOnExit(PHASE),
+        ));
+    }
 }
 
 /// On a dodger once it has its figure.
@@ -451,8 +481,9 @@ mod tests {
 
     use bevy::math::{Vec2, Vec3};
 
-    use super::{VIEW_ASPECT, camera_at_rest, pointing, view_angle};
+    use super::{SHAFT_FADE, VIEW_ASPECT, camera_at_rest, pointing, view_angle};
     use crate::minigames::dodge::config::{ARENA_RADIUS, PLAYER_HEIGHT};
+    use crate::minigames::lighting::ARENA_SHADOW_DISTANCE;
 
     #[test]
     fn the_whole_arena_is_in_view_on_any_screen() {
@@ -463,6 +494,10 @@ mod tests {
             [0.0, PLAYER_HEIGHT + 1.5].map(|height| Vec3::new(at.x, height, at.y))
         });
         let seen: Vec<Vec3> = rim.map(|point| camera.transform_point3(point)).collect();
+        for at in &seen {
+            assert!(-at.z < ARENA_SHADOW_DISTANCE, "{at} is too far for shadows");
+            assert!(at.length() < SHAFT_FADE.0, "{at} fades like the shaft");
+        }
         for aspect in [1.0, 4.0 / 3.0, VIEW_ASPECT, 21.0 / 9.0] {
             let half_height = (view_angle(aspect) * 0.5).tan();
             for at in &seen {

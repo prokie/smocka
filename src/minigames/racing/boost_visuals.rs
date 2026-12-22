@@ -16,10 +16,15 @@ use super::car::{Car, CarState};
 use super::config::CAR_LENGTH;
 use super::track::TrackId;
 use super::visuals::{WORLD_SCALE, car_rotation, to_world};
+use crate::minigames::effect_materials::EffectMaterials;
+use crate::minigames::lighting::brighter;
 
 const PAD_BASE_COLOR: Color = Color::srgb(0.11, 0.14, 0.22);
 const PAD_CHEVRON_COLOR: Color = Color::srgba(1.0, 0.72, 0.18, 0.92);
 const FLAME_COLOR: Color = Color::srgb(1.0, 0.62, 0.14);
+/// How much brighter than their colours the pads' arrows and the flames are, to glow.
+const PAD_CHEVRON_GLOW: f32 = 9.0;
+const FLAME_GLOW: f32 = 13.0;
 const SLIPSTREAM_COLOR: Color = Color::srgba(0.82, 0.94, 1.0, 0.55);
 
 const PAD_Y: f32 = 0.025;
@@ -82,20 +87,17 @@ fn load_boost_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut effects: ResMut<EffectMaterials>,
 ) {
     commands.insert_resource(BoostAssets {
         pad_chevron_mat: materials.add(StandardMaterial {
-            base_color: PAD_CHEVRON_COLOR,
+            base_color: brighter(PAD_CHEVRON_COLOR, PAD_CHEVRON_GLOW),
             unlit: true,
             alpha_mode: AlphaMode::Blend,
             ..default()
         }),
         flame_mesh: meshes.add(Cone::new(0.11, 0.44).mesh().resolution(12)),
-        flame_mat: materials.add(StandardMaterial {
-            base_color: FLAME_COLOR,
-            unlit: true,
-            ..default()
-        }),
+        flame_mat: effects.glowing(&mut materials, brighter(FLAME_COLOR, FLAME_GLOW)),
         streak_mesh: meshes.add(Cuboid::new(1.05, 0.03, 0.06)),
         streak_mat: materials.add(StandardMaterial {
             base_color: SLIPSTREAM_COLOR,

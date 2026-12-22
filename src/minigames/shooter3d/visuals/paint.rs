@@ -8,6 +8,9 @@ use rand::RngExt;
 
 use super::gun::Muzzle;
 use crate::camera::GameplayCamera;
+use crate::minigames::effect_materials::EffectMaterials;
+use crate::minigames::impact::unfrozen;
+use crate::minigames::lighting::brighter;
 use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::body::{Shooter, ShooterKnockedOut};
 use crate::minigames::shooter3d::config::PAINT_BALL_RADIUS;
@@ -16,7 +19,7 @@ use crate::minigames::shooter3d::shots::{
 };
 use crate::minigames::shooter3d::spectate::Viewpoint;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
-use crate::players::PLAYER_COLORS;
+use crate::players::player_color;
 
 /// How bright paint balls are, as a multiple of their player's colour.
 const BALL_GLOW: f32 = 3.8;
@@ -30,8 +33,8 @@ const LEAVE_GUN_SIZE: f32 = 0.3;
 /// Further from the gun than this, a ball is drawn where it is (metres).
 const LEAVE_GUN_DISTANCE: f32 = 1.2;
 
-/// How much a droplet shines, as a multiple of its colour, so it's seen in the shade.
-const DROPLET_GLOW: f32 = 0.45;
+/// What share of its colour a droplet keeps in the shade.
+const DROPLET_SHINE: f32 = 0.45;
 /// How fast droplets fall (metres per second squared).
 const DROPLET_GRAVITY: f32 = 14.0;
 /// The most droplets at once. Bursts past that are left out.
@@ -46,7 +49,7 @@ impl Plugin for PaintPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(PHASE), prepare_paint);
         app.add_systems(OnExit(PHASE), |mut commands: Commands| {
-            commands.remove_resource::<PaintLook>();
+            commands.remove_resource::<PaintMeshes>();
         });
         app.add_systems(
             FixedFirst,
@@ -54,7 +57,10 @@ impl Plugin for PaintPlugin {
         );
         app.add_systems(
             Update,
-            (attach_ball_visuals, move_balls, move_droplets)
+            (
+                attach_ball_visuals,
+                (move_balls, move_droplets).run_if(unfrozen),
+            )
                 .chain()
                 .run_if(in_state(PHASE)),
         );
@@ -64,51 +70,22 @@ impl Plugin for PaintPlugin {
     }
 }
 
-/// What balls and droplets are made of.
+/// The shapes of balls and droplets. Only there during a round.
 #[derive(Resource)]
-struct PaintLook {
+struct PaintMeshes {
     ball: Handle<Mesh>,
     droplet: Handle<Mesh>,
-    /// One for each of [`PLAYER_COLORS`], so paint of a colour draws together.
-    ball_materials: Vec<Handle<StandardMaterial>>,
-    droplet_materials: Vec<Handle<StandardMaterial>>,
 }
 
-/// The materials of things as bright as paint balls, one for each of [`PLAYER_COLORS`].
-pub(super) fn glowing_paint(
-    materials: &mut Assets<StandardMaterial>,
-) -> Vec<Handle<StandardMaterial>> {
-    PLAYER_COLORS
-        .map(|color| {
-            materials.add(StandardMaterial {
-                base_color: (color.to_linear() * BALL_GLOW).into(),
-                unlit: true,
-                ..default()
-            })
-        })
-        .into()
+/// A player's `color`, as bright as their paint balls.
+pub(super) fn glowing_paint(color: Color) -> Color {
+    brighter(color, BALL_GLOW)
 }
 
-fn prepare_paint(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let droplet_materials = PLAYER_COLORS
-        .map(|color| {
-            materials.add(StandardMaterial {
-                base_color: color,
-                emissive: color.to_linear() * DROPLET_GLOW,
-                perceptual_roughness: 0.3,
-                ..default()
-            })
-        })
-        .into();
-    commands.insert_resource(PaintLook {
+fn prepare_paint(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
+    commands.insert_resource(PaintMeshes {
         ball: meshes.add(Sphere::new(PAINT_BALL_RADIUS)),
         droplet: meshes.add(Sphere::new(1.0).mesh().uv(10, 6)),
-        ball_materials: glowing_paint(&mut materials),
-        droplet_materials,
     });
 }
 
@@ -148,17 +125,19 @@ impl Muzzles<'_, '_> {
 /// Give every new [`PaintBall`] a bright mesh in its shooter's colour.
 fn attach_ball_visuals(
     mut commands: Commands,
-    look: Res<PaintLook>,
+    meshes: Res<PaintMeshes>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut effects: ResMut<EffectMaterials>,
     muzzles: Muzzles,
     balls: Query<(Entity, &PaintBall, &PaintBallPosition), Without<BallVisual>>,
 ) {
     for (entity, ball, position) in &balls {
-        let material = &look.ball_materials[usize::from(ball.color) % look.ball_materials.len()];
+        let color = glowing_paint(player_color(ball.color));
         let aside = muzzles.aside(ball, position.0);
         commands.entity(entity).insert((
             BallVisual { aside, age: 0.0 },
-            Mesh3d(look.ball.clone()),
-            MeshMaterial3d(material.clone()),
+            Mesh3d(meshes.ball.clone()),
+            MeshMaterial3d(effects.glowing(&mut materials, color)),
             flying(position.0 + aside, ball.velocity, LEAVE_GUN_SIZE),
         ));
     }
@@ -223,14 +202,16 @@ struct Burst {
 #[derive(SystemParam)]
 struct Bursts<'w, 's> {
     commands: Commands<'w, 's>,
-    look: Option<Res<'w, PaintLook>>,
+    meshes: Option<Res<'w, PaintMeshes>>,
+    materials: ResMut<'w, Assets<StandardMaterial>>,
+    effects: ResMut<'w, EffectMaterials>,
     camera: Option<Single<'w, 's, &'static GlobalTransform, With<GameplayCamera>>>,
     droplets: Query<'w, 's, (), With<Droplet>>,
 }
 
 impl Bursts<'_, '_> {
     fn spawn(&mut self, burst: &Burst) {
-        let Some(look) = &self.look else {
+        let Some(meshes) = &self.meshes else {
             return;
         };
         let near = |camera: &GlobalTransform| camera.translation().distance(burst.at) < CLEAR_VIEW;
@@ -239,9 +220,12 @@ impl Bursts<'_, '_> {
         {
             return;
         }
+        let paint = burst.colors.map(|color| {
+            let color = player_color(color);
+            self.effects.lit(&mut self.materials, color, DROPLET_SHINE)
+        });
         let mut rng = rand::rng();
         for index in 0..burst.count {
-            let color = usize::from(burst.colors[index % burst.colors.len()]);
             let mut any = || rng.random_range(-1.0..=1.0);
             let way = Vec3::new(any(), any(), any()).normalize_or(Vec3::Y);
             let radius = burst.radius * rng.random_range(0.4..=1.0);
@@ -252,10 +236,8 @@ impl Bursts<'_, '_> {
                     age: 0.0,
                     lifetime: rng.random_range(0.35..=0.7),
                 },
-                Mesh3d(look.droplet.clone()),
-                MeshMaterial3d(
-                    look.droplet_materials[color % look.droplet_materials.len()].clone(),
-                ),
+                Mesh3d(meshes.droplet.clone()),
+                MeshMaterial3d(paint[index % paint.len()].clone()),
                 Transform::from_translation(burst.at).with_scale(Vec3::splat(radius)),
                 NotShadowCaster,
                 DespawnOnExit(PHASE),
@@ -346,10 +328,11 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        CLEAR_VIEW, Droplet, LEAVE_GUN_DISTANCE, MAX_DROPLETS, Muzzles, PaintLook, burst_on_wall,
+        CLEAR_VIEW, Droplet, LEAVE_GUN_DISTANCE, MAX_DROPLETS, Muzzles, PaintMeshes, burst_on_wall,
         move_droplets,
     };
     use crate::camera::GameplayCamera;
+    use crate::minigames::effect_materials::EffectMaterials;
     use crate::minigames::shooter3d::shots::{PaintBall, PaintBallWallHit};
     use crate::minigames::shooter3d::spectate::Watched;
     use crate::minigames::shooter3d::visuals::gun::Muzzle;
@@ -364,11 +347,11 @@ mod tests {
     fn world_with_paint() -> World {
         let mut world = World::new();
         world.init_resource::<Time>();
-        world.insert_resource(PaintLook {
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<EffectMaterials>();
+        world.insert_resource(PaintMeshes {
             ball: Handle::default(),
             droplet: Handle::default(),
-            ball_materials: vec![Handle::default()],
-            droplet_materials: vec![Handle::default()],
         });
         world.spawn((GameplayCamera, GlobalTransform::IDENTITY));
         world.add_observer(burst_on_wall);

@@ -3,7 +3,7 @@
 
 use std::f32::consts::FRAC_PI_2;
 
-use bevy::light::NotShadowCaster;
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use lightyear::prelude::DisableReplicateHierarchy;
 
@@ -17,6 +17,7 @@ use crate::minigames::dodge::config::{
 use crate::minigames::dodge::dodger::on_floor;
 use crate::minigames::dodge::hazards::{Bomb, Cannonball, Lasers, cannon_position};
 use crate::minigames::impact::unfrozen;
+use crate::minigames::lighting::brighter;
 
 const LASER_COLOR: Color = Color::srgb(1.0, 0.08, 0.22);
 const LASER_CORE_COLOR: Color = Color::srgb(1.0, 0.86, 0.88);
@@ -27,6 +28,11 @@ const BORE_COLOR: Color = Color::srgb(0.05, 0.05, 0.08);
 const BALL_COLOR: Color = Color::srgb(0.98, 0.52, 0.16);
 const BOMB_COLOR: Color = Color::srgb(0.36, 0.36, 0.46);
 const FUSE_COLOR: Color = Color::srgb(1.0, 0.80, 0.30);
+/// How much brighter than their colours the beams, the fuses and the edges of the bombs' circles
+/// are, to glow.
+const LASER_GLOW: f32 = 7.0;
+const FUSE_GLOW: f32 = 10.0;
+const BLAST_MARK_GLOW: f32 = 5.0;
 
 /// How far inside the rim the marks of a lane stop, so their corners don't stick out over it.
 const LANE_INSET: f32 = 0.3;
@@ -129,8 +135,8 @@ fn spawn_laser_arms(
     let core = meshes.add(Cylinder::new(LASER_RADIUS * 0.55, length));
     let glow = meshes.add(Cylinder::new(LASER_RADIUS * 1.6, length));
     let floor = meshes.add(Rectangle::new(length, 0.5));
-    let core_material = materials.add(glowing(LASER_CORE_COLOR));
-    let glow_material = materials.add(glowing(LASER_COLOR.with_alpha(0.75)));
+    let core_material = materials.add(glowing(brighter(LASER_CORE_COLOR, LASER_GLOW)));
+    let glow_material = materials.add(glowing(brighter(LASER_COLOR.with_alpha(0.75), LASER_GLOW)));
     let floor_material = materials.add(glowing(LASER_COLOR.with_alpha(0.28)));
 
     for index in 0..LASER_ARMS.len() {
@@ -377,6 +383,8 @@ fn attach_ball_visuals(
                     perceptual_roughness: 0.5,
                     ..default()
                 })),
+                // It's red hot: the shade of its cannon and the hub would look like a stain.
+                NotShadowReceiver,
                 Transform::default(),
                 Visibility::Hidden,
                 DisableReplicateHierarchy,
@@ -491,14 +499,15 @@ fn attach_bomb_visuals(
     bombs: Query<(Entity, &Bomb), Without<HazardVisual>>,
 ) {
     for (entity, bomb) in &bombs {
-        let mark_material = materials.add(glowing(BLAST_MARK_COLOR.with_alpha(0.9)));
+        let edge = brighter(BLAST_MARK_COLOR.with_alpha(0.9), BLAST_MARK_GLOW);
+        let mark_material = materials.add(glowing(edge));
         let filling_material = materials.add(glowing(BLAST_MARK_COLOR.with_alpha(0.35)));
         let shell = materials.add(StandardMaterial {
             base_color: BOMB_COLOR,
             perceptual_roughness: 0.35,
             ..default()
         });
-        let fuse = materials.add(glowing(FUSE_COLOR));
+        let fuse = materials.add(glowing(brighter(FUSE_COLOR, FUSE_GLOW)));
         let body = commands
             .spawn((
                 Mesh3d(meshes.add(Sphere::new(BOMB_RADIUS))),

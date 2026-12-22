@@ -27,6 +27,7 @@ use super::race::{RaceStatus, status_label};
 use super::skid_marks::SkidMarksPlugin;
 use super::sounds::RacingSoundsPlugin;
 use super::track::{Track, TrackId};
+use crate::minigames::lighting::brighter;
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
@@ -67,6 +68,8 @@ const TIRE_COLOR: Color = Color::srgb(0.12, 0.12, 0.15);
 const RIM_COLOR: Color = Color::srgb(0.82, 0.85, 0.90);
 const HEADLIGHT_COLOR: Color = Color::srgb(1.0, 0.96, 0.76);
 const TAILLIGHT_COLOR: Color = Color::srgb(1.0, 0.18, 0.16);
+/// How much brighter than their colour the tail lights are, to glow.
+const TAILLIGHT_GLOW: f32 = 13.0;
 const SHADOW_COLOR: Color = Color::srgba(0.02, 0.03, 0.04, 0.52);
 
 const BOOST_PITCH_RAD: f32 = 0.06;
@@ -249,7 +252,7 @@ fn load_car_assets(
             ..default()
         }),
         taillight_mat: materials.add(StandardMaterial {
-            base_color: TAILLIGHT_COLOR,
+            base_color: brighter(TAILLIGHT_COLOR, TAILLIGHT_GLOW),
             unlit: true,
             ..default()
         }),

@@ -19,9 +19,7 @@ mod tiles;
 use std::f32::consts::FRAC_PI_4;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
-use bevy::camera::Hdr;
 use bevy::ecs::system::SystemParam;
-use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use lightyear::prelude::input::native::InputMarker;
@@ -41,6 +39,8 @@ use crate::display::DisplaySettings;
 use crate::menu::MenuOverlay;
 use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
+use crate::minigames::impact::{ShakeCameras, ShakyCamera, unfrozen};
+use crate::minigames::lighting::Glow;
 use crate::minigames::outcome::ordinal;
 use crate::players::{local_peer_id, player_color};
 use backdrop::BackdropPlugin;
@@ -59,15 +59,12 @@ const SCOREBOARD_BG: Color = Color::srgba(0.08, 0.09, 0.13, 0.90);
 
 /// The glow around bright things. Only what's brighter than anything in plain sunlight gets one, so
 /// the rest stays sharp.
-const GLOW: Bloom = Bloom {
-    intensity: 0.35,
-    prefilter: BloomPrefilter {
-        threshold: 2.6,
-        threshold_softness: 0.15,
-    },
-    composite_mode: BloomCompositeMode::Additive,
-    ..Bloom::NATURAL
+const GLOW: Glow = Glow {
+    above: 2.6,
+    strength: 0.35,
 };
+/// How far a full shake turns the camera (radians).
+const SHAKE_ANGLE: f32 = 2.5_f32.to_radians();
 /// Offset from the capsule centre to the player's eye level.
 const EYE_OFFSET_Y: f32 = EYE_HEIGHT - PLAYER_HEIGHT * 0.5;
 /// Height above a player's capsule centre where their floating name tag is anchored.
@@ -166,7 +163,7 @@ impl Plugin for Shooter3dVisualsPlugin {
             Update,
             (
                 sync_cursor_grab,
-                sync_display_settings.run_if(
+                sync_fov.run_if(
                     resource_exists::<DisplaySettings>
                         .and_then(resource_changed::<DisplaySettings>),
                 ),
@@ -183,8 +180,9 @@ impl Plugin for Shooter3dVisualsPlugin {
             PostUpdate,
             follow_viewed_player
                 .after(PhysicsTransformSystems::PositionToTransform)
-                .before(TransformSystems::Propagate)
-                .run_if(in_state(PHASE)),
+                .before(ShakeCameras)
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
         app.add_systems(
             PostUpdate,
@@ -241,6 +239,8 @@ fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
     let display = display.map(|display| *display).unwrap_or_default();
     let mut camera = commands.spawn((
         gameplay_camera_3d(PHASE),
+        ShakyCamera::turning(SHAKE_ANGLE),
+        GLOW,
         Projection::Perspective(PerspectiveProjection {
             fov: display.fov_radians(),
             ..default()
@@ -251,36 +251,20 @@ fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
         },
         Transform::from_translation(WAITING_VIEW).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    if display.glow {
-        camera.insert(GLOW);
-    }
     camera.with_child(view_gun());
 }
 
-/// Apply live changes to [`DisplaySettings::fov_degrees`], [`DisplaySettings::shadows`] and
-/// [`DisplaySettings::glow`] while playing 3D Shooter.
-fn sync_display_settings(
+/// Apply live changes to [`DisplaySettings::fov_degrees`] while playing 3D Shooter.
+fn sync_fov(
     display: Res<DisplaySettings>,
-    mut cameras: Query<(Entity, &mut Projection, Has<Bloom>), With<GameplayCamera>>,
-    mut lights: Query<&mut DirectionalLight>,
-    mut commands: Commands,
+    mut cameras: Query<&mut Projection, With<GameplayCamera>>,
 ) {
     let fov = display.fov_radians();
-    for (camera, mut projection, glows) in &mut cameras {
-        if display.glow && !glows {
-            commands.entity(camera).insert(GLOW);
-        } else if glows && !display.glow {
-            commands.entity(camera).remove::<(Bloom, Hdr)>();
-        }
+    for mut projection in &mut cameras {
         if let Projection::Perspective(ref mut perspective) = *projection
             && (perspective.fov - fov).abs() > 1e-5
         {
             perspective.fov = fov;
-        }
-    }
-    for mut light in &mut lights {
-        if light.shadow_maps_enabled != display.shadows {
-            light.shadow_maps_enabled = display.shadows;
         }
     }
 }
@@ -839,9 +823,8 @@ type PlayerView = (
 
 /// Keep the first-person camera pinned to a player's smoothed eye position. For the local player
 /// it's oriented by the instant local [`LookAngles`], so rollback corrections never jerk the view;
-/// for a player a spectator watches, by where they look. [`Feel`] shakes it on top of that.
+/// for a player a spectator watches, by where they look. [`Feel`] kicks it on top of that.
 fn follow_viewed_player(
-    time: Res<Time>,
     feel: Res<Feel>,
     look: Res<LookAngles>,
     watched: Res<Watched>,
@@ -854,16 +837,13 @@ fn follow_viewed_player(
     let (Some((_, state, player, own)), Some(camera)) = (viewed, camera.as_deref_mut()) else {
         return;
     };
-    if feel.frozen() {
-        return;
-    }
     camera.translation = player.translation + Vec3::Y * EYE_OFFSET_Y;
     let looking = if own && look.initialized {
         look.rotation()
     } else {
         look_rotation(state.yaw, state.pitch)
     };
-    camera.rotation = looking * feel.turn(time.elapsed_secs_wrapped());
+    camera.rotation = looking * feel.turn();
 }
 
 /// Give every opponent a floating name tag along with their [`Character`].
@@ -928,15 +908,12 @@ fn update_name_tags(
 
 #[cfg(test)]
 mod tests {
-    use bevy::camera::Hdr;
-    use bevy::post_process::bloom::Bloom;
     use bevy::prelude::*;
     use lightyear::prelude::PeerId;
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, score_line, switch_hint,
-        sync_display_settings,
+        EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, score_line, switch_hint, sync_fov,
     };
     use crate::camera::GameplayCamera;
     use crate::controls::{Control, ControlAction, Controls, Verb};
@@ -981,7 +958,6 @@ mod tests {
     fn camera_sees_through_your_own_eyes_or_the_watched_players() {
         let eye = Vec3::Y * EYE_OFFSET_Y;
         let mut world = World::new();
-        world.init_resource::<Time>();
         world.init_resource::<Feel>();
         world.init_resource::<LookAngles>();
         world.init_resource::<Watched>();
@@ -1051,11 +1027,10 @@ mod tests {
     }
 
     #[test]
-    fn sync_display_settings_updates_camera_fov_and_glow_and_light_shadows() {
+    fn the_camera_sees_as_wide_as_the_display_settings_say() {
         let mut world = World::new();
         world.insert_resource(DisplaySettings {
             fov_degrees: 80,
-            shadows: false,
             ..default()
         });
         let camera = world
@@ -1064,34 +1039,13 @@ mod tests {
                 Projection::Perspective(PerspectiveProjection::default()),
             ))
             .id();
-        let light = world
-            .spawn(DirectionalLight {
-                shadow_maps_enabled: true,
-                ..default()
-            })
-            .id();
 
-        world.run_system_cached(sync_display_settings).unwrap();
+        world.run_system_cached(sync_fov).unwrap();
 
         let Projection::Perspective(perspective) = world.get::<Projection>(camera).unwrap() else {
             panic!("expected perspective projection");
         };
         assert!((perspective.fov - 80.0_f32.to_radians()).abs() < 1e-5);
-        assert!(
-            !world
-                .get::<DirectionalLight>(light)
-                .unwrap()
-                .shadow_maps_enabled
-        );
-        assert!(world.get::<Bloom>(camera).is_some());
-
-        world.resource_mut::<DisplaySettings>().glow = false;
-        world.run_system_cached(sync_display_settings).unwrap();
-        assert!(world.get::<Bloom>(camera).is_none());
-        assert!(
-            world.get::<Hdr>(camera).is_none(),
-            "the UI needn't match it"
-        );
     }
 
     #[test]

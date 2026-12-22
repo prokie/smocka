@@ -8,6 +8,7 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use super::{FollowSkiers, Run};
+use crate::minigames::impact::unfrozen;
 use crate::minigames::skiing::PHASE;
 
 /// How far to each side of the run it reaches, in metres.
@@ -49,7 +50,10 @@ pub(super) struct AvalanchePlugin;
 impl Plugin for AvalanchePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(PHASE), build_avalanche);
-        app.add_systems(PostUpdate, move_avalanche.in_set(FollowSkiers));
+        app.add_systems(
+            PostUpdate,
+            move_avalanche.in_set(FollowSkiers).run_if(unfrozen),
+        );
     }
 }
 

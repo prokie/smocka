@@ -13,12 +13,17 @@ use crate::minigames::dodge::PHASE;
 use crate::minigames::dodge::config::{BLAST_RADIUS, GRAVITY, PLAYER_HEIGHT};
 use crate::minigames::dodge::dodge_input::DodgeInput;
 use crate::minigames::dodge::dodger::{DodgerHurt, DodgerKnockedOut};
+use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
+use crate::minigames::lighting::brighter;
 use crate::players::player_color;
 
 const BLAST_COLOR: Color = Color::srgb(1.0, 0.55, 0.18);
 const SMOKE_COLOR: Color = Color::srgb(0.75, 0.76, 0.84);
 const HIT_COLOR: Color = Color::srgb(1.0, 0.95, 0.85);
+/// How much brighter than their colours a blast and a hit are, to glow.
+const BLAST_GLOW: f32 = 6.0;
+const HIT_GLOW: f32 = 4.0;
 
 const SHAKE_ON_OWN_HIT: f32 = 0.9;
 const SHAKE_ON_BLAST: f32 = 0.22;
@@ -36,8 +41,7 @@ struct Puff {
     lasts: f32,
     /// Its radius at the start and at the end.
     radius: (f32, f32),
-    alpha: f32,
-    material: Handle<StandardMaterial>,
+    color: Color,
 }
 
 /// A small cube that flies off and falls.
@@ -90,6 +94,7 @@ struct Effects<'w, 's> {
     commands: Commands<'w, 's>,
     meshes: Option<Res<'w, EffectMeshes>>,
     materials: ResMut<'w, Assets<StandardMaterial>>,
+    shared: ResMut<'w, EffectMaterials>,
 }
 
 impl Effects<'_, '_> {
@@ -97,19 +102,13 @@ impl Effects<'_, '_> {
         let Some(meshes) = &self.meshes else {
             return;
         };
-        let material = self.materials.add(StandardMaterial {
-            base_color: color,
-            unlit: true,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
-        });
+        let material = self.shared.fading(&mut self.materials, color, 1.0);
         self.commands.spawn((
             Puff {
                 age: 0.0,
                 lasts,
                 radius,
-                alpha: color.alpha(),
-                material: material.clone(),
+                color,
             },
             Mesh3d(meshes.ball.clone()),
             MeshMaterial3d(material),
@@ -123,7 +122,7 @@ impl Effects<'_, '_> {
         let Some(meshes) = &self.meshes else {
             return;
         };
-        let material = self.materials.add(StandardMaterial::from_color(color));
+        let material = self.shared.lit(&mut self.materials, color, 0.0);
         let mut rng = rand::rng();
         for _ in 0..count {
             let out = Vec2::from_angle(rng.random_range(0.0..TAU)) * rng.random_range(1.0..4.5);
@@ -147,7 +146,8 @@ fn show_muzzle_smoke(fired: On<CannonFired>, mut effects: Effects) {
 
 fn show_blast(blast: On<BombExploded>, mut effects: Effects, mut impact: ResMut<Impact>) {
     let radius = (BLAST_RADIUS * 0.5, BLAST_RADIUS);
-    effects.puff(blast.position, BLAST_COLOR.with_alpha(0.85), radius, 0.32);
+    let fire = brighter(BLAST_COLOR.with_alpha(0.85), BLAST_GLOW);
+    effects.puff(blast.position, fire, radius, 0.32);
     effects.puff(
         blast.position + Vec3::Y * 0.3,
         SMOKE_COLOR.with_alpha(0.35),
@@ -173,7 +173,8 @@ fn show_hit(
     mut impact: ResMut<Impact>,
 ) {
     let middle = hurt.position + Vec3::Y * PLAYER_HEIGHT * 0.5;
-    effects.puff(middle, HIT_COLOR.with_alpha(0.8), (0.5, 1.2), 0.22);
+    let flash = brighter(HIT_COLOR.with_alpha(0.8), HIT_GLOW);
+    effects.puff(middle, flash, (0.5, 1.2), 0.22);
     if own.contains(hurt.dodger) {
         impact.shake(SHAKE_ON_OWN_HIT);
     }
@@ -190,10 +191,16 @@ fn show_knockout(out: On<DodgerKnockedOut>, mut effects: Effects, mut impact: Re
 fn animate_puffs(
     time: Res<Time>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut puffs: Query<(Entity, &mut Puff, &mut Transform)>,
+    mut shared: ResMut<EffectMaterials>,
+    mut puffs: Query<(
+        Entity,
+        &mut Puff,
+        &mut Transform,
+        &mut MeshMaterial3d<StandardMaterial>,
+    )>,
     mut commands: Commands,
 ) {
-    for (entity, mut puff, mut transform) in &mut puffs {
+    for (entity, mut puff, mut transform, mut material) in &mut puffs {
         puff.age += time.delta_secs();
         let progress = puff.age / puff.lasts;
         if progress >= 1.0 {
@@ -203,9 +210,8 @@ fn animate_puffs(
         // Swells fast, then slower.
         let swelled = 1.0 - (1.0 - progress).powi(3);
         transform.scale = Vec3::splat(puff.radius.0.lerp(puff.radius.1, swelled));
-        if let Some(mut material) = materials.get_mut(&puff.material) {
-            material.base_color.set_alpha(puff.alpha * (1.0 - progress));
-        }
+        let faded = shared.fading(&mut materials, puff.color, 1.0 - progress);
+        material.set_if_neq(MeshMaterial3d(faded));
     }
 }
 

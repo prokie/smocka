@@ -11,7 +11,9 @@ use rand::RngExt;
 
 use super::{Drawn, FollowSkiers, Own};
 use crate::camera::GameplayCamera;
+use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
+use crate::minigames::lighting::brighter;
 use crate::minigames::skiing::bumps::SkiersBumped;
 use crate::minigames::skiing::config::{BOOST_SPEED, CRUISE_SPEED};
 use crate::minigames::skiing::moments::{Moment, SkierMoment};
@@ -41,6 +43,10 @@ const FALLING: Vec3 = Vec3::new(-0.7, -1.7, 0.3);
 const STREAK: f32 = 0.012;
 
 const SNOW: Color = Color::srgb(0.95, 0.97, 1.0);
+/// What share of its colour a puff keeps in the shade.
+const PUFF_SHINE: f32 = 0.25;
+/// How much brighter than its colour a flake is, to be seen against the sky.
+const FLAKE_BRIGHTNESS: f32 = 1.6;
 
 /// A puff of snow flying off, shrinking.
 #[derive(Component)]
@@ -95,7 +101,8 @@ impl Plugin for EffectsPlugin {
             let_it_snow
                 .after(FollowSkiers)
                 .before(TransformSystems::Propagate)
-                .run_if(in_state(PHASE)),
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
     }
 }
@@ -104,23 +111,13 @@ fn start_snowfall(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut effects: ResMut<EffectMaterials>,
 ) {
     let assets = SnowAssets {
         puff: meshes.add(Sphere::new(1.0).mesh().uv(8, 5)),
         flake: meshes.add(Sphere::new(1.0).mesh().uv(5, 4)),
-        puff_material: materials.add(StandardMaterial {
-            base_color: SNOW,
-            perceptual_roughness: 1.0,
-            reflectance: 0.0,
-            emissive: SNOW.to_linear() * 0.25,
-            ..default()
-        }),
-        flake_material: materials.add(StandardMaterial {
-            base_color: Color::LinearRgba(SNOW.to_linear() * 1.6),
-            unlit: true,
-            fog_enabled: false,
-            ..default()
-        }),
+        puff_material: effects.lit(&mut materials, SNOW, PUFF_SHINE),
+        flake_material: effects.glowing(&mut materials, brighter(SNOW, FLAKE_BRIGHTNESS)),
     };
     let mut rng = rand::rng();
     for _ in 0..FLAKES {

@@ -16,6 +16,7 @@ use super::car::Car;
 use super::config::MAX_SPEED;
 use super::visuals::to_world;
 use super::{PHASE, RacingInput};
+use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::Impact;
 
 /// Bumps closing slower than this, in world units per second, are cars nudging each other: no
@@ -31,8 +32,8 @@ const SHAKE: (f32, f32) = (0.35, 0.8);
 /// How many sparks the softest and hardest bumps throw.
 const SPARK_COUNT: (f32, f32) = (6.0, 22.0);
 const SPARK_SIZE: Vec3 = Vec3::new(0.3, 0.05, 0.05);
-/// Brighter than white, so that tone mapping leaves them glowing hot instead of mustard.
-const SPARK_COLOR: Color = Color::linear_rgb(5.0, 2.0, 0.12);
+/// Bright enough to glow, and for tone mapping to leave them hot instead of mustard.
+const SPARK_COLOR: Color = Color::linear_rgb(11.0, 4.0, 0.22);
 const SPARK_SECONDS: f32 = 0.45;
 /// How fast they fly outwards and up in the hardest bump, in metres per second.
 const SPARK_SPEED: f32 = 9.0;
@@ -72,14 +73,11 @@ fn load_spark_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut effects: ResMut<EffectMaterials>,
 ) {
     commands.insert_resource(SparkAssets {
         mesh: meshes.add(Cuboid::from_size(SPARK_SIZE)),
-        material: materials.add(StandardMaterial {
-            base_color: SPARK_COLOR,
-            unlit: true,
-            ..default()
-        }),
+        material: effects.glowing(&mut materials, SPARK_COLOR),
     });
 }
 

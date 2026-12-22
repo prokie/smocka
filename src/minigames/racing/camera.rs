@@ -2,7 +2,6 @@
 //! leader for spectators) with velocity look-ahead so upcoming corners come into view in time,
 //! clamped to the track's bounds so the meadow never runs empty.
 
-use bevy::light::CascadeShadowConfigBuilder;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
@@ -14,8 +13,8 @@ use super::track::TrackId;
 use super::visuals::{from_world, sync_car_transform, to_world};
 use crate::camera::gameplay_camera_3d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
-use crate::display::DisplaySettings;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
+use crate::minigames::lighting::{Glow, fill_light, shadows, sunlight};
 
 /// How far ahead (in seconds of current velocity) the camera looks.
 const LOOK_AHEAD_TIME: f32 = 0.35;
@@ -31,8 +30,26 @@ pub(super) const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 17.0, 12.5);
 /// Vertical field of view of the angled diorama camera, in degrees.
 const CAMERA_FOV_DEGREES: f32 = 44.0;
 const SKY_COLOR: Color = Color::srgb(0.42, 0.68, 0.92);
-const AMBIENT_BRIGHTNESS: f32 = 650.0;
+const AMBIENT_BRIGHTNESS: f32 = 520.0;
+const SUN_COLOR: Color = Color::srgb(1.0, 0.98, 0.92);
 const SUN_ILLUMINANCE: f32 = 14_000.0;
+const SUN_FROM: Vec3 = Vec3::new(18.0, 34.0, 14.0);
+/// Skylight on the side of things away from the sun.
+const FILL_COLOR: Color = Color::srgb(0.60, 0.76, 1.0);
+const FILL_ILLUMINANCE: f32 = 2_600.0;
+const FILL_FROM: Vec3 = Vec3::new(-20.0, 14.0, 6.0);
+
+/// What's brighter than this glows: a little more than the white of the kerbs in the sun.
+const GLOW: Glow = Glow {
+    above: 5.5,
+    strength: 0.5,
+};
+
+/// The haze things fade into, from the first of these distances from the camera to the second, in
+/// metres. The cars are nearer than the first. The camera looks down, so it never sees further
+/// than about a third of the way.
+const HAZE_COLOR: Color = Color::srgb(0.66, 0.82, 0.95);
+const HAZE: (f32, f32) = (25.0, 95.0);
 const SHADOW_DISTANCE: f32 = 85.0;
 const SHARP_SHADOW_DISTANCE: f32 = 32.0;
 
@@ -53,15 +70,6 @@ impl Plugin for RacingCameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(PHASE), spawn_camera);
         app.add_systems(
-            Update,
-            sync_shadows
-                .run_if(
-                    resource_exists::<DisplaySettings>
-                        .and_then(resource_changed::<DisplaySettings>),
-                )
-                .run_if(in_state(PHASE)),
-        );
-        app.add_systems(
             PostUpdate,
             follow_car
                 .after(sync_car_transform)
@@ -71,8 +79,7 @@ impl Plugin for RacingCameraPlugin {
     }
 }
 
-fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
-    let shadows = display.is_none_or(|display| display.shadows);
+fn spawn_camera(mut commands: Commands) {
     debug!("Spawning the 3D racing camera and sunlight");
     commands.spawn((
         RacingCamera::default(),
@@ -91,30 +98,30 @@ fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        DistanceFog {
+            color: HAZE_COLOR,
+            falloff: FogFalloff::Linear {
+                start: HAZE.0,
+                end: HAZE.1,
+            },
+            ..default()
+        },
+        GLOW,
         Transform::from_translation(CAMERA_OFFSET).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
-        DirectionalLight {
-            illuminance: SUN_ILLUMINANCE,
-            color: Color::srgb(1.0, 0.98, 0.92),
-            shadow_maps_enabled: shadows,
-            ..default()
-        },
-        CascadeShadowConfigBuilder {
-            maximum_distance: SHADOW_DISTANCE,
-            first_cascade_far_bound: SHARP_SHADOW_DISTANCE,
-            ..default()
-        }
-        .build(),
-        Transform::from_xyz(18.0, 34.0, 14.0).looking_at(Vec3::ZERO, Vec3::Y),
+        sunlight(
+            SUN_COLOR,
+            SUN_ILLUMINANCE,
+            SUN_FROM,
+            shadows(SHARP_SHADOW_DISTANCE, SHADOW_DISTANCE),
+        ),
         DespawnOnExit(PHASE),
     ));
-}
-
-fn sync_shadows(display: Res<DisplaySettings>, mut lights: Query<&mut DirectionalLight>) {
-    for mut light in &mut lights {
-        light.shadow_maps_enabled = display.shadows;
-    }
+    commands.spawn((
+        fill_light(FILL_COLOR, FILL_ILLUMINANCE, FILL_FROM),
+        DespawnOnExit(PHASE),
+    ));
 }
 
 /// Where the camera wants to aim for a car at `position` moving at `velocity`: slightly ahead of
