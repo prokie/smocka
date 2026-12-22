@@ -28,6 +28,7 @@ use super::dodger::{Dodger, DodgerState, Hearts};
 use super::sounds::DodgeSoundsPlugin;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::display::DisplaySettings;
+use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
 use effects::EffectsPlugin;
@@ -50,6 +51,8 @@ const SUN_ILLUMINANCE: f32 = 9_000.0;
 /// enough to see them jump.
 const CAMERA_EYE: Vec3 = Vec3::new(0.0, 13.5, 15.5);
 const CAMERA_TARGET: Vec3 = Vec3::new(0.0, 0.0, 0.5);
+/// How far a hard hit can shake it, in metres.
+const CAMERA_SHAKE_REACH: f32 = 0.28;
 /// How tall the view is, as the tangent of half its angle, on a 16:9 screen. Narrower screens see
 /// more above and below, so the arena still fits. The player's field of view setting doesn't
 /// apply: everyone sees the whole arena.
@@ -108,7 +111,7 @@ impl Plugin for DodgeVisualsPlugin {
                 ),
                 fit_view,
                 attach_dodger_visuals,
-                draw_dodgers,
+                draw_dodgers.run_if(unfrozen),
                 notice_jumps,
             )
                 .chain()
@@ -153,6 +156,7 @@ fn spawn_camera_and_sun(mut commands: Commands, display: Option<Res<DisplaySetti
     let display = display.map(|display| *display).unwrap_or_default();
     commands.spawn((
         gameplay_camera_3d(PHASE),
+        ShakyCamera::reaching(CAMERA_SHAKE_REACH),
         Projection::Perspective(PerspectiveProjection {
             fov: view_angle(VIEW_ASPECT),
             ..default()

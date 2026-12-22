@@ -1,5 +1,5 @@
-//! Walking, aiming and gunner-to-gunner collision: gunners move at a fixed speed in eight
-//! directions, slide along the border wall and cover rather than going through, turn toward their
+//! Walking, rolling, aiming and gunner-to-gunner collision: gunners walk at a fixed speed in eight
+//! directions or [roll](super::roll), slide along the border wall and cover rather than going through, turn toward their
 //! input's aim, and push apart instead of overlapping each other.
 
 use bevy::prelude::*;
@@ -9,6 +9,7 @@ use lightyear::prelude::*;
 use super::arena::ArenaId;
 use super::config::{ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, GUNNER_RADIUS, GUNNER_SPEED};
 use super::gunner::{Gunner, GunnerState};
+use super::roll::Roll;
 use super::shootout_input::ShootoutInput;
 use super::{PHASE, ShootoutSystems};
 
@@ -30,22 +31,33 @@ impl Plugin for MovementPlugin {
     }
 }
 
+/// What walking needs of a gunner. The input is missing until the first one arrives.
+type WalkingGunner = (
+    &'static mut GunnerState,
+    &'static mut Roll,
+    Option<&'static ActionState<ShootoutInput>>,
+);
+
 /// Runs on the host for every gunner, and on each player's machine for their own (the one it
 /// predicts). Everyone else's is interpolated there, so it's left alone. A gunner with no input
 /// yet stands still. Lightyear re-runs it during rollback, so it only reads the input and the
 /// state.
 fn walk_gunners(
     time: Res<Time>,
+    timeline: Res<LocalTimeline>,
     arena: Option<Single<&ArenaId>>,
-    mut gunners: Query<
-        (&mut GunnerState, Option<&ActionState<ShootoutInput>>),
-        Without<Interpolated>,
-    >,
+    mut gunners: Query<WalkingGunner, Without<Interpolated>>,
 ) {
+    let tick = timeline.tick();
     let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
-    for (mut state, input) in &mut gunners {
+    for (mut state, mut roll, input) in &mut gunners {
         let input = input.map(|input| input.0).unwrap_or_default();
-        let next = walk(*state, input, time.delta_secs(), cover);
+        let next_roll = roll.after(input, state.aim, tick);
+        let velocity = next_roll
+            .velocity(tick)
+            .unwrap_or_else(|| walking_velocity(input));
+        let next = step_gunner(*state, input, velocity, time.delta_secs(), cover);
+        roll.set_if_neq(next_roll);
         state.set_if_neq(next);
     }
 }
@@ -130,10 +142,22 @@ pub fn push_out_of_gunner(position: Vec2, other: Vec2, cover: &[Rect]) -> Vec2 {
     keep_out_of_walls(other + dir * min_distance, cover)
 }
 
-/// The gunner's state after walking and aiming for `dt` seconds with `input`. Diagonals are no
-/// faster than straight lines. A pure function, so Lightyear can re-run it during rollback.
-pub fn walk(state: GunnerState, input: ShootoutInput, dt: f32, cover: &[Rect]) -> GunnerState {
-    let step = input.walk().normalize_or_zero() * GUNNER_SPEED * dt;
+/// How fast and which way `input` walks a gunner that isn't rolling. Diagonals are no faster than
+/// straight lines.
+pub fn walking_velocity(input: ShootoutInput) -> Vec2 {
+    input.walk().normalize_or_zero() * GUNNER_SPEED
+}
+
+/// The gunner's state after moving at `velocity` and aiming with `input` for `dt` seconds. A pure
+/// function, so Lightyear can re-run it during rollback.
+pub fn step_gunner(
+    state: GunnerState,
+    input: ShootoutInput,
+    velocity: Vec2,
+    dt: f32,
+    cover: &[Rect],
+) -> GunnerState {
+    let step = velocity * dt;
     let position = if step == Vec2::ZERO {
         state.position
     } else {
@@ -176,7 +200,7 @@ fn out_of_block(position: Vec2, block: Rect) -> Vec2 {
         };
     }
     // The centre is inside the block (it only gets there by moving more than its radius in a
-    // tick, so not at walking speed): out through the nearest side.
+    // tick, so not by walking or rolling): out through the nearest side.
     let to_sides = [
         (
             position.x - block.min.x,
@@ -205,11 +229,13 @@ fn out_of_block(position: Vec2, block: Rect) -> Vec2 {
 mod tests {
     use std::f32::consts::FRAC_PI_2;
 
-    use bevy::math::Vec2;
+    use bevy::math::{Rect, Vec2};
 
-    use super::{keep_out_of_walls, push_out_of_gunner, separate_pair, walk};
+    use super::{
+        keep_out_of_walls, push_out_of_gunner, separate_pair, step_gunner, walking_velocity,
+    };
     use crate::minigames::shootout::config::{
-        ARENA_HALF_WIDTH, COVER, GUNNER_RADIUS, GUNNER_SPEED,
+        ARENA_HALF_WIDTH, COVER, GUNNER_RADIUS, GUNNER_SPEED, ROLL_SPEED, ROLL_TICKS,
     };
     use crate::minigames::shootout::gunner::GunnerState;
     use crate::minigames::shootout::shootout_input::ShootoutInput;
@@ -220,9 +246,12 @@ mod tests {
         ShootoutInput {
             walk_x,
             walk_y,
-            aim: None,
-            fire: false,
+            ..ShootoutInput::default()
         }
+    }
+
+    fn walk(state: GunnerState, input: ShootoutInput, dt: f32, cover: &[Rect]) -> GunnerState {
+        step_gunner(state, input, walking_velocity(input), dt, cover)
     }
 
     fn at(x: f32, y: f32) -> GunnerState {
@@ -315,6 +344,19 @@ mod tests {
             state.position
         );
         assert!(state.position.x > 10.0, "{}", state.position);
+    }
+
+    #[test]
+    fn rolling_into_cover_stops_at_it() {
+        // Straight at the left side of the middle block from just outside it.
+        let block = COVER[0];
+        let edge = block.min.x - GUNNER_RADIUS;
+        let mut state = at(edge - 10.0, 0.0);
+        for _ in 0..ROLL_TICKS {
+            let roll = Vec2::X * ROLL_SPEED;
+            state = step_gunner(state, input(1, 0), roll, DT, &COVER);
+        }
+        assert!(close(state.position, Vec2::new(edge, 0.0)), "{state:?}");
     }
 
     #[test]

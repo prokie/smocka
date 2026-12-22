@@ -1,6 +1,6 @@
 //! Short-lived 3D effects for Sumo: full 3D wrestlers tumbling off the *dohyō* on ring-outs,
-//! belly-clash flash puffs and golden shock shards, clay dust puffs on charges and slides, and
-//! camera shake. All local to each peer.
+//! belly-clash flash puffs and golden shock shards, clay dust puffs on charges and slides, and how
+//! hard hits shake the camera (see [`impact`](crate::minigames::impact)). All local to each peer.
 
 use std::f32::consts::TAU;
 
@@ -10,10 +10,10 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use super::{
-    CAMERA_EYE, SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D, camera_at_rest,
-    facing_rotation, spawn_wrestler_meshes, to_world,
+    SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D, facing_rotation, spawn_wrestler_meshes,
+    to_world,
 };
-use crate::camera::GameplayCamera;
+use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::sumo::PHASE;
 use crate::minigames::sumo::bumps::SumoWrestlersClashed;
 use crate::minigames::sumo::config::CHARGE_SPEED;
@@ -38,20 +38,8 @@ const DUST_MIN_SLIDE: f32 = 42.0;
 const DUST_COOLDOWN_SECS: f32 = 0.06;
 const DUST_DURATION: f32 = 0.36;
 
-const SHAKE_REACH: f32 = 0.34;
-const SHAKE_DECAY: f32 = 3.2;
 const SHAKE_ON_RING_OUT: f32 = 0.72;
 const SHAKE_MAX_ON_CLASH: f32 = 0.46;
-
-/// How much the camera shakes, from 0 to 1.
-#[derive(Resource, Debug, Default)]
-pub(super) struct Shake(f32);
-
-impl Shake {
-    fn at_least(&mut self, amount: f32) {
-        self.0 = self.0.max(amount);
-    }
-}
 
 #[derive(Resource)]
 struct EffectMeshes {
@@ -92,11 +80,9 @@ pub(super) struct EffectsPlugin;
 
 impl Plugin for EffectsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Shake>();
         app.add_systems(OnEnter(PHASE), load_effect_meshes);
         app.add_systems(OnExit(PHASE), |mut commands: Commands| {
             commands.remove_resource::<EffectMeshes>();
-            commands.insert_resource(Shake::default());
         });
         app.add_observer(attach_dust_cooldown);
         app.add_observer(spawn_falling_wrestler);
@@ -109,9 +95,9 @@ impl Plugin for EffectsPlugin {
                 animate_falling_wrestlers,
                 animate_puffs,
                 animate_shards,
-                shake_camera,
             )
-                .run_if(in_state(PHASE)),
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
     }
 }
@@ -210,7 +196,7 @@ fn spawn_falling_wrestler(
     trigger: On<SumoWrestlerEliminated>,
     wrestler_assets: Option<Res<SumoWrestlerAssets>>,
     mut effects: Effects,
-    mut shake: ResMut<Shake>,
+    mut impact: ResMut<Impact>,
 ) {
     let color = player_color(trigger.color);
     let origin = to_world(trigger.position, 0.0);
@@ -259,7 +245,7 @@ fn spawn_falling_wrestler(
         (2.8, 7.2),
         0.80,
     );
-    shake.at_least(SHAKE_ON_RING_OUT);
+    impact.knockout(SHAKE_ON_RING_OUT);
 }
 
 fn animate_falling_wrestlers(
@@ -292,7 +278,7 @@ fn animate_falling_wrestlers(
 fn spawn_clash_sparks(
     trigger: On<SumoWrestlersClashed>,
     mut effects: Effects,
-    mut shake: ResMut<Shake>,
+    mut impact: ResMut<Impact>,
 ) {
     if trigger.impact < CLASH_MIN_IMPACT {
         return;
@@ -315,7 +301,7 @@ fn spawn_clash_sparks(
         (2.6, 6.4 * intensity),
         CLASH_SHARD_LIFE,
     );
-    shake.at_least((intensity * 0.30).min(SHAKE_MAX_ON_CLASH));
+    impact.shake((intensity * 0.30).min(SHAKE_MAX_ON_CLASH));
 }
 
 fn spawn_charge_dust(trigger: On<SumoWrestlerCharged>, mut effects: Effects) {
@@ -401,24 +387,5 @@ fn animate_shards(
         transform.rotate_local_y(shard.spin.y * dt);
         transform.rotate_local_z(shard.spin.z * dt);
         transform.scale = Vec3::splat((1.0 - (shard.age / shard.lasts).powi(2)).max(0.0));
-    }
-}
-
-/// Move the camera around [`CAMERA_EYE`] while there is active [`Shake`].
-fn shake_camera(
-    time: Res<Time>,
-    mut shake: ResMut<Shake>,
-    mut cameras: Query<&mut Transform, With<GameplayCamera>>,
-) {
-    if shake.0 <= 0.0 {
-        return;
-    }
-    shake.0 = (shake.0 - SHAKE_DECAY * time.delta_secs()).max(0.0);
-    let at = time.elapsed_secs();
-    let sway = Vec2::new((at * 71.0).sin(), (at * 57.0 + 1.0).sin());
-    let rest = camera_at_rest();
-    let offset = rest.rotation * sway.extend(0.0) * (SHAKE_REACH * shake.0 * shake.0);
-    for mut camera in &mut cameras {
-        camera.translation = CAMERA_EYE + offset;
     }
 }

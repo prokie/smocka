@@ -1,11 +1,12 @@
-//! Shootout: a top-down free-for-all or team battle in an arena with cover. Players walk, aim and
-//! shoot dodgeable paint balls until one gunner — or one team — is left standing.
+//! Shootout: a top-down free-for-all or team battle in an arena with cover. Players walk, aim,
+//! shoot dodgeable paint balls and roll out of their way until one gunner — or one team — is left standing.
 
 pub mod arena;
 pub mod config;
 pub mod gunner;
 pub mod movement;
 pub mod pickups;
+pub mod roll;
 pub mod round;
 mod shootout_input;
 pub mod shots;
@@ -83,6 +84,10 @@ pub const INFO: MinigameInfo = MinigameInfo {
             verb: Verb::Fire,
             name: "Fire",
         },
+        ControlInfo {
+            verb: Verb::Dash,
+            name: "Dodge roll",
+        },
     ],
 };
 
@@ -108,7 +113,7 @@ pub fn thumbnail(settings: &SettingValues) -> &'static str {
 /// The order the shootout's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ShootoutSystems {
-    /// Walk and aim the gunners from this tick's input.
+    /// Walk, roll and aim the gunners from this tick's input.
     Walk,
     /// Spawn centre pickups and award them to gunners walking over them.
     Pickups,
@@ -131,6 +136,7 @@ impl Plugin for ShootoutPlugin {
         app.add_plugins((
             team::ShootoutTeamPlugin,
             gunner::GunnerPlugin,
+            roll::RollPlugin,
             shootout_input::ShootoutInputPlugin,
             movement::MovementPlugin,
             pickups::PickupsPlugin,

@@ -1,5 +1,5 @@
-//! Short-lived effects: puffs that swell and fade, bits that fly off, and a shaking camera. All
-//! local to each peer.
+//! Short-lived effects: puffs that swell and fade, bits that fly off, and how hard hits shake the
+//! camera (see [`impact`](crate::minigames::impact)). All local to each peer.
 
 use std::f32::consts::TAU;
 
@@ -9,21 +9,17 @@ use lightyear::prelude::input::native::InputMarker;
 use rand::RngExt;
 
 use super::hazard_visuals::{BallBurst, BombExploded, CannonFired};
-use super::{CAMERA_EYE, camera_at_rest};
-use crate::camera::GameplayCamera;
 use crate::minigames::dodge::PHASE;
 use crate::minigames::dodge::config::{BLAST_RADIUS, GRAVITY, PLAYER_HEIGHT};
 use crate::minigames::dodge::dodge_input::DodgeInput;
 use crate::minigames::dodge::dodger::{DodgerHurt, DodgerKnockedOut};
+use crate::minigames::impact::{Impact, unfrozen};
 use crate::players::player_color;
 
 const BLAST_COLOR: Color = Color::srgb(1.0, 0.55, 0.18);
 const SMOKE_COLOR: Color = Color::srgb(0.75, 0.76, 0.84);
 const HIT_COLOR: Color = Color::srgb(1.0, 0.95, 0.85);
 
-/// How far the camera moves at a shake of 1, in metres, and how fast a shake dies down.
-const SHAKE_REACH: f32 = 0.28;
-const SHAKE_DECAY: f32 = 2.8;
 const SHAKE_ON_OWN_HIT: f32 = 0.9;
 const SHAKE_ON_BLAST: f32 = 0.22;
 const SHAKE_ON_KNOCKOUT: f32 = 0.5;
@@ -32,17 +28,6 @@ const SHAKE_ON_KNOCKOUT: f32 = 0.5;
 const BIT_TIME: f32 = 0.9;
 const BITS: usize = 18;
 const BIT_SIZE: f32 = 0.3;
-
-/// How much the camera shakes, from 0 to 1.
-#[derive(Resource, Debug, Default)]
-pub struct Shake(f32);
-
-impl Shake {
-    /// Shake at least this much.
-    fn at_least(&mut self, amount: f32) {
-        self.0 = self.0.max(amount);
-    }
-}
 
 /// A ball of light or smoke that swells and fades.
 #[derive(Component)]
@@ -74,11 +59,9 @@ pub struct EffectsPlugin;
 
 impl Plugin for EffectsPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Shake>();
         app.add_systems(OnEnter(PHASE), load_meshes);
         app.add_systems(OnExit(PHASE), |mut commands: Commands| {
             commands.remove_resource::<EffectMeshes>();
-            commands.insert_resource(Shake::default());
         });
         app.add_observer(show_muzzle_smoke);
         app.add_observer(show_blast);
@@ -87,7 +70,9 @@ impl Plugin for EffectsPlugin {
         app.add_observer(show_knockout);
         app.add_systems(
             Update,
-            (animate_puffs, animate_bits, shake_camera).run_if(in_state(PHASE)),
+            (animate_puffs, animate_bits)
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
     }
 }
@@ -160,7 +145,7 @@ fn show_muzzle_smoke(fired: On<CannonFired>, mut effects: Effects) {
     effects.puff(fired.muzzle, SMOKE_COLOR.with_alpha(0.7), (0.3, 1.1), 0.45);
 }
 
-fn show_blast(blast: On<BombExploded>, mut effects: Effects, mut shake: ResMut<Shake>) {
+fn show_blast(blast: On<BombExploded>, mut effects: Effects, mut impact: ResMut<Impact>) {
     let radius = (BLAST_RADIUS * 0.5, BLAST_RADIUS);
     effects.puff(blast.position, BLAST_COLOR.with_alpha(0.85), radius, 0.32);
     effects.puff(
@@ -169,7 +154,7 @@ fn show_blast(blast: On<BombExploded>, mut effects: Effects, mut shake: ResMut<S
         (BLAST_RADIUS * 0.4, BLAST_RADIUS * 1.15),
         0.7,
     );
-    shake.at_least(SHAKE_ON_BLAST);
+    impact.shake(SHAKE_ON_BLAST);
 }
 
 fn show_ball_burst(burst: On<BallBurst>, mut effects: Effects) {
@@ -185,21 +170,21 @@ fn show_hit(
     hurt: On<DodgerHurt>,
     own: Query<(), With<InputMarker<DodgeInput>>>,
     mut effects: Effects,
-    mut shake: ResMut<Shake>,
+    mut impact: ResMut<Impact>,
 ) {
     let middle = hurt.position + Vec3::Y * PLAYER_HEIGHT * 0.5;
     effects.puff(middle, HIT_COLOR.with_alpha(0.8), (0.5, 1.2), 0.22);
     if own.contains(hurt.dodger) {
-        shake.at_least(SHAKE_ON_OWN_HIT);
+        impact.shake(SHAKE_ON_OWN_HIT);
     }
 }
 
-fn show_knockout(out: On<DodgerKnockedOut>, mut effects: Effects, mut shake: ResMut<Shake>) {
+fn show_knockout(out: On<DodgerKnockedOut>, mut effects: Effects, mut impact: ResMut<Impact>) {
     let middle = out.position + Vec3::Y * PLAYER_HEIGHT * 0.5;
     let color = player_color(out.color);
     effects.puff(middle, color.with_alpha(0.8), (0.6, 1.7), 0.4);
     effects.bits(middle, color, BITS);
-    shake.at_least(SHAKE_ON_KNOCKOUT);
+    impact.knockout(SHAKE_ON_KNOCKOUT);
 }
 
 fn animate_puffs(
@@ -241,24 +226,5 @@ fn animate_bits(
         transform.rotate_local_x(6.0 * dt);
         transform.rotate_local_y(4.0 * dt);
         transform.scale = Vec3::splat(1.0 - (bit.age / BIT_TIME).powi(3));
-    }
-}
-
-/// Move the camera about while there's a [`Shake`], and put it back.
-fn shake_camera(
-    time: Res<Time>,
-    mut shake: ResMut<Shake>,
-    mut cameras: Query<&mut Transform, With<GameplayCamera>>,
-) {
-    if shake.0 <= 0.0 {
-        return;
-    }
-    shake.0 = (shake.0 - SHAKE_DECAY * time.delta_secs()).max(0.0);
-    let at = time.elapsed_secs();
-    let sway = Vec2::new((at * 71.0).sin(), (at * 57.0 + 1.0).sin());
-    let rest = camera_at_rest();
-    let offset = rest.rotation * sway.extend(0.0) * (SHAKE_REACH * shake.0 * shake.0);
-    for mut camera in &mut cameras {
-        camera.translation = CAMERA_EYE + offset;
     }
 }

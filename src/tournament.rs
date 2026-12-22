@@ -6,16 +6,20 @@
 //!
 //! Players are seeded by points, most first, and in random order among those with the same
 //! points, so a session's first tournament is drawn at random.
+//!
+//! Whoever isn't playing the next match can bet on who wins it (see [`Bets`] and [`PlaceBet`]).
 
+mod bets;
 mod bracket;
 
+pub use bets::{BET_POINTS, Bets};
 pub use bracket::{Bracket, BracketMatch, Match, NotInMatch};
 
 use std::cmp::Reverse;
 use std::time::Duration;
 
 use bevy::prelude::*;
-use lightyear::prelude::*;
+use lightyear::prelude::{server::ClientOf, *};
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +31,7 @@ use crate::network::{Hosting, is_host};
 use crate::party::Party;
 use crate::players::{Player, PlayerLeft};
 use crate::session::{
-    CurrentPhase, MoveOnAfter, SessionPhase, Then, after_abandoning, show_result,
+    CurrentPhase, MoveOnAfter, SessionChannel, SessionPhase, Then, after_abandoning, show_result,
 };
 use crate::standings::Points;
 
@@ -40,6 +44,8 @@ pub struct Tournament {
     pub bracket: Bracket,
     /// How the last match went, e.g. "Ada beat Bo (3 - 1)". Empty before the first.
     pub last_match: String,
+    /// Who the players watching think will win.
+    pub bets: Bets,
 }
 
 /// What [`Tournament::record`] makes of a finished match.
@@ -58,11 +64,34 @@ impl Tournament {
             game,
             bracket: Bracket::new(seeded)?,
             last_match: String::new(),
+            bets: Bets::default(),
         })
     }
 
-    /// Record the match that ended with `result`: its winner goes through. Then any coming match
-    /// with a player who isn't `present` (they left the session) is a walkover.
+    /// `bettor` thinks `pick` will beat `against` in the coming match. Refused if that isn't the
+    /// match coming up, or `bettor` plays in it.
+    pub fn place_bet(
+        &mut self,
+        bettor: &Player,
+        BetRequest { pick, against }: BetRequest,
+    ) -> Result<(), &'static str> {
+        let (_, players) = self
+            .bracket
+            .next_match()
+            .ok_or("the tournament is already over")?;
+        if players != [pick, against] && players != [against, pick] {
+            return Err("that match isn't coming up");
+        }
+        if players.contains(&bettor.id) {
+            return Err("they're playing in it");
+        }
+        self.bets.place(bettor, pick);
+        Ok(())
+    }
+
+    /// Record the match that ended with `result`: its winner goes through, and the bets on it are
+    /// settled. Then any coming match with a player who isn't `present` (they left the session) is
+    /// a walkover.
     pub fn record(
         &mut self,
         result: &MinigameResult,
@@ -87,6 +116,7 @@ impl Tournament {
         self.bracket
             .record_winner(winner)
             .map_err(|_| format!("{winner:?} won a match they weren't in"))?;
+        note.push_str(&self.bets.settle(winner, present));
         let notes: Vec<String> = std::iter::once(note)
             .chain(self.walk_over_absent(present))
             .collect();
@@ -95,11 +125,13 @@ impl Tournament {
     }
 
     /// Players who aren't `present` (they left the session) lose the coming match by walkover,
-    /// and so on until a match has both its players. Then what comes next.
+    /// and so on until a match has both its players. Then what comes next. Bets on a match that's
+    /// walked over are void.
     pub fn walk_over(&mut self, present: &[PeerId]) -> Result<TournamentStep, String> {
         let notes = self.walk_over_absent(present);
         if !notes.is_empty() {
             self.last_match = notes.join(" · ");
+            self.bets.void();
         }
         let latest = notes
             .last()
@@ -163,6 +195,78 @@ impl Tournament {
     }
 }
 
+/// Client to host: "I think `pick` will beat `against` in the match coming up".
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BetRequest {
+    pub pick: PeerId,
+    pub against: PeerId,
+}
+
+/// Command: this player bets that whoever is in this seat of the coming match (0 or 1, as in
+/// [`Bracket::next_match`]) will win it. They can change their mind until it starts. The host
+/// takes its own bet straight away; a joiner sends a [`BetRequest`] to the host. Does nothing for
+/// a player in the match.
+#[derive(Debug, Clone, Copy)]
+pub struct PlaceBet(pub usize);
+
+impl Command for PlaceBet {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let coming = world
+            .query::<&Tournament>()
+            .iter(world)
+            .next()
+            .and_then(|tournament| tournament.bracket.next_match());
+        let you = world
+            .query_filtered::<&LocalId, (With<Client>, With<Connected>)>()
+            .iter(world)
+            .next()
+            .map(|id| id.0);
+        let (Some((_, [first, second])), Some(you)) = (coming, you) else {
+            return;
+        };
+        if you == first || you == second {
+            debug!("Not betting: you're playing this match");
+            return;
+        }
+        let bet = match self.0 {
+            0 => BetRequest {
+                pick: first,
+                against: second,
+            },
+            1 => BetRequest {
+                pick: second,
+                against: first,
+            },
+            seat => {
+                error!("Can't bet on seat {seat}: a match only has two");
+                return;
+            }
+        };
+        if world.run_system_cached(is_host).unwrap_or(false) {
+            world.trigger(BetMade { bettor: you, bet });
+            return;
+        }
+        let mut senders = world
+            .query_filtered::<&mut MessageSender<BetRequest>, (With<Client>, With<Connected>)>();
+        match senders.iter_mut(world).next() {
+            Some(mut sender) => {
+                debug!("Betting on {:?} to beat {:?}", bet.pick, bet.against);
+                sender.send::<SessionChannel>(bet);
+            }
+            None => warn!("Can't bet on {:?}: not connected", bet.pick),
+        }
+    }
+}
+
+/// Host only: `bettor` (the host's own player, or a joiner whose request arrived) wants to bet.
+#[derive(Event, Debug, Clone, Copy)]
+struct BetMade {
+    bettor: PeerId,
+    bet: BetRequest,
+}
+
 /// Host only: how tournaments run.
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TournamentRules {
@@ -185,9 +289,20 @@ pub struct TournamentPlugin;
 impl Plugin for TournamentPlugin {
     fn build(&self, app: &mut App) {
         app.component::<Tournament>().replicate();
+        app.register_message::<BetRequest>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.init_resource::<TournamentRules>();
         app.add_observer(end_match);
         app.add_observer(walk_over_leavers);
+        app.add_observer(take_bet);
+        app.add_systems(
+            Update,
+            (
+                receive_bets.run_if(is_host),
+                log_followed_match.run_if(not(is_host)),
+            )
+                .run_if(in_state(AppState::InSession)),
+        );
         app.add_systems(
             OnEnter(SessionPhase::NextMatch),
             start_next_match_timer.run_if(is_host),
@@ -252,6 +367,86 @@ pub(crate) fn start_tournament(
     ));
 }
 
+/// Host only: pass on the bets that joiners' requests ask for.
+fn receive_bets(
+    mut links: Query<(&RemoteId, &mut MessageReceiver<BetRequest>), With<ClientOf>>,
+    mut commands: Commands,
+) {
+    for (remote_id, mut receiver) in &mut links {
+        for bet in receiver.receive() {
+            commands.trigger(BetMade {
+                bettor: remote_id.0,
+                bet,
+            });
+        }
+    }
+}
+
+/// Host only: write down a player's bet, unless it's too late (the match has started) or not
+/// theirs to make.
+fn take_bet(
+    made: On<BetMade>,
+    phase: Single<&CurrentPhase>,
+    tournament: Option<Single<&mut Tournament>>,
+    players: Query<&Player>,
+) {
+    let &BetMade { bettor, bet } = made.event();
+    let (Some(mut tournament), Some(bettor)) = (
+        tournament.map(Single::into_inner),
+        players.iter().find(|player| player.id == bettor),
+    ) else {
+        warn!("Refused {bettor:?}'s bet: no tournament, or no such player");
+        return;
+    };
+    if phase.0 != SessionPhase::NextMatch {
+        warn!(
+            "Refused {}'s ({:?}) bet: the match has started",
+            bettor.name(),
+            bettor.id
+        );
+        return;
+    }
+    if tournament.bets.pick(bettor.id) == Some(bet.pick) {
+        return;
+    }
+    match tournament.place_bet(bettor, bet) {
+        Ok(()) => info!(
+            "{} ({:?}) bets on {} to beat {}",
+            bettor.name(),
+            bettor.id,
+            tournament.name(bet.pick),
+            tournament.name(bet.against)
+        ),
+        Err(why) => warn!("Refused {}'s ({:?}) bet: {why}", bettor.name(), bettor.id),
+    }
+}
+
+/// Joiners only: log how each match went, as the host does.
+fn log_followed_match(tournament: Option<Single<&Tournament>>, mut logged: Local<String>) {
+    let last_match = tournament.map_or("", |tournament| &tournament.into_inner().last_match);
+    if *logged != last_match {
+        if !last_match.is_empty() {
+            info!("Tournament: {last_match}");
+        }
+        *logged = last_match.to_string();
+    }
+}
+
+/// Host only: give everyone who called the last match right their [`BET_POINTS`].
+fn pay_bettors(bets: &Bets, players: &mut Query<(&Player, &mut Points)>) {
+    for (player, mut points) in players.iter_mut() {
+        if bets.called_last(player.id) {
+            points.total += BET_POINTS;
+            info!(
+                "{} ({:?}) called the match right: +{BET_POINTS}, now has {}",
+                player.name(),
+                player.id,
+                points.total
+            );
+        }
+    }
+}
+
 /// Host only: a match ended. Its winner goes through, or if it was abandoned, a player who left
 /// loses it by walkover; then the next match, or the tournament's result. The session leaves
 /// [`MinigameEnded`] to this while a tournament is running.
@@ -273,7 +468,13 @@ fn end_match(
     let abandon_to = after_abandoning(party.is_some());
     let present: Vec<PeerId> = players.iter().map(|(player, _)| player.id).collect();
     let step = match trigger.event() {
-        MinigameEnded::Won(result) => tournament.record(result, &present),
+        MinigameEnded::Won(result) => {
+            let step = tournament.record(result, &present);
+            if step.is_ok() {
+                pay_bettors(&tournament.bets, &mut players);
+            }
+            step
+        }
         MinigameEnded::Abandoned => {
             // A match usually stops because a player left: they lose it by walkover.
             if present.len() < 2 {
@@ -387,6 +588,11 @@ fn follow_tournament(
         Ok(TournamentStep::Over(result)) => {
             info!("Tournament over. {}", tournament.bracket.describe());
             show_result(&result, phase, players, commands);
+            // That counted what the placements are worth. Bets were paid out match by match, so
+            // the totals have them already, but they're part of what this tournament gave.
+            for (player, mut points) in players.iter_mut() {
+                points.gained += tournament.bets.won(player.id);
+            }
         }
         Err(why) => {
             error!("Abandoning the tournament: {why}");
@@ -430,7 +636,7 @@ fn end_last_rounds_tournament(
 mod tests {
     use lightyear::prelude::PeerId;
 
-    use super::{Tournament, TournamentStep, seed};
+    use super::{BetRequest, Tournament, TournamentStep, seed};
     use crate::minigames::Minigame;
     use crate::minigames::outcome::{MinigameResult, Placement};
     use crate::players::Player;
@@ -483,6 +689,42 @@ mod tests {
             Ok(TournamentStep::NextMatch(players)) => players,
             other => panic!("expected a next match: {other:?}"),
         }
+    }
+
+    fn bet(pick: u64, against: u64) -> BetRequest {
+        BetRequest {
+            pick: id(pick),
+            against: id(against),
+        }
+    }
+
+    #[test]
+    fn only_players_watching_can_bet_and_only_on_the_coming_match() {
+        let mut tournament = tournament(4);
+        // Seeds 1 and 4 play first.
+        assert_eq!(tournament.place_bet(&player(2), bet(1, 4)), Ok(()));
+        assert_eq!(tournament.place_bet(&player(3), bet(4, 1)), Ok(()));
+        assert!(tournament.place_bet(&player(1), bet(1, 4)).is_err());
+        assert!(tournament.place_bet(&player(2), bet(2, 3)).is_err());
+        assert!(tournament.place_bet(&player(2), bet(1, 1)).is_err());
+        assert_eq!(tournament.bets.pick(id(2)), Some(id(1)));
+        assert_eq!(tournament.bets.pick(id(1)), None);
+
+        let everyone = [id(1), id(2), id(3), id(4)];
+        step_players(tournament.record(&won(1, 4), &everyone));
+        assert_eq!(tournament.last_match, "1 beat 4 (1 - 0), called by 2 (+1)");
+        assert_eq!(tournament.bets.won(id(2)), 1);
+        assert_eq!(tournament.bets.won(id(3)), 0);
+    }
+
+    #[test]
+    fn a_walkover_voids_the_bets_on_the_match() {
+        let mut tournament = tournament(3);
+        // Seeds 2 and 3 play first. 3 leaves, so 2 meets 1 instead.
+        assert_eq!(tournament.place_bet(&player(1), bet(2, 3)), Ok(()));
+        step_players(tournament.walk_over(&[id(1), id(2)]));
+        assert_eq!(tournament.bets.pick(id(1)), None);
+        assert_eq!(tournament.bets.won(id(1)), 0);
     }
 
     #[test]

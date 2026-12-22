@@ -14,6 +14,7 @@ use super::sounds::RoyaleSoundsPlugin;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{ART_SCALE, VIEW_HEIGHT, VIEW_WIDTH};
 use crate::config::network::TICK_RATE;
+use crate::minigames::impact::{ShakyCamera, shake_margin, unfrozen};
 use crate::minigames::paddle_skin::{PlayerPaddleSkin, skin_art_sprite, skin_of};
 use crate::minigames::pong_paddle::{PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
@@ -77,7 +78,8 @@ impl Plugin for RoyaleVisualsPlugin {
             PostUpdate,
             (sync_paddle_transform, sync_ball_transform)
                 .before(TransformSystems::Propagate)
-                .run_if(in_state(PHASE)),
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
         app.add_systems(Update, update_labels.run_if(in_state(PHASE)));
     }
@@ -86,18 +88,24 @@ impl Plugin for RoyaleVisualsPlugin {
 /// The whole arena, and the labels either side of it, fit on screen.
 fn spawn_camera(mut commands: Commands) {
     debug!("Spawning the Pong Royale camera");
-    commands.spawn(gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT));
+    commands.spawn((
+        gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT),
+        ShakyCamera::in_2d(),
+    ));
 }
 
 fn spawn_arena(assets: Res<AssetServer>, mut commands: Commands) {
+    let image = assets.load(ARENA_IMAGE);
+    let size = Vec2::new(VIEW_WIDTH, VIEW_HEIGHT);
     commands.spawn((
         Arena,
         DespawnOnExit(PHASE),
         Sprite {
-            custom_size: Some(Vec2::new(VIEW_WIDTH, VIEW_HEIGHT)),
-            ..Sprite::from_image(assets.load(ARENA_IMAGE))
+            custom_size: Some(size),
+            ..Sprite::from_image(image.clone())
         },
         Transform::from_xyz(0.0, 0.0, ARENA_Z),
+        children![shake_margin(image, size)],
     ));
 }
 

@@ -71,13 +71,16 @@ Keyboard or gamepad. These are the defaults: change them with **Controls** in th
 the `Esc` menu during a session. Opened during a minigame or its setup screen, Controls shows only
 that minigame's, and its **Defaults** button resets only those.
 
-- **Pong:** `W` / `↑` / left stick up, `S` / `↓` / left stick down.
+- **Pong:** `W` / `↑` / left stick up, `S` / `↓` / left stick down. While you wait for your match,
+  bet on who wins the next one with `←` / `→`, `A` / `D`, gamepad LB / RB or a click: a right call
+  is worth a point.
 - **Racing:** `W` / `↑` / right trigger accelerate, `S` / `↓` / left trigger brake and reverse,
   `A` / `←` and `D` / `→` / left stick steer. `F3` draws the track's road edges, checkpoints
   and boost pads over the art.
 - **Shootout:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick aim,
-  left click / right trigger fire. `F3` draws the arena's cover blocks and pickup spots
-  over the art.
+  left click / right trigger fire, `Space` / `Left Shift` / gamepad `A` dodge roll the way you're
+  moving (the bar under you shows when you can again). `F3` draws the arena's cover blocks and
+  pickup spots over the art.
 - **Pong Royale:** `W` / `S` / `↑` / `↓` / left stick move a paddle on the left or right side,
   `A` / `D` / `←` / `→` / left stick one on the bottom or top.
 - **3D Shooter:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,

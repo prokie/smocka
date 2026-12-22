@@ -1,19 +1,37 @@
 //! The screen between a tournament's matches: the round, who plays next, how the last match
-//! went, and the whole bracket.
+//! went, and the whole bracket. Whoever isn't playing next can bet on who wins, by clicking
+//! their card or with a key.
 
+use bevy::input_focus::tab_navigation::TabIndex;
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::InteractionDisabled;
+use bevy::ui_widgets::Button;
 use lightyear::prelude::*;
 
-use super::widgets::{BUTTON_COLOR, Countdown, HINT_COLOR, countdown, label, screen, skip_hint};
+use super::MenuButton;
+use super::widgets::{
+    BUTTON_COLOR, Countdown, HINT_COLOR, countdown, label, screen, skip_hint, status_line,
+    text_slot_width,
+};
 use crate::config::session::NEXT_MATCH_DURATION;
 use crate::players::{Player, local_peer_id, player_color};
+use crate::profile::MAX_NAME_CHARS;
 use crate::session::SessionPhase;
-use crate::tournament::{BracketMatch, Tournament};
+use crate::tournament::{BET_POINTS, Bracket, BracketMatch, PlaceBet, Tournament};
 
 /// A player who lost their match is drawn this transparent in the bracket.
 const KNOCKED_OUT_ALPHA: f32 = 0.35;
 /// Text size of the names in the bracket.
 const BRACKET_TEXT_SIZE: f32 = 18.0;
+
+/// What marks this player's own name.
+const YOU: &str = " (you)";
+/// Text sizes on the cards of who plays next, and under them.
+const CARD_TEXT_SIZE: f32 = 26.0;
+const BACKERS_TEXT_SIZE: f32 = 16.0;
+/// The most characters of names under a card. With more, it says how many players instead.
+const MOST_BACKERS_CHARS: usize = 36;
 
 /// Every round of the tournament side by side, rebuilt when the tournament changes.
 #[derive(Component)]
@@ -26,8 +44,22 @@ pub enum NextMatchLine {
     LastMatch,
     /// The round being played, e.g. "Semi-final".
     Round,
-    /// Who plays next, e.g. "Ada vs Bo (you)".
-    Match,
+}
+
+/// The card of the player in this seat (0 or 1) of the coming match. A button to bet on them,
+/// outlined once this player has.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BetCard(usize);
+
+/// The texts about betting.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BetText {
+    /// On a [`BetCard`]: the player in this seat.
+    Name(usize),
+    /// Under a [`BetCard`]: who bets on the player in this seat.
+    Backers(usize),
+    /// Under both: what this player can do, or has done.
+    Hint,
 }
 
 pub(super) fn spawn_next_match_screen(mut commands: Commands) {
@@ -36,7 +68,26 @@ pub(super) fn spawn_next_match_screen(mut commands: Commands) {
         children![
             (NextMatchLine::LastMatch, label("", 20.0, HINT_COLOR)),
             (NextMatchLine::Round, label("", 48.0, Color::WHITE)),
-            (NextMatchLine::Match, label("", 32.0, Color::WHITE)),
+            (
+                Node {
+                    column_gap: px(20),
+                    // Lines "vs" up with the cards rather than with what's under them.
+                    align_items: AlignItems::Start,
+                    ..default()
+                },
+                children![
+                    contestant(0),
+                    (
+                        label("vs", CARD_TEXT_SIZE, HINT_COLOR),
+                        Node {
+                            margin: UiRect::top(px(12)),
+                            ..default()
+                        },
+                    ),
+                    contestant(1),
+                ],
+            ),
+            (BetText::Hint, status_line("", HINT_COLOR)),
             (
                 BracketView,
                 Node {
@@ -52,33 +103,179 @@ pub(super) fn spawn_next_match_screen(mut commands: Commands) {
     ));
 }
 
+/// The [`BetCard`] of the player in `seat`, with room under it for who bets on them. As wide as
+/// the longest name, so nothing moves whoever plays.
+fn contestant(seat: usize) -> impl Bundle {
+    let name_width = text_slot_width(MAX_NAME_CHARS + YOU.len(), CARD_TEXT_SIZE);
+    (
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(6),
+            ..default()
+        },
+        children![
+            (
+                BetCard(seat),
+                MenuButton::Bet(seat),
+                Button,
+                Hovered::default(),
+                TabIndex(0),
+                Node {
+                    width: px(name_width + 16.0),
+                    height: px(56),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border: px(3).all(),
+                    border_radius: BorderRadius::all(px(8)),
+                    ..default()
+                },
+                BackgroundColor(BUTTON_COLOR),
+                BorderColor::all(Color::NONE),
+                children![(
+                    BetText::Name(seat),
+                    label("", CARD_TEXT_SIZE, Color::WHITE),
+                    TextLayout::no_wrap(),
+                )],
+            ),
+            (
+                BetText::Backers(seat),
+                label("", BACKERS_TEXT_SIZE, HINT_COLOR),
+                TextLayout::no_wrap(),
+                Node {
+                    min_height: px(BACKERS_TEXT_SIZE * 1.2),
+                    ..default()
+                },
+            ),
+        ],
+    )
+}
+
+/// What's under a player's card: everyone betting on them, or how many if that's too long.
+fn backers_label(names: &[&str]) -> String {
+    let all = names.join(", ");
+    if all.chars().count() <= MOST_BACKERS_CHARS {
+        all
+    } else {
+        format!("{} players", names.len())
+    }
+}
+
+/// What the line under the cards says to a player who's `playing` next, or who has bet on `pick`,
+/// or hasn't bet yet.
+fn bet_hint(playing: bool, pick: Option<&str>) -> String {
+    let points = if BET_POINTS == 1 {
+        "1 point".to_string()
+    } else {
+        format!("{BET_POINTS} points")
+    };
+    match (playing, pick) {
+        (true, _) => "You're up!".into(),
+        (false, Some(pick)) => format!("You bet on {pick}: {points} if they win"),
+        (false, None) => format!("Who wins? Bet with ← / → or LB / RB for {points}"),
+    }
+}
+
+/// Show who plays next, who bets on whom, and what this player can do about it.
+pub(super) fn update_bets(
+    tournament: Option<Single<&Tournament>>,
+    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
+    mut cards: Query<(Entity, &BetCard, &mut BorderColor, Has<InteractionDisabled>)>,
+    mut texts: Query<(&BetText, &mut Text, &mut TextColor)>,
+    mut commands: Commands,
+) {
+    let Some(tournament) = tournament else {
+        return;
+    };
+    let Some((_, players)) = tournament.bracket.next_match() else {
+        return;
+    };
+    let you = local_peer_id(&clients);
+    let playing = you.is_some_and(|you| players.contains(&you));
+    let pick = you.and_then(|you| tournament.bets.pick(you));
+    let name = |id: PeerId| tournament.bracket.player(id).map_or("?", Player::name);
+
+    for (card, BetCard(seat), mut border, disabled) in &mut cards {
+        let picked = pick == Some(players[*seat]);
+        border.set_if_neq(BorderColor::all(if picked {
+            Color::WHITE
+        } else {
+            Color::NONE
+        }));
+        if playing && !disabled {
+            commands.entity(card).insert(InteractionDisabled);
+        } else if disabled && !playing {
+            commands.entity(card).remove::<InteractionDisabled>();
+        }
+    }
+    for (line, mut text, mut color) in &mut texts {
+        let shown = match line {
+            BetText::Name(seat) => {
+                let id = players[*seat];
+                let player_color = tournament
+                    .bracket
+                    .player(id)
+                    .map_or(Color::WHITE, |player| player_color(player.color));
+                color.set_if_neq(TextColor(player_color));
+                let marker = if Some(id) == you { YOU } else { "" };
+                format!("{}{marker}", name(id))
+            }
+            BetText::Backers(seat) => {
+                let names: Vec<&str> = tournament
+                    .bets
+                    .backers(players[*seat])
+                    .map(|(id, name)| if Some(id) == you { "You" } else { name })
+                    .collect();
+                backers_label(&names)
+            }
+            BetText::Hint => bet_hint(playing, pick.map(name)),
+        };
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
+}
+
+/// `←` / `A` / gamepad `LB` bets on the player on the left, and `→` / `D` / `RB` on the right.
+pub(super) fn bet_on_input(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    mut commands: Commands,
+) {
+    let pressed = |bound: [KeyCode; 2], button: GamepadButton| {
+        keys.any_just_pressed(bound) || gamepads.iter().any(|gamepad| gamepad.just_pressed(button))
+    };
+    let left = pressed(
+        [KeyCode::ArrowLeft, KeyCode::KeyA],
+        GamepadButton::LeftTrigger,
+    );
+    let right = pressed(
+        [KeyCode::ArrowRight, KeyCode::KeyD],
+        GamepadButton::RightTrigger,
+    );
+    match (left, right) {
+        (true, false) => commands.queue(PlaceBet(0)),
+        (false, true) => commands.queue(PlaceBet(1)),
+        _ => {}
+    }
+}
+
 /// The [`Tournament`] arrives from the host, possibly after this screen appears, so it's filled
 /// in when it does.
 pub(super) fn update_next_match_screen(
     tournament: Option<Single<&Tournament>>,
-    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut lines: Query<(&NextMatchLine, &mut Text)>,
 ) {
     let Some(tournament) = tournament else {
         return;
     };
-    let Some((round, players)) = tournament.bracket.next_match() else {
+    let Some((round, _)) = tournament.bracket.next_match() else {
         return;
-    };
-    let you = local_peer_id(&clients);
-    let name = |id: PeerId| {
-        let name = tournament.bracket.player(id).map_or("?", Player::name);
-        if Some(id) == you {
-            format!("{name} (you)")
-        } else {
-            name.to_string()
-        }
     };
     for (line, mut text) in &mut lines {
         let shown = match line {
             NextMatchLine::LastMatch => tournament.last_match.clone(),
             NextMatchLine::Round => tournament.bracket.round_name(round),
-            NextMatchLine::Match => format!("{} vs {}", name(players[0]), name(players[1])),
         };
         if text.0 != shown {
             text.0 = shown;
@@ -107,25 +304,23 @@ pub(super) fn restart_countdown_for_a_new_match(
     *shown = Some((*entity, next));
 }
 
-/// Rebuild the [`BracketView`] when the tournament changes, or the screen is new.
+/// Rebuild the [`BracketView`] when the bracket changes, or the screen is new.
 pub(super) fn update_bracket_view(
     tournament: Option<Single<&Tournament>>,
     view: Single<Entity, With<BracketView>>,
-    mut shown: Local<Option<(Entity, Tournament)>>,
+    mut shown: Local<Option<(Entity, Bracket)>>,
     mut commands: Commands,
 ) {
     let Some(tournament) = tournament else {
         return;
     };
+    let bracket = &tournament.bracket;
     if shown
         .as_ref()
-        .is_some_and(|(view_shown, tournament_shown)| {
-            *view_shown == *view && tournament_shown == *tournament
-        })
+        .is_some_and(|(view_shown, bracket_shown)| *view_shown == *view && bracket_shown == bracket)
     {
         return;
     }
-    let bracket = &tournament.bracket;
     let next = bracket.next_match();
     commands.entity(*view).despawn_children();
     for (round, matches) in bracket.overview().into_iter().enumerate() {
@@ -170,7 +365,7 @@ pub(super) fn update_bracket_view(
         }
         commands.entity(*view).add_child(column);
     }
-    *shown = Some((*view, tournament.clone()));
+    *shown = Some((*view, bracket.clone()));
 }
 
 /// What seat `seat` (0 or 1) of `pairing` shows: the player in their colour, dimmed once they've
@@ -192,13 +387,18 @@ fn seat_label(tournament: &Tournament, pairing: &BracketMatch, seat: usize) -> (
 
 #[cfg(test)]
 mod tests {
-    use super::restart_countdown_for_a_new_match;
+    use super::{
+        BetCard, BetText, MOST_BACKERS_CHARS, backers_label, bet_hint,
+        restart_countdown_for_a_new_match, spawn_next_match_screen, update_bets,
+    };
+    use crate::menu::widgets::tests::{assert_text_measured, text_layout_app};
     use crate::menu::widgets::{Countdown, countdown};
     use crate::minigames::Minigame;
     use crate::players::Player;
-    use crate::tournament::Tournament;
+    use crate::tournament::{BetRequest, Tournament};
     use bevy::prelude::*;
-    use lightyear::prelude::PeerId;
+    use bevy::ui::InteractionDisabled;
+    use lightyear::prelude::{Client, Connected, LocalId, PeerId, RemoteId};
     use std::time::Duration;
 
     const FULL: Duration = Duration::from_secs(4);
@@ -211,16 +411,110 @@ mod tests {
             .remaining()
     }
 
-    #[test]
-    fn a_new_match_on_the_screen_restarts_the_countdown() {
-        let players: Vec<Player> = (1..=3)
+    fn three_players() -> Vec<Player> {
+        (1..=3)
             .map(|number| Player {
                 id: PeerId::Netcode(number),
                 number: u32::try_from(number).unwrap(),
                 name: format!("Player {number}"),
                 color: 0,
             })
+            .collect()
+    }
+
+    #[test]
+    fn many_backers_are_counted_rather_than_named() {
+        assert_eq!(backers_label(&[]), "");
+        assert_eq!(backers_label(&["You", "Cy"]), "You, Cy");
+        let long = "x".repeat(MOST_BACKERS_CHARS / 2);
+        assert_eq!(backers_label(&[&long, &long, &long]), "3 players");
+    }
+
+    #[test]
+    fn the_hint_says_what_you_can_do_or_did() {
+        assert!(bet_hint(true, None).contains("You're up"));
+        assert!(bet_hint(false, None).contains("← / →"));
+        assert_eq!(
+            bet_hint(false, Some("Ada")),
+            "You bet on Ada: 1 point if they win"
+        );
+    }
+
+    /// The next-match screen of a three-player tournament as player `you` sees it. Player 1 waits
+    /// for the final while 2 and 3 play.
+    fn screen_seen_by(you: u64) -> App {
+        let mut app = text_layout_app(1280, 720);
+        app.add_systems(Startup, spawn_next_match_screen);
+        app.add_systems(Update, update_bets);
+        let world = app.world_mut();
+        let you = LocalId(PeerId::Netcode(you));
+        world.spawn((Client, Connected, you, RemoteId(PeerId::Server)));
+        world.spawn(Tournament::new(Minigame::TwoPlayerPong, three_players()).unwrap());
+        app.update();
+        app.update();
+        app
+    }
+
+    fn shown(app: &mut App, line: BetText) -> String {
+        let world = app.world_mut();
+        world
+            .query::<(&BetText, &Text)>()
+            .iter(world)
+            .find(|(found, _)| **found == line)
+            .map(|(_, text)| text.0.clone())
+            .unwrap()
+    }
+
+    /// Where every card is, and whether it can be bet on.
+    fn cards(app: &mut App) -> Vec<(Vec2, bool)> {
+        let world = app.world_mut();
+        let mut cards: Vec<(usize, Vec2, bool)> = world
+            .query::<(&BetCard, &UiGlobalTransform, Has<InteractionDisabled>)>()
+            .iter(world)
+            .map(|(card, transform, disabled)| (card.0, transform.translation, !disabled))
             .collect();
+        cards.sort_by_key(|(seat, ..)| *seat);
+        cards.into_iter().map(|(_, at, open)| (at, open)).collect()
+    }
+
+    #[test]
+    fn a_player_watching_can_bet_and_nothing_moves_when_they_do() {
+        let mut app = screen_seen_by(1);
+        assert_text_measured(app.world_mut());
+        assert_eq!(shown(&mut app, BetText::Name(0)), "Player 2");
+        let before = cards(&mut app);
+        assert!(before.iter().all(|(_, open)| *open));
+        assert!(before[0].0.x < before[1].0.x, "{before:?}");
+
+        let bettor = three_players().remove(0);
+        let bet = BetRequest {
+            pick: PeerId::Netcode(2),
+            against: PeerId::Netcode(3),
+        };
+        let world = app.world_mut();
+        world
+            .query::<&mut Tournament>()
+            .single_mut(world)
+            .unwrap()
+            .place_bet(&bettor, bet)
+            .unwrap();
+        app.update();
+        assert_eq!(shown(&mut app, BetText::Backers(0)), "You");
+        assert_eq!(shown(&mut app, BetText::Backers(1)), "");
+        assert!(shown(&mut app, BetText::Hint).contains("Player 2"));
+        assert_eq!(cards(&mut app), before);
+    }
+
+    #[test]
+    fn a_player_in_the_match_cant_bet_on_it() {
+        let mut app = screen_seen_by(3);
+        assert_eq!(shown(&mut app, BetText::Name(1)), "Player 3 (you)");
+        assert!(cards(&mut app).iter().all(|(_, open)| !open));
+    }
+
+    #[test]
+    fn a_new_match_on_the_screen_restarts_the_countdown() {
+        let players = three_players();
         let mut world = World::new();
         let tournament = Tournament::new(Minigame::TwoPlayerPong, players.clone()).unwrap();
         let (_, first_match) = tournament.bracket.next_match().unwrap();

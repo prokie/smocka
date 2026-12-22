@@ -15,6 +15,7 @@ use super::visuals::{from_world, sync_car_transform, to_world};
 use crate::camera::gameplay_camera_3d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use crate::display::DisplaySettings;
+use crate::minigames::impact::{ShakeCameras, ShakyCamera};
 
 /// How far ahead (in seconds of current velocity) the camera looks.
 const LOOK_AHEAD_TIME: f32 = 0.35;
@@ -22,6 +23,8 @@ const LOOK_AHEAD_TIME: f32 = 0.35;
 const MAX_LOOK_AHEAD: f32 = 90.0;
 /// Exponential follow rate (per second): higher tracks tighter, lower glides softer.
 const FOLLOW_RATE: f32 = 7.0;
+/// How far a hard bump can shake the camera, in metres.
+const SHAKE_REACH: f32 = 0.35;
 
 /// Camera offset from the ground focus point in 3D metres (pitch ≈ 53.7°).
 pub(super) const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 17.0, 12.5);
@@ -62,7 +65,7 @@ impl Plugin for RacingCameraPlugin {
             PostUpdate,
             follow_car
                 .after(sync_car_transform)
-                .before(TransformSystems::Propagate)
+                .before(ShakeCameras)
                 .run_if(in_state(PHASE)),
         );
     }
@@ -74,6 +77,7 @@ fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
     commands.spawn((
         RacingCamera::default(),
         gameplay_camera_3d(PHASE),
+        ShakyCamera::reaching(SHAKE_REACH),
         Projection::Perspective(PerspectiveProjection {
             fov: CAMERA_FOV_DEGREES.to_radians(),
             ..default()

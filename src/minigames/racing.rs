@@ -1,4 +1,5 @@
 mod boost_visuals;
+mod bump_visuals;
 pub mod bumps;
 mod camera;
 pub mod car;

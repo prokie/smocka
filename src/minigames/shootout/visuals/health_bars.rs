@@ -124,7 +124,7 @@ fn build_health_bar(
 
 /// `+1.0` to draw the health bar and name above a gunner at `y`, or `-1.0` to flip them below so
 /// they don't clip off the top of the arena.
-fn label_side(gunner_y: f32) -> f32 {
+pub(super) fn label_side(gunner_y: f32) -> f32 {
     if gunner_y > LABEL_FLIP_Y { -1.0 } else { 1.0 }
 }
 

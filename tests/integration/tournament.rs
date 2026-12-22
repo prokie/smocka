@@ -11,7 +11,7 @@ use smocka::minigames::two_player_pong::paddles::Paddle;
 use smocka::players::Player;
 use smocka::session::SessionPhase;
 use smocka::standings::Points;
-use smocka::tournament::{Tournament, TournamentRules};
+use smocka::tournament::{PlaceBet, Tournament, TournamentRules};
 
 use crate::common::{TestApp, connected_pair, update_until, update_until_within};
 
@@ -101,6 +101,94 @@ fn three_players_play_a_tournament_to_one_result() {
         // The champion beat two players, the finalist one.
         assert_eq!(totals(app), [0, 1, 2]);
     }
+}
+
+/// The player numbers this app sees betting on each seat of the coming match.
+fn backers(app: &mut TestApp) -> Option<[Vec<u32>; 2]> {
+    let players = app.player_list();
+    let world = app.0.world_mut();
+    let tournament = world.query::<&Tournament>().iter(world).next()?;
+    let (_, seats) = tournament.bracket.next_match()?;
+    Some(seats.map(|seat| {
+        tournament
+            .bets
+            .backers(seat)
+            .filter_map(|(id, _)| players.iter().find(|player| player.id == id))
+            .map(|player| player.number)
+            .collect()
+    }))
+}
+
+#[test]
+fn everyone_who_isnt_playing_can_bet_and_a_right_call_is_worth_a_point() {
+    let (mut host, mut first, mut second) = trio();
+    host.0.world_mut().insert_resource(TournamentRules {
+        next_match: Duration::from_millis(700),
+    });
+    host.set_setting(GOALS_TO_WIN_SETTING, 1);
+    host.start_minigame(Minigame::TwoPlayerPong);
+
+    // Before each match everyone tries to bet, first on seat 0 and then on seat 1. Only the player
+    // who sits it out has their bet taken, and everyone sees it.
+    let mut right_calls = 0;
+    for match_number in 0..2 {
+        update_until_within(
+            &mut [&mut host, &mut first, &mut second],
+            Duration::from_secs(15),
+            |apps| {
+                apps.iter_mut().all(|app| {
+                    app.phase() == Some(SessionPhase::NextMatch)
+                        && backers(app) == Some([vec![], vec![]])
+                })
+            },
+        );
+        let playing = playing(&mut host);
+        let watching = (1..=3).find(|number| !playing.contains(number)).unwrap();
+        for (seat, expected) in [(0, [vec![watching], vec![]]), (1, [vec![], vec![watching]])] {
+            for app in [&mut host, &mut first, &mut second] {
+                PlaceBet(seat).apply(app.0.world_mut());
+            }
+            update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+                apps.iter_mut()
+                    .all(|app| backers(app).as_ref() == Some(&expected))
+            });
+        }
+
+        let before: u32 = totals(&mut host).iter().sum();
+        update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+            apps.iter()
+                .all(|app| app.phase() == Some(SessionPhase::Playing(Minigame::TwoPlayerPong)))
+        });
+        // A bet made once the match has started doesn't count.
+        for app in [&mut host, &mut first, &mut second] {
+            PlaceBet(0).apply(app.0.world_mut());
+        }
+        update_until_within(
+            &mut [&mut host, &mut first, &mut second],
+            Duration::from_secs(15),
+            |apps| apps[0].phase() != Some(SessionPhase::Playing(Minigame::TwoPlayerPong)),
+        );
+        let world = host.0.world_mut();
+        let tournament = world.query::<&Tournament>().single(world).unwrap();
+        let called = tournament.last_match.contains("called by");
+        if match_number == 0 {
+            // The tournament's placements aren't worth anything until it's over.
+            let after: u32 = totals(&mut host).iter().sum();
+            assert_eq!(after - before, u32::from(called));
+        }
+        right_calls += u32::from(called);
+    }
+
+    // Beating players is worth 2 + 1 + 0 points in all, and each right call one more. What
+    // everyone gained says so too, as they had no points before.
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps.iter_mut().all(|app| {
+            let world = app.0.world_mut();
+            let points: Vec<Points> = world.query::<&Points>().iter(world).copied().collect();
+            points.iter().map(|points| points.total).sum::<u32>() == 3 + right_calls
+                && points.iter().all(|points| points.gained == points.total)
+        })
+    });
 }
 
 /// Start a tournament, wait until its first match is on, and pick the joiner to leave: one of

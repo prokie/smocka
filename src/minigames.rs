@@ -5,6 +5,7 @@
 pub mod countdown;
 pub mod curvefever;
 pub mod dodge;
+pub mod impact;
 pub mod mimic;
 pub mod outcome;
 pub mod paddle_skin;
@@ -172,6 +173,7 @@ impl Plugin for MinigameVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             sounds::MinigameSoundsPlugin,
+            impact::ImpactPlugin,
             countdown::CountdownVisualsPlugin,
             two_player_pong::PongVisualsPlugin,
             racing::RacingVisualsPlugin,

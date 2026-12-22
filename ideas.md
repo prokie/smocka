@@ -8,14 +8,17 @@ every peer can work it out the same way from what it already has.
 
 ## Top picks
 
-- [ ] **Spectators bet on Pong matches.** Pong is played as a knockout tournament, so most
+- [x] **Spectators bet on Pong matches.** Pong is played as a knockout tournament, so most
       players spend it watching. Let them pick a winner before each match on the next-match
-      screen, and give a point for a correct call. Watching becomes playing.
-- [ ] **Impact feedback.** Only 3D Shooter and Dodge have screen shake so far. A small shake
+      screen, and give a point for a correct call. Watching becomes playing. (Done: see
+      `tournament/bets.rs` and `menu/next_match.rs`.)
+- [x] **Impact feedback.** Only 3D Shooter and Dodge have screen shake so far. A small shake
       on knockouts, hard bumps and fast Pong hits, a 2–3 frame freeze on a knockout, and sparks
-      when cars collide. All local to each peer, nothing sent. **Cheap.**
-- [ ] **Dodge roll in Shootout.** A short dash with a cooldown turns "trade shots" into "read and
-      dodge". Paint balls are already slow enough to dodge.
+      when cars collide. All local to each peer, nothing sent. **Cheap.** (Done: see
+      `minigames/impact.rs` and `minigames/racing/bump_visuals.rs`.)
+- [x] **Dodge roll in Shootout.** A short dash with a cooldown turns "trade shots" into "read and
+      dodge". Paint balls are already slow enough to dodge. (Done: see
+      `minigames/shootout/roll.rs`.)
 
 ## Pong
 

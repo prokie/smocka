@@ -1,7 +1,7 @@
 //! Local-only visuals for Curve Fever: dark synth-arcade arena backdrop, single-draw-call rounded
 //! capsule trail meshes (glow + crisp core + live prediction neck bridge), glowing curve heads
 //! with aim chevrons, active-effect halos, countdown name tags, bobbing power-up orbs with
-//! floating callouts, crash starbursts, a Clear Trails arena flash, and a sleek top-bar scoreboard.
+//! floating callouts, crash starbursts and camera shakes, a Clear Trails arena flash, and a sleek top-bar scoreboard.
 
 use std::f32::consts::{PI, TAU};
 
@@ -25,6 +25,7 @@ use super::trails::{LocalTrailStore, NetTrailSegment};
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{ART_SCALE, VIEW_HEIGHT, VIEW_WIDTH};
 use crate::minigames::countdown::StartTick;
+use crate::minigames::impact::{Impact, ShakyCamera, shake_margin, unfrozen};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::players::player_color;
 
@@ -78,6 +79,7 @@ const CRASH_BURST_DURATION: f32 = 0.42;
 const CRASH_SPARK_COUNT: usize = 7;
 const CRASH_SPARK_SIZE: f32 = 2.8;
 const CRASH_SPARK_SPEED: f32 = 58.0;
+const CRASH_SHAKE: f32 = 0.5;
 const CLEAR_FLASH_DURATION: f32 = 0.35;
 
 const ROUND_HUD_FONT_SIZE: f32 = 18.0;
@@ -197,16 +199,18 @@ impl Plugin for CurveFeverVisualsPlugin {
                 animate_crash_sparks,
                 animate_powerup_callouts,
                 animate_clear_flash,
-                update_hud,
             )
-                .run_if(in_state(PHASE)),
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
+        app.add_systems(Update, update_hud.run_if(in_state(PHASE)));
         app.add_systems(
             PostUpdate,
             (sync_head_transform, sync_name_labels)
                 .chain()
                 .before(TransformSystems::Propagate)
-                .run_if(in_state(PHASE)),
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
     }
 }
@@ -218,7 +222,10 @@ fn cleanup_visual_resources(mut commands: Commands) {
 
 fn spawn_camera(mut commands: Commands) {
     debug!("Spawning the Curve Fever camera");
-    commands.spawn(gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT));
+    commands.spawn((
+        gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT),
+        ShakyCamera::in_2d(),
+    ));
 }
 
 fn empty_mesh() -> Mesh {
@@ -238,13 +245,16 @@ fn spawn_arena_and_meshes(
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut commands: Commands,
 ) {
+    let backdrop = assets.load(BACKDROP_IMAGE);
+    let size = Vec2::new(VIEW_WIDTH, VIEW_HEIGHT);
     commands.spawn((
         DespawnOnExit(PHASE),
         Sprite {
-            custom_size: Some(Vec2::new(VIEW_WIDTH, VIEW_HEIGHT)),
-            ..Sprite::from_image(assets.load(BACKDROP_IMAGE))
+            custom_size: Some(size),
+            ..Sprite::from_image(backdrop.clone())
         },
         Transform::from_xyz(0.0, 0.0, BACKDROP_Z),
+        children![shake_margin(backdrop, size)],
     ));
 
     let mut flash_timer = Timer::from_seconds(CLEAR_FLASH_DURATION, TimerMode::Once);
@@ -823,7 +833,13 @@ fn animate_powerups(time: Res<Time>, mut pickups: Query<(&Powerup, &mut Transfor
     }
 }
 
-fn spawn_crash_vfx(trigger: On<CurveCrashed>, assets: Res<AssetServer>, mut commands: Commands) {
+fn spawn_crash_vfx(
+    trigger: On<CurveCrashed>,
+    assets: Res<AssetServer>,
+    mut impact: ResMut<Impact>,
+    mut commands: Commands,
+) {
+    impact.knockout(CRASH_SHAKE);
     let base_color = player_color(trigger.color);
     commands.spawn((
         CrashBurst {

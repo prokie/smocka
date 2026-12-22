@@ -25,6 +25,19 @@ pub const GUNNER_RADIUS: f32 = 8.0;
 /// How fast a gunner walks, in world units per second: across the arena in about four seconds.
 pub const GUNNER_SPEED: f32 = 140.0;
 
+/// How fast a gunner moves during a dodge roll, in world units per second.
+pub const ROLL_SPEED: f32 = 380.0;
+/// How long a dodge roll lasts, in seconds: about four gunners wide at [`ROLL_SPEED`].
+pub const ROLL_SECONDS: f32 = 0.18;
+/// [`ROLL_SECONDS`] in fixed ticks.
+pub const ROLL_TICKS: u32 = (ROLL_SECONDS * TICK_RATE as f32) as u32;
+/// Minimum time from the start of one dodge roll to the start of the next, in seconds.
+pub const ROLL_COOLDOWN_SECONDS: f32 = 1.5;
+/// [`ROLL_COOLDOWN_SECONDS`] in fixed ticks.
+pub const ROLL_COOLDOWN_TICKS: u32 = (ROLL_COOLDOWN_SECONDS * TICK_RATE as f32) as u32;
+// Walls and cover push a gunner back out the way it came only if its centre never gets inside.
+const _: () = assert!(ROLL_SPEED / (TICK_RATE as f32) < GUNNER_RADIUS);
+
 /// Distance from the gunner's centre to the tip of its barrel (matches `gunner.png`).
 pub const MUZZLE_OFFSET: f32 = GUNNER_RADIUS + 5.0;
 /// A paint ball is a circle this big.

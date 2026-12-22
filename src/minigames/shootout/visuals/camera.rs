@@ -11,6 +11,7 @@ use lightyear::prelude::input::native::InputMarker;
 use super::SyncGunnerTransform;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
+use crate::minigames::impact::{ShakeCameras, ShakyCamera, unfrozen};
 use crate::minigames::shootout::config::{ARENA_HEIGHT, ARENA_WIDTH};
 use crate::minigames::shootout::gunner::{Gunner, GunnerState, Health};
 use crate::minigames::shootout::team::Team;
@@ -39,8 +40,9 @@ impl Plugin for ShootoutCameraPlugin {
             PostUpdate,
             follow_gunner
                 .after(SyncGunnerTransform)
-                .before(TransformSystems::Propagate)
-                .run_if(in_state(PHASE)),
+                .before(ShakeCameras)
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
     }
 }
@@ -50,6 +52,7 @@ fn spawn_camera(mut commands: Commands) {
     commands.spawn((
         ShootoutCamera::default(),
         gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT),
+        ShakyCamera::in_2d(),
     ));
 }
 

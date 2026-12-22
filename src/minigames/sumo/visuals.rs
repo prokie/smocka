@@ -23,6 +23,7 @@ use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::config::network::TICK_RATE;
 use crate::display::DisplaySettings;
+use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
 use effects::EffectsPlugin;
@@ -68,6 +69,8 @@ const SUN_ILLUMINANCE: f32 = 9_800.0;
 /// show the chunky 3D wrestlers, *mawashi* belts, topknots, and dramatic ring-outs.
 pub(super) const CAMERA_EYE: Vec3 = Vec3::new(0.0, 18.5, 14.0);
 const CAMERA_TARGET: Vec3 = Vec3::new(0.0, -0.2, 0.8);
+/// How far a hard hit can shake it, in metres.
+const CAMERA_SHAKE_REACH: f32 = 0.34;
 /// Vertical half-height tangent at 16:9 so the entire arena (plus wrestlers at the rim) fits.
 const VIEW_HALF_HEIGHT: f32 = 0.43;
 const VIEW_ASPECT: f32 = 16.0 / 9.0;
@@ -186,9 +189,7 @@ impl Plugin for SumoVisualsPlugin {
                 ),
                 fit_view,
                 attach_wrestler_visuals,
-                sync_platform_visuals,
-                animate_wrestlers,
-                animate_braziers,
+                (sync_platform_visuals, animate_wrestlers, animate_braziers).run_if(unfrozen),
             )
                 .run_if(in_state(PHASE)),
         );
@@ -196,7 +197,8 @@ impl Plugin for SumoVisualsPlugin {
             PostUpdate,
             sync_wrestler_transform
                 .before(TransformSystems::Propagate)
-                .run_if(in_state(PHASE)),
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
     }
 }
@@ -288,6 +290,7 @@ fn spawn_camera_and_sun(mut commands: Commands, display: Option<Res<DisplaySetti
     debug!("Spawning the 3D Sumo camera and lighting");
     commands.spawn((
         gameplay_camera_3d(PHASE),
+        ShakyCamera::reaching(CAMERA_SHAKE_REACH),
         Projection::Perspective(PerspectiveProjection {
             fov: view_angle(VIEW_ASPECT),
             ..default()

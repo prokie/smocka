@@ -59,6 +59,7 @@ use crate::party::{ChangeRounds, StartParty};
 use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
 use crate::sound::{ChangeVolume, VolumeControl, VolumeSettings};
+use crate::tournament::PlaceBet;
 use crate::updater::{self, UpdateSettings, UpdateState};
 use widgets::{label, menu_button, screen};
 
@@ -136,6 +137,8 @@ pub enum MenuButton {
     CopyRoomCode,
     /// Send a quick emote from the in-session corner emote bar.
     Emote(Emote),
+    /// Bet on the player in this seat (0 or 1) of the coming tournament match.
+    Bet(usize),
 }
 
 /// All local UI. Needs a renderer, so headless tests leave it out.
@@ -236,6 +239,8 @@ impl Plugin for MenuPlugin {
                 party::update_party_over_screen.run_if(in_state(SessionPhase::PartyOver)),
                 (
                     next_match::update_next_match_screen,
+                    next_match::update_bets,
+                    next_match::bet_on_input.run_if(not(any_match_filter::<MenuOverlay>)),
                     next_match::update_bracket_view,
                     next_match::restart_countdown_for_a_new_match,
                 )
@@ -390,6 +395,7 @@ fn on_menu_button(
             }
         }
         MenuButton::Emote(emote) => commands.queue(SendEmote(*emote)),
+        MenuButton::Bet(seat) => commands.queue(PlaceBet(*seat)),
     }
 }
 

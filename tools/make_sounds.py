@@ -262,6 +262,12 @@ def shootout_sounds() -> dict[str, Signal]:
             scaled(0.55, noise(0.06, 0.018, smoothing=0.6, seed=21)),
             tone(380.0, 0.08, 0.025, SOFT, glide=0.45, bright_decay=0.01),
         ),
+        # Quick swish of cloth and feet when a gunner dodge rolls.
+        "roll": mix(
+            scaled(0.6, noise(0.20, 0.08, smoothing=0.72, seed=25)),
+            at(0.05, scaled(0.5, noise(0.14, 0.05, smoothing=0.5, seed=26))),
+            scaled(0.3, tone(150.0, 0.18, 0.07, SOFT, glide=1.7)),
+        ),
         # Soft paint splat against a wall or cover block.
         "wall_hit": scaled(
             0.65,

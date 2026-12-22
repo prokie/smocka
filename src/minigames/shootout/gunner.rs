@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::config::SPAWNS;
 use super::pickups::GunnerBuff;
+use super::roll::Roll;
 use super::team::{PlayerShootoutTeam, ShootoutMode, Team, TeamPick, assign_teams, team_spawns};
 use super::{HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING, PHASE};
 use crate::minigames::outcome::Participants;
@@ -241,6 +242,7 @@ fn spawn_gunners(
             GunnerState::at(spawn),
             Health::full(hits),
             NextShot::default(),
+            Roll::default(),
             GunnerBuff::default(),
             DespawnOnExit(PHASE),
             Replicate::to_clients(NetworkTarget::All),

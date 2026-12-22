@@ -1,8 +1,8 @@
-//! Shootout's sounds: firing a paint ball, paint splatting on walls, gunner hits, knockouts,
+//! Shootout's sounds: firing a paint ball, dodge rolls, paint splatting on walls, gunner hits, knockouts,
 //! centre pickups and the sudden-death border warning.
 //!
 //! Each peer plays them locally from what it sees: firing when a [`PaintBall`] spawns, wall hits
-//! from [`PaintBallWallHit`], non-fatal gunner hits when a gunner's replicated [`Health`] drops,
+//! from [`PaintBallWallHit`], dodge rolls from [`GunnerRolled`], non-fatal gunner hits when a gunner's replicated [`Health`] drops,
 //! knockouts from [`GunnerKnockedOut`], pickups when a [`Pickup`] is removed mid-round, and
 //! sudden death when [`SafeZone::active`] turns true.
 
@@ -11,12 +11,14 @@ use bevy::prelude::*;
 use super::PHASE;
 use super::gunner::{Gunner, GunnerKnockedOut, Health};
 use super::pickups::Pickup;
+use super::roll::GunnerRolled;
 use super::shots::{PaintBall, PaintBallWallHit};
 use super::zone::SafeZone;
 use crate::session::SessionPhase;
 use crate::sound::{play_sound, play_varied_sound};
 
 const SHOT_SOUND: &str = "minigames/shootout/shot.wav";
+const ROLL_SOUND: &str = "minigames/shootout/roll.wav";
 const WALL_HIT_SOUND: &str = "minigames/shootout/wall_hit.wav";
 const HIT_SOUND: &str = "minigames/shootout/hit.wav";
 const KNOCKOUT_SOUND: &str = "minigames/shootout/knockout.wav";
@@ -24,6 +26,7 @@ const PICKUP_SOUND: &str = "minigames/shootout/pickup.wav";
 const SUDDEN_DEATH_SOUND: &str = "minigames/shootout/sudden_death.wav";
 
 const SHOT_VOLUME: f32 = 0.45;
+const ROLL_VOLUME: f32 = 0.4;
 const WALL_HIT_VOLUME: f32 = 0.3;
 const HIT_VOLUME: f32 = 0.55;
 const KNOCKOUT_VOLUME: f32 = 0.65;
@@ -51,6 +54,7 @@ pub fn damage_sound(before: u32, now: u32) -> Option<DamageSound> {
 #[derive(Resource)]
 struct ShootoutSounds {
     shot: Handle<AudioSource>,
+    roll: Handle<AudioSource>,
     wall_hit: Handle<AudioSource>,
     hit: Handle<AudioSource>,
     knockout: Handle<AudioSource>,
@@ -71,6 +75,7 @@ impl Plugin for ShootoutSoundsPlugin {
         app.add_systems(Startup, load_sounds);
         app.add_systems(OnEnter(PHASE), reset_sudden_death_sound);
         app.add_observer(play_shot_sound);
+        app.add_observer(play_roll_sound);
         app.add_observer(play_wall_hit_sound);
         app.add_observer(play_knockout_sound);
         app.add_observer(play_pickup_sound);
@@ -88,6 +93,7 @@ fn reset_sudden_death_sound(mut announced: ResMut<SuddenDeathAnnounced>) {
 fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
     commands.insert_resource(ShootoutSounds {
         shot: assets.load(SHOT_SOUND),
+        roll: assets.load(ROLL_SOUND),
         wall_hit: assets.load(WALL_HIT_SOUND),
         hit: assets.load(HIT_SOUND),
         knockout: assets.load(KNOCKOUT_SOUND),
@@ -103,6 +109,16 @@ fn play_shot_sound(
 ) {
     if let Some(sounds) = sounds {
         play_varied_sound(&mut commands, &sounds.shot, SHOT_VOLUME);
+    }
+}
+
+fn play_roll_sound(
+    _trigger: On<GunnerRolled>,
+    sounds: Option<Res<ShootoutSounds>>,
+    mut commands: Commands,
+) {
+    if let Some(sounds) = sounds {
+        play_varied_sound(&mut commands, &sounds.roll, ROLL_VOLUME);
     }
 }
 

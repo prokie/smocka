@@ -16,6 +16,7 @@ use crate::minigames::dodge::config::{
 };
 use crate::minigames::dodge::dodger::on_floor;
 use crate::minigames::dodge::hazards::{Bomb, Cannonball, Lasers, cannon_position};
+use crate::minigames::impact::unfrozen;
 
 const LASER_COLOR: Color = Color::srgb(1.0, 0.08, 0.22);
 const LASER_CORE_COLOR: Color = Color::srgb(1.0, 0.86, 0.88);
@@ -74,12 +75,12 @@ impl Plugin for HazardVisualsPlugin {
         app.add_systems(
             Update,
             (
-                draw_lasers,
-                aim_cannons,
+                draw_lasers.run_if(unfrozen),
+                aim_cannons.run_if(unfrozen),
                 attach_ball_visuals,
-                draw_balls,
+                draw_balls.run_if(unfrozen),
                 attach_bomb_visuals,
-                draw_bombs,
+                draw_bombs.run_if(unfrozen),
             )
                 .chain()
                 .run_if(in_state(PHASE)),

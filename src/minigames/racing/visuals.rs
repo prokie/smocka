@@ -17,6 +17,7 @@ use super::LAPS_SETTING;
 use super::PHASE;
 use super::RacingInput;
 use super::boost_visuals::BoostVisualsPlugin;
+use super::bump_visuals::BumpVisualsPlugin;
 use super::camera::RacingCameraPlugin;
 use super::car::{Car, CarState};
 use super::checkpoint_guide::CheckpointGuidePlugin;
@@ -160,6 +161,7 @@ impl Plugin for RacingVisualsPlugin {
             RacingSoundsPlugin,
             CheckpointGuidePlugin,
             BoostVisualsPlugin,
+            BumpVisualsPlugin,
         ));
         app.init_resource::<TrackGizmos>();
         app.add_systems(

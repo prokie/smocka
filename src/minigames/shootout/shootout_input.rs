@@ -14,6 +14,7 @@ use super::PHASE;
 use super::gunner::{Gunner, GunnerState, normalize_angle};
 use crate::camera::GameplayCamera;
 use crate::controls::{actions, fired};
+use crate::minigames::impact::ShakyCamera;
 use crate::minigames::mark_controlled;
 
 /// How far the right stick must be pushed to aim (0 to 1). Smaller than
@@ -40,6 +41,8 @@ pub struct ShootoutInput {
     pub aim: Option<f32>,
     /// Whether the Fire control is held this tick.
     pub fire: bool,
+    /// Whether the Dodge roll control is held this tick.
+    pub roll: bool,
 }
 
 impl MapEntities for ShootoutInput {
@@ -47,21 +50,13 @@ impl MapEntities for ShootoutInput {
 }
 
 impl ShootoutInput {
-    /// The input for a player holding these directions, aiming at `aim`, and optionally firing.
-    /// Opposite directions at once cancel out.
-    pub fn from_actions(
-        up: bool,
-        down: bool,
-        left: bool,
-        right: bool,
-        aim: Option<f32>,
-        fire: bool,
-    ) -> Self {
+    /// The input for a player holding these directions and doing nothing else. Opposite directions
+    /// at once cancel out.
+    pub fn walking(up: bool, down: bool, left: bool, right: bool) -> Self {
         Self {
             walk_x: i8::from(right) - i8::from(left),
             walk_y: i8::from(up) - i8::from(down),
-            aim,
-            fire,
+            ..Self::default()
         }
     }
 
@@ -188,6 +183,7 @@ struct ShootoutActions<'w, 's> {
     left: Single<'w, 's, &'static TriggerState, With<Action<actions::Left>>>,
     right: Single<'w, 's, &'static TriggerState, With<Action<actions::Right>>>,
     fire: Single<'w, 's, &'static TriggerState, With<Action<actions::Fire>>>,
+    dash: Single<'w, 's, &'static TriggerState, With<Action<actions::Dash>>>,
 }
 
 pub struct AimReading {
@@ -196,27 +192,36 @@ pub struct AimReading {
     cursor_world: Option<Vec2>,
 }
 
+/// The gameplay camera, as it was in the last frame drawn.
+type DrawnCamera = (
+    &'static Camera,
+    &'static GlobalTransform,
+    Option<&'static ShakyCamera>,
+);
+
 /// The local devices that can aim a gunner: the primary window's cursor (mapped into world units
 /// through the gameplay camera) and any connected gamepads' right sticks.
 #[derive(SystemParam)]
 pub struct AimDevices<'w, 's> {
     window: Option<Single<'w, 's, &'static Window, With<PrimaryWindow>>>,
-    camera:
-        Option<Single<'w, 's, (&'static Camera, &'static GlobalTransform), With<GameplayCamera>>>,
+    camera: Option<Single<'w, 's, DrawnCamera, With<GameplayCamera>>>,
     gamepads: Query<'w, 's, &'static Gamepad>,
 }
 
 impl AimDevices<'_, '_> {
     /// This frame's right-stick deflection, cursor position in window pixels, and cursor position
-    /// in world units (when inside the window and the gameplay camera is ready).
+    /// in world units (when inside the window and the gameplay camera is ready). That leaves out
+    /// any shake of the camera, so it doesn't throw off this player's aim.
     pub fn read(&self) -> AimReading {
         let cursor_screen = self
             .window
             .as_ref()
             .and_then(|window| window.cursor_position());
         let cursor_world = cursor_screen.and_then(|cursor| {
-            let (camera, transform) = self.camera.as_deref().copied()?;
-            camera.viewport_to_world_2d(transform, cursor).ok()
+            let (camera, transform, shaky) = self.camera.as_deref().copied()?;
+            let shake = shaky.map_or(Vec3::ZERO, ShakyCamera::offset).truncate();
+            let world = camera.viewport_to_world_2d(transform, cursor).ok()?;
+            Some(world - shake)
         });
         AimReading {
             stick: right_stick(self.gamepads.iter()),
@@ -244,14 +249,17 @@ fn buffer_shootout_input(
     } = aim_devices.read();
     let (state, ref mut input) = *gunner;
     let aim = aim_tracker.aim(stick, cursor_screen, cursor_world, state.position);
-    input.0 = ShootoutInput::from_actions(
-        fired(&actions.up),
-        fired(&actions.down),
-        fired(&actions.left),
-        fired(&actions.right),
+    input.0 = ShootoutInput {
         aim,
-        fired(&actions.fire),
-    );
+        fire: fired(&actions.fire),
+        roll: fired(&actions.dash),
+        ..ShootoutInput::walking(
+            fired(&actions.up),
+            fired(&actions.down),
+            fired(&actions.left),
+            fired(&actions.right),
+        )
+    };
 }
 
 #[cfg(test)]
@@ -273,9 +281,7 @@ mod tests {
 
     #[test]
     fn held_directions_walk_that_way_and_opposites_cancel_out() {
-        let walk = |up, down, left, right| {
-            ShootoutInput::from_actions(up, down, left, right, None, false).walk()
-        };
+        let walk = |up, down, left, right| ShootoutInput::walking(up, down, left, right).walk();
         assert_eq!(walk(true, false, false, false), Vec2::new(0.0, 1.0));
         assert_eq!(walk(false, true, true, false), Vec2::new(-1.0, -1.0));
         assert_eq!(walk(true, true, false, true), Vec2::new(1.0, 0.0));

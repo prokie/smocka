@@ -1,4 +1,5 @@
-//! Pong's sounds: the ball hitting a paddle or a wall, and goals.
+//! Pong's sounds: the ball hitting a paddle or a wall, and goals. A fast paddle hit also shakes the
+//! camera a little.
 //!
 //! Only the host simulates the ball, so every peer works bounces out from where it draws the ball:
 //! a bounce is heard when the ball is seen to turn, even on a joiner whose ball is a moment behind
@@ -8,8 +9,9 @@ use bevy::prelude::*;
 
 use super::PHASE;
 use super::ball::Ball;
-use super::config::{BALL_MAX_Y, PADDLE_X_OFFSET};
+use super::config::{BALL_MAX_SPEED, BALL_MAX_Y, PADDLE_X_OFFSET};
 use super::score::PongScore;
+use crate::minigames::impact::{Impact, fast_hit_shake};
 use crate::sound::{play_sound, play_varied_sound};
 
 const PADDLE_HIT_SOUND: &str = "minigames/two_player_pong/paddle_hit.wav";
@@ -39,6 +41,9 @@ pub enum Bounce {
 pub struct BallTrack {
     last: Vec2,
     heading: Vec2,
+    /// How fast it last moved, in world units per second. Leaves out the frame it bounced in, as
+    /// it's drawn turning back partway through that one.
+    speed: f32,
 }
 
 impl BallTrack {
@@ -46,14 +51,15 @@ impl BallTrack {
         Self {
             last: position,
             heading: Vec2::ZERO,
+            speed: 0.0,
         }
     }
 
-    /// The track once the ball is drawn at `position`, and what it bounced off since the last
-    /// frame, if anything. A ball that turned back at its last position bounced there: along x
+    /// The track once the ball is drawn at `position`, `dt` seconds after the last frame, and what
+    /// it bounced off since then, if anything. A ball that turned back at its last position bounced there: along x
     /// near a paddle, along y near a wall. A ball behind a paddle has got past it, so coming
     /// back from there is the ball being served again after a goal, not a bounce.
-    pub fn moved_to(self, position: Vec2) -> (Self, Option<Bounce>) {
+    pub fn moved_to(self, position: Vec2, dt: f32) -> (Self, Option<Bounce>) {
         let step = position - self.last;
         let turned = |step: f32, heading: f32| step * heading < 0.0;
         let bounce = if self.last.x.abs() > PADDLE_X_OFFSET {
@@ -68,12 +74,18 @@ impl BallTrack {
         let heading = |step: f32, heading: f32| {
             if step == 0.0 { heading } else { step.signum() }
         };
+        let speed = if bounce.is_some() || step == Vec2::ZERO || dt <= 0.0 {
+            self.speed
+        } else {
+            step.length() / dt
+        };
         let track = Self {
             last: position,
             heading: Vec2::new(
                 heading(step.x, self.heading.x),
                 heading(step.y, self.heading.y),
             ),
+            speed,
         };
         (track, bounce)
     }
@@ -94,7 +106,7 @@ impl Plugin for PongSoundsPlugin {
         app.add_systems(Startup, load_sounds);
         app.add_systems(
             Update,
-            (play_bounce_sounds, play_goal_sound).run_if(in_state(PHASE)),
+            (hear_and_feel_bounces, play_goal_sound).run_if(in_state(PHASE)),
         );
     }
 }
@@ -108,10 +120,13 @@ fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
 }
 
 /// Follow where the ball is drawn (its `Transform`) and play a sound when it bounces, a little
-/// higher or lower each time so a long rally doesn't repeat one sound.
-fn play_bounce_sounds(
+/// higher or lower each time so a long rally doesn't repeat one sound. The faster a paddle hits it
+/// back, the more the camera shakes.
+fn hear_and_feel_bounces(
+    time: Res<Time>,
     mut balls: Query<(Entity, &Transform, Option<&mut BallTrack>), With<Ball>>,
     sounds: Res<PongSounds>,
+    mut impact: ResMut<Impact>,
     mut commands: Commands,
 ) {
     for (entity, transform, track) in &mut balls {
@@ -121,10 +136,13 @@ fn play_bounce_sounds(
             continue;
         };
         let bounce;
-        (*track, bounce) = track.moved_to(position);
+        (*track, bounce) = track.moved_to(position, time.delta_secs());
         match bounce {
             Some(Bounce::Paddle) => {
                 play_varied_sound(&mut commands, &sounds.paddle_hit, PADDLE_HIT_VOLUME);
+                if let Some(shake) = fast_hit_shake(track.speed, BALL_MAX_SPEED) {
+                    impact.shake(shake);
+                }
             }
             Some(Bounce::Wall) => {
                 play_varied_sound(&mut commands, &sounds.wall_bounce, WALL_BOUNCE_VOLUME);
@@ -166,7 +184,7 @@ mod tests {
             .iter()
             .map(|&position| {
                 let bounce;
-                (track, bounce) = track.moved_to(position);
+                (track, bounce) = track.moved_to(position, 0.01);
                 bounce
             })
             .collect()
@@ -188,6 +206,21 @@ mod tests {
             Vec2::new(x - 20.0, 6.0),
         ];
         assert_eq!(bounces(&path), [None, Some(Bounce::Paddle), None]);
+    }
+
+    #[test]
+    fn a_hits_speed_is_how_fast_the_ball_came_in() {
+        let x = PADDLE_X_OFFSET - 5.0;
+        let mut track = BallTrack::new(Vec2::new(x - 10.0, 0.0));
+        let mut bounce = None;
+        // 5 units in 0.01 s is 500 units/s. It turns back during the last frame, so is only drawn
+        // 1 unit further.
+        for next in [x - 5.0, x, x - 1.0] {
+            assert_eq!(bounce, None);
+            (track, bounce) = track.moved_to(Vec2::new(next, 0.0), 0.01);
+        }
+        assert_eq!(bounce, Some(Bounce::Paddle));
+        assert!((track.speed - 500.0).abs() < 0.1, "{track:?}");
     }
 
     #[test]

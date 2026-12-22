@@ -37,6 +37,8 @@ pub struct Contact {
     pub normal: Dir2,
     /// How far the cars overlap, in world units.
     pub depth: f32,
+    /// The middle of where they overlap.
+    pub point: Vec2,
 }
 
 /// Two cars after bumping into each other.
@@ -47,6 +49,8 @@ pub struct Bump {
     /// How fast the cars were closing on each other, in world units per second. Zero if they
     /// weren't, say because they were already moving apart.
     pub impact: f32,
+    /// Where they touched.
+    pub point: Vec2,
 }
 
 /// Two cars just bumped into each other. Triggered locally (never sent) where bumps are worked
@@ -57,6 +61,10 @@ pub struct CarsBumped {
     /// How fast the cars were closing on each other, in world units per second (see
     /// [`Bump::impact`]).
     pub impact: f32,
+    /// Where they touched.
+    pub position: Vec2,
+    /// Who drives them.
+    pub drivers: [PeerId; 2],
 }
 
 /// Bumps cars into each other on the host and on every driver's machine.
@@ -86,7 +94,11 @@ pub fn contact(a: CarState, b: CarState) -> Option<Contact> {
     let normal = Dir2::new(gap)
         .or_else(|_| Dir2::new(a.position - b.position))
         .unwrap_or_else(|_| Dir2::new_unchecked(Vec2::from_angle(a.heading).perp()));
-    Some(Contact { normal, depth })
+    Some(Contact {
+        normal,
+        depth,
+        point: on_a.midpoint(on_b),
+    })
 }
 
 /// Cars `a` and `b` after bumping into each other, if they touch. They're pushed apart until they
@@ -94,7 +106,11 @@ pub fn contact(a: CarState, b: CarState) -> Option<Contact> {
 /// they were closing on each other, they bounce apart like equal weights, at [`BUMP_RESTITUTION`]
 /// times the speed they came together at.
 pub fn bump(a: CarState, b: CarState, bounds: Vec2) -> Option<Bump> {
-    let Contact { normal, depth } = contact(a, b)?;
+    let Contact {
+        normal,
+        depth,
+        point,
+    } = contact(a, b)?;
     let push = normal * (depth / 2.0);
     let mut a = CarState {
         position: in_bounds(a.position + push, bounds),
@@ -111,7 +127,12 @@ pub fn bump(a: CarState, b: CarState, bounds: Vec2) -> Option<Bump> {
         a = kicked(a, kick);
         b = kicked(b, -kick);
     }
-    Some(Bump { a, b, impact })
+    Some(Bump {
+        a,
+        b,
+        impact,
+        point,
+    })
 }
 
 /// `car` after a bump changes its velocity by `change`. The part along the car's heading goes into
@@ -211,6 +232,8 @@ fn bump_cars(
                 );
                 commands.trigger(CarsBumped {
                     impact: bump.impact,
+                    position: bump.point,
+                    drivers: [car_a.owner, car_b.owner],
                 });
                 if let Some(stats) = party_stats.as_deref_mut() {
                     stats.record_bump(car_a.owner, car_b.owner);
@@ -292,6 +315,7 @@ mod tests {
     fn the_contact_pushes_the_first_car_away_from_the_second() {
         let contact = contact(car(0.0, 0.0, 0.0, 0.0), car(-15.0, 0.0, 0.0, 0.0)).unwrap();
         assert_eq!(contact.normal, Dir2::X);
+        assert_close(contact.point, Vec2::new(-7.5, 0.0));
         assert!((contact.depth - 1.0).abs() < 1e-4, "{contact:?}");
     }
 

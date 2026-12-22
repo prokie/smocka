@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use lightyear::prelude::LocalTimeline;
 
 use super::PICKUP_Z;
+use crate::minigames::impact::unfrozen;
 use crate::minigames::shootout::PHASE;
 use crate::minigames::shootout::config::{GUNNER_RADIUS, PICKUP_RADIUS};
 use crate::minigames::shootout::gunner::Gunner;
@@ -34,7 +35,9 @@ impl Plugin for PickupVisualsPlugin {
         app.add_observer(attach_buff_halo);
         app.add_systems(
             Update,
-            (animate_pickups, sync_buff_halos).run_if(in_state(PHASE)),
+            (animate_pickups, sync_buff_halos)
+                .run_if(in_state(PHASE))
+                .run_if(unfrozen),
         );
     }
 }

@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
+use lightyear::prelude::{Client, Connected, LocalId};
 
 use super::PHASE;
 use super::PongInput;
@@ -12,10 +13,12 @@ use super::sounds::PongSoundsPlugin;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{ART_SCALE, VIEW_HEIGHT, VIEW_WIDTH};
 use crate::config::network::TICK_RATE;
+use crate::minigames::impact::{ShakyCamera, shake_margin};
 use crate::minigames::paddle_skin::{PlayerPaddleSkin, skin_art_sprite, skin_of};
 use crate::minigames::pong_paddle::{PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
-use crate::players::{Player, player_color};
+use crate::players::{Player, local_peer_id, player_color};
+use crate::tournament::Tournament;
 
 const ARENA_IMAGE: &str = "minigames/two_player_pong/arena.png";
 const BALL_IMAGE: &str = "minigames/two_player_pong/ball.png";
@@ -83,18 +86,24 @@ impl Plugin for PongVisualsPlugin {
 /// The arena fills the screen.
 fn spawn_camera(mut commands: Commands) {
     debug!("Spawning the Pong camera");
-    commands.spawn(gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT));
+    commands.spawn((
+        gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT),
+        ShakyCamera::in_2d(),
+    ));
 }
 
 fn spawn_arena(assets: Res<AssetServer>, mut commands: Commands) {
+    let image = assets.load(ARENA_IMAGE);
+    let size = Vec2::new(VIEW_WIDTH, VIEW_HEIGHT);
     commands.spawn((
         Arena,
         DespawnOnExit(PHASE),
         Sprite {
-            custom_size: Some(Vec2::new(VIEW_WIDTH, VIEW_HEIGHT)),
-            ..Sprite::from_image(assets.load(ARENA_IMAGE))
+            custom_size: Some(size),
+            ..Sprite::from_image(image.clone())
         },
         Transform::from_xyz(0.0, 0.0, ARENA_Z),
+        children![shake_margin(image, size)],
     ));
 }
 
@@ -210,10 +219,13 @@ fn update_score_text(
     }
 }
 
-/// What one side's player name label shows: their name, plus `" (you)"` on this player's side.
-pub fn player_name_label(name: &str, you: bool) -> String {
+/// What one side's player name label shows: their name, plus `" (you)"` on this player's side, or
+/// `" (your bet)"` on the side of the player they bet on to win this match of a [`Tournament`].
+pub fn player_name_label(name: &str, you: bool, your_bet: bool) -> String {
     if you {
         format!("{name} (you)")
+    } else if your_bet {
+        format!("{name} (your bet)")
     } else {
         name.to_string()
     }
@@ -240,11 +252,16 @@ fn spawn_name_text(mut commands: Commands) {
 /// Show each side's player name in their colour once their paddle has arrived.
 fn update_name_text(
     paddles: Query<(&Paddle, Has<InputMarker<PongInput>>)>,
+    tournament: Option<Single<&Tournament>>,
+    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut texts: Query<(&PlayerNameText, &mut Text2d, &mut TextColor)>,
 ) {
+    let bet = tournament
+        .zip(local_peer_id(&clients))
+        .and_then(|(tournament, you)| tournament.bets.pick(you));
     for (PlayerNameText(side), mut text, mut color) in &mut texts {
         if let Some((paddle, you)) = paddles.iter().find(|(paddle, _)| paddle.side == *side) {
-            let shown = player_name_label(&paddle.name, you);
+            let shown = player_name_label(&paddle.name, you, bet == Some(paddle.owner));
             if text.0 != shown {
                 text.0 = shown;
             }
@@ -263,9 +280,10 @@ mod tests {
     use crate::minigames::two_player_pong::config::{BALL_MAX_SPEED, GOAL_X};
 
     #[test]
-    fn player_name_marks_the_local_side() {
-        assert_eq!(player_name_label("Ada", true), "Ada (you)");
-        assert_eq!(player_name_label("Bo", false), "Bo");
+    fn player_name_marks_the_local_side_and_the_one_you_bet_on() {
+        assert_eq!(player_name_label("Ada", true, false), "Ada (you)");
+        assert_eq!(player_name_label("Bo", false, false), "Bo");
+        assert_eq!(player_name_label("Cy", false, true), "Cy (your bet)");
     }
 
     #[test]

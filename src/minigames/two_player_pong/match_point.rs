@@ -10,6 +10,7 @@ use super::visuals::sync_ball_transform;
 use super::{GOALS_TO_WIN_SETTING, PHASE};
 use crate::camera::GameplayCamera;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
+use crate::minigames::impact::ShakeCameras;
 use crate::minigames::settings::PublishedSettings;
 
 /// Orthographic scale at the centre of the arena during match point: zoomed in noticeably while
@@ -42,7 +43,7 @@ impl Plugin for MatchPointPlugin {
             PostUpdate,
             update_match_point_camera
                 .after(sync_ball_transform)
-                .before(TransformSystems::Propagate)
+                .before(ShakeCameras)
                 .run_if(in_state(PHASE)),
         );
     }

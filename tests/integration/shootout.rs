@@ -15,10 +15,12 @@ use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::settings::PublishedSettings;
 use smocka::minigames::shootout::arena::ArenaId;
 use smocka::minigames::shootout::config::{
-    ARENA_HALF_HEIGHT, GUNNER_RADIUS, HITS_TO_KNOCK_OUT, PAINT_BALL_RADIUS, PICKUP_SPOTS, SPAWNS,
+    ARENA_HALF_HEIGHT, GUNNER_RADIUS, HITS_TO_KNOCK_OUT, PAINT_BALL_RADIUS, PICKUP_SPOTS,
+    ROLL_COOLDOWN_SECONDS, ROLL_SECONDS, ROLL_SPEED, SPAWNS,
 };
 use smocka::minigames::shootout::gunner::{Gunner, GunnerState, Health, normalize_angle};
 use smocka::minigames::shootout::pickups::{BuffKind, GunnerBuff, Pickup, PickupKind};
+use smocka::minigames::shootout::roll::GunnerRolled;
 use smocka::minigames::shootout::round::ShootoutRules;
 use smocka::minigames::shootout::shots::{PaintBall, PaintBallPosition};
 use smocka::minigames::shootout::team::{
@@ -400,6 +402,89 @@ fn knocking_out_the_other_gunner_wins_the_shootout_on_every_peer() {
         assert!(hosts(result.placements[1].player));
         assert_eq!(result.placements[1].place, 2);
     }
+}
+
+/// How many dodge rolls this app has noticed since [`count_rolls`].
+#[derive(Resource, Default)]
+struct RollsSeen(usize);
+
+fn count_rolls(app: &mut TestApp) {
+    app.0.init_resource::<RollsSeen>();
+    app.0
+        .add_observer(|_: On<GunnerRolled>, mut rolls: ResMut<RollsSeen>| rolls.0 += 1);
+}
+
+fn rolls_seen(app: &TestApp) -> usize {
+    app.0.world().resource::<RollsSeen>().0
+}
+
+/// Holding the roll key without walking rolls the joiner's gunner the way it aims, once per
+/// cooldown, and every peer sees the same.
+fn check_rolling(host: &mut TestApp, client: &mut TestApp) {
+    for app in [&mut *host, &mut *client] {
+        count_rolls(app);
+    }
+    // On the open top lane, aiming left along it.
+    let start = Vec2::new(200.0, 140.0);
+    let world = host.0.world_mut();
+    for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
+        if joiners(gunner.owner) {
+            state.position = start;
+            state.aim = std::f32::consts::PI;
+        }
+    }
+    update_until(&mut [host, client], |apps| {
+        position(apps[1], joiners).is_some_and(|now| now.distance(start) < 1.0)
+    });
+    hold(client, KeyCode::Space);
+    update_until(&mut [host, client], |apps| {
+        apps.iter_mut().all(|app| {
+            position(app, joiners).is_some_and(|now| now.distance(start) > 5.0)
+                && rolls_seen(app) == 1
+        })
+    });
+    // Long enough for the roll to end everywhere, and well short of the next.
+    let mut peers = [&mut *host, &mut *client];
+    update_for(
+        &mut peers,
+        Duration::from_secs_f32(ROLL_COOLDOWN_SECONDS / 2.0),
+    );
+    for app in peers {
+        let rolled = position(app, joiners).unwrap().distance(start);
+        assert!(
+            (rolled - ROLL_SPEED * ROLL_SECONDS).abs() < 2.0 * GUNNER_RADIUS / 5.0,
+            "rolled {rolled}"
+        );
+        assert_eq!(rolls_seen(app), 1);
+    }
+    // Still held, so it rolls again once it can.
+    update_until(&mut [host, client], |apps| {
+        apps.iter().all(|app| rolls_seen(app) == 2)
+    });
+}
+
+#[test]
+fn the_joiner_dodge_rolls_once_per_cooldown_on_every_peer() {
+    let (mut host, mut client) = shootout_pair();
+    check_rolling(&mut host, &mut client);
+}
+
+#[test]
+fn a_dodge_roll_looks_the_same_on_every_peer_over_an_average_connection() {
+    let (mut host, mut client) = lagged_pair(LagPreset::Average);
+    update_until_within(
+        &mut [&mut host, &mut client],
+        Duration::from_secs(10),
+        |apps| apps[0].players() == 2,
+    );
+    skip_countdown(&mut host);
+    host.start_minigame(Minigame::Shootout);
+    update_until_within(
+        &mut [&mut host, &mut client],
+        Duration::from_secs(10),
+        |apps| apps.iter_mut().all(|app| gunners(app).len() == 2),
+    );
+    check_rolling(&mut host, &mut client);
 }
 
 #[test]

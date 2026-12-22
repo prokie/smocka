@@ -1,0 +1,307 @@
+//! Making hits feel heavy: a shaking camera, and a freeze of a few frames when someone is knocked
+//! out. Any minigame's visuals can ask [`Impact`] for either.
+//!
+//! It's all local to each peer: nothing is sent, and the simulation never stops. A freeze only
+//! holds what's drawn, by skipping the systems that draw and animate ([`unfrozen`]), and then
+//! the picture catches up.
+//!
+//! 3D Shooter is first-person and has its own (see `shooter3d/visuals/feel.rs`), as its camera
+//! also kicks and flashes.
+
+use bevy::prelude::*;
+use bevy::time::TimeSystems;
+
+/// How long a knockout holds the picture, in seconds: 3 frames at 60 Hz.
+const FREEZE_SECONDS: f32 = 0.05;
+/// How much a shake dies down per second.
+const SHAKE_DECAY: f32 = 3.0;
+
+/// How far a 2D camera moves at a shake of 1, in world units.
+const REACH_2D: f32 = 7.0;
+
+/// A ball hit back slower than this share of its top speed doesn't shake the camera.
+const FAST_HIT_FROM: f32 = 0.6;
+/// How much the slowest and fastest of the hits that do shake it, do.
+const FAST_HIT_SHAKE: (f32, f32) = (0.3, 0.6);
+
+/// What this peer's screen is feeling right now.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+pub struct Impact {
+    /// How much the camera shakes, from 0 to 1. It moves by the square, so small ones stay small.
+    shake: f32,
+    /// How long the picture still stands still, in seconds.
+    freeze: f32,
+}
+
+impl Impact {
+    /// Shake the camera at least this much, from 0 to 1.
+    pub fn shake(&mut self, amount: f32) {
+        self.shake = self.shake.max(amount.clamp(0.0, 1.0));
+    }
+
+    /// Someone was knocked out: hold the picture for a moment, then shake at least this much.
+    pub fn knockout(&mut self, shake: f32) {
+        self.freeze = FREEZE_SECONDS;
+        self.shake(shake);
+    }
+
+    /// Whether the picture is standing still.
+    pub fn is_frozen(self) -> bool {
+        self.freeze > 0.0
+    }
+
+    /// `dt` seconds later. A shake waits for a freeze to end.
+    fn fade(&mut self, dt: f32) {
+        if self.is_frozen() {
+            self.freeze = (self.freeze - dt).max(0.0);
+        } else {
+            self.shake = (self.shake - SHAKE_DECAY * dt).max(0.0);
+        }
+    }
+
+    /// How far off its place the camera is at `time` (in seconds), as a share of its reach.
+    fn sway(self, time: f32) -> Vec2 {
+        if self.is_frozen() {
+            return Vec2::ZERO;
+        }
+        Vec2::new((time * 71.0).sin(), (time * 57.0 + 1.0).sin()) * self.shake * self.shake
+    }
+}
+
+/// Run condition: the picture isn't standing still after a knockout. For systems that draw or
+/// animate what's in a minigame's world.
+pub fn unfrozen(impact: Option<Res<Impact>>) -> bool {
+    !impact.is_some_and(|impact| impact.is_frozen())
+}
+
+/// How much a ball going `speed` shakes the camera as a paddle hits it back, if it's fast enough
+/// to, given the fastest it can go.
+pub fn fast_hit_shake(speed: f32, max_speed: f32) -> Option<f32> {
+    let share = speed / max_speed;
+    let (least, most) = FAST_HIT_SHAKE;
+    (share >= FAST_HIT_FROM).then(|| {
+        let above = (share - FAST_HIT_FROM) / (1.0 - FAST_HIT_FROM);
+        least.lerp(most, above.clamp(0.0, 1.0))
+    })
+}
+
+/// A gameplay camera that [`Impact`] shakes.
+///
+/// It's only off its place while a frame is drawn: [`ImpactPlugin`] puts it back before the next
+/// one, so systems that move the camera never see the shake.
+#[derive(Component, Debug)]
+pub struct ShakyCamera {
+    /// How far it moves at a shake of 1, in world units.
+    reach: f32,
+    /// Its place, while it's off it.
+    place: Option<Vec3>,
+    offset: Vec3,
+}
+
+impl ShakyCamera {
+    /// A camera that moves `reach` world units at a shake of 1.
+    pub fn reaching(reach: f32) -> Self {
+        Self {
+            reach,
+            place: None,
+            offset: Vec3::ZERO,
+        }
+    }
+
+    /// For a [`gameplay_camera_2d`](crate::camera::gameplay_camera_2d) that shows about as much as
+    /// the virtual screen. Give what fills the screen a [`shake_margin`].
+    pub fn in_2d() -> Self {
+        Self::reaching(REACH_2D)
+    }
+
+    /// How far off its place the camera was in the last frame drawn, which is what its
+    /// `GlobalTransform` still includes.
+    pub fn offset(&self) -> Vec3 {
+        self.offset
+    }
+}
+
+/// A slightly larger copy of an arena that fills the screen, as a child behind it, so a shake
+/// doesn't show the emptiness past its edges. The image's edges must be plain.
+pub fn shake_margin(image: Handle<Image>, arena_size: Vec2) -> impl Bundle {
+    (
+        Sprite {
+            custom_size: Some(arena_size + 2.0 * REACH_2D),
+            ..Sprite::from_image(image)
+        },
+        Transform::from_xyz(0.0, 0.0, -0.01),
+    )
+}
+
+/// When [`ShakyCamera`]s are shaken, in `PostUpdate`: systems that move one run before this.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ShakeCameras;
+
+/// Shakes the cameras and fades each [`Impact`]. For peers that draw the minigames.
+pub struct ImpactPlugin;
+
+impl Plugin for ImpactPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Impact>();
+        app.add_systems(First, (steady_cameras, fade_impact.after(TimeSystems)));
+        app.add_systems(
+            PostUpdate,
+            shake_cameras
+                .in_set(ShakeCameras)
+                .before(TransformSystems::Propagate),
+        );
+    }
+}
+
+fn fade_impact(time: Res<Time>, mut impact: ResMut<Impact>) {
+    if *impact != Impact::default() {
+        impact.fade(time.delta_secs());
+    }
+}
+
+fn shake_cameras(
+    time: Res<Time>,
+    impact: Res<Impact>,
+    mut cameras: Query<(&mut Transform, &mut ShakyCamera)>,
+) {
+    let sway = impact.sway(time.elapsed_secs());
+    for (mut transform, mut camera) in &mut cameras {
+        let offset = transform.rotation * (sway * camera.reach).extend(0.0);
+        if offset != Vec3::ZERO {
+            camera.place = Some(transform.translation);
+            transform.translation += offset;
+        }
+        if offset != camera.offset {
+            camera.offset = offset;
+        }
+    }
+}
+
+/// Put every camera back where it was before it was shaken.
+fn steady_cameras(mut cameras: Query<(&mut Transform, &mut ShakyCamera)>) {
+    for (mut transform, mut camera) in &mut cameras {
+        if camera.place.is_some()
+            && let Some(place) = camera.place.take()
+        {
+            transform.translation = place;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use bevy::prelude::*;
+    use bevy::time::TimeUpdateStrategy;
+
+    use super::{FREEZE_SECONDS, Impact, ImpactPlugin, ShakyCamera, fast_hit_shake, unfrozen};
+
+    const FRAME: Duration = Duration::from_millis(16);
+    const PLACE: Vec3 = Vec3::new(3.0, -2.0, 10.0);
+
+    fn app_with_camera() -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, ImpactPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
+        let camera = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(PLACE),
+                ShakyCamera::reaching(1.0),
+            ))
+            .id();
+        app.update();
+        (app, camera)
+    }
+
+    fn drawn_at(app: &App, camera: Entity) -> Vec3 {
+        app.world()
+            .get::<GlobalTransform>(camera)
+            .unwrap()
+            .translation()
+    }
+
+    #[test]
+    fn a_shake_dies_down_and_leaves_the_camera_exactly_in_its_place() {
+        let (mut app, camera) = app_with_camera();
+        assert_eq!(drawn_at(&app, camera), PLACE);
+
+        app.world_mut().resource_mut::<Impact>().shake(0.8);
+        let mut furthest: f32 = 0.0;
+        for _ in 0..60 {
+            app.update();
+            let offset = drawn_at(&app, camera) - PLACE;
+            furthest = furthest.max(offset.length());
+            let reported = app.world().get::<ShakyCamera>(camera).unwrap().offset();
+            assert!(reported.distance(offset) < 1e-5, "{reported} {offset}");
+        }
+        assert!((0.1..=1.0).contains(&furthest), "{furthest}");
+        assert_eq!(drawn_at(&app, camera), PLACE);
+        assert_eq!(*app.world().resource::<Impact>(), Impact::default());
+    }
+
+    #[test]
+    fn systems_that_move_the_camera_never_see_the_shake() {
+        let (mut app, camera) = app_with_camera();
+        app.add_systems(Update, |cameras: Query<&Transform, With<ShakyCamera>>| {
+            for camera in &cameras {
+                assert_eq!(camera.translation, PLACE);
+            }
+        });
+        app.world_mut().resource_mut::<Impact>().shake(1.0);
+        app.update();
+        assert_ne!(drawn_at(&app, camera), PLACE);
+        for _ in 0..5 {
+            app.update();
+        }
+    }
+
+    #[test]
+    fn a_knockout_holds_the_picture_for_a_few_frames_and_then_shakes() {
+        #[derive(Resource, Default)]
+        struct Drawn(usize);
+
+        let (mut app, camera) = app_with_camera();
+        app.init_resource::<Drawn>();
+        app.add_systems(
+            Update,
+            (|mut drawn: ResMut<Drawn>| drawn.0 += 1).run_if(unfrozen),
+        );
+        app.world_mut().resource_mut::<Impact>().knockout(0.5);
+        // The frame the knockout is in, and two more.
+        for _ in 0..3 {
+            app.update();
+            assert_eq!(app.world().resource::<Drawn>().0, 0);
+            assert_eq!(drawn_at(&app, camera), PLACE);
+        }
+        app.update();
+        assert_eq!(app.world().resource::<Drawn>().0, 1);
+        assert_ne!(drawn_at(&app, camera), PLACE);
+        assert!(FREEZE_SECONDS < 4.0 * FRAME.as_secs_f32());
+    }
+
+    #[test]
+    fn a_weaker_shake_doesnt_calm_a_stronger_one() {
+        let mut impact = Impact::default();
+        impact.shake(0.7);
+        impact.shake(0.2);
+        assert_eq!(
+            impact,
+            Impact {
+                shake: 0.7,
+                freeze: 0.0
+            }
+        );
+    }
+
+    #[test]
+    fn only_fast_hits_shake_and_faster_ones_more() {
+        assert_eq!(fast_hit_shake(200.0, 600.0), None);
+        let fast = fast_hit_shake(400.0, 600.0).unwrap();
+        let fastest = fast_hit_shake(600.0, 600.0).unwrap();
+        assert!(0.0 < fast && fast < fastest && fastest < 1.0);
+        // A measured speed can come out a little over the top.
+        assert_eq!(fast_hit_shake(700.0, 600.0), Some(fastest));
+    }
+}

@@ -1,10 +1,11 @@
 //! Local-only visuals for the shootout: camera, arena, gunner and paint-ball sprites, white hit
 //! flash, crosshair cursor, and the focused sub-plugins for paint splatters, health bars, centre
-//! pickups and the sudden-death border.
+//! pickups, dodge rolls and the sudden-death border.
 
 mod camera;
 mod health_bars;
 mod pickups;
+mod roll;
 mod splats;
 mod zone;
 
@@ -16,9 +17,10 @@ use super::PHASE;
 use super::ShootoutInput;
 use super::arena::ArenaId;
 use super::config::{ARENA_HEIGHT, ARENA_WIDTH, GUNNER_RADIUS, PAINT_BALL_RADIUS, PICKUP_RADIUS};
-use super::gunner::{Gunner, GunnerState, Health};
+use super::gunner::{Gunner, GunnerKnockedOut, GunnerState, Health};
 use super::shots::{PaintBall, PaintBallPosition};
 use super::sounds::ShootoutSoundsPlugin;
+use crate::minigames::impact::{Impact, shake_margin, unfrozen};
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::player_color;
 
@@ -57,6 +59,8 @@ pub(super) const HEALTH_BAR_Z: f32 = 3.0;
 
 /// How long a gunner flashes white after taking a hit, in seconds.
 const HIT_FLASH_SECONDS: f32 = 0.12;
+/// How much a knockout shakes the camera (see [`impact`](crate::minigames::impact)).
+const KNOCKOUT_SHAKE: f32 = 0.6;
 
 /// System set for syncing smoothed gunner transforms in `PostUpdate`, so floating overlays such as
 /// [`health_bars`] can follow the updated positions in the same frame.
@@ -81,12 +85,16 @@ impl Plugin for ShootoutVisualsPlugin {
             splats::PaintSplatsPlugin,
             health_bars::HealthBarsPlugin,
             pickups::PickupVisualsPlugin,
+            roll::RollVisualsPlugin,
             zone::ZoneVisualsPlugin,
         ));
         app.init_resource::<ArenaGizmos>();
         app.add_systems(OnExit(PHASE), reset_cursor);
         app.add_observer(add_gunner_sprite);
         app.add_observer(add_paint_ball_sprite);
+        app.add_observer(|_: On<GunnerKnockedOut>, mut impact: ResMut<Impact>| {
+            impact.knockout(KNOCKOUT_SHAKE);
+        });
         app.add_systems(
             FixedFirst,
             (
@@ -110,8 +118,11 @@ impl Plugin for ShootoutVisualsPlugin {
             (
                 sync_gunner_transform
                     .in_set(SyncGunnerTransform)
-                    .before(TransformSystems::Propagate),
-                sync_paint_ball_transform.before(TransformSystems::Propagate),
+                    .before(TransformSystems::Propagate)
+                    .run_if(unfrozen),
+                sync_paint_ball_transform
+                    .before(TransformSystems::Propagate)
+                    .run_if(unfrozen),
                 update_crosshair_cursor.before(CursorSystems::Update),
             )
                 .run_if(in_state(PHASE)),
@@ -135,14 +146,17 @@ fn spawn_arena(
     }
     let layout = arena.layout();
     debug!("Drawing the {} shootout arena", arena.name());
+    let image = assets.load(layout.image);
+    let size = Vec2::new(ARENA_WIDTH, ARENA_HEIGHT);
     commands.spawn((
         ArenaSprite,
         DespawnOnExit(PHASE),
         Sprite {
-            custom_size: Some(Vec2::new(ARENA_WIDTH, ARENA_HEIGHT)),
-            ..Sprite::from_image(assets.load(layout.image))
+            custom_size: Some(size),
+            ..Sprite::from_image(image.clone())
         },
         Transform::from_xyz(0.0, 0.0, ARENA_Z),
+        children![shake_margin(image, size)],
     ));
 }
 
