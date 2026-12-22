@@ -1,6 +1,7 @@
-//! Local-only 3D visuals for Sumo: an angled diorama of a floating temple dohyō with a pulsing
-//! shrink halo, chunky armored 3D rammer rigs, twin Ram Dash exhaust flames and plow glow, corner
-//! fire braziers over a deep pit, and in `visuals/` the spark/dust/tumbling effects and HUD.
+//! Local-only 3D visuals for Sumo: an angled diorama of a floating temple *dohyō* with a pulsing
+//! shrink halo, chunky 3D sumo wrestlers (*rikishi*) wearing player-colored *mawashi* belts and
+//! *chonmage* topknots, waddle footwork, double-palm *tsuppari* charge stances, corner fire
+//! braziers over a deep pit, and in `visuals/` the spark/dust/tumbling effects and HUD.
 //!
 //! Simulation stays 2D (`Vec2`); this module maps `(x, y)` to `(x, 0, -y)` scaled by
 //! [`WORLD_SCALE`] so nothing in the netcode or physics changes.
@@ -8,17 +9,17 @@
 mod effects;
 mod hud;
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use lightyear::prelude::DisableReplicateHierarchy;
+use lightyear::prelude::{Client, Connected, DisableReplicateHierarchy, LocalId};
 
 use super::PHASE;
-use super::car::{SumoCar, SumoCarState};
-use super::config::{CAR_WIDTH, DASH_SPEED, INITIAL_RADIUS, SPAWN_RADIUS};
+use super::config::{CHARGE_SPEED, INITIAL_RADIUS, SPAWN_RADIUS, WRESTLER_RADIUS};
 use super::round::SumoPlatform;
 use super::sounds::SumoSoundsPlugin;
+use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::config::network::TICK_RATE;
 use crate::display::DisplaySettings;
@@ -32,10 +33,10 @@ pub(super) const WORLD_SCALE: f32 = 0.05;
 /// Starting platform radius in 3D metres.
 pub(super) const ARENA_RADIUS: f32 = INITIAL_RADIUS * WORLD_SCALE;
 const SPAWN_RADIUS_3D: f32 = SPAWN_RADIUS * WORLD_SCALE;
-/// Rammer width in 3D metres.
-pub(super) const CAR_WIDTH_3D: f32 = CAR_WIDTH * WORLD_SCALE;
-/// Height of a rammer's roof above the deck, used for camera framing and tags.
-pub(super) const CAR_TOP_HEIGHT: f32 = 0.44;
+/// Wrestler collision radius in 3D metres.
+pub(super) const WRESTLER_RADIUS_3D: f32 = WRESTLER_RADIUS * WORLD_SCALE;
+/// Height of a wrestler's topknot above the deck, used for camera framing and tags.
+pub(super) const WRESTLER_TOP_HEIGHT: f32 = 1.32;
 
 const BACKDROP_COLOR: Color = Color::srgb(0.06, 0.06, 0.11);
 const PIT_FLOOR_COLOR: Color = Color::srgb(0.04, 0.05, 0.08);
@@ -54,36 +55,34 @@ const PEDESTAL_COLOR: Color = Color::srgb(0.16, 0.15, 0.20);
 const DANGER_RING_COLOR: Color = Color::srgba(1.0, 0.30, 0.14, 0.85);
 const DANGER_HALO_COLOR: Color = Color::srgba(1.0, 0.26, 0.10, 0.34);
 
-const CAB_SHADE_FACTOR: f32 = 0.82;
-const WINDSHIELD_COLOR: Color = Color::srgb(0.10, 0.13, 0.20);
-const TIRE_COLOR: Color = Color::srgb(0.13, 0.13, 0.16);
-const STEEL_COLOR: Color = Color::srgb(0.76, 0.80, 0.86);
-const EXHAUST_COLOR: Color = Color::srgb(0.28, 0.30, 0.36);
-const DASH_FLAME_COLOR: Color = Color::srgb(1.0, 0.72, 0.20);
-const PLOW_GLOW_COLOR: Color = Color::srgba(1.0, 0.58, 0.14, 0.80);
+const SKIN_COLOR: Color = Color::srgb(0.95, 0.77, 0.64);
+const HAIR_COLOR: Color = Color::srgb(0.10, 0.10, 0.13);
+const EYE_COLOR: Color = Color::srgb(0.09, 0.09, 0.12);
+const CHARGE_AURA_COLOR: Color = Color::srgba(1.0, 0.68, 0.18, 0.78);
 const SHADOW_COLOR: Color = Color::srgba(0.02, 0.02, 0.04, 0.55);
 
-const AMBIENT_BRIGHTNESS: f32 = 420.0;
-const SUN_ILLUMINANCE: f32 = 9_500.0;
+const AMBIENT_BRIGHTNESS: f32 = 440.0;
+const SUN_ILLUMINANCE: f32 = 9_800.0;
 
 /// Fixed angled diorama camera: high enough to read the whole circular ring cleanly, low enough to
-/// show the chunky 3D rammers, pedestal depth, and cars tumbling off the edge.
+/// show the chunky 3D wrestlers, *mawashi* belts, topknots, and dramatic ring-outs.
 pub(super) const CAMERA_EYE: Vec3 = Vec3::new(0.0, 18.5, 14.0);
-const CAMERA_TARGET: Vec3 = Vec3::new(0.0, -0.3, 0.8);
-/// Vertical half-height tangent at 16:9 so the entire arena (plus cars at the rim) stays visible.
-const VIEW_HALF_HEIGHT: f32 = 0.42;
+const CAMERA_TARGET: Vec3 = Vec3::new(0.0, -0.2, 0.8);
+/// Vertical half-height tangent at 16:9 so the entire arena (plus wrestlers at the rim) fits.
+const VIEW_HALF_HEIGHT: f32 = 0.43;
 const VIEW_ASPECT: f32 = 16.0 / 9.0;
 
-/// A car moved further than this in one tick was teleported back to its spawn for the next round.
-const CAR_RESET_STEP: f32 = 2.0 * DASH_SPEED / TICK_RATE as f32;
+/// A wrestler moved further than this in one tick was reset to spawn for the next round.
+const WRESTLER_RESET_STEP: f32 = 2.0 * CHARGE_SPEED / TICK_RATE as f32;
 
 const DANGER_RING_PULSE_SPEED: f32 = 7.0;
-const DASH_FLICKER: f32 = 0.26;
-const DASH_FLICKER_HZ: f32 = 14.0;
-const DASH_PITCH_RAD: f32 = 0.10;
-const MAX_ROLL_RAD: f32 = 0.16;
-const ROLL_PER_SLIDE_SPEED: f32 = 0.0009;
-const TILT_RATE: f32 = 14.0;
+const CHARGE_PITCH_RAD: f32 = 0.24;
+const MAX_TILT_RAD: f32 = 0.18;
+const TILT_PER_KNOCKBACK: f32 = 0.0010;
+const POSE_RATE: f32 = 14.0;
+const WADDLE_FREQ: f32 = 0.095;
+const WADDLE_STRIDE: f32 = 0.36;
+const WADDLE_ROLL: f32 = 0.07;
 
 const DECK_LINE_HEIGHT: f32 = 0.012;
 const SHADOW_HEIGHT: f32 = 0.02;
@@ -94,9 +93,9 @@ pub(super) fn to_world(pos: Vec2, y: f32) -> Vec3 {
     Vec3::new(pos.x * WORLD_SCALE, y, -pos.y * WORLD_SCALE)
 }
 
-/// Converts a 2D anticlockwise heading (`0` = `+x`) to a 3D Y-axis rotation.
-pub(super) fn car_rotation(heading: f32) -> Quat {
-    Quat::from_rotation_y(heading)
+/// Converts a 2D anticlockwise facing (`0` = `+x`) to a 3D Y-axis rotation.
+pub(super) fn facing_rotation(facing: f32) -> Quat {
+    Quat::from_rotation_y(facing)
 }
 
 /// Lies a flat 2D primitive mesh (such as `Circle` or `Annulus`) flat on the XZ floor.
@@ -104,37 +103,44 @@ fn flat_on_floor() -> Quat {
     Quat::from_rotation_x(-FRAC_PI_2)
 }
 
-/// Shared meshes and materials for spawning 3D Sumo rammers (both live cars and falling cars).
+/// Shared meshes and materials for spawning 3D sumo wrestlers (live wrestlers and ring-outs).
 #[derive(Resource)]
-pub(super) struct SumoCarAssets {
-    chassis: Handle<Mesh>,
-    cab: Handle<Mesh>,
-    windshield: Handle<Mesh>,
-    wheel: Handle<Mesh>,
-    plow_bar: Handle<Mesh>,
-    plow_wing: Handle<Mesh>,
-    exhaust: Handle<Mesh>,
-    flame: Handle<Mesh>,
-    plow_glow: Handle<Mesh>,
+pub(super) struct SumoWrestlerAssets {
+    torso: Handle<Mesh>,
+    head: Handle<Mesh>,
+    hair_cap: Handle<Mesh>,
+    topknot_stem: Handle<Mesh>,
+    topknot_bun: Handle<Mesh>,
+    headband: Handle<Mesh>,
+    eye: Handle<Mesh>,
+    brow: Handle<Mesh>,
+    mawashi: Handle<Mesh>,
+    musubi: Handle<Mesh>,
+    sagari: Handle<Mesh>,
+    leg: Handle<Mesh>,
+    arm: Handle<Mesh>,
+    hand: Handle<Mesh>,
+    charge_aura: Handle<Mesh>,
     shadow: Handle<Mesh>,
     local_ring: Handle<Mesh>,
-    windshield_mat: Handle<StandardMaterial>,
-    tire_mat: Handle<StandardMaterial>,
-    steel_mat: Handle<StandardMaterial>,
-    exhaust_mat: Handle<StandardMaterial>,
-    flame_mat: Handle<StandardMaterial>,
-    plow_glow_mat: Handle<StandardMaterial>,
+    skin_mat: Handle<StandardMaterial>,
+    hair_mat: Handle<StandardMaterial>,
+    eye_mat: Handle<StandardMaterial>,
+    charge_aura_mat: Handle<StandardMaterial>,
     shadow_mat: Handle<StandardMaterial>,
     local_ring_mat: Handle<StandardMaterial>,
 }
 
-/// Components attached to a live replicated car once its 3D rig is built.
+/// Animated child handles for a live 3D sumo wrestler rig.
 #[derive(Component)]
-pub(super) struct CarVisual {
+pub(super) struct WrestlerVisual {
     body_pivot: Entity,
-    left_flame: Entity,
-    right_flame: Entity,
-    plow_glow: Entity,
+    left_leg: Entity,
+    right_leg: Entity,
+    left_arm: Entity,
+    right_arm: Entity,
+    charge_aura: Entity,
+    walk_phase: f32,
     pitch: f32,
     roll: f32,
 }
@@ -162,14 +168,14 @@ impl Plugin for SumoVisualsPlugin {
         app.add_plugins((SumoSoundsPlugin, EffectsPlugin, HudPlugin));
         app.add_systems(
             OnEnter(PHASE),
-            (load_car_assets, spawn_camera_and_sun, spawn_arena),
+            (load_wrestler_assets, spawn_camera_and_sun, spawn_arena),
         );
         app.add_systems(OnExit(PHASE), |mut commands: Commands| {
-            commands.remove_resource::<SumoCarAssets>();
+            commands.remove_resource::<SumoWrestlerAssets>();
         });
         app.add_systems(
             FixedFirst,
-            remember_previous_tick::<SumoCarState>.run_if(in_state(PHASE)),
+            remember_previous_tick::<SumoWrestlerState>.run_if(in_state(PHASE)),
         );
         app.add_systems(
             Update,
@@ -179,69 +185,86 @@ impl Plugin for SumoVisualsPlugin {
                         .and_then(resource_changed::<DisplaySettings>),
                 ),
                 fit_view,
-                attach_car_visuals,
+                attach_wrestler_visuals,
                 sync_platform_visuals,
-                update_dash_effects,
+                animate_wrestlers,
                 animate_braziers,
             )
                 .run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
-            sync_car_transform
+            sync_wrestler_transform
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(PHASE)),
         );
     }
 }
 
-fn load_car_assets(
+fn load_wrestler_assets(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let assets = SumoCarAssets {
-        chassis: meshes.add(Cuboid::new(0.68, 0.20, 0.42)),
-        cab: meshes.add(Cuboid::new(0.32, 0.14, 0.30)),
-        windshield: meshes.add(Cuboid::new(0.06, 0.085, 0.25)),
-        wheel: meshes.add(Cylinder::new(0.115, 0.10).mesh().resolution(16)),
-        plow_bar: meshes.add(Cuboid::new(0.09, 0.15, 0.56)),
-        plow_wing: meshes.add(Cuboid::new(0.14, 0.13, 0.06)),
-        exhaust: meshes.add(Cylinder::new(0.036, 0.14).mesh().resolution(10)),
-        flame: meshes.add(Cone::new(0.055, 0.32).mesh().resolution(10)),
-        plow_glow: meshes.add(Cuboid::new(0.12, 0.18, 0.60)),
-        shadow: meshes.add(Circle::new(0.46)),
-        local_ring: meshes.add(Annulus::new(0.50, 0.59).mesh().resolution(48)),
-        windshield_mat: materials.add(StandardMaterial {
-            base_color: WINDSHIELD_COLOR,
+    commands.insert_resource(SumoWrestlerAssets {
+        torso: meshes.add(Sphere::new(0.46).mesh().uv(20, 14)),
+        head: meshes.add(Sphere::new(0.24).mesh().uv(16, 12)),
+        hair_cap: meshes.add(Sphere::new(0.246).mesh().uv(16, 10)),
+        topknot_stem: meshes.add(Cylinder::new(0.068, 0.14).mesh().resolution(10)),
+        topknot_bun: meshes.add(Sphere::new(0.095).mesh().uv(12, 8)),
+        headband: meshes.add(
+            Torus {
+                major_radius: 0.23,
+                minor_radius: 0.032,
+            }
+            .mesh()
+            .minor_resolution(8)
+            .major_resolution(20),
+        ),
+        eye: meshes.add(Sphere::new(0.032).mesh().uv(8, 6)),
+        brow: meshes.add(Cuboid::new(0.025, 0.024, 0.09)),
+        mawashi: meshes.add(
+            Torus {
+                major_radius: 0.42,
+                minor_radius: 0.11,
+            }
+            .mesh()
+            .minor_resolution(10)
+            .major_resolution(24),
+        ),
+        musubi: meshes.add(Cuboid::new(0.18, 0.20, 0.34)),
+        sagari: meshes.add(Cuboid::new(0.06, 0.24, 0.072)),
+        leg: meshes.add(Capsule3d::new(0.12, 0.22)),
+        arm: meshes.add(Capsule3d::new(0.105, 0.26)),
+        hand: meshes.add(Sphere::new(0.115).mesh().uv(12, 8)),
+        charge_aura: meshes.add(
+            Torus {
+                major_radius: 0.62,
+                minor_radius: 0.065,
+            }
+            .mesh()
+            .minor_resolution(10)
+            .major_resolution(28),
+        ),
+        shadow: meshes.add(Circle::new(0.56)),
+        local_ring: meshes.add(Annulus::new(0.60, 0.70).mesh().resolution(48)),
+        skin_mat: materials.add(StandardMaterial {
+            base_color: SKIN_COLOR,
+            perceptual_roughness: 0.68,
+            ..default()
+        }),
+        hair_mat: materials.add(StandardMaterial {
+            base_color: HAIR_COLOR,
+            perceptual_roughness: 0.55,
+            ..default()
+        }),
+        eye_mat: materials.add(StandardMaterial {
+            base_color: EYE_COLOR,
             perceptual_roughness: 0.25,
-            metallic: 0.35,
             ..default()
         }),
-        tire_mat: materials.add(StandardMaterial {
-            base_color: TIRE_COLOR,
-            perceptual_roughness: 0.92,
-            ..default()
-        }),
-        steel_mat: materials.add(StandardMaterial {
-            base_color: STEEL_COLOR,
-            metallic: 0.72,
-            perceptual_roughness: 0.30,
-            ..default()
-        }),
-        exhaust_mat: materials.add(StandardMaterial {
-            base_color: EXHAUST_COLOR,
-            metallic: 0.6,
-            perceptual_roughness: 0.45,
-            ..default()
-        }),
-        flame_mat: materials.add(StandardMaterial {
-            base_color: DASH_FLAME_COLOR,
-            unlit: true,
-            ..default()
-        }),
-        plow_glow_mat: materials.add(StandardMaterial {
-            base_color: PLOW_GLOW_COLOR,
+        charge_aura_mat: materials.add(StandardMaterial {
+            base_color: CHARGE_AURA_COLOR,
             unlit: true,
             alpha_mode: AlphaMode::Blend,
             ..default()
@@ -257,8 +280,7 @@ fn load_car_assets(
             unlit: true,
             ..default()
         }),
-    };
-    commands.insert_resource(assets);
+    });
 }
 
 fn spawn_camera_and_sun(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
@@ -275,7 +297,7 @@ fn spawn_camera_and_sun(mut commands: Commands, display: Option<Res<DisplaySetti
             ..default()
         },
         AmbientLight {
-            color: Color::srgb(0.92, 0.90, 0.96),
+            color: Color::srgb(0.94, 0.91, 0.96),
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
@@ -416,8 +438,7 @@ fn spawn_arena(
         ));
     }
 
-    // Floating circular dohyō scaled in X and Z as the ring shrinks (Y stays 1.0 so cars stay
-    // flush at y = 0.0).
+    // Floating circular dohyō scaled in X and Z as the ring shrinks (Y stays 1.0).
     let clay_main = matte(&mut materials, CLAY_MAIN_COLOR, 0.88);
     let clay_outer = matte(&mut materials, CLAY_OUTER_COLOR, 0.92);
     let clay_inner = matte(&mut materials, CLAY_INNER_COLOR, 0.84);
@@ -447,13 +468,11 @@ fn spawn_arena(
             DespawnOnExit(PHASE),
         ))
         .with_children(|platform| {
-            // Main clay deck (top surface flush with y = 0.0).
             platform.spawn((
                 Mesh3d(meshes.add(Cylinder::new(ARENA_RADIUS, 0.28).mesh().resolution(96))),
                 MeshMaterial3d(clay_main),
                 Transform::from_xyz(0.0, -0.14, 0.0),
             ));
-            // Slightly darker outer clay border band.
             platform.spawn((
                 Mesh3d(
                     meshes.add(
@@ -467,7 +486,6 @@ fn spawn_arena(
                 Transform::from_xyz(0.0, DECK_LINE_HEIGHT * 0.5, 0.0)
                     .with_rotation(flat_on_floor()),
             ));
-            // Slightly lighter inner fighting circle.
             platform.spawn((
                 Mesh3d(meshes.add(Circle::new(SPAWN_RADIUS_3D - 0.14).mesh().resolution(84))),
                 MeshMaterial3d(clay_inner),
@@ -475,7 +493,6 @@ fn spawn_arena(
                 Transform::from_xyz(0.0, DECK_LINE_HEIGHT * 0.4, 0.0)
                     .with_rotation(flat_on_floor()),
             ));
-            // Chalk spawn ring.
             platform.spawn((
                 Mesh3d(
                     meshes.add(
@@ -488,7 +505,6 @@ fn spawn_arena(
                 NotShadowCaster,
                 Transform::from_xyz(0.0, DECK_LINE_HEIGHT, 0.0).with_rotation(flat_on_floor()),
             ));
-            // Centre chalk ring and two classic sumo shikiri-sen starting bars.
             platform.spawn((
                 Mesh3d(meshes.add(Annulus::new(1.55, 1.65).mesh().resolution(64))),
                 MeshMaterial3d(chalk.clone()),
@@ -504,7 +520,6 @@ fn spawn_arena(
                     Transform::from_xyz(x, DECK_LINE_HEIGHT * 0.8, 0.0),
                 ));
             }
-            // Heavy stone/timber pedestal beneath the deck.
             platform.spawn((
                 Mesh3d(
                     meshes.add(
@@ -516,7 +531,6 @@ fn spawn_arena(
                 MeshMaterial3d(pedestal),
                 Transform::from_xyz(0.0, -0.96, 0.0),
             ));
-            // Crimson collar band wrapping the upper edge of the pedestal.
             platform.spawn((
                 Mesh3d(
                     meshes.add(
@@ -532,7 +546,6 @@ fn spawn_arena(
                 MeshMaterial3d(crimson.clone()),
                 Transform::from_xyz(0.0, -0.34, 0.0),
             ));
-            // Straw-gold woven tawara rope rim.
             platform.spawn((
                 Mesh3d(
                     meshes.add(
@@ -548,18 +561,16 @@ fn spawn_arena(
                 MeshMaterial3d(tawara),
                 Transform::from_xyz(0.0, 0.02, 0.0),
             ));
-            // Four crimson cardinal markers around the rope rim.
             let marker_mesh = meshes.add(Cuboid::new(0.46, 0.12, 0.46));
-            for angle in [0.0_f32, FRAC_PI_2, std::f32::consts::PI, 3.0 * FRAC_PI_2] {
+            for angle in [0.0_f32, FRAC_PI_2, PI, 3.0 * FRAC_PI_2] {
                 let pos = Vec2::from_angle(angle) * (ARENA_RADIUS + 0.02);
                 platform.spawn((
                     Mesh3d(marker_mesh.clone()),
                     MeshMaterial3d(crimson.clone()),
                     Transform::from_xyz(pos.x, 0.16, pos.y)
-                        .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4)),
+                        .with_rotation(Quat::from_rotation_y(FRAC_PI_4)),
                 ));
             }
-            // Pulsing shrink danger ring and outer halo (hidden until shrinking starts).
             platform
                 .spawn((
                     DangerRing {
@@ -602,38 +613,28 @@ fn spawn_arena(
         });
 }
 
-/// Entities returned when spawning a 3D rammer body under a `body_pivot`.
-pub(super) struct RammerRig {
+/// Entities returned when spawning a 3D sumo wrestler rig.
+pub(super) struct WrestlerRig {
     pub(super) pivot: Entity,
-    pub(super) left_flame: Entity,
-    pub(super) right_flame: Entity,
-    pub(super) plow_glow: Entity,
+    pub(super) left_leg: Entity,
+    pub(super) right_leg: Entity,
+    pub(super) left_arm: Entity,
+    pub(super) right_arm: Entity,
+    pub(super) charge_aura: Entity,
 }
 
-/// Spawns a stylized 3D armored Sumo rammer rig (tinted hull, cab, windshield, 4 chunky wheels,
-/// steel bull-bar plow, twin exhaust stubs, hidden dash flames and plow glow) under `pivot`.
-pub(super) fn spawn_rammer_meshes(
+/// Spawns a chunky stylized 3D sumo wrestler (*rikishi*) wearing a player-colored *mawashi* belt,
+/// *sagari* apron strips, *hachimaki* headband, and *chonmage* topknot facing `+X`.
+pub(super) fn spawn_wrestler_meshes(
     commands: &mut Commands,
     materials: &mut Assets<StandardMaterial>,
-    assets: &SumoCarAssets,
+    assets: &SumoWrestlerAssets,
     color: Color,
     cast_shadows: bool,
-) -> RammerRig {
-    let hull_mat = materials.add(StandardMaterial {
+) -> WrestlerRig {
+    let mawashi_mat = materials.add(StandardMaterial {
         base_color: color,
-        perceptual_roughness: 0.46,
-        metallic: 0.18,
-        ..default()
-    });
-    let cab_color = Color::srgb(
-        color.to_srgba().red * CAB_SHADE_FACTOR,
-        color.to_srgba().green * CAB_SHADE_FACTOR,
-        color.to_srgba().blue * CAB_SHADE_FACTOR,
-    );
-    let cab_mat = materials.add(StandardMaterial {
-        base_color: cab_color,
-        perceptual_roughness: 0.42,
-        metallic: 0.15,
+        perceptual_roughness: 0.52,
         ..default()
     });
 
@@ -658,107 +659,152 @@ pub(super) fn spawn_rammer_meshes(
         }
     };
 
-    // Main armored hull and cab.
+    // Big plump torso / belly.
     add_part(
-        assets.chassis.clone(),
-        hull_mat,
-        Transform::from_xyz(-0.02, 0.21, 0.0),
-    );
-    add_part(
-        assets.cab.clone(),
-        cab_mat,
-        Transform::from_xyz(-0.07, 0.37, 0.0),
-    );
-    add_part(
-        assets.windshield.clone(),
-        assets.windshield_mat.clone(),
-        Transform::from_xyz(0.085, 0.375, 0.0),
+        assets.torso.clone(),
+        assets.skin_mat.clone(),
+        Transform::from_xyz(0.0, 0.56, 0.0).with_scale(Vec3::new(0.96, 0.90, 1.06)),
     );
 
-    // Four chunky tires aligned with axles along the Z axis.
-    let wheel_rot = Quat::from_rotation_x(FRAC_PI_2);
-    for (wx, wz) in [(-0.22, -0.23), (0.20, -0.23), (-0.22, 0.23), (0.20, 0.23)] {
+    // Player-colored mawashi belt, chunky back knot (musubi), and front sagari apron strips.
+    add_part(
+        assets.mawashi.clone(),
+        mawashi_mat.clone(),
+        Transform::from_xyz(0.0, 0.44, 0.0).with_scale(Vec3::new(0.96, 1.0, 1.04)),
+    );
+    add_part(
+        assets.musubi.clone(),
+        mawashi_mat.clone(),
+        Transform::from_xyz(-0.44, 0.46, 0.0),
+    );
+    for z in [-0.12_f32, 0.0, 0.12] {
         add_part(
-            assets.wheel.clone(),
-            assets.tire_mat.clone(),
-            Transform::from_xyz(wx, 0.125, wz).with_rotation(wheel_rot),
+            assets.sagari.clone(),
+            mawashi_mat.clone(),
+            Transform::from_xyz(0.41, 0.34, z),
         );
     }
 
-    // Steel bull-bar ramming plow on the nose (+X) with swept side guards.
+    // Round head, black hair cap, player-colored headband, chonmage topknot, eyes & angry brows.
     add_part(
-        assets.plow_bar.clone(),
-        assets.steel_mat.clone(),
-        Transform::from_xyz(0.38, 0.17, 0.0),
+        assets.head.clone(),
+        assets.skin_mat.clone(),
+        Transform::from_xyz(0.05, 0.98, 0.0),
+    );
+    add_part(
+        assets.hair_cap.clone(),
+        assets.hair_mat.clone(),
+        Transform::from_xyz(-0.02, 1.03, 0.0).with_scale(Vec3::new(0.96, 0.92, 0.98)),
+    );
+    add_part(
+        assets.headband.clone(),
+        mawashi_mat,
+        Transform::from_xyz(0.04, 1.06, 0.0),
+    );
+    add_part(
+        assets.topknot_stem.clone(),
+        assets.hair_mat.clone(),
+        Transform::from_xyz(0.01, 1.22, 0.0).with_rotation(Quat::from_rotation_z(-0.22)),
+    );
+    add_part(
+        assets.topknot_bun.clone(),
+        assets.hair_mat.clone(),
+        Transform::from_xyz(0.04, 1.28, 0.0).with_scale(Vec3::new(1.25, 0.72, 0.90)),
     );
     for side in [-1.0_f32, 1.0] {
         add_part(
-            assets.plow_wing.clone(),
-            assets.steel_mat.clone(),
-            Transform::from_xyz(0.33, 0.17, side * 0.27)
-                .with_rotation(Quat::from_rotation_y(-side * 0.35)),
+            assets.eye.clone(),
+            assets.eye_mat.clone(),
+            Transform::from_xyz(0.255, 0.995, side * 0.085),
         );
-    }
-
-    // Twin rear exhaust stubs (-X).
-    let exhaust_rot = Quat::from_rotation_z(FRAC_PI_2);
-    for side in [-1.0_f32, 1.0] {
         add_part(
-            assets.exhaust.clone(),
-            assets.exhaust_mat.clone(),
-            Transform::from_xyz(-0.39, 0.21, side * 0.11).with_rotation(exhaust_rot),
+            assets.brow.clone(),
+            assets.hair_mat.clone(),
+            Transform::from_xyz(0.26, 1.045, side * 0.088)
+                .with_rotation(Quat::from_rotation_x(-side * 0.35)),
         );
     }
 
-    // Twin Ram Dash exhaust flame cones (hidden until dashing).
-    let spawn_flame = |commands: &mut Commands, side: f32| {
-        commands
+    // Two stout legs.
+    let spawn_leg = |commands: &mut Commands, side: f32| {
+        let mut entity = commands.spawn((
+            Mesh3d(assets.leg.clone()),
+            MeshMaterial3d(assets.skin_mat.clone()),
+            Transform::from_xyz(-0.02, 0.21, side * 0.22),
+            ChildOf(pivot),
+            DisableReplicateHierarchy,
+        ));
+        if !cast_shadows {
+            entity.insert(NotShadowCaster);
+        }
+        entity.id()
+    };
+    let left_leg = spawn_leg(commands, -1.0);
+    let right_leg = spawn_leg(commands, 1.0);
+
+    // Two chunky arms with round palms that thrust forward during a Sumo Charge.
+    let spawn_arm = |commands: &mut Commands, side: f32| {
+        let arm_pivot = commands
             .spawn((
-                Mesh3d(assets.flame.clone()),
-                MeshMaterial3d(assets.flame_mat.clone()),
-                NotShadowCaster,
-                Visibility::Hidden,
-                Transform::from_xyz(-0.56, 0.21, side * 0.11)
-                    .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                Transform::from_xyz(0.08, 0.68, side * 0.43),
+                Visibility::default(),
                 ChildOf(pivot),
                 DisableReplicateHierarchy,
             ))
-            .id()
+            .id();
+        let mut upper = commands.spawn((
+            Mesh3d(assets.arm.clone()),
+            MeshMaterial3d(assets.skin_mat.clone()),
+            Transform::from_xyz(0.18, -0.02, side * 0.05)
+                .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+            ChildOf(arm_pivot),
+            DisableReplicateHierarchy,
+        ));
+        if !cast_shadows {
+            upper.insert(NotShadowCaster);
+        }
+        let mut hand = commands.spawn((
+            Mesh3d(assets.hand.clone()),
+            MeshMaterial3d(assets.skin_mat.clone()),
+            Transform::from_xyz(0.36, -0.02, side * 0.05),
+            ChildOf(arm_pivot),
+            DisableReplicateHierarchy,
+        ));
+        if !cast_shadows {
+            hand.insert(NotShadowCaster);
+        }
+        arm_pivot
     };
-    let left_flame = spawn_flame(commands, -1.0);
-    let right_flame = spawn_flame(commands, 1.0);
+    let left_arm = spawn_arm(commands, -1.0);
+    let right_arm = spawn_arm(commands, 1.0);
 
-    // Front plow dash glow bar (hidden until dashing).
-    let plow_glow = commands
+    // Glowing golden aura ring shown during an active Sumo Charge.
+    let charge_aura = commands
         .spawn((
-            Mesh3d(assets.plow_glow.clone()),
-            MeshMaterial3d(assets.plow_glow_mat.clone()),
+            Mesh3d(assets.charge_aura.clone()),
+            MeshMaterial3d(assets.charge_aura_mat.clone()),
             NotShadowCaster,
             Visibility::Hidden,
-            Transform::from_xyz(0.39, 0.17, 0.0),
+            Transform::from_xyz(0.10, 0.48, 0.0),
             ChildOf(pivot),
             DisableReplicateHierarchy,
         ))
         .id();
 
-    RammerRig {
+    WrestlerRig {
         pivot,
-        left_flame,
-        right_flame,
-        plow_glow,
+        left_leg,
+        right_leg,
+        left_arm,
+        right_arm,
+        charge_aura,
     }
 }
 
-fn attach_car_visuals(
-    cars: Query<(Entity, &SumoCar, &SumoCarState), Without<CarVisual>>,
-    assets: Option<Res<SumoCarAssets>>,
-    local_client: Query<
-        &lightyear::prelude::LocalId,
-        (
-            With<lightyear::prelude::Client>,
-            With<lightyear::prelude::Connected>,
-        ),
-    >,
+fn attach_wrestler_visuals(
+    wrestlers: Query<(Entity, &SumoWrestler, &SumoWrestlerState), Without<WrestlerVisual>>,
+    assets: Option<Res<SumoWrestlerAssets>>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
@@ -766,43 +812,44 @@ fn attach_car_visuals(
         return;
     };
     let local_id = local_peer_id(&local_client);
-    for (entity, car, state) in &cars {
-        let color = player_color(car.color);
-        let rig = spawn_rammer_meshes(&mut commands, &mut materials, &assets, color, true);
+    for (entity, wrestler, state) in &wrestlers {
+        let color = player_color(wrestler.color);
+        let rig = spawn_wrestler_meshes(&mut commands, &mut materials, &assets, color, true);
         let shadow = commands
             .spawn((
                 Mesh3d(assets.shadow.clone()),
                 MeshMaterial3d(assets.shadow_mat.clone()),
                 NotShadowCaster,
-                Transform::from_xyz(0.0, SHADOW_HEIGHT, 0.0)
-                    .with_rotation(flat_on_floor())
-                    .with_scale(Vec3::new(1.12, 0.86, 1.0)),
+                Transform::from_xyz(0.0, SHADOW_HEIGHT, 0.0).with_rotation(flat_on_floor()),
                 DisableReplicateHierarchy,
             ))
             .id();
         commands
             .entity(entity)
             .insert((
-                CarVisual {
+                WrestlerVisual {
                     body_pivot: rig.pivot,
-                    left_flame: rig.left_flame,
-                    right_flame: rig.right_flame,
-                    plow_glow: rig.plow_glow,
+                    left_leg: rig.left_leg,
+                    right_leg: rig.right_leg,
+                    left_arm: rig.left_arm,
+                    right_arm: rig.right_arm,
+                    charge_aura: rig.charge_aura,
+                    walk_phase: 0.0,
                     pitch: 0.0,
                     roll: 0.0,
                 },
                 Transform::from_translation(to_world(state.position, 0.0))
-                    .with_rotation(car_rotation(state.heading)),
+                    .with_rotation(facing_rotation(state.facing)),
                 Visibility::default(),
             ))
             .add_children(&[rig.pivot, shadow]);
 
-        if local_id == Some(car.owner) {
+        if local_id == Some(wrestler.owner) {
             commands.spawn((
                 Mesh3d(assets.local_ring.clone()),
                 MeshMaterial3d(assets.local_ring_mat.clone()),
                 NotShadowCaster,
-                Transform::from_xyz(0.0, SHADOW_HEIGHT + 0.005, 0.0).with_rotation(flat_on_floor()),
+                Transform::from_xyz(0.0, SHADOW_HEIGHT + 0.006, 0.0).with_rotation(flat_on_floor()),
                 ChildOf(entity),
                 DisableReplicateHierarchy,
             ));
@@ -810,65 +857,107 @@ fn attach_car_visuals(
     }
 }
 
-fn shown_car_state(
-    state: SumoCarState,
-    previous: Option<&PreviousTick<SumoCarState>>,
+fn shown_wrestler_state(
+    state: SumoWrestlerState,
+    previous: Option<&PreviousTick<SumoWrestlerState>>,
     overstep: f32,
-) -> SumoCarState {
+) -> SumoWrestlerState {
     let previous = previous
-        .filter(|PreviousTick(prev)| prev.position.distance(state.position) <= CAR_RESET_STEP);
+        .filter(|PreviousTick(prev)| prev.position.distance(state.position) <= WRESTLER_RESET_STEP);
     smoothed(&state, previous, overstep)
 }
 
-fn sync_car_transform(
+fn sync_wrestler_transform(
     fixed: Res<Time<Fixed>>,
-    mut cars: Query<Smoothed<SumoCarState>, With<SumoCar>>,
+    mut wrestlers: Query<Smoothed<SumoWrestlerState>, With<SumoWrestler>>,
 ) {
-    for (state, previous, mut transform) in &mut cars {
-        let shown = shown_car_state(*state, previous, fixed.overstep_fraction());
+    for (state, previous, mut transform) in &mut wrestlers {
+        let shown = shown_wrestler_state(*state, previous, fixed.overstep_fraction());
         transform.translation = to_world(shown.position, 0.0);
-        transform.rotation = car_rotation(shown.heading);
+        transform.rotation = facing_rotation(shown.heading());
     }
 }
 
-fn update_dash_effects(
+trait FacingExt {
+    fn heading(self) -> f32;
+}
+
+impl FacingExt for SumoWrestlerState {
+    fn heading(self) -> f32 {
+        self.facing
+    }
+}
+
+fn animate_wrestlers(
     time: Res<Time>,
-    mut cars: Query<(&SumoCarState, &mut CarVisual), With<SumoCar>>,
-    mut parts: Query<(&mut Transform, &mut Visibility), Without<SumoCar>>,
+    mut wrestlers: Query<(&SumoWrestlerState, &mut WrestlerVisual), With<SumoWrestler>>,
+    mut parts: Query<(&mut Transform, &mut Visibility), Without<SumoWrestler>>,
 ) {
     let dt = time.delta_secs();
-    let tilt_alpha = 1.0 - (-TILT_RATE * dt.max(0.0)).exp();
-    let flicker =
-        1.0 + DASH_FLICKER * (time.elapsed_secs() * DASH_FLICKER_HZ * std::f32::consts::TAU).sin();
+    let alpha = 1.0 - (-POSE_RATE * dt.max(0.0)).exp();
+    let pulse = 1.0 + 0.14 * (time.elapsed_secs() * 14.0).sin();
 
-    for (state, mut visual) in &mut cars {
-        let dashing = state.is_dashing();
-        let vis = if dashing {
-            Visibility::Inherited
+    for (state, mut visual) in &mut wrestlers {
+        let charging = state.is_charging();
+        let speed = state.velocity.length();
+        visual.walk_phase = (visual.walk_phase + speed * WADDLE_FREQ * dt).rem_euclid(TAU);
+        let stride = if speed > 10.0 {
+            visual.walk_phase.sin() * WADDLE_STRIDE * (speed / 145.0).clamp(0.3, 1.3)
         } else {
-            Visibility::Hidden
+            0.0
         };
-        for flame_entity in [visual.left_flame, visual.right_flame] {
-            if let Ok((mut transform, mut visibility)) = parts.get_mut(flame_entity) {
-                visibility.set_if_neq(vis);
-                transform.scale = Vec3::new(1.0, flicker, 1.0);
-            }
-        }
-        if let Ok((_, mut visibility)) = parts.get_mut(visual.plow_glow) {
-            visibility.set_if_neq(vis);
-        }
+        let waddle_roll = if speed > 10.0 {
+            visual.walk_phase.sin() * WADDLE_ROLL
+        } else {
+            0.0
+        };
 
-        // Subtle cosmetic pitch (nose up while dashing) and body roll from sideways slide.
-        let forward = Vec2::from_angle(state.heading);
+        // Lean forward into a charge; tilt slightly from knockback.
+        let forward = Vec2::from_angle(state.facing);
         let right = Vec2::new(forward.y, -forward.x);
-        let slide_right = state.slide.dot(right);
-        let target_pitch = if dashing { DASH_PITCH_RAD } else { 0.0 };
-        let target_roll = (slide_right * ROLL_PER_SLIDE_SPEED).clamp(-MAX_ROLL_RAD, MAX_ROLL_RAD);
-        visual.pitch += (target_pitch - visual.pitch) * tilt_alpha;
-        visual.roll += (target_roll - visual.roll) * tilt_alpha;
+        let knock_right = state.knockback.dot(right);
+        let target_pitch = if charging { -CHARGE_PITCH_RAD } else { 0.0 };
+        let target_roll =
+            waddle_roll + (knock_right * TILT_PER_KNOCKBACK).clamp(-MAX_TILT_RAD, MAX_TILT_RAD);
+        visual.pitch += (target_pitch - visual.pitch) * alpha;
+        visual.roll += (target_roll - visual.roll) * alpha;
+
         if let Ok((mut pivot, _)) = parts.get_mut(visual.body_pivot) {
             pivot.rotation =
                 Quat::from_rotation_z(visual.pitch) * Quat::from_rotation_x(visual.roll);
+            pivot.translation.y = if speed > 10.0 {
+                (visual.walk_phase * 2.0).sin().abs() * 0.055
+            } else {
+                0.0
+            };
+        }
+
+        // Alternating waddle steps.
+        if let Ok((mut left_leg, _)) = parts.get_mut(visual.left_leg) {
+            left_leg.translation.x = -0.02 + stride * 0.35;
+        }
+        if let Ok((mut right_leg, _)) = parts.get_mut(visual.right_leg) {
+            right_leg.translation.x = -0.02 - stride * 0.35;
+        }
+
+        // Arms swing slightly in guard stance, or thrust straight ahead during a Sumo Charge.
+        let arm_reach = if charging { 0.16 } else { 0.0 };
+        let arm_swing = if charging { 0.0 } else { stride * 0.28 };
+        if let Ok((mut left_arm, _)) = parts.get_mut(visual.left_arm) {
+            left_arm.translation.x = 0.08 + arm_reach - arm_swing;
+        }
+        if let Ok((mut right_arm, _)) = parts.get_mut(visual.right_arm) {
+            right_arm.translation.x = 0.08 + arm_reach + arm_swing;
+        }
+
+        // Glowing aura while charging.
+        if let Ok((mut aura, mut vis)) = parts.get_mut(visual.charge_aura) {
+            vis.set_if_neq(if charging {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            });
+            aura.scale = Vec3::splat(pulse);
         }
     }
 }
@@ -920,7 +1009,7 @@ mod tests {
     use bevy::math::{Vec2, Vec3};
 
     use super::{
-        ARENA_RADIUS, CAR_TOP_HEIGHT, VIEW_ASPECT, camera_at_rest, car_rotation, to_world,
+        ARENA_RADIUS, VIEW_ASPECT, WRESTLER_TOP_HEIGHT, camera_at_rest, facing_rotation, to_world,
         view_angle,
     };
 
@@ -929,7 +1018,7 @@ mod tests {
         let camera = camera_at_rest().to_matrix().inverse();
         let rim = (0..64).flat_map(|step| {
             let at = Vec2::from_angle(step as f32 * TAU / 64.0) * ARENA_RADIUS;
-            [0.0, CAR_TOP_HEIGHT + 0.55].map(|height| Vec3::new(at.x, height, at.y))
+            [0.0, WRESTLER_TOP_HEIGHT + 0.35].map(|height| Vec3::new(at.x, height, at.y))
         });
         let seen: Vec<Vec3> = rim.map(|point| camera.transform_point3(point)).collect();
         for aspect in [1.0, 4.0 / 3.0, VIEW_ASPECT, 21.0 / 9.0] {
@@ -950,13 +1039,13 @@ mod tests {
     }
 
     #[test]
-    fn heading_rotation_matches_2d_forward_vector() {
-        for heading in [0.0, 0.4, FRAC_PI_2, PI, -FRAC_PI_2, -1.2] {
-            let expected = to_world(Vec2::from_angle(heading), 0.0).normalize();
-            let actual = car_rotation(heading) * Vec3::X;
+    fn facing_rotation_matches_2d_forward_vector() {
+        for facing in [0.0, 0.4, FRAC_PI_2, PI, -FRAC_PI_2, -1.2] {
+            let expected = to_world(Vec2::from_angle(facing), 0.0).normalize();
+            let actual = facing_rotation(facing) * Vec3::X;
             assert!(
                 expected.distance(actual) < 1e-5,
-                "heading {heading}: expected {expected}, got {actual}"
+                "facing {facing}: expected {expected}, got {actual}"
             );
         }
     }

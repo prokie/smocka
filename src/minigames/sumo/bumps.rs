@@ -1,29 +1,24 @@
-//! Car-to-car bumping in Sumo: capsule collision physics adapted from Racing with punchier
-//! restitution so rams send rivals sliding toward the edge of the platform.
+//! Belly-to-belly circle collisions in Sumo: weighty elastic shoves where charging wrestlers carry
+//! heavier mass and launch rivals sliding toward the *tawara* edge.
 
 use bevy::prelude::*;
 use lightyear::prelude::{Interpolated, PeerId, Rollback};
 
-use super::car::{SumoCar, SumoCarState};
 use super::config::{
-    BUMP_RESTITUTION, CAR_LENGTH, CAR_WIDTH, DASH_BUMP_BONUS, DASH_MASS, DASH_SPEED,
-    MAX_REVERSE_SPEED, MAX_SPEED,
+    BUMP_RESTITUTION, CHARGE_MASS, CHARGE_SHOVE_BONUS, CHARGE_SPEED, WRESTLER_RADIUS,
 };
+use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use super::{PHASE, SumoSystems};
 use crate::config::network::TICK_RATE;
 use crate::party::PartyStats;
 
-const _: () = assert!(CAR_LENGTH > CAR_WIDTH);
-const _: () = assert!(2.0 * MAX_SPEED as f64 / TICK_RATE < CAR_WIDTH as f64);
-const _: () = assert!(2.0 * DASH_SPEED as f64 / TICK_RATE < CAR_WIDTH as f64);
+// Two wrestlers charging head-on must never tunnel past each other in a single tick.
+const _: () = assert!(2.0 * CHARGE_SPEED as f64 / TICK_RATE < 2.0 * WRESTLER_RADIUS as f64);
 
-const RADIUS: f32 = CAR_WIDTH / 2.0;
-const HALF_SPINE: f32 = (CAR_LENGTH - CAR_WIDTH) / 2.0;
-
-/// Where two Sumo cars overlap.
+/// Where two sumo wrestlers overlap.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Contact {
-    /// From the second car toward the first.
+    /// From the second wrestler toward the first.
     pub normal: Dir2,
     /// Overlap depth in world units.
     pub depth: f32,
@@ -31,46 +26,46 @@ pub struct Contact {
     pub point: Vec2,
 }
 
-/// Resulting states and closing speed of a car-to-car bump.
+/// Resulting states and closing speed of a belly-to-belly clash.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bump {
-    pub a: SumoCarState,
-    pub b: SumoCarState,
+    pub a: SumoWrestlerState,
+    pub b: SumoWrestlerState,
     pub impact: f32,
     pub point: Vec2,
 }
 
-/// Local only: triggered once when two Sumo cars first collide (suppressed during rollbacks).
+/// Local only: triggered once when two wrestlers first clash (suppressed during rollbacks).
 #[derive(Event, Debug, Clone, Copy, PartialEq)]
-pub struct SumoCarsBumped {
+pub struct SumoWrestlersClashed {
     pub impact: f32,
     pub position: Vec2,
 }
 
-/// Runs deterministic car-to-car bumping on the host and every driver's machine.
+/// Runs deterministic circle-to-circle clashes on the host and every player's machine.
 pub struct SumoBumpPlugin;
 
 impl Plugin for SumoBumpPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             FixedUpdate,
-            bump_cars.in_set(SumoSystems::Bump).run_if(in_state(PHASE)),
+            bump_wrestlers
+                .in_set(SumoSystems::Bump)
+                .run_if(in_state(PHASE)),
         );
     }
 }
 
-/// Where Sumo cars `a` and `b` touch, if they do.
-pub fn contact(a: SumoCarState, b: SumoCarState) -> Option<Contact> {
-    let (on_a, on_b) = closest_points(spine(a), spine(b));
-    let gap = on_a - on_b;
-    let depth = 2.0 * RADIUS - gap.length();
+/// Where wrestlers `a` and `b` touch, if they do.
+pub fn contact(a: SumoWrestlerState, b: SumoWrestlerState) -> Option<Contact> {
+    let gap = a.position - b.position;
+    let dist = gap.length();
+    let depth = 2.0 * WRESTLER_RADIUS - dist;
     if depth <= 0.0 {
         return None;
     }
-    let normal = Dir2::new(gap)
-        .or_else(|_| Dir2::new(a.position - b.position))
-        .unwrap_or_else(|_| Dir2::new_unchecked(Vec2::from_angle(a.heading).perp()));
-    let point = (on_a + on_b) * 0.5;
+    let normal = Dir2::new(gap).unwrap_or_else(|_| Dir2::new_unchecked(Vec2::from_angle(a.facing)));
+    let point = (a.position + b.position) * 0.5;
     Some(Contact {
         normal,
         depth,
@@ -78,38 +73,57 @@ pub fn contact(a: SumoCarState, b: SumoCarState) -> Option<Contact> {
     })
 }
 
-/// Cars `a` and `b` after bumping into each other, if they overlap. Normal rammers share equal
-/// weight; a rammer mid-Ram Dash carries heavier effective mass ([`DASH_MASS`]) and adds
-/// [`DASH_BUMP_BONUS`] impulse so dashing hits shove rivals far harder while taking less recoil.
-pub fn bump(a: SumoCarState, b: SumoCarState) -> Option<Bump> {
+/// Wrestlers `a` and `b` after clashing, if they overlap. Normal wrestlers share equal weight; a
+/// wrestler mid-Sumo Charge carries heavier effective mass ([`CHARGE_MASS`]) and adds
+/// [`CHARGE_SHOVE_BONUS`] impulse so charging hits shove rivals far harder with less recoil.
+pub fn bump(a: SumoWrestlerState, b: SumoWrestlerState) -> Option<Bump> {
     let Contact {
         normal,
         depth,
         point,
     } = contact(a, b)?;
-    let inv_mass_a = if a.is_dashing() { 1.0 / DASH_MASS } else { 1.0 };
-    let inv_mass_b = if b.is_dashing() { 1.0 / DASH_MASS } else { 1.0 };
+    let inv_mass_a = if a.is_charging() {
+        1.0 / CHARGE_MASS
+    } else {
+        1.0
+    };
+    let inv_mass_b = if b.is_charging() {
+        1.0 / CHARGE_MASS
+    } else {
+        1.0
+    };
     let inv_mass_sum = inv_mass_a + inv_mass_b;
 
-    let mut a = SumoCarState {
+    let mut a = SumoWrestlerState {
         position: a.position + normal * (depth * inv_mass_a / inv_mass_sum),
         ..a
     };
-    let mut b = SumoCarState {
+    let mut b = SumoWrestlerState {
         position: b.position - normal * (depth * inv_mass_b / inv_mass_sum),
         ..b
     };
-    let impact = (b.velocity() - a.velocity()).dot(*normal).max(0.0);
+
+    let impact = (b.total_velocity() - a.total_velocity())
+        .dot(*normal)
+        .max(0.0);
     if impact > 0.0 {
-        let bonus = if a.is_dashing() || b.is_dashing() {
-            DASH_BUMP_BONUS
+        let bonus = if a.is_charging() || b.is_charging() {
+            CHARGE_SHOVE_BONUS
         } else {
             1.0
         };
         let impulse = (1.0 + BUMP_RESTITUTION) * impact * bonus / inv_mass_sum;
-        a = kicked(a, normal * (impulse * inv_mass_a));
-        b = kicked(b, -normal * (impulse * inv_mass_b));
+        a.knockback += normal * (impulse * inv_mass_a);
+        b.knockback -= normal * (impulse * inv_mass_b);
+        // Trim forward self-velocity pushed opposite the impact so rebounds feel weighty.
+        if a.velocity.dot(*normal) < 0.0 {
+            a.velocity *= 0.65;
+        }
+        if b.velocity.dot(*normal) > 0.0 {
+            b.velocity *= 0.65;
+        }
     }
+
     Some(Bump {
         a,
         b,
@@ -118,65 +132,24 @@ pub fn bump(a: SumoCarState, b: SumoCarState) -> Option<Bump> {
     })
 }
 
-fn kicked(car: SumoCarState, change: Vec2) -> SumoCarState {
-    let forward = Vec2::from_angle(car.heading);
-    let top = MAX_SPEED.max(car.speed);
-    let speed = (car.speed + change.dot(forward)).clamp(-MAX_REVERSE_SPEED, top);
-    SumoCarState {
-        speed,
-        slide: car.slide + change - forward * (speed - car.speed),
-        ..car
-    }
-}
-
-fn spine(car: SumoCarState) -> (Vec2, Vec2) {
-    let half = Vec2::from_angle(car.heading) * HALF_SPINE;
-    (car.position - half, car.position + half)
-}
-
-fn closest_points((p1, q1): (Vec2, Vec2), (p2, q2): (Vec2, Vec2)) -> (Vec2, Vec2) {
-    let d1 = q1 - p1;
-    let d2 = q2 - p2;
-    let r = p1 - p2;
-    let a = d1.length_squared();
-    let e = d2.length_squared();
-    let b = d1.dot(d2);
-    let c = d1.dot(r);
-    let f = d2.dot(r);
-    let denominator = a * e - b * b;
-    let s = if denominator > f32::EPSILON * a * e {
-        ((b * f - c * e) / denominator).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    let t = (b * s + f) / e;
-    let (s, t) = if t < 0.0 {
-        ((-c / a).clamp(0.0, 1.0), 0.0)
-    } else if t > 1.0 {
-        (((b - c) / a).clamp(0.0, 1.0), 1.0)
-    } else {
-        (s, t)
-    };
-    (p1 + d1 * s, p2 + d2 * t)
-}
-
-fn bump_cars(
+fn bump_wrestlers(
     rollback: Option<Res<Rollback>>,
     mut party_stats: Option<ResMut<PartyStats>>,
-    mut cars: Query<(Entity, &SumoCar, &mut SumoCarState), Without<Interpolated>>,
+    mut wrestlers: Query<(Entity, &SumoWrestler, &mut SumoWrestlerState), Without<Interpolated>>,
     mut touching: Local<Vec<(Entity, Entity)>>,
     mut commands: Commands,
 ) {
-    let mut order: Vec<(PeerId, Entity)> = cars
+    let mut order: Vec<(PeerId, Entity)> = wrestlers
         .iter()
-        .map(|(entity, car, _)| (car.owner, entity))
+        .map(|(entity, wrestler, _)| (wrestler.owner, entity))
         .collect();
     order.sort_unstable();
     let replaying = rollback.is_some();
     let mut now_touching = Vec::new();
     for (i, &(_, first)) in order.iter().enumerate() {
         for &(_, second) in &order[i + 1..] {
-            let Ok([(_, car_a, mut a), (_, car_b, mut b)]) = cars.get_many_mut([first, second])
+            let Ok([(_, a_info, mut a), (_, b_info, mut b)]) =
+                wrestlers.get_many_mut([first, second])
             else {
                 continue;
             };
@@ -193,15 +166,15 @@ fn bump_cars(
             now_touching.push(pair);
             if !replaying && !touching.contains(&pair) {
                 debug!(
-                    "Sumo bump: {} and {} (impact {:.0})",
-                    car_a.name, car_b.name, result.impact
+                    "Sumo clash: {} and {} (impact {:.0})",
+                    a_info.name, b_info.name, result.impact
                 );
-                commands.trigger(SumoCarsBumped {
+                commands.trigger(SumoWrestlersClashed {
                     impact: result.impact,
                     position: result.point,
                 });
                 if let Some(stats) = party_stats.as_deref_mut() {
-                    stats.record_bump(car_a.owner, car_b.owner);
+                    stats.record_bump(a_info.owner, b_info.owner);
                 }
             }
         }
@@ -213,56 +186,56 @@ fn bump_cars(
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::FRAC_PI_2;
+    use std::f32::consts::PI;
 
     use bevy::math::Vec2;
 
-    use super::{SumoCarState, bump};
+    use super::{SumoWrestlerState, bump};
 
     #[test]
-    fn ramming_a_parked_car_sideways_shoves_it_into_a_slide() {
-        let rammer = SumoCarState {
-            position: Vec2::new(-10.0, 0.0),
-            heading: 0.0,
-            speed: 200.0,
-            slide: Vec2::ZERO,
-            dash_remaining: 0.0,
-            dash_cooldown: 0.0,
+    fn clashing_into_a_standing_wrestler_shoves_them_hard() {
+        let rusher = SumoWrestlerState {
+            position: Vec2::new(-12.0, 0.0),
+            facing: 0.0,
+            velocity: Vec2::new(145.0, 0.0),
+            knockback: Vec2::ZERO,
+            charge_remaining: 0.0,
+            charge_cooldown: 0.0,
         };
-        let target = SumoCarState::parked(Vec2::ZERO, FRAC_PI_2);
-        let result = bump(rammer, target).expect("cars overlap");
-        assert!(result.impact > 190.0);
-        assert!(result.b.slide.x > 150.0, "target should slide away hard");
-        assert!(result.a.velocity().x < rammer.speed);
+        let target = SumoWrestlerState::standing(Vec2::ZERO, PI);
+        let result = bump(rusher, target).expect("wrestlers overlap");
+        assert!(result.impact > 140.0);
+        assert!(result.b.knockback.x > 120.0, "target should be shoved back");
+        assert!(result.a.total_velocity().x < rusher.velocity.x);
     }
 
     #[test]
-    fn a_dashing_rammer_shoves_harder_and_takes_less_recoil() {
-        let normal = SumoCarState {
-            position: Vec2::new(-10.0, 0.0),
-            heading: 0.0,
-            speed: 200.0,
-            slide: Vec2::ZERO,
-            dash_remaining: 0.0,
-            dash_cooldown: 0.0,
+    fn a_charging_wrestler_shoves_harder_and_takes_less_recoil() {
+        let normal = SumoWrestlerState {
+            position: Vec2::new(-12.0, 0.0),
+            facing: 0.0,
+            velocity: Vec2::new(145.0, 0.0),
+            knockback: Vec2::ZERO,
+            charge_remaining: 0.0,
+            charge_cooldown: 0.0,
         };
-        let dashing = SumoCarState {
-            dash_remaining: 0.2,
+        let charging = SumoWrestlerState {
+            charge_remaining: 0.2,
             ..normal
         };
-        let target = SumoCarState::parked(Vec2::ZERO, FRAC_PI_2);
+        let target = SumoWrestlerState::standing(Vec2::ZERO, PI);
 
         let normal_hit = bump(normal, target).expect("overlap");
-        let dash_hit = bump(dashing, target).expect("overlap");
+        let charge_hit = bump(charging, target).expect("overlap");
         assert!(
-            dash_hit.b.slide.x > normal_hit.b.slide.x * 1.25,
-            "dashing hit ({:.1}) should shove harder than normal ({:.1})",
-            dash_hit.b.slide.x,
-            normal_hit.b.slide.x
+            charge_hit.b.knockback.x > normal_hit.b.knockback.x * 1.3,
+            "charge hit ({:.1}) should shove harder than normal ({:.1})",
+            charge_hit.b.knockback.x,
+            normal_hit.b.knockback.x
         );
         assert!(
-            dash_hit.a.velocity().x > normal_hit.a.velocity().x,
-            "dashing rammer should keep more forward momentum"
+            charge_hit.a.total_velocity().x > normal_hit.a.total_velocity().x,
+            "charging wrestler should keep more momentum"
         );
     }
 }

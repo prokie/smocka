@@ -1,6 +1,6 @@
-//! Sumo: every player gets a car on the round platform, driving and bumping work on every peer,
-//! pushing a rival off the edge (or letting the shrinking ring claim them) wins the round, and
-//! leaving abandons it cleanly.
+//! Sumo: every player gets a wrestler on the round *dohyō*, moving and clashing work on every
+//! peer, shoving a rival out of the ring (or letting the shrinking ring claim them) wins the
+//! round, and leaving abandons it cleanly.
 
 use std::time::Duration;
 
@@ -10,9 +10,9 @@ use smocka::minigames::Minigame;
 use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::settings::{ChangeSetting, PublishedSettings};
 use smocka::minigames::sumo::ROUNDS_SETTING;
-use smocka::minigames::sumo::car::{SumoCar, SumoCarState};
 use smocka::minigames::sumo::config::{INITIAL_RADIUS, MAX_SPEED, SPAWN_RADIUS};
 use smocka::minigames::sumo::round::{SumoPlatform, SumoRules};
+use smocka::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
 use smocka::party::PartyRules;
 use smocka::session::SessionPhase;
 
@@ -26,19 +26,19 @@ fn joiners(id: PeerId) -> bool {
     !hosts(id)
 }
 
-fn cars(app: &mut TestApp) -> Vec<(PeerId, SumoCarState, bool)> {
+fn wrestlers(app: &mut TestApp) -> Vec<(PeerId, SumoWrestlerState, bool)> {
     app.0
         .world_mut()
-        .query::<(&SumoCar, &SumoCarState, Has<Predicted>)>()
+        .query::<(&SumoWrestler, &SumoWrestlerState, Has<Predicted>)>()
         .iter(app.0.world())
-        .map(|(car, state, predicted)| (car.owner, *state, predicted))
+        .map(|(wrestler, state, predicted)| (wrestler.owner, *state, predicted))
         .collect()
 }
 
-fn car(app: &mut TestApp, is_driver: impl Fn(PeerId) -> bool) -> Option<SumoCarState> {
-    cars(app)
+fn wrestler(app: &mut TestApp, is_player: impl Fn(PeerId) -> bool) -> Option<SumoWrestlerState> {
+    wrestlers(app)
         .into_iter()
-        .find(|(owner, _, _)| is_driver(*owner))
+        .find(|(owner, _, _)| is_player(*owner))
         .map(|(_, state, _)| state)
 }
 
@@ -66,7 +66,7 @@ fn sumo_pair(rules: SumoRules) -> (TestApp, TestApp) {
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut().all(|app| {
             app.phase() == Some(SessionPhase::Playing(Minigame::Sumo))
-                && cars(app).len() == 2
+                && wrestlers(app).len() == 2
                 && platform(app).is_some()
         })
     });
@@ -89,25 +89,25 @@ fn parties_include_sumo_by_default() {
 }
 
 #[test]
-fn every_player_gets_a_car_facing_the_centre_and_joiners_predict_both() {
+fn every_player_gets_a_wrestler_facing_the_centre_and_joiners_predict_both() {
     let (mut host, mut client) = sumo_pair(fast_rules());
     for app in [&mut host, &mut client] {
-        let list = cars(app);
+        let list = wrestlers(app);
         assert_eq!(list.len(), 2);
         for (_, state, _) in &list {
             assert!((state.position.length() - SPAWN_RADIUS).abs() < 1e-2);
             let inward = (-state.position).normalize();
-            assert!(inward.dot(Vec2::from_angle(state.heading)) > 0.99);
+            assert!(inward.dot(Vec2::from_angle(state.facing)) > 0.99);
         }
     }
-    // Drivers predict every car so car-to-car bumps run on the same timeline.
-    for (_, _, predicted) in cars(&mut client) {
+    // Every player predicts every wrestler so belly clashes run on the same timeline.
+    for (_, _, predicted) in wrestlers(&mut client) {
         assert!(predicted);
     }
 }
 
 #[test]
-fn cars_wait_for_the_countdown() {
+fn wrestlers_wait_for_the_countdown() {
     let (mut host, mut client) = sumo_pair(SumoRules {
         countdown: Duration::from_secs(2),
         shrink_delay_override: Some(Duration::from_secs(60)),
@@ -115,12 +115,12 @@ fn cars_wait_for_the_countdown() {
         shrink_duration_override: None,
         rounds_override: Some(1),
     });
-    let start = car(&mut host, joiners).unwrap().position;
+    let start = wrestler(&mut host, joiners).unwrap().position;
 
     hold(&mut client, KeyCode::KeyW);
     update_for(&mut [&mut host, &mut client], Duration::from_millis(600));
     for app in [&mut host, &mut client] {
-        assert_eq!(car(app, joiners).unwrap().position, start);
+        assert_eq!(wrestler(app, joiners).unwrap().position, start);
     }
 
     update_until_within(
@@ -128,16 +128,16 @@ fn cars_wait_for_the_countdown() {
         Duration::from_secs(4),
         |apps| {
             apps.iter_mut()
-                .all(|app| car(app, joiners).is_some_and(|now| now.position != start))
+                .all(|app| wrestler(app, joiners).is_some_and(|now| now.position != start))
         },
     );
 }
 
 #[test]
-fn driving_into_the_other_car_bumps_and_knocks_it_off_the_platform_to_win() {
+fn charging_into_the_other_wrestler_shoves_them_out_of_the_ring_to_win() {
     let (mut host, mut client) = sumo_pair(fast_rules());
-    // Host drives straight across the ring into the stationary joiner and shoves them off.
-    hold(&mut host, KeyCode::KeyW);
+    // Host spawns at (-SPAWN_RADIUS, 0) facing +X; holding D walks right into the joiner.
+    hold(&mut host, KeyCode::KeyD);
     update_until_within(
         &mut [&mut host, &mut client],
         Duration::from_secs(8),
@@ -163,7 +163,7 @@ fn driving_into_the_other_car_bumps_and_knocks_it_off_the_platform_to_win() {
 }
 
 #[test]
-fn shrinking_platform_replicates_and_knocks_out_a_car_left_at_the_rim() {
+fn shrinking_platform_replicates_and_rings_out_a_wrestler_left_at_the_rim() {
     let (mut host, mut client) = sumo_pair(SumoRules {
         countdown: Duration::ZERO,
         shrink_delay_override: Some(Duration::from_millis(50)),
@@ -174,10 +174,10 @@ fn shrinking_platform_replicates_and_knocks_out_a_car_left_at_the_rim() {
     // Park the host safely at the centre while the joiner stays on their rim spawn.
     {
         let world = host.0.world_mut();
-        let mut q = world.query::<(&SumoCar, &mut SumoCarState)>();
-        for (c, mut state) in q.iter_mut(world) {
-            if hosts(c.owner) {
-                *state = SumoCarState::parked(Vec2::ZERO, 0.0);
+        let mut q = world.query::<(&SumoWrestler, &mut SumoWrestlerState)>();
+        for (w, mut state) in q.iter_mut(world) {
+            if hosts(w.owner) {
+                *state = SumoWrestlerState::standing(Vec2::ZERO, 0.0);
             }
         }
     }
@@ -191,7 +191,6 @@ fn shrinking_platform_replicates_and_knocks_out_a_car_left_at_the_rim() {
         },
     );
 
-    // The host survived in the middle while the shrinking ring eliminated the joiner.
     for app in [&mut host, &mut client] {
         let result = app
             .0
@@ -216,7 +215,6 @@ fn the_host_picks_how_many_rounds_sumo_plays_and_joiners_see_it() {
     };
     update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
 
-    // Default is 3 rounds; step it down by 1 to 2 rounds.
     ChangeSetting {
         setting: ROUNDS_SETTING,
         by: -1,
@@ -236,13 +234,13 @@ fn the_host_picks_how_many_rounds_sumo_plays_and_joiners_see_it() {
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut().all(|app| {
             app.phase() == Some(SessionPhase::Playing(Minigame::Sumo))
-                && cars(app).len() == 2
+                && wrestlers(app).len() == 2
                 && platform(app).is_some_and(|p| p.total_rounds == 2 && p.round == 1)
         })
     });
 
-    // Host knocks the joiner off in Round 1 -> advances to Round 2 rather than ending.
-    hold(&mut host, KeyCode::KeyW);
+    // In Round 1 host spawns on the left (-X) and walks right (D) to ring out the joiner.
+    hold(&mut host, KeyCode::KeyD);
     update_until_within(
         &mut [&mut host, &mut client],
         Duration::from_secs(8),
@@ -250,12 +248,17 @@ fn the_host_picks_how_many_rounds_sumo_plays_and_joiners_see_it() {
             apps.iter_mut().all(|app| {
                 app.phase() == Some(SessionPhase::Playing(Minigame::Sumo))
                     && platform(app).is_some_and(|p| p.round == 2)
-                    && cars(app).len() == 2
+                    && wrestlers(app).len() == 2
             })
         },
     );
 
-    // Host keeps driving and knocks the joiner off again in Round 2 -> match ends with 2 wins.
+    // Round 2 swaps spawn sides: host is now on the right (+X), so hold A to push left.
+    host.0
+        .world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::KeyD);
+    hold(&mut host, KeyCode::KeyA);
     update_until_within(
         &mut [&mut host, &mut client],
         Duration::from_secs(8),
@@ -281,7 +284,7 @@ fn the_host_picks_how_many_rounds_sumo_plays_and_joiners_see_it() {
 }
 
 #[test]
-fn a_joiner_fires_ram_dash_past_top_speed_and_enters_cooldown_on_every_peer() {
+fn a_joiner_launches_sumo_charge_past_top_speed_and_enters_cooldown_on_every_peer() {
     let (mut host, mut client) = sumo_pair(fast_rules());
     hold(&mut client, KeyCode::Space);
     update_until_within(
@@ -289,8 +292,10 @@ fn a_joiner_fires_ram_dash_past_top_speed_and_enters_cooldown_on_every_peer() {
         Duration::from_secs(2),
         |apps| {
             apps.iter_mut().all(|app| {
-                car(app, joiners).is_some_and(|state| {
-                    state.is_dashing() && state.speed > MAX_SPEED && state.dash_cooldown > 0.0
+                wrestler(app, joiners).is_some_and(|state| {
+                    state.is_charging()
+                        && state.velocity.length() > MAX_SPEED
+                        && state.charge_cooldown > 0.0
                 })
             })
         },

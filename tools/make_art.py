@@ -1151,71 +1151,56 @@ def sumo_circle(x: float, z: float, radius: float, y: float = 0.0) -> list[tuple
     return [sumo_project((x + radius * math.cos(a), y, z + radius * math.sin(a)))[:2] for a in turns]
 
 
-def draw_sumo_rammer_3d(
+SUMO_SKIN: Final[RGBA] = (242, 196, 163, 255)
+SUMO_HAIR: Final[RGBA] = (26, 26, 34, 255)
+
+
+def draw_sumo_wrestler_3d(
     canvas: Canvas,
     pos: tuple[float, float],
     heading: float,
     tint: tuple[float, float, float],
 ) -> None:
-    """A chunky 3D-projected armored Sumo rammer with cab, windshield, tires, and steel plow."""
+    """A chunky 3D-projected sumo wrestler (rikishi) with mawashi belt and chonmage topknot."""
     cx, cz = pos
     fx, fz = math.cos(heading), -math.sin(heading)
     rx, rz = -fz, fx
+    mawashi: RGBA = (*(max(0, min(255, round(c * 255))) for c in tint), 255)
 
-    def world(lx: float, ly: float, lz: float) -> tuple[float, float]:
-        wx = cx + fx * lx + rx * lz
-        wz = cz + fz * lx + rz * lz
-        return sumo_project((wx, ly, wz))[:2]
+    def pt(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
+        return sumo_project((cx + fx * lx + rx * lz, ly, cz + fz * lx + rz * lz))
 
-    def box(
-        x0: float, x1: float, y0: float, y1: float, z0: float, z1: float,
-        top: RGBA, side: RGBA, front: RGBA,
-    ) -> None:
-        faces = [
-            ([(x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0)], side),
-            ([(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)], side),
-            ([(x1, y0, z0), (x1, y0, z1), (x1, y1, z1), (x1, y1, z0)], front),
-            ([(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)], front),
-            ([(x0, y1, z0), (x1, y1, z0), (x1, y1, z1), (x0, y1, z1)], top),
-        ]
-        # Draw faces back-to-front by average distance to camera.
-        def depth(pts: list[Vec3]) -> float:
-            total = 0.0
-            for lx, ly, lz in pts:
-                wx = cx + fx * lx + rx * lz
-                wz = cz + fz * lx + rz * lz
-                total += (wx - SUMO_EYE[0]) ** 2 + (ly - SUMO_EYE[1]) ** 2 + (wz - SUMO_EYE[2]) ** 2
-            return total / len(pts)
-
-        for pts, color in sorted(faces, key=lambda item: depth(item[0]), reverse=True):
-            canvas.polygon([world(*p) for p in pts], color, OUTLINE, 1.3)
+    def ball(lx: float, ly: float, lz: float, radius: float, color: RGBA, width: float = 1.4) -> None:
+        sx, sy, sc = pt(lx, ly, lz)
+        r = radius * sc
+        canvas.ellipse(sx - r, sy - r, sx + r, sy + r, color, OUTLINE, width)
 
     # Ground shadow.
-    canvas.polygon(sumo_circle(cx, cz, 0.72, 0.02), (48, 38, 32, 165))
+    canvas.polygon(sumo_circle(cx, cz, 0.92, 0.02), (48, 38, 32, 165))
 
-    def shade(factor: float) -> RGBA:
-        return (*(max(0, min(255, round(c * 255 * factor))) for c in tint), 255)
+    # Stout legs.
+    for lz in (-0.34, 0.34):
+        ball(-0.04, 0.28, lz, 0.26, SUMO_SKIN, 1.3)
 
-    # Bigger-than-life for thumbnail readability.
-    s = 1.45
-    # Chunky tires peeking out at the sides.
-    for wx in (-0.28 * s, 0.24 * s):
-        for wz in (-0.27 * s, 0.27 * s):
-            box(wx - 0.13 * s, wx + 0.13 * s, 0.0, 0.24 * s, wz - 0.06 * s, wz + 0.06 * s,
-                (48, 48, 58, 255), (34, 34, 42, 255), (38, 38, 48, 255))
-    # Armored hull.
-    box(-0.38 * s, 0.34 * s, 0.08 * s, 0.33 * s, -0.24 * s, 0.24 * s,
-        shade(1.0), shade(0.76), shade(0.84))
-    # Raised cab & windshield.
-    box(-0.22 * s, 0.12 * s, 0.32 * s, 0.50 * s, -0.17 * s, 0.17 * s,
-        shade(0.88), shade(0.68), SUMO_WINDSHIELD)
-    # Heavy steel bull-bar plow on the nose (+X).
-    box(0.34 * s, 0.44 * s, 0.08 * s, 0.28 * s, -0.31 * s, 0.31 * s,
-        SUMO_STEEL, (132, 140, 156, 255), (168, 176, 192, 255))
+    # Big round belly / torso and player-colored mawashi belt ring.
+    ball(0.0, 0.80, 0.0, 0.72, SUMO_SKIN, 1.8)
+    canvas.polygon(sumo_circle(cx, cz, 0.74, 0.64), mawashi, OUTLINE, 1.6)
+    # Front sagari flap or back musubi knot peek.
+    ball(0.62, 0.56, 0.0, 0.19, mawashi, 1.3)
+
+    # Outstretched arms thrusting forward.
+    for lz in (-0.72, 0.72):
+        ball(0.32, 0.95, lz, 0.24, SUMO_SKIN, 1.3)
+
+    # Round head, hair cap, player-colored headband, and chonmage topknot.
+    ball(0.08, 1.48, 0.0, 0.38, SUMO_SKIN, 1.6)
+    ball(-0.04, 1.56, 0.0, 0.36, SUMO_HAIR, 1.2)
+    canvas.polygon(sumo_circle(cx + fx * 0.06, cz + fz * 0.06, 0.37, 1.62), mawashi, OUTLINE, 1.2)
+    ball(0.04, 1.96, 0.0, 0.17, SUMO_HAIR, 1.3)
 
 
 def draw_sumo_thumbnail() -> None:
-    """3D-projected diorama thumbnail of four chunky armored rammers clashing on the dohyō."""
+    """3D-projected diorama thumbnail of four chunky sumo wrestlers clashing on the dohyō."""
     folder = ASSETS / "sumo"
     folder.mkdir(parents=True, exist_ok=True)
     canvas = Canvas(VIEW_W, VIEW_H, SUMO_BACKDROP, supersample=2)
@@ -1268,7 +1253,7 @@ def draw_sumo_thumbnail() -> None:
         ((2.2, 4.1), 1.92, PLAYER_TINTS[3]),      # yellow (front)
     ]
     for pos, heading, tint in sorted(rammers, key=lambda r: r[0][1]):
-        draw_sumo_rammer_3d(canvas, pos, heading, tint)
+        draw_sumo_wrestler_3d(canvas, pos, heading, tint)
 
     # Clashing bump starburst between blue and red near centre.
     sx, sy, ss = sumo_project((0.0, 0.42, 0.0))

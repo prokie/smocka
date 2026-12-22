@@ -318,11 +318,23 @@ def minigame_sounds() -> dict[str, Signal]:
 
 def sumo_sounds() -> dict[str, Signal]:
     return {
-        # Punchy low-end Ram Dash roar: bass thump + rising turbo whoosh.
+        # Sumo charge (tachiai): deep resonant taiko stomp + forceful rush whoosh.
         "dash": mix(
-            scaled(0.75, noise(0.24, 0.075, smoothing=0.72, seed=31)),
-            tone(125.0, 0.22, 0.08, BRIGHT, glide=2.1, bright_decay=0.05),
-            scaled(0.55, tone(250.0, 0.16, 0.055, SOFT, glide=1.7)),
+            scaled(0.85, tone(92.0, 0.30, 0.11, SOFT, glide=0.58, bright_decay=0.04)),
+            scaled(0.55, noise(0.24, 0.08, smoothing=0.68, seed=31)),
+            scaled(0.35, tone(185.0, 0.16, 0.05, BRIGHT, glide=1.35, bright_decay=0.025)),
+        ),
+        # Belly clash (tsuppari): meaty low thump + crisp palm-slap crack.
+        "clash": mix(
+            scaled(0.90, tone(115.0, 0.20, 0.065, SOFT, glide=0.52, bright_decay=0.02)),
+            scaled(0.70, noise(0.08, 0.022, smoothing=0.35, seed=32)),
+            scaled(0.45, tone(420.0, 0.06, 0.018, BRIGHT, glide=0.65, bright_decay=0.01)),
+        ),
+        # Ring-out: crisp hyoshigi wood clack + deep falling gong thud.
+        "ring_out": mix(
+            scaled(0.65, tone(1520.0, 0.09, 0.025, BRIGHT, glide=0.92, bright_decay=0.015)),
+            at(0.05, scaled(0.75, tone(110.0, 0.52, 0.20, WARM_CHORD, glide=0.55, bright_decay=0.09))),
+            at(0.05, scaled(0.40, noise(0.18, 0.06, smoothing=0.78, seed=33))),
         ),
     }
 

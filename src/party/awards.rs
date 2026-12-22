@@ -205,9 +205,9 @@ impl PartyStats {
             candidates.push(award("Power Hungry", format!("{count} pickups"), player));
         }
 
-        // 7. Ram Rod: most Sumo ram dashes (at least 4).
+        // 7. Yokozuna: most Sumo charges (at least 4).
         if let Some((player, dashes)) = best_by(&sorted, |p| stats_of(p).sumo_dashes, 4) {
-            candidates.push(award("Ram Rod", format!("{dashes} ram dashes"), player));
+            candidates.push(award("Yokozuna", format!("{dashes} sumo charges"), player));
         }
 
         // 8. Crash Test Dummy: hit most by Dodge's hazards (at least 3 times).

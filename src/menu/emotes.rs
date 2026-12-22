@@ -43,7 +43,7 @@ use crate::minigames::shooter3d::body::{Health, Shooter};
 use crate::minigames::shooter3d::config::PLAYER_HEIGHT;
 use crate::minigames::shooter3d::spectate::Viewpoint;
 use crate::minigames::shootout::gunner::Gunner;
-use crate::minigames::sumo::car::SumoCar;
+use crate::minigames::sumo::wrestler::SumoWrestler;
 use crate::minigames::two_player_pong::paddles::Paddle as PongPaddle;
 use crate::players::player_color;
 use crate::session::SessionPhase;
@@ -106,6 +106,10 @@ const HEAD_BUBBLE_DISTANCE: f32 = 7.0;
 const SHOOTER_BUBBLE_HEIGHT: f32 = PLAYER_HEIGHT * 0.5 + 0.45;
 /// How high above a dodger's feet it is, clear of its name and hearts.
 const DODGER_BUBBLE_HEIGHT: f32 = dodge::config::PLAYER_HEIGHT + 1.3;
+/// How high above a Sumo wrestler's feet the bubble sits, clear of its topknot and name tag.
+const SUMO_BUBBLE_HEIGHT: f32 = 1.65;
+/// How high above a 3D Racing car the bubble sits.
+const RACING_BUBBLE_HEIGHT: f32 = 0.95;
 
 /// Where the emote feed starts from the top, and where it does in 3D Shooter: below the kill feed.
 const FEED_TOP: Val = Val::Px(56.0);
@@ -359,9 +363,7 @@ pub(super) fn send_emote_on_input(
 #[derive(SystemParam)]
 pub(super) struct MinigameTargets<'w, 's> {
     bubbles: Query<'w, 's, (Entity, &'static WorldEmoteBubble)>,
-    cars: Query<'w, 's, (Entity, &'static Car, &'static Transform), With<Sprite>>,
     gunners: Query<'w, 's, (Entity, &'static Gunner, &'static Transform), With<Sprite>>,
-    sumo_cars: Query<'w, 's, (Entity, &'static SumoCar, &'static Transform), With<Sprite>>,
     pong_paddles: Query<'w, 's, (Entity, &'static PongPaddle, &'static Transform), With<Sprite>>,
     royale_paddles:
         Query<'w, 's, (Entity, &'static RoyalePaddle, &'static Transform), With<Sprite>>,
@@ -380,18 +382,8 @@ pub(super) struct MinigameTargets<'w, 's> {
 
 impl MinigameTargets<'_, '_> {
     fn find(&self, player: PeerId) -> Option<(Entity, Vec2)> {
-        for (entity, car, transform) in &self.cars {
-            if car.owner == player {
-                return Some((entity, transform.translation.truncate()));
-            }
-        }
         for (entity, gunner, transform) in &self.gunners {
             if gunner.owner == player {
-                return Some((entity, transform.translation.truncate()));
-            }
-        }
-        for (entity, car, transform) in &self.sumo_cars {
-            if car.owner == player {
                 return Some((entity, transform.translation.truncate()));
             }
         }
@@ -430,6 +422,8 @@ pub(super) struct HeadBubbles<'w, 's> {
         ),
     >,
     dodgers: Query<'w, 's, (Entity, &'static Dodger, &'static Transform)>,
+    sumo_wrestlers: Query<'w, 's, (Entity, &'static SumoWrestler, &'static Transform)>,
+    racing_cars: Query<'w, 's, (Entity, &'static Car, &'static Transform)>,
     existing: Query<'w, 's, (Entity, &'static HeadEmoteBubble)>,
     meshes: Option<ResMut<'w, Assets<Mesh>>>,
     materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
@@ -452,7 +446,19 @@ impl HeadBubbles<'_, '_> {
                 .find(|(_, dodger, _)| dodger.owner == player)
                 .map(|(entity, _, at)| (entity, at.translation, DODGER_BUBBLE_HEIGHT))
         };
-        shooter.or_else(dodger)
+        let wrestler = || {
+            self.sumo_wrestlers
+                .iter()
+                .find(|(_, wrestler, _)| wrestler.owner == player)
+                .map(|(entity, _, at)| (entity, at.translation, SUMO_BUBBLE_HEIGHT))
+        };
+        let car = || {
+            self.racing_cars
+                .iter()
+                .find(|(_, car, _)| car.owner == player)
+                .map(|(entity, _, at)| (entity, at.translation, RACING_BUBBLE_HEIGHT))
+        };
+        shooter.or_else(dodger).or_else(wrestler).or_else(car)
     }
 
     /// Pop `icon` over `player`'s head in the minigame played in `phase`, replacing the last one.

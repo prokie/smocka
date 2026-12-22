@@ -1,5 +1,5 @@
-//! Round lifecycle for Sumo: countdown, the shrinking circular platform, eliminating cars that
-//! fall off the edge, advancing across multiple rounds, and finishing with match standings.
+//! Round lifecycle for Sumo: countdown, the shrinking circular *dohyō*, eliminating wrestlers
+//! forced past the *tawara* edge, advancing across multiple rounds, and finishing with standings.
 
 use std::time::Duration;
 
@@ -8,10 +8,10 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::car::{SumoCar, SumoCarState, spawn_car_for, spawn_pose};
 use super::config::{
     INITIAL_RADIUS, MIN_RADIUS, ROUND_COUNTDOWN, ROUND_PAUSE, shrink_delay, shrink_duration,
 };
+use super::wrestler::{SumoWrestler, SumoWrestlerState, spawn_pose, spawn_wrestler_for};
 use super::{PHASE, ROUNDS_SETTING, SHRINK_DELAY_SETTING, SHRINK_SPEED_SETTING, SumoSystems};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
@@ -55,10 +55,10 @@ pub struct SumoScore {
     pub wins: u32,
 }
 
-/// The round platform and multi-round status, replicated from the host to every peer.
+/// The round *dohyō* and multi-round status, replicated from the host to every peer.
 #[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct SumoPlatform {
-    /// Current safe radius from `(0, 0)`, in world units. Cars past this fall off.
+    /// Current safe radius from `(0, 0)`, in world units. Wrestlers past this are ringed out.
     pub radius: f32,
     /// Whether the platform has begun shrinking this round.
     pub shrinking: bool,
@@ -107,7 +107,7 @@ impl SumoPlatform {
         self.radius = INITIAL_RADIUS + (MIN_RADIUS - INITIAL_RADIUS) * t;
     }
 
-    /// Whether a car centred at `position` has fallen off the platform.
+    /// Whether a wrestler centred at `position` has stepped out of the ring.
     pub fn is_outside(&self, position: Vec2) -> bool {
         position.length() > self.radius
     }
@@ -128,7 +128,7 @@ pub struct RoundTally {
 /// Host only: tracks eliminations in the current round and cumulative round wins across the match.
 #[derive(Resource, Debug, Default)]
 pub struct SumoDirector {
-    eliminated: Vec<(SumoCar, Tick)>,
+    eliminated: Vec<(SumoWrestler, Tick)>,
     tallies: Vec<RoundTally>,
     pause_remaining: Option<f32>,
     rounds_finished: u32,
@@ -136,11 +136,11 @@ pub struct SumoDirector {
 }
 
 impl SumoDirector {
-    pub fn record_elimination(&mut self, car: SumoCar, tick: Tick) {
-        self.eliminated.push((car, tick));
+    pub fn record_elimination(&mut self, wrestler: SumoWrestler, tick: Tick) {
+        self.eliminated.push((wrestler, tick));
     }
 
-    fn record_round(&mut self, survivors: &[SumoCar]) {
+    fn record_round(&mut self, survivors: &[SumoWrestler]) {
         let round_places = sumo_placements(survivors, &self.eliminated);
         let total = round_places.len() as u32;
         for placement in &round_places {
@@ -194,7 +194,11 @@ impl Plugin for SumoRoundPlugin {
         });
         app.add_systems(
             FixedUpdate,
-            (shrink_platform, eliminate_fallen_cars, end_or_advance_round)
+            (
+                shrink_platform,
+                eliminate_fallen_wrestlers,
+                end_or_advance_round,
+            )
                 .chain()
                 .in_set(SumoSystems::Finish)
                 .run_if(is_host)
@@ -273,14 +277,14 @@ fn shrink_platform(
     let was_shrinking = round.1.shrinking;
     round.1.advance(time.delta_secs(), delay, duration);
     if !was_shrinking && round.1.shrinking {
-        info!("Sumo platform is shrinking (round {})", round.1.round);
+        info!("Sumo ring is shrinking (round {})", round.1.round);
     }
 }
 
-fn eliminate_fallen_cars(
+fn eliminate_fallen_wrestlers(
     timeline: Res<LocalTimeline>,
     platform: Single<&SumoPlatform>,
-    cars: Query<(Entity, &SumoCar, &SumoCarState)>,
+    wrestlers: Query<(Entity, &SumoWrestler, &SumoWrestlerState)>,
     mut director: ResMut<SumoDirector>,
     mut commands: Commands,
 ) {
@@ -288,19 +292,19 @@ fn eliminate_fallen_cars(
         return;
     }
     let tick = timeline.tick();
-    for (entity, car, state) in &cars {
+    for (entity, wrestler, state) in &wrestlers {
         if platform.is_outside(state.position) {
             info!(
-                "{} ({:?}) fell off the Sumo platform on tick {}",
-                car.name, car.owner, tick.0
+                "{} ({:?}) was ringed out on tick {}",
+                wrestler.name, wrestler.owner, tick.0
             );
-            director.record_elimination(car.clone(), tick);
+            director.record_elimination(wrestler.clone(), tick);
             commands.entity(entity).despawn();
         }
     }
 }
 
-type ActiveCar = (&'static SumoCar, &'static mut SumoCarState);
+type ActiveWrestler = (&'static SumoWrestler, &'static mut SumoWrestlerState);
 
 #[derive(SystemParam)]
 struct RoundTiming<'w> {
@@ -315,7 +319,7 @@ fn end_or_advance_round(
     participants: Single<&Participants>,
     players: Query<(&Player, &ControlledBy)>,
     mut round: Single<(&mut StartTick, &mut SumoPlatform)>,
-    mut cars: Query<ActiveCar>,
+    mut wrestlers: Query<ActiveWrestler>,
     mut director: ResMut<SumoDirector>,
     mut commands: Commands,
 ) {
@@ -344,14 +348,14 @@ fn end_or_advance_round(
             &timing,
             &active_players,
             (start_tick, platform),
-            &mut cars,
+            &mut wrestlers,
             &mut director,
             &mut commands,
         );
         return;
     }
 
-    let survivors: Vec<SumoCar> = cars.iter().map(|(car, _)| car.clone()).collect();
+    let survivors: Vec<SumoWrestler> = wrestlers.iter().map(|(w, _)| w.clone()).collect();
     if survivors.len() >= 2 {
         return;
     }
@@ -360,9 +364,9 @@ fn end_or_advance_round(
         if director.rounds_finished == 0 {
             director.over = true;
             match survivors.first() {
-                Some(car) => info!(
+                Some(wrestler) => info!(
                     "Abandoning Sumo: every other player left, leaving {} ({:?}) alone",
-                    car.name, car.owner
+                    wrestler.name, wrestler.owner
                 ),
                 None => info!("Abandoning Sumo: every player has left"),
             }
@@ -421,7 +425,7 @@ fn begin_next_round(
     timing: &RoundTiming,
     active_players: &[(&Player, &ControlledBy)],
     (start_tick, platform): (&mut StartTick, &mut SumoPlatform),
-    cars: &mut Query<ActiveCar>,
+    wrestlers: &mut Query<ActiveWrestler>,
     director: &mut SumoDirector,
     commands: &mut Commands,
 ) {
@@ -435,16 +439,19 @@ fn begin_next_round(
     let countdown = timing.rules.countdown.min(ROUND_COUNTDOWN);
     *start_tick = StartTick::after(timing.timeline.tick(), countdown, timing.fixed.timestep());
 
-    let drivers: Vec<PeerId> = active_players.iter().map(|(player, _)| player.id).collect();
+    let predictors: Vec<PeerId> = active_players.iter().map(|(player, _)| player.id).collect();
     let total = active_players.len();
     let rotation = (platform.round as usize).saturating_sub(1);
 
     for (slot, &(player, link)) in active_players.iter().enumerate() {
-        let (position, heading) = spawn_pose((slot + rotation) % total, total);
-        if let Some((_, mut state)) = cars.iter_mut().find(|(car, _)| car.owner == player.id) {
-            *state = SumoCarState::parked(position, heading);
+        let (position, facing) = spawn_pose((slot + rotation) % total, total);
+        if let Some((_, mut state)) = wrestlers
+            .iter_mut()
+            .find(|(wrestler, _)| wrestler.owner == player.id)
+        {
+            *state = SumoWrestlerState::standing(position, facing);
         } else {
-            spawn_car_for(commands, player, link, &drivers, position, heading);
+            spawn_wrestler_for(commands, player, link, &predictors, position, facing);
         }
     }
     info!(
@@ -454,32 +461,35 @@ fn begin_next_round(
 }
 
 /// Banner shown between rounds announcing who took `round`.
-pub fn round_winner_note(round: u32, survivors: &[SumoCar]) -> String {
+pub fn round_winner_note(round: u32, survivors: &[SumoWrestler]) -> String {
     match survivors {
         [winner] => format!("{} wins Round {round}!", winner.name),
         _ => format!("Round {round}: Double ring-out!"),
     }
 }
 
-/// Placements for a single-round Sumo game: any survivor takes 1st, followed by eliminated cars in
-/// reverse order of elimination. Cars knocked off on the same tick share a place.
-pub fn sumo_placements(survivors: &[SumoCar], eliminated: &[(SumoCar, Tick)]) -> Vec<Placement> {
+/// Placements for a single-round Sumo game: any survivor takes 1st, followed by eliminated
+/// wrestlers in reverse order of elimination. Same-tick ring-outs share a place.
+pub fn sumo_placements(
+    survivors: &[SumoWrestler],
+    eliminated: &[(SumoWrestler, Tick)],
+) -> Vec<Placement> {
     let mut placements = Vec::with_capacity(survivors.len() + eliminated.len());
-    for car in survivors {
-        placements.push(placement(car, 1, "last car on the ring"));
+    for wrestler in survivors {
+        placements.push(placement(wrestler, 1, "last wrestler in the ring"));
     }
 
-    let mut ordered: Vec<&(SumoCar, Tick)> = eliminated.iter().collect();
+    let mut ordered: Vec<&(SumoWrestler, Tick)> = eliminated.iter().collect();
     ordered.sort_by_key(|a| std::cmp::Reverse(a.1));
 
     let mut place = placements.len() as u32 + 1;
     let mut last_tick: Option<Tick> = None;
-    for (index, (car, tick)) in ordered.iter().enumerate() {
+    for (index, (wrestler, tick)) in ordered.iter().enumerate() {
         if last_tick != Some(*tick) {
             place = (survivors.len() + index) as u32 + 1;
             last_tick = Some(*tick);
         }
-        placements.push(placement(car, place, "knocked off"));
+        placements.push(placement(wrestler, place, "ring-out"));
     }
     placements
 }
@@ -515,11 +525,11 @@ pub fn match_placements(tallies: &[RoundTally]) -> Vec<Placement> {
     placements
 }
 
-fn placement(car: &SumoCar, place: u32, note: &str) -> Placement {
+fn placement(wrestler: &SumoWrestler, place: u32, note: &str) -> Placement {
     Placement {
-        player: car.owner,
-        name: car.name.clone(),
-        color: car.color,
+        player: wrestler.owner,
+        name: wrestler.name.clone(),
+        color: wrestler.color,
         place,
         note: note.into(),
     }
@@ -527,7 +537,7 @@ fn placement(car: &SumoCar, place: u32, note: &str) -> Placement {
 
 pub fn sumo_summary(survivors: usize) -> String {
     if survivors == 1 {
-        "Last car standing".into()
+        "Last wrestler standing".into()
     } else {
         "Double ring-out!".into()
     }
@@ -541,13 +551,13 @@ mod tests {
     use lightyear::prelude::{PeerId, Tick};
 
     use super::{
-        RoundTally, SumoCar, SumoPlatform, match_placements, round_winner_note, sumo_placements,
-        sumo_summary,
+        RoundTally, SumoPlatform, SumoWrestler, match_placements, round_winner_note,
+        sumo_placements, sumo_summary,
     };
     use crate::minigames::sumo::config::{INITIAL_RADIUS, MIN_RADIUS};
 
-    fn car(id: u64, name: &str) -> SumoCar {
-        SumoCar {
+    fn wrestler(id: u64, name: &str) -> SumoWrestler {
+        SumoWrestler {
             owner: PeerId::Netcode(id),
             name: name.into(),
             color: id as u8,
@@ -576,10 +586,10 @@ mod tests {
     }
 
     #[test]
-    fn last_car_wins_and_same_tick_ring_outs_tie() {
-        let a = car(1, "Ada");
-        let b = car(2, "Bo");
-        let c = car(3, "Cy");
+    fn last_wrestler_wins_and_same_tick_ring_outs_tie() {
+        let a = wrestler(1, "Ada");
+        let b = wrestler(2, "Bo");
+        let c = wrestler(3, "Cy");
 
         let placements = sumo_placements(std::slice::from_ref(&a), &[(b, Tick(10)), (c, Tick(10))]);
         assert_eq!(placements.len(), 3);
@@ -589,7 +599,7 @@ mod tests {
         );
         assert_eq!(placements[1].place, 2);
         assert_eq!(placements[2].place, 2);
-        assert_eq!(sumo_summary(1), "Last car standing");
+        assert_eq!(sumo_summary(1), "Last wrestler standing");
         assert_eq!(sumo_summary(0), "Double ring-out!");
         assert_eq!(round_winner_note(1, &[a]), "Ada wins Round 1!");
         assert_eq!(round_winner_note(2, &[]), "Round 2: Double ring-out!");

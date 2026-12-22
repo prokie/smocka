@@ -1,14 +1,14 @@
-//! Sumo's screen-space HUD: projected name and Ram Dash charge bars over every 3D car, the
+//! Sumo's screen-space HUD: projected name and Sumo Charge bars over every 3D wrestler, the
 //! `"RING SHRINKING!"` banner, and the multi-round HUD.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 
-use super::{CAMERA_EYE, CAR_TOP_HEIGHT, CarVisual};
+use super::{CAMERA_EYE, WRESTLER_TOP_HEIGHT, WrestlerVisual};
 use crate::camera::GameplayCamera;
 use crate::minigames::sumo::PHASE;
-use crate::minigames::sumo::car::{SumoCar, SumoCarState};
 use crate::minigames::sumo::round::SumoPlatform;
+use crate::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::players::player_color;
 
 const HUD_MARGIN: f32 = 16.0;
@@ -24,7 +24,7 @@ const ROUND_NOTE_FONT_SIZE: f32 = 34.0;
 const ROUND_NOTE_TOP_MARGIN: f32 = 58.0;
 const ROUND_NOTE_COLOR: Color = Color::srgba(1.0, 0.88, 0.35, 0.98);
 
-const TAG_HEIGHT: f32 = CAR_TOP_HEIGHT + 0.34;
+const TAG_HEIGHT: f32 = WRESTLER_TOP_HEIGHT + 0.34;
 const TAG_WIDTH: f32 = 160.0;
 const TAG_BACKGROUND: Color = Color::srgba(0.06, 0.07, 0.13, 0.62);
 const CHARGE_BAR_WIDTH: f32 = 44.0;
@@ -50,8 +50,8 @@ struct RoundHud;
 struct ScoresHud;
 
 #[derive(Component)]
-struct CarTag {
-    car: Entity,
+struct WrestlerTag {
+    wrestler: Entity,
     charge_fill: Entity,
 }
 
@@ -59,7 +59,7 @@ struct CarTag {
 struct Tagged;
 
 #[derive(Component)]
-struct DashChargeFill;
+struct ChargeFill;
 
 /// Local-only HUD plugin added by [`SumoVisualsPlugin`](super::SumoVisualsPlugin).
 pub(super) struct HudPlugin;
@@ -69,11 +69,11 @@ impl Plugin for HudPlugin {
         app.add_systems(OnEnter(PHASE), (spawn_shrink_banner, spawn_round_hud));
         app.add_systems(
             Update,
-            (attach_car_tags, update_shrink_banner, update_round_hud).run_if(in_state(PHASE)),
+            (attach_wrestler_tags, update_shrink_banner, update_round_hud).run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
-            follow_cars
+            follow_wrestlers
                 .after(TransformSystems::Propagate)
                 .run_if(in_state(PHASE)),
         );
@@ -165,15 +165,15 @@ fn spawn_round_hud(mut commands: Commands) {
     ));
 }
 
-type NewCars<'w, 's> =
-    Query<'w, 's, (Entity, &'static SumoCar), (With<CarVisual>, Without<Tagged>)>;
+type NewWrestlers<'w, 's> =
+    Query<'w, 's, (Entity, &'static SumoWrestler), (With<WrestlerVisual>, Without<Tagged>)>;
 
-fn attach_car_tags(cars: NewCars, mut commands: Commands) {
-    for (entity, car) in &cars {
+fn attach_wrestler_tags(wrestlers: NewWrestlers, mut commands: Commands) {
+    for (entity, wrestler) in &wrestlers {
         commands.entity(entity).insert(Tagged);
         let charge_fill = commands
             .spawn((
-                DashChargeFill,
+                ChargeFill,
                 Pickable::IGNORE,
                 Node {
                     width: percent(100.0),
@@ -187,8 +187,8 @@ fn attach_car_tags(cars: NewCars, mut commands: Commands) {
 
         commands
             .spawn((
-                CarTag {
-                    car: entity,
+                WrestlerTag {
+                    wrestler: entity,
                     charge_fill,
                 },
                 DespawnOnExit(PHASE),
@@ -217,12 +217,12 @@ fn attach_car_tags(cars: NewCars, mut commands: Commands) {
                 .with_children(|pill| {
                     pill.spawn((
                         Pickable::IGNORE,
-                        Text::new(car.name.clone()),
+                        Text::new(wrestler.name.clone()),
                         TextFont {
                             font_size: FontSize::Px(13.0),
                             ..default()
                         },
-                        TextColor(player_color(car.color)),
+                        TextColor(player_color(wrestler.color)),
                     ));
                     pill.spawn((
                         Pickable::IGNORE,
@@ -240,20 +240,20 @@ fn attach_car_tags(cars: NewCars, mut commands: Commands) {
     }
 }
 
-type CarTagParts = (
+type WrestlerTagParts = (
     Entity,
-    &'static CarTag,
+    &'static WrestlerTag,
     &'static mut Node,
     &'static mut Visibility,
     &'static mut ZIndex,
 );
 type ChargeFillParts = (&'static mut Node, &'static mut BackgroundColor);
-type ChargeFillFilter = (With<DashChargeFill>, Without<CarTag>);
+type ChargeFillFilter = (With<ChargeFill>, Without<WrestlerTag>);
 
-fn follow_cars(
+fn follow_wrestlers(
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
-    cars: Query<(&GlobalTransform, &SumoCarState), With<SumoCar>>,
-    mut tags: Query<CarTagParts>,
+    wrestlers: Query<(&GlobalTransform, &SumoWrestlerState), With<SumoWrestler>>,
+    mut tags: Query<WrestlerTagParts>,
     mut fills: Query<ChargeFillParts, ChargeFillFilter>,
     mut commands: Commands,
 ) {
@@ -262,11 +262,11 @@ fn follow_cars(
     };
     let (camera, camera_transform) = *camera;
     for (entity, tag, mut node, mut visibility, mut z_index) in &mut tags {
-        let Ok((car_transform, state)) = cars.get(tag.car) else {
+        let Ok((wrestler_transform, state)) = wrestlers.get(tag.wrestler) else {
             commands.entity(entity).despawn();
             continue;
         };
-        let pos = car_transform.translation();
+        let pos = wrestler_transform.translation();
         let Ok(viewport) = camera.world_to_viewport(camera_transform, pos + Vec3::Y * TAG_HEIGHT)
         else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -278,15 +278,15 @@ fn follow_cars(
         z_index.set_if_neq(ZIndex(-(CAMERA_EYE.distance(pos) * 10.0) as i32));
 
         if let Ok((mut fill_node, mut fill_color)) = fills.get_mut(tag.charge_fill) {
-            let fraction = if state.is_dashing() {
+            let fraction = if state.is_charging() {
                 1.0
             } else {
-                state.dash_charge()
+                state.charge_ready_fraction()
             };
             fill_node.width = percent((fraction * 100.0).clamp(0.0, 100.0));
-            let color = if state.is_dashing() {
+            let color = if state.is_charging() {
                 CHARGE_BAR_ACTIVE_COLOR
-            } else if state.dash_cooldown <= 0.0 {
+            } else if state.charge_cooldown <= 0.0 {
                 CHARGE_BAR_READY_COLOR
             } else {
                 CHARGE_BAR_CHARGING_COLOR

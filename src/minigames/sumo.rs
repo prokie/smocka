@@ -1,13 +1,14 @@
-//! Sumo: racing's car-bump physics on a round platform that shrinks over time. Every player drives
-//! a car and tries to shove the others off the edge; the last car still on the platform wins.
+//! Sumo: real sumo wrestling on a shrinking *dohyō*. Players move in any direction, clash belly to
+//! belly, and unleash committed Sumo Charges to shove rivals out of the ring; the last wrestler
+//! inside wins.
 
 pub mod bumps;
-pub mod car;
 pub mod config;
 pub mod round;
 mod sounds;
 pub mod sumo_input;
 mod visuals;
+pub mod wrestler;
 
 pub use sumo_input::SumoInput;
 pub use visuals::SumoVisualsPlugin;
@@ -58,24 +59,24 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
     controls: &[
         ControlInfo {
-            verb: Verb::Throttle,
-            name: "Accelerate",
+            verb: Verb::Up,
+            name: "Move up",
         },
         ControlInfo {
-            verb: Verb::Brake,
-            name: "Brake/reverse",
+            verb: Verb::Down,
+            name: "Move down",
         },
         ControlInfo {
             verb: Verb::Left,
-            name: "Steer left",
+            name: "Move left",
         },
         ControlInfo {
             verb: Verb::Right,
-            name: "Steer right",
+            name: "Move right",
         },
         ControlInfo {
             verb: Verb::Dash,
-            name: "Ram dash",
+            name: "Sumo charge",
         },
     ],
 };
@@ -91,12 +92,12 @@ pub const ROUNDS_SETTING: SettingId = SettingId::new(Minigame::Sumo, 2);
 /// The order Sumo's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SumoSystems {
-    /// Drive every car from this tick's input.
-    Drive,
-    /// Push touching cars apart and bounce them off each other.
+    /// Move every wrestler from this tick's input.
+    Move,
+    /// Separate touching wrestlers and shove them apart on impact.
     Bump,
-    /// Shrink the platform, knock out cars beyond its edge, and end the round once at most one
-    /// car remains.
+    /// Shrink the ring, eliminate wrestlers forced outside the edge, and end the round once at
+    /// most one remains.
     Finish,
 }
 
@@ -107,12 +108,12 @@ impl Plugin for SumoPlugin {
     fn build(&self, app: &mut App) {
         app.configure_sets(
             FixedUpdate,
-            (SumoSystems::Drive, SumoSystems::Bump, SumoSystems::Finish).chain(),
+            (SumoSystems::Move, SumoSystems::Bump, SumoSystems::Finish).chain(),
         );
         // Order matters: replicated types must be registered in the same order everywhere.
         app.add_plugins((
             sumo_input::SumoInputPlugin,
-            car::SumoCarPlugin,
+            wrestler::SumoWrestlerPlugin,
             bumps::SumoBumpPlugin,
             round::SumoRoundPlugin,
         ));
