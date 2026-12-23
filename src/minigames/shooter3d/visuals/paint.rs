@@ -409,6 +409,7 @@ mod tests {
                         let ball = PaintBall {
                             shooter,
                             color: 0,
+                            team: None,
                             velocity: Vec3::NEG_Z * 40.0,
                             ticks_left: 1,
                             authoritative: false,

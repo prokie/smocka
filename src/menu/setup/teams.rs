@@ -1,4 +1,5 @@
-//! Shootout team picker and Medieval Melee loadout + team pickers on the setup screen.
+//! Shootout and 3D Shooter team pickers and Medieval Melee loadout + team pickers on the setup
+//! screen.
 
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::InputFocus;
@@ -18,23 +19,26 @@ use crate::minigames::Minigame;
 use crate::minigames::melee::MODE_SETTING as MELEE_MODE_SETTING;
 use crate::minigames::melee::loadout::{Loadout, MeleeMode, PlayerMeleeLoadout, PlayerMeleeTeam};
 use crate::minigames::settings::PublishedSettings;
+use crate::minigames::shooter3d::MODE_SETTING as SHOOTER3D_MODE_SETTING;
+use crate::minigames::shooter3d::team::{PlayerShooter3dTeam, Shooter3dMode};
 use crate::minigames::shootout::MODE_SETTING;
 use crate::minigames::shootout::team::{PlayerShootoutTeam, ShootoutMode};
 use crate::minigames::teams::{Team, TeamPick};
 use crate::players::{Player, local_peer_id};
+use crate::session::SessionPhase;
 
 const TEAM_CARD_HEIGHT: f32 = 54.0;
 const TEAM_SWATCH_SIZE: f32 = 24.0;
 
-/// Wrapper holding Shootout's thumbnail on the setup screen (shown in free-for-all mode).
+/// Wrapper holding a team minigame's thumbnail on the setup screen (shown in free-for-all mode).
 #[derive(Component, Debug)]
-pub(super) struct ShootoutThumbnailSlot;
+pub(super) struct TeamThumbnailSlot;
 
-/// Wrapper holding Shootout's team picker on the setup screen (shown in team mode).
+/// Wrapper holding Shootout's or 3D Shooter's team picker on the setup screen (shown in team mode).
 #[derive(Component, Debug)]
-pub(super) struct ShootoutTeamPicker;
+pub(super) struct TeamPicker;
 
-/// A clickable card picking a [`TeamPick`] on Shootout's setup screen.
+/// A clickable card picking a [`TeamPick`] on Shootout's or 3D Shooter's setup screen.
 #[derive(Component, Debug, Clone, Copy)]
 pub(super) struct TeamPickCard(pub TeamPick);
 
@@ -52,7 +56,7 @@ pub(super) struct MeleeTeamPickCard(pub TeamPick);
 
 /// Whether `game` has a team mode where players pick a [`TeamPick`] on the setup screen.
 pub fn has_team_pick(game: Minigame) -> bool {
-    matches!(game, Minigame::Shootout)
+    matches!(game, Minigame::Shootout | Minigame::Shooter3d)
 }
 
 /// Whether `game` lets every player pick a Medieval Melee [`Loadout`] on the setup screen.
@@ -60,10 +64,17 @@ pub fn has_melee_loadout_pick(game: Minigame) -> bool {
     matches!(game, Minigame::Melee)
 }
 
-/// Whether Shootout's team mode is currently selected in `settings`.
-pub(super) fn shootout_teams_enabled(settings: Option<&PublishedSettings>) -> bool {
-    settings.is_some_and(|settings| {
-        ShootoutMode::from_setting(settings.get(MODE_SETTING)) == ShootoutMode::Teams
+/// Whether `game`'s team mode is currently selected in `settings`.
+pub(super) fn team_picker_enabled(game: Minigame, settings: Option<&PublishedSettings>) -> bool {
+    settings.is_some_and(|settings| match game {
+        Minigame::Shootout => {
+            ShootoutMode::from_setting(settings.get(MODE_SETTING)) == ShootoutMode::Teams
+        }
+        Minigame::Shooter3d => {
+            Shooter3dMode::from_setting(settings.get(SHOOTER3D_MODE_SETTING))
+                == Shooter3dMode::Teams
+        }
+        _ => false,
     })
 }
 
@@ -85,8 +96,9 @@ pub(super) fn team_pick_slot_width() -> f32 {
     text_slot_width(max_chars, ROW_FONT_SIZE)
 }
 
-/// Spawn Shootout's thumbnail slot and team picker into the setup screen's right column.
-pub(super) fn spawn_shootout_team_picker(
+/// Spawn Shootout's or 3D Shooter's thumbnail slot and team picker into the setup screen's
+/// right column.
+pub(super) fn spawn_team_picker(
     right: Entity,
     game: Minigame,
     thumbnail_path: &'static str,
@@ -95,7 +107,7 @@ pub(super) fn spawn_shootout_team_picker(
 ) {
     let thumb_slot = commands
         .spawn((
-            ShootoutThumbnailSlot,
+            TeamThumbnailSlot,
             Node::default(),
             children![(
                 Thumbnail {
@@ -114,7 +126,7 @@ pub(super) fn spawn_shootout_team_picker(
         .id();
     let team_picker = commands
         .spawn((
-            ShootoutTeamPicker,
+            TeamPicker,
             Node {
                 display: Display::None,
                 flex_direction: FlexDirection::Column,
@@ -127,7 +139,11 @@ pub(super) fn spawn_shootout_team_picker(
         ))
         .id();
     for pick in TeamPick::ALL {
-        let card = spawn_team_card(pick, commands);
+        let button = match game {
+            Minigame::Shooter3d => MenuButton::PickShooter3dTeam(pick),
+            _ => MenuButton::PickShootoutTeam(pick),
+        };
+        let card = spawn_team_card_with(TeamPickCard(pick), button, pick, commands);
         commands.entity(team_picker).add_child(card);
     }
     commands
@@ -206,15 +222,6 @@ pub(super) fn spawn_melee_pickers(right: Entity, commands: &mut Commands) {
         commands.entity(team_picker).add_child(card);
     }
     commands.entity(right).add_child(team_picker);
-}
-
-fn spawn_team_card(pick: TeamPick, commands: &mut Commands) -> Entity {
-    spawn_team_card_with(
-        TeamPickCard(pick),
-        MenuButton::PickShootoutTeam(pick),
-        pick,
-        commands,
-    )
 }
 
 fn spawn_team_card_with(
@@ -346,18 +353,30 @@ pub(super) struct TeamCardFocus<'w, 's> {
     commands: Commands<'w, 's>,
 }
 
-/// Show Shootout's team picker instead of its thumbnail when team mode is selected, and highlight
-/// this player's current [`TeamPick`].
-pub(super) fn update_shootout_team_cards(
+/// Show Shootout's or 3D Shooter's team picker instead of its thumbnail when team mode is
+/// selected, and highlight this player's current [`TeamPick`].
+#[allow(clippy::too_many_arguments)]
+pub(super) fn update_team_cards(
+    phase: Res<State<SessionPhase>>,
     settings: Option<Single<&PublishedSettings>>,
-    players: Query<(&Player, Option<&PlayerShootoutTeam>)>,
+    players: Query<(
+        &Player,
+        Option<&PlayerShootoutTeam>,
+        Option<&PlayerShooter3dTeam>,
+    )>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
-    mut thumbnails: Query<&mut Node, (With<ShootoutThumbnailSlot>, Without<ShootoutTeamPicker>)>,
-    mut pickers: Query<&mut Node, (With<ShootoutTeamPicker>, Without<ShootoutThumbnailSlot>)>,
+    mut thumbnails: Query<&mut Node, (With<TeamThumbnailSlot>, Without<TeamPicker>)>,
+    mut pickers: Query<&mut Node, (With<TeamPicker>, Without<TeamThumbnailSlot>)>,
     mut cards: Query<TeamCardRow<TeamPickCard>>,
     mut card_focus: TeamCardFocus,
 ) {
-    let teams_on = shootout_teams_enabled(settings.as_deref().copied());
+    let SessionPhase::Setup(game) = *phase.get() else {
+        return;
+    };
+    if !has_team_pick(game) {
+        return;
+    }
+    let teams_on = team_picker_enabled(game, settings.as_deref().copied());
     let thumb_display = if teams_on {
         Display::None
     } else {
@@ -381,8 +400,11 @@ pub(super) fn update_shootout_team_cards(
 
     let you = local_peer_id(&clients);
     let picked = you
-        .and_then(|you| players.iter().find(|(player, _)| player.id == you))
-        .and_then(|(_, team)| team.map(|team| team.0))
+        .and_then(|you| players.iter().find(|(player, ..)| player.id == you))
+        .and_then(|(_, shootout, shooter3d)| match game {
+            Minigame::Shooter3d => shooter3d.map(|team| team.0),
+            _ => shootout.map(|team| team.0),
+        })
         .unwrap_or_default();
     for (entity, TeamPickCard(choice), mut border, has_tab, disabled) in &mut cards {
         set_card_enabled(

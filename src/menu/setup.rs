@@ -4,7 +4,7 @@
 //! Every minigame gets this screen: the host can tweak its settings here (with joiners seeing the
 //! live values), everyone sees who is in the session, for Pong and Pong Royale every player picks
 //! their [`PaddleShape`] and [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin), and for
-//! Shootout in team mode every player picks their [`TeamPick`].
+//! Shootout or 3D Shooter in team mode every player picks their [`TeamPick`].
 
 mod paddles;
 mod teams;
@@ -18,15 +18,15 @@ pub use paddles::has_paddle_pick;
 use paddles::{paddle_shape_slot_width, spawn_paddle_picker, update_paddle_cards};
 pub use teams::{has_melee_loadout_pick, has_team_pick};
 use teams::{
-    melee_teams_enabled, shootout_teams_enabled, spawn_melee_pickers, spawn_shootout_team_picker,
-    team_pick_slot_width, update_melee_setup_cards, update_shootout_team_cards,
+    melee_teams_enabled, spawn_melee_pickers, spawn_team_picker, team_pick_slot_width,
+    team_picker_enabled, update_melee_setup_cards, update_team_cards,
 };
 #[cfg(test)]
 use {
     paddles::PaddleShapeCard,
     teams::{
-        MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, ShootoutTeamPicker,
-        ShootoutThumbnailSlot, TeamPickCard,
+        MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, TeamPickCard, TeamPicker,
+        TeamThumbnailSlot,
     },
 };
 
@@ -41,6 +41,7 @@ use crate::minigames::Minigame;
 use crate::minigames::melee::loadout::{Loadout, PlayerMeleeLoadout, PlayerMeleeTeam};
 use crate::minigames::pong_paddle::{PaddleShape, PlayerPaddleShape};
 use crate::minigames::settings::{PublishedSettings, SettingId};
+use crate::minigames::shooter3d::team::PlayerShooter3dTeam;
 use crate::minigames::shootout::team::PlayerShootoutTeam;
 use crate::minigames::teams::{Team, TeamPick, all_picked_same_team};
 use crate::network::Hosting;
@@ -61,7 +62,7 @@ impl Plugin for SetupMenuPlugin {
                 update_setup_settings,
                 update_setup_players,
                 update_paddle_cards,
-                update_shootout_team_cards,
+                update_team_cards,
                 update_melee_setup_cards,
                 update_setup_hint,
                 super::lobby::update_thumbnails,
@@ -236,7 +237,7 @@ fn spawn_setup_screen_for(
     if has_paddle_pick(game) {
         spawn_paddle_picker(right, image, commands);
     } else if has_team_pick(game) {
-        spawn_shootout_team_picker(right, game, info.thumbnail, image, commands);
+        spawn_team_picker(right, game, info.thumbnail, image, commands);
     } else if has_melee_loadout_pick(game) {
         spawn_melee_pickers(right, commands);
     } else {
@@ -307,12 +308,13 @@ pub(super) fn update_setup_settings(
     }
 }
 
-/// Rebuild the player roster on the setup screen whenever players, paddle picks, or Shootout
-/// team picks change.
+/// Rebuild the player roster on the setup screen whenever players, paddle picks, or team picks
+/// change.
 type SetupPlayerRow<'w> = (
     &'w Player,
     Option<&'w PlayerPaddleShape>,
     Option<&'w PlayerShootoutTeam>,
+    Option<&'w PlayerShooter3dTeam>,
     Option<&'w PlayerMeleeLoadout>,
     Option<&'w PlayerMeleeTeam>,
 );
@@ -329,8 +331,8 @@ pub(super) fn update_setup_players(
     let SessionPhase::Setup(game) = *phase.get() else {
         return;
     };
-    let show_shootout_teams =
-        has_team_pick(game) && shootout_teams_enabled(settings.as_deref().copied());
+    let show_team_pick =
+        has_team_pick(game) && team_picker_enabled(game, settings.as_deref().copied());
     let show_melee = has_melee_loadout_pick(game);
     let show_melee_teams = show_melee && melee_teams_enabled(settings.as_deref().copied());
     let you = local_peer_id(&clients);
@@ -338,28 +340,32 @@ pub(super) fn update_setup_players(
     players.sort_by_key(|(player, ..)| player.number);
     let rows: Vec<SetupRow> = players
         .into_iter()
-        .map(|(player, shape, team, melee_loadout, melee_team)| {
-            let (base, shape) = setup_player_row(game, player, you, shape.map(|s| s.0));
-            let ending = if let Some(shape) = shape {
-                Some(SetupRowEnding::PaddleShape(shape))
-            } else if show_shootout_teams {
-                Some(SetupRowEnding::ShootoutTeam(
-                    team.map_or(TeamPick::Auto, |t| t.0),
-                ))
-            } else if show_melee {
-                Some(SetupRowEnding::MeleeLoadout {
-                    loadout: melee_loadout.map_or(Loadout::Knight, |l| l.0).name(),
-                    team: show_melee_teams.then(|| melee_team.map_or(TeamPick::Auto, |t| t.0)),
-                })
-            } else {
-                None
-            };
-            SetupRow {
-                base,
-                ending,
-                color: player.color,
-            }
-        })
+        .map(
+            |(player, shape, shootout_team, shooter3d_team, melee_loadout, melee_team)| {
+                let (base, shape) = setup_player_row(game, player, you, shape.map(|s| s.0));
+                let ending = if let Some(shape) = shape {
+                    Some(SetupRowEnding::PaddleShape(shape))
+                } else if show_team_pick {
+                    let pick = match game {
+                        Minigame::Shooter3d => shooter3d_team.map_or(TeamPick::Auto, |t| t.0),
+                        _ => shootout_team.map_or(TeamPick::Auto, |t| t.0),
+                    };
+                    Some(SetupRowEnding::ShootoutTeam(pick))
+                } else if show_melee {
+                    Some(SetupRowEnding::MeleeLoadout {
+                        loadout: melee_loadout.map_or(Loadout::Knight, |l| l.0).name(),
+                        team: show_melee_teams.then(|| melee_team.map_or(TeamPick::Auto, |t| t.0)),
+                    })
+                } else {
+                    None
+                };
+                SetupRow {
+                    base,
+                    ending,
+                    color: player.color,
+                }
+            },
+        )
         .collect();
     let shape_width = paddle_shape_slot_width();
     let team_width = team_pick_slot_width();
@@ -414,16 +420,19 @@ pub(super) fn update_setup_players(
     );
 }
 
+type SetupHintPlayer<'w> = (
+    &'w Player,
+    Option<&'w PlayerShootoutTeam>,
+    Option<&'w PlayerShooter3dTeam>,
+    Option<&'w PlayerMeleeTeam>,
+);
+
 /// Keep the setup screen's Start button and hint in sync with the player count (and warn if every
-/// player explicitly picked the same team in Shootout team mode).
+/// player explicitly picked the same team in team mode).
 pub(super) fn update_setup_hint(
     phase: Res<State<SessionPhase>>,
     settings: Option<Single<&PublishedSettings>>,
-    players: Query<(
-        &Player,
-        Option<&PlayerShootoutTeam>,
-        Option<&PlayerMeleeTeam>,
-    )>,
+    players: Query<SetupHintPlayer>,
     hosting: Hosting,
     mut hint: Single<&mut Text, With<SetupHint>>,
     buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
@@ -433,16 +442,20 @@ pub(super) fn update_setup_hint(
         return;
     };
     let startable = players.iter().len() >= game.info().min_players;
-    let shootout_same_team =
-        (startable && has_team_pick(game) && shootout_teams_enabled(settings.as_deref().copied()))
-            .then(|| {
-                all_picked_same_team(
-                    players
-                        .iter()
-                        .map(|(_, team, _)| team.map_or(TeamPick::Auto, |t| t.0)),
-                )
-            })
-            .flatten();
+    let picked_same_team = (startable
+        && has_team_pick(game)
+        && team_picker_enabled(game, settings.as_deref().copied()))
+    .then(|| {
+        all_picked_same_team(
+            players
+                .iter()
+                .map(|(_, shootout, shooter3d, _)| match game {
+                    Minigame::Shooter3d => shooter3d.map_or(TeamPick::Auto, |t| t.0),
+                    _ => shootout.map_or(TeamPick::Auto, |t| t.0),
+                }),
+        )
+    })
+    .flatten();
     let melee_same_team = (startable
         && has_melee_loadout_pick(game)
         && melee_teams_enabled(settings.as_deref().copied()))
@@ -450,11 +463,11 @@ pub(super) fn update_setup_hint(
         all_picked_same_team(
             players
                 .iter()
-                .map(|(_, _, team)| team.map_or(TeamPick::Auto, |t| t.0)),
+                .map(|(_, _, _, team)| team.map_or(TeamPick::Auto, |t| t.0)),
         )
     })
     .flatten();
-    let same_team = shootout_same_team.or(melee_same_team);
+    let same_team = picked_same_team.or(melee_same_team);
     let shown = match same_team {
         Some(team) => format!(
             "Everyone picked {} — teams will be split automatically.",
@@ -488,10 +501,10 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, PaddleShapeCard, ShootoutTeamPicker,
-        ShootoutThumbnailSlot, TeamPickCard, has_paddle_pick, has_team_pick, setup_hint,
+        MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, PaddleShapeCard, TeamPickCard,
+        TeamPicker, TeamThumbnailSlot, has_paddle_pick, has_team_pick, setup_hint,
         setup_player_row, spawn_setup_screen_for, update_melee_setup_cards, update_setup_players,
-        update_setup_settings, update_shootout_team_cards,
+        update_setup_settings, update_team_cards,
     };
     use crate::menu::MenuButton;
     use crate::menu::lobby::Thumbnail;
@@ -516,6 +529,7 @@ mod tests {
         assert!(!has_paddle_pick(Minigame::Racing));
         assert!(!has_paddle_pick(Minigame::Shootout));
         assert!(has_team_pick(Minigame::Shootout));
+        assert!(has_team_pick(Minigame::Shooter3d));
         assert!(!has_team_pick(Minigame::Racing));
     }
 
@@ -736,7 +750,7 @@ mod tests {
             (
                 update_setup_settings,
                 update_setup_players,
-                update_shootout_team_cards,
+                update_team_cards,
             ),
         );
         app.update();
@@ -744,13 +758,13 @@ mod tests {
         // Free-for-all: thumbnail visible, team picker hidden, cards disabled and skipped by Tab.
         let thumb_display = app
             .world_mut()
-            .query_filtered::<&Node, With<ShootoutThumbnailSlot>>()
+            .query_filtered::<&Node, With<TeamThumbnailSlot>>()
             .single(app.world())
             .unwrap()
             .display;
         let picker_display = app
             .world_mut()
-            .query_filtered::<&Node, With<ShootoutTeamPicker>>()
+            .query_filtered::<&Node, With<TeamPicker>>()
             .single(app.world())
             .unwrap()
             .display;
@@ -788,13 +802,13 @@ mod tests {
 
         let thumb_display = app
             .world_mut()
-            .query_filtered::<&Node, With<ShootoutThumbnailSlot>>()
+            .query_filtered::<&Node, With<TeamThumbnailSlot>>()
             .single(app.world())
             .unwrap()
             .display;
         let picker_display = app
             .world_mut()
-            .query_filtered::<&Node, With<ShootoutTeamPicker>>()
+            .query_filtered::<&Node, With<TeamPicker>>()
             .single(app.world())
             .unwrap()
             .display;
@@ -1005,6 +1019,147 @@ mod tests {
         for (entity, has_tab, disabled) in app
             .world_mut()
             .query_filtered::<(Entity, Has<TabIndex>, Has<InteractionDisabled>), With<MeleeTeamPickCard>>()
+            .iter(app.world())
+        {
+            assert!(!has_tab, "re-hidden card {entity:?} must lose TabIndex");
+            assert!(
+                disabled,
+                "re-hidden card {entity:?} must regain InteractionDisabled"
+            );
+        }
+    }
+
+    #[test]
+    fn shooter3d_team_picker_toggles_with_mode_and_tab_focus() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::input_focus::tab_navigation::{NavAction, TabIndex, TabNavigation};
+        use bevy::input_focus::{FocusCause, InputFocus};
+        use bevy::ui::InteractionDisabled;
+
+        use crate::minigames::shooter3d::MODE_SETTING as SHOOTER3D_MODE_SETTING;
+        use crate::minigames::shooter3d::team::{PlayerShooter3dTeam, Shooter3dMode};
+
+        let tab_cycle = |app: &mut App| -> Vec<Entity> {
+            for mut inherited in app
+                .world_mut()
+                .query_filtered::<&mut InheritedVisibility, With<Visibility>>()
+                .iter_mut(app.world_mut())
+            {
+                *inherited = InheritedVisibility::VISIBLE;
+            }
+            app.world_mut()
+                .run_system_once(|nav: TabNavigation| {
+                    let mut visited = Vec::new();
+                    let mut focus = InputFocus::default();
+                    for _ in 0..32 {
+                        let Ok(next) = nav.navigate(&focus, NavAction::Next) else {
+                            break;
+                        };
+                        if visited.contains(&next) {
+                            break;
+                        }
+                        visited.push(next);
+                        focus.set(next, FocusCause::Navigated);
+                    }
+                    visited
+                })
+                .unwrap()
+        };
+
+        let mut app = text_layout_app(1280, 720);
+        app.init_resource::<InputFocus>();
+        app.insert_resource(State::new(SessionPhase::Setup(Minigame::Shooter3d)));
+        let published = app
+            .world_mut()
+            .spawn(PublishedSettings(SettingValues::default()))
+            .id();
+        app.world_mut().spawn((
+            Player {
+                id: PeerId::Local(0),
+                number: 1,
+                name: "Ada".into(),
+                color: 0,
+            },
+            PlayerShooter3dTeam(TeamPick::Auto),
+        ));
+        spawn_setup_screen_for(
+            Minigame::Shooter3d,
+            true,
+            &|_| Handle::default(),
+            &mut app.world_mut().commands(),
+        );
+        app.add_systems(
+            Update,
+            (
+                update_setup_settings,
+                update_setup_players,
+                update_team_cards,
+            ),
+        );
+        app.update();
+
+        let thumb = app
+            .world_mut()
+            .query_filtered::<&Node, With<TeamThumbnailSlot>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        let picker = app
+            .world_mut()
+            .query_filtered::<&Node, With<TeamPicker>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        assert_eq!(thumb, Display::Flex);
+        assert_eq!(picker, Display::None);
+
+        let card_entities: Vec<_> = app
+            .world_mut()
+            .query_filtered::<Entity, With<TeamPickCard>>()
+            .iter(app.world())
+            .collect();
+        assert_eq!(card_entities.len(), TeamPick::ALL.len());
+        let reachable = tab_cycle(&mut app);
+        assert!(card_entities.iter().all(|e| !reachable.contains(e)));
+
+        // Enable Teams mode: thumbnail hides, picker shows, cards join Tab order.
+        let mut picks = SettingValues::default();
+        picks.set(SHOOTER3D_MODE_SETTING, Shooter3dMode::Teams as u32);
+        app.world_mut()
+            .entity_mut(published)
+            .insert(PublishedSettings(picks));
+        app.update();
+
+        let thumb = app
+            .world_mut()
+            .query_filtered::<&Node, With<TeamThumbnailSlot>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        let picker = app
+            .world_mut()
+            .query_filtered::<&Node, With<TeamPicker>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        assert_eq!(thumb, Display::None);
+        assert_eq!(picker, Display::Flex);
+        let reachable = tab_cycle(&mut app);
+        assert!(card_entities.iter().all(|e| reachable.contains(e)));
+
+        // Switch back to FFA while a card holds focus: InputFocus clears and cards disable.
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(card_entities[0], FocusCause::Navigated);
+        app.world_mut()
+            .entity_mut(published)
+            .insert(PublishedSettings(SettingValues::default()));
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
+        for (entity, has_tab, disabled) in app
+            .world_mut()
+            .query_filtered::<(Entity, Has<TabIndex>, Has<InteractionDisabled>), With<TeamPickCard>>(
+            )
             .iter(app.world())
         {
             assert!(!has_tab, "re-hidden card {entity:?} must lose TabIndex");

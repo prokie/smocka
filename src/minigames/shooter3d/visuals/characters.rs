@@ -937,6 +937,7 @@ mod tests {
                     owner: PeerId::Netcode(u64::from(color)),
                     name: String::new(),
                     color,
+                    team: None,
                 };
                 let health = Health {
                     remaining: if color == 3 { 0 } else { 4 },

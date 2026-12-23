@@ -21,8 +21,9 @@ use super::arena::{ArenaId, ShooterLayer};
 use super::config::{
     EYE_HEIGHT, MAX_HEALTH, MAX_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
 };
-use super::round::{Shooter3dRules, start_round};
+use super::round::{Scoreboard, Shooter3dRules, start_round};
 use super::shooter_input::{LookAngles, ShooterInput};
+use super::team::{Shooter3dMode, Team, team_spawns};
 use super::{PHASE, Shooter3dSystems};
 use crate::minigames::countdown::countdown_ticks;
 use crate::minigames::outcome::Participants;
@@ -104,8 +105,11 @@ impl NextShot {
 pub struct Shooter {
     pub owner: PeerId,
     pub name: String,
-    /// Colour index for [`player_color`](crate::players::player_color).
+    /// Colour index for [`player_color`](crate::players::player_color): the player's own colour
+    /// in free-for-all, or their [`Team::color_index`] in team mode.
     pub color: u8,
+    /// Which team this shooter fights for in [`Shooter3dMode::Teams`], or `None` in free-for-all.
+    pub team: Option<Team>,
 }
 
 /// Look angles, grounded state and respawn counter for a [`Shooter`]. Position and velocity live
@@ -422,11 +426,27 @@ fn respawn_shooters(
 
     let shield_ticks = countdown_ticks(rules.spawn_shield, fixed.timestep());
     for entity in due {
-        let others: Vec<Vec3> = shooters
+        let my_team = shooters.get(entity).ok().and_then(|(_, s, ..)| s.team);
+        let enemies: Vec<Vec3> = shooters
             .iter()
-            .filter(|(other, _, _, _, _, _, _, health, _, _)| *other != entity && health.is_alive())
+            .filter(|(other, shooter, _, _, _, _, _, health, _, _)| {
+                *other != entity
+                    && health.is_alive()
+                    && my_team.is_none_or(|team| shooter.team != Some(team))
+            })
             .map(|(_, _, pos, ..)| pos.0)
             .collect();
+        let others = if enemies.is_empty() && my_team.is_some() {
+            shooters
+                .iter()
+                .filter(|(other, _, _, _, _, _, _, health, _, _)| {
+                    *other != entity && health.is_alive()
+                })
+                .map(|(_, _, pos, ..)| pos.0)
+                .collect()
+        } else {
+            enemies
+        };
         let spawn = pick_respawn_point(arena.layout().spawns, &others);
         let Ok((
             _,
@@ -526,12 +546,14 @@ fn announce_hits(
 }
 
 /// Host only: spawn one [`Shooter`] per participant still in the session, each on its own spawn
-/// point. The host's own peer is excluded from [`InterpolationTarget`] so the host never marks
-/// remote players [`Interpolated`].
+/// point, using the team assignments already recorded on [`Scoreboard`] by [`start_round`]. The
+/// host's own peer is excluded from [`InterpolationTarget`] so the host never marks remote
+/// players [`Interpolated`].
 fn spawn_shooters(
     mut commands: Commands,
     participants: Single<&Participants>,
     arena: Single<&ArenaId>,
+    scoreboard: Single<&Scoreboard>,
     players: Query<(&Player, &ControlledBy)>,
     host: Query<&LocalId, (With<Client>, With<Connected>)>,
 ) {
@@ -542,15 +564,34 @@ fn spawn_shooters(
         .filter_map(|id| players.iter().find(|(player, _)| player.id == *id))
         .collect();
 
+    let assignments: Vec<(Option<Team>, u8)> = here
+        .iter()
+        .map(|(player, _)| match scoreboard.entry(player.id) {
+            Some(entry) => (entry.team, entry.color),
+            None => (None, player.color),
+        })
+        .collect();
+    let spawns: Vec<Vec3> = match scoreboard.mode {
+        Shooter3dMode::FreeForAll => arena.layout().spawns[..here.len()].to_vec(),
+        Shooter3dMode::Teams => {
+            let teams: Vec<Team> = assignments
+                .iter()
+                .map(|(team, _)| team.unwrap_or(Team::Blue))
+                .collect();
+            team_spawns(&teams, arena.layout().spawns)
+        }
+    };
+
     info!(
-        "3D Shooter between {} players: {:?}",
+        "3D Shooter ({}) between {} players: {:?}",
+        scoreboard.mode.name(),
         here.len(),
         here.iter()
             .map(|(player, _)| player.name())
             .collect::<Vec<_>>()
     );
 
-    for ((player, link), &spawn) in here.into_iter().zip(arena.layout().spawns) {
+    for (((player, link), (team, color)), spawn) in here.into_iter().zip(assignments).zip(spawns) {
         let owner = player.id;
         let state = ShooterState::facing_center(spawn);
         let center = body_center_from_feet(spawn);
@@ -559,7 +600,8 @@ fn spawn_shooters(
                 Shooter {
                     owner,
                     name: player.name.clone(),
-                    color: player.color,
+                    color,
+                    team,
                 },
                 state,
                 Health::full(MAX_HEALTH),

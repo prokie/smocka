@@ -54,6 +54,7 @@ use crate::minigames::melee::loadout::{Loadout, PickMeleeLoadout, PickMeleeTeam}
 use crate::minigames::paddle_skin::{PaddleSkin, PickPaddleSkin};
 use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
 use crate::minigames::settings::{ChangeSetting, SettingId};
+use crate::minigames::shooter3d::team::PickShooter3dTeam;
 use crate::minigames::shootout::team::{PickShootoutTeam, TeamPick};
 use crate::network::{HostSession, LeaveSession, close_session};
 use crate::party::{ChangeRounds, StartParty};
@@ -87,6 +88,8 @@ pub enum MenuButton {
     PickPaddleSkin(PaddleSkin),
     /// Pick this player's Shootout team on the setup screen.
     PickShootoutTeam(TeamPick),
+    /// Pick this player's 3D Shooter team on the setup screen.
+    PickShooter3dTeam(TeamPick),
     /// Pick this player's Medieval Melee starting loadout on the setup screen.
     PickMeleeLoadout(Loadout),
     /// Pick this player's Medieval Melee team on the setup screen.
@@ -331,6 +334,7 @@ fn on_menu_button(
         MenuButton::PickPaddleShape(shape) => commands.queue(PickPaddleShape(*shape)),
         MenuButton::PickPaddleSkin(skin) => commands.queue(PickPaddleSkin(*skin)),
         MenuButton::PickShootoutTeam(pick) => commands.queue(PickShootoutTeam(*pick)),
+        MenuButton::PickShooter3dTeam(pick) => commands.queue(PickShooter3dTeam(*pick)),
         MenuButton::PickMeleeLoadout(loadout) => commands.queue(PickMeleeLoadout(*loadout)),
         MenuButton::PickMeleeTeam(pick) => commands.queue(PickMeleeTeam(*pick)),
         MenuButton::StartParty => commands.queue(StartParty),

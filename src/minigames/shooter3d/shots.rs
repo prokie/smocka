@@ -29,6 +29,7 @@ use super::config::{
 };
 use super::round::{Scoreboard, Shooter3dRules, apply_damage};
 use super::shooter_input::ShooterInput;
+use super::team::Team;
 use super::{PHASE, Shooter3dSystems};
 use crate::minigames::countdown::countdown_ticks;
 use crate::minigames::smoothing::PreviousTick;
@@ -48,6 +49,8 @@ pub struct ShotFired {
     pub shooter: PeerId,
     /// The shooter's colour index, for tinting the paint ball even if they leave.
     pub color: u8,
+    /// The shooter's team in team mode (blocks friendly fire), or `None` in free-for-all.
+    pub team: Option<Team>,
     /// Where the ball starts in world space.
     pub origin: Vec3,
     /// Initial unit flight direction.
@@ -92,9 +95,18 @@ pub struct PaintBallPlayerHit {
 pub struct PaintBall {
     pub shooter: PeerId,
     pub color: u8,
+    pub team: Option<Team>,
     pub velocity: Vec3,
     pub ticks_left: u16,
     pub authoritative: bool,
+}
+
+/// Whether `ball` may hit `target`: never hits its own shooter or a teammate.
+pub fn can_hit(ball: &PaintBall, target: &Shooter) -> bool {
+    if target.owner == ball.shooter {
+        return false;
+    }
+    !matches!((ball.team, target.team), (Some(a), Some(b)) if a == b)
 }
 
 /// World-space position of a [`PaintBall`], smoothed between fixed ticks when rendered.
@@ -315,6 +327,7 @@ fn fire_shooters_host(
             PaintBall {
                 shooter: shooter.owner,
                 color: shooter.color,
+                team: shooter.team,
                 velocity,
                 ticks_left: PAINT_BALL_MAX_TICKS,
                 authoritative: true,
@@ -323,6 +336,7 @@ fn fire_shooters_host(
         let shot = ShotFired {
             shooter: shooter.owner,
             color: shooter.color,
+            team: shooter.team,
             origin,
             direction,
             tick,
@@ -363,6 +377,7 @@ fn fire_shooter_local(
         PaintBall {
             shooter: shooter.owner,
             color: shooter.color,
+            team: shooter.team,
             velocity,
             ticks_left: PAINT_BALL_MAX_TICKS,
             authoritative: false,
@@ -429,6 +444,7 @@ fn receive_shots(
                 PaintBall {
                     shooter: shot.shooter,
                     color: shot.color,
+                    team: shot.team,
                     velocity,
                     ticks_left,
                     authoritative: false,
@@ -507,7 +523,7 @@ fn step_paint_balls(
         if ball.authoritative {
             let mut excluded = EntityHashSet::new();
             for (entity, shooter, _, health, _, _) in &shooters {
-                if shooter.owner == ball.shooter || !health.is_alive() {
+                if !can_hit(&ball, shooter) || !health.is_alive() {
                     excluded.insert(entity);
                 }
             }
@@ -578,7 +594,7 @@ fn step_paint_balls(
             let player_hit = shooters
                 .iter()
                 .filter(|(_, shooter, _, health, _, _)| {
-                    shooter.owner != ball.shooter && health.is_alive()
+                    can_hit(&ball, shooter) && health.is_alive()
                 })
                 .filter_map(|(_, _, pos, ..)| {
                     segment_hits_vertical_capsule(start, end, pos.0)
@@ -784,5 +800,38 @@ mod tests {
         let near_wall = Vec3::new(14.0, 1.5, -9.0);
         let splatted = catch_up_shot(&query, near_wall, velocity, Tick(100), Tick(132), dt);
         assert!(splatted.is_none(), "should stop at the east wall");
+    }
+
+    #[test]
+    fn paint_balls_skip_the_shooter_and_teammates_but_hit_opponents() {
+        use lightyear::prelude::PeerId;
+
+        use super::{PaintBall, can_hit};
+        use crate::minigames::shooter3d::body::Shooter;
+        use crate::minigames::shooter3d::team::Team;
+
+        let ball = |shooter, team| PaintBall {
+            shooter: PeerId::Netcode(shooter),
+            color: 0,
+            team,
+            velocity: Vec3::NEG_Z,
+            ticks_left: 10,
+            authoritative: true,
+        };
+        let shooter = |owner, team| Shooter {
+            owner: PeerId::Netcode(owner),
+            name: format!("P{owner}"),
+            color: 0,
+            team,
+        };
+
+        let ffa_ball = ball(1, None);
+        assert!(!can_hit(&ffa_ball, &shooter(1, None)));
+        assert!(can_hit(&ffa_ball, &shooter(2, None)));
+
+        let blue_ball = ball(1, Some(Team::Blue));
+        assert!(!can_hit(&blue_ball, &shooter(1, Some(Team::Blue))));
+        assert!(!can_hit(&blue_ball, &shooter(2, Some(Team::Blue))));
+        assert!(can_hit(&blue_ball, &shooter(3, Some(Team::Red))));
     }
 }

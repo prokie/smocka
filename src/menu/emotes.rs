@@ -855,6 +855,7 @@ mod tests {
                     owner,
                     name: String::new(),
                     color: 0,
+                    team: None,
                 },
                 Health { remaining, max: 4 },
                 Transform::default(),

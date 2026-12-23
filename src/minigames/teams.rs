@@ -1,5 +1,5 @@
 //! Shared team mode, team identity, setup-screen preference, and team-balancing helpers reused
-//! across team minigames (currently Shootout and Medieval Melee).
+//! across team minigames (Shootout, 3D Shooter and Medieval Melee).
 
 use bevy::prelude::*;
 use rand::Rng;

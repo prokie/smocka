@@ -305,6 +305,7 @@ mod tests {
                 owner: PeerId::Netcode(u64::from(color)),
                 name: String::new(),
                 color,
+                team: None,
             });
         }
 

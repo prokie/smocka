@@ -20,8 +20,11 @@ use smocka::minigames::shooter3d::config::MAX_HEALTH;
 use smocka::minigames::shooter3d::round::{RoundClock, Scoreboard, Shooter3dRules};
 use smocka::minigames::shooter3d::shots::{LocalHitConfirmed, PaintBall};
 use smocka::minigames::shooter3d::spectate::Watched;
+use smocka::minigames::shooter3d::team::{
+    PickShooter3dTeam, PlayerShooter3dTeam, Shooter3dMode, Team, TeamPick,
+};
 use smocka::minigames::shooter3d::{
-    ARENA_SETTING, KNOCKOUTS_TO_WIN_SETTING, LookAngles, PHASE, TIME_LIMIT_SETTING,
+    ARENA_SETTING, KNOCKOUTS_TO_WIN_SETTING, LookAngles, MODE_SETTING, PHASE, TIME_LIMIT_SETTING,
 };
 use smocka::session::{ReturnToLobby, SessionPhase};
 
@@ -687,4 +690,182 @@ fn a_watcher_moves_on_when_the_player_they_watch_leaves() {
     // Two players are left, so the round goes on.
     assert_eq!(host.phase(), Some(PHASE));
     assert_eq!(watcher.phase(), Some(PHASE));
+}
+
+fn shooter3d_team_trio() -> (TestApp, TestApp, TestApp, PeerId, PeerId, PeerId) {
+    use smocka::players::Player;
+
+    let (mut host, mut bo, addr) = connected_pair();
+    let mut cy = TestApp::join_as(addr, "Cy");
+    host.0.world_mut().insert_resource(Shooter3dRules {
+        countdown: Duration::ZERO,
+        respawn_delay: Duration::from_millis(80),
+        spawn_shield: Duration::ZERO,
+        knockouts_to_win_override: Some(2),
+        time_limit_override: None,
+    });
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps[0].players() == 3
+    });
+    host.set_setting(MODE_SETTING, Shooter3dMode::Teams as u32);
+    PickShooter3dTeam(TeamPick::Blue).apply(host.0.world_mut());
+    PickShooter3dTeam(TeamPick::Blue).apply(bo.0.world_mut());
+    PickShooter3dTeam(TeamPick::Red).apply(cy.0.world_mut());
+
+    let mut players = host.player_list();
+    players.sort_by_key(|p| p.number);
+    let host_id = players[0].id;
+    let bo_id = players[1].id;
+    let cy_id = players[2].id;
+
+    let picked_team = |app: &mut TestApp, owner: PeerId| -> Option<TeamPick> {
+        let world = app.0.world_mut();
+        world
+            .query::<(&Player, &PlayerShooter3dTeam)>()
+            .iter(world)
+            .find(|(p, _)| p.id == owner)
+            .map(|(_, t)| t.0)
+    };
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut().all(|app| {
+            picked_team(app, host_id) == Some(TeamPick::Blue)
+                && picked_team(app, bo_id) == Some(TeamPick::Blue)
+                && picked_team(app, cy_id) == Some(TeamPick::Red)
+        })
+    });
+
+    host.start_minigame(Minigame::Shooter3d);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(PHASE) && shooters(app).len() == 3 && scoreboard(app).is_some()
+        })
+    });
+    (host, bo, cy, host_id, bo_id, cy_id)
+}
+
+#[test]
+fn team_mode_uses_team_colors_sides_blocks_friendly_fire_and_wins_together() {
+    let (mut host, mut bo, mut cy, host_id, bo_id, cy_id) = shooter3d_team_trio();
+
+    // Verify team assignments, team colours, and west/east spawn sides on every peer.
+    for app in [&mut host, &mut bo, &mut cy] {
+        let world = app.0.world_mut();
+        for (shooter, pos) in world.query::<(&Shooter, &Position)>().iter(world) {
+            if shooter.owner == host_id || shooter.owner == bo_id {
+                assert_eq!(shooter.team, Some(Team::Blue));
+                assert_eq!(shooter.color, Team::Blue.color_index());
+                assert!(pos.0.x < 0.0, "Blue should spawn west, got {}", pos.0);
+            } else {
+                assert_eq!(shooter.team, Some(Team::Red));
+                assert_eq!(shooter.color, Team::Red.color_index());
+                assert!(pos.0.x > 0.0, "Red should spawn east, got {}", pos.0);
+            }
+        }
+    }
+
+    // Line up host (Blue) -> Bo (Blue teammate in middle) -> Cy (Red) along the open north lane.
+    let place = |apps: &mut [&mut TestApp],
+                 host_feet: Vec3,
+                 bo_feet: Vec3,
+                 cy_feet: Vec3,
+                 host_yaw: f32,
+                 bo_yaw: f32| {
+        for app in apps.iter_mut() {
+            let world = app.0.world_mut();
+            for (shooter, mut pos) in world.query::<(&Shooter, &mut Position)>().iter_mut(world) {
+                if shooter.owner == host_id {
+                    pos.0 = body_center_from_feet(host_feet);
+                } else if shooter.owner == bo_id {
+                    pos.0 = body_center_from_feet(bo_feet);
+                } else {
+                    pos.0 = body_center_from_feet(cy_feet);
+                }
+            }
+        }
+        apps[0]
+            .0
+            .world_mut()
+            .resource_mut::<LookAngles>()
+            .set(host_yaw, 0.0);
+        apps[1]
+            .0
+            .world_mut()
+            .resource_mut::<LookAngles>()
+            .set(bo_yaw, 0.0);
+    };
+
+    place(
+        &mut [&mut host, &mut bo, &mut cy],
+        Vec3::new(-4.0, 0.0, -9.5),
+        Vec3::new(-1.0, 0.0, -9.5),
+        Vec3::new(3.0, 0.0, -9.5),
+        -FRAC_PI_2, // host faces +X through Bo at Cy
+        -FRAC_PI_2,
+    );
+    update_for(
+        &mut [&mut host, &mut bo, &mut cy],
+        Duration::from_millis(80),
+    );
+
+    // Host shoots through Bo (Blue teammate) and knocks out Cy (Red) once.
+    hold_mouse(&mut host, MouseButton::Left);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        scoreboard(apps[0]).is_some_and(|b| b.team_knockouts(Team::Blue) == 1)
+    });
+    release_mouse(&mut host, MouseButton::Left);
+
+    assert_eq!(
+        health_of(&mut host, |id| id == bo_id),
+        Some(MAX_HEALTH),
+        "teammate must take zero friendly-fire damage"
+    );
+
+    // Wait for Cy to respawn, then let Bo score Blue's 2nd combined team knockout.
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        health_of(apps[0], |id| id == cy_id) == Some(MAX_HEALTH)
+    });
+    place(
+        &mut [&mut host, &mut bo, &mut cy],
+        Vec3::new(-8.0, 0.0, -9.5),
+        Vec3::new(-1.0, 0.0, -9.5),
+        Vec3::new(3.0, 0.0, -9.5),
+        -FRAC_PI_2,
+        -FRAC_PI_2,
+    );
+    update_for(
+        &mut [&mut host, &mut bo, &mut cy],
+        Duration::from_millis(80),
+    );
+
+    hold_mouse(&mut bo, MouseButton::Left);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Results))
+    });
+    release_mouse(&mut bo, MouseButton::Left);
+
+    for app in [&mut host, &mut bo, &mut cy] {
+        let res = result(app).expect("expected MinigameResult");
+        assert_eq!(res.summary, "Blue team wins (2–0)");
+        let place_of = |id: PeerId| {
+            res.placements
+                .iter()
+                .find(|p| p.player == id)
+                .map(|p| p.place)
+        };
+        assert_eq!(place_of(host_id), Some(1));
+        assert_eq!(place_of(bo_id), Some(1));
+        assert_eq!(place_of(cy_id), Some(3));
+    }
+}
+
+#[test]
+fn team_shooter3d_is_abandoned_when_the_opposing_team_leaves() {
+    let (mut host, mut bo, mut cy, _, _, _) = shooter3d_team_trio();
+    cy.leave();
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps[0].phase() == Some(SessionPhase::Lobby)
+            && apps[1].phase() == Some(SessionPhase::Lobby)
+            && shooters(apps[0]).is_empty()
+    });
 }

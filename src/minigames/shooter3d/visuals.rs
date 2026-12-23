@@ -28,11 +28,12 @@ use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 use super::PHASE;
 use super::body::{Health, RespawnAt, Shooter, ShooterState, SpawnShield, look_rotation};
 use super::config::{ARENA_HALF_X, ARENA_HALF_Z, EYE_HEIGHT, MAX_HEALTH, PLAYER_HEIGHT};
-use super::round::{RoundClock, Scoreboard, shooter3d_placements};
+use super::round::{RoundClock, Scoreboard, shooter3d_placements, team_shooter3d_placements};
 use super::shooter_input::{LookAngles, ShooterInput};
 use super::shots::LocalHitConfirmed;
 use super::sounds::Shooter3dSoundsPlugin;
 use super::spectate::Watched;
+use super::team::{Shooter3dMode, Team};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::controls::{ControlAction, Controls, Verb};
 use crate::display::DisplaySettings;
@@ -623,17 +624,24 @@ fn update_round_hud(
     };
 
     let you = local_peer_id(&local_client);
-    texts.score.0 = score_line(scoreboard, you, *watched, clock.target_knockouts);
-
-    let ranked = scoreboard.ranked();
-    texts.leader.0 = match ranked.as_slice() {
-        [] => String::new(),
-        [first] => format!("Leader: {} {}", first.name, first.knockouts),
-        [first, second, ..] if first.knockouts == second.knockouts => {
-            format!("Tied: {}", first.knockouts)
+    match scoreboard.mode {
+        Shooter3dMode::FreeForAll => {
+            texts.score.0 = score_line(scoreboard, you, *watched, clock.target_knockouts);
+            let ranked = scoreboard.ranked();
+            texts.leader.0 = match ranked.as_slice() {
+                [] => String::new(),
+                [first] => format!("Leader: {} {}", first.name, first.knockouts),
+                [first, second, ..] if first.knockouts == second.knockouts => {
+                    format!("Tied: {}", first.knockouts)
+                }
+                [first, ..] => format!("Leader: {} {}", first.name, first.knockouts),
+            };
         }
-        [first, ..] => format!("Leader: {} {}", first.name, first.knockouts),
-    };
+        Shooter3dMode::Teams => {
+            texts.score.0 = team_score_line(scoreboard, clock.target_knockouts);
+            texts.leader.0 = personal_ko_line(scoreboard, you, *watched);
+        }
+    }
 }
 
 /// Knockouts of the player whose eyes this peer sees through, out of the `target` that wins:
@@ -653,6 +661,28 @@ fn score_line(
         "You"
     };
     format!("{name}: {} / {target}", entry.knockouts)
+}
+
+/// Team score banner for [`Shooter3dMode::Teams`]: `"Blue 4 – 2 Red (to 10)"`.
+fn team_score_line(scoreboard: &Scoreboard, target: u32) -> String {
+    format!(
+        "Blue {} – {} Red (to {target})",
+        scoreboard.team_knockouts(Team::Blue),
+        scoreboard.team_knockouts(Team::Red)
+    )
+}
+
+/// Personal knockout count shown beside the team score: `"You: 3 KO"` or `"Ada: 3 KO"`.
+fn personal_ko_line(scoreboard: &Scoreboard, you: Option<PeerId>, watched: Watched) -> String {
+    let Some(entry) = watched.0.or(you).and_then(|id| scoreboard.entry(id)) else {
+        return String::new();
+    };
+    let name = if watched.0.is_some() {
+        entry.name.as_str()
+    } else {
+        "You"
+    };
+    format!("{name}: {} KO", entry.knockouts)
 }
 
 type WatchedNameQuery<'w, 's> = Single<
@@ -749,10 +779,22 @@ fn update_scoreboard_overlay(
         return;
     };
     let (clock, scoreboard) = *round;
-    ui.header.0 = format!("First to {} knockouts", clock.target_knockouts);
-
     let you = local_peer_id(&local_client);
-    let placements = shooter3d_placements(&scoreboard.entries);
+    let placements = match scoreboard.mode {
+        Shooter3dMode::FreeForAll => {
+            ui.header.0 = format!("First to {} knockouts", clock.target_knockouts);
+            shooter3d_placements(&scoreboard.entries)
+        }
+        Shooter3dMode::Teams => {
+            ui.header.0 = format!(
+                "Teams · Blue {} – {} Red (first to {})",
+                scoreboard.team_knockouts(Team::Blue),
+                scoreboard.team_knockouts(Team::Red),
+                clock.target_knockouts
+            );
+            team_shooter3d_placements(&scoreboard.entries)
+        }
+    };
     let rows: Vec<(String, u8)> = placements
         .iter()
         .map(|placement| {
@@ -857,7 +899,7 @@ fn attach_name_tags(
             NameTag { target: entity },
             Text::new(shooter.name.clone()),
             TextFont::from_font_size(14.0),
-            TextColor(Color::WHITE),
+            TextColor(shooter.team.map_or(Color::WHITE, Team::color)),
             BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.65)),
             Node {
                 position_type: PositionType::Absolute,
@@ -914,7 +956,8 @@ mod tests {
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, score_line, switch_hint, sync_fov,
+        EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, personal_ko_line, score_line,
+        switch_hint, sync_fov, team_score_line,
     };
     use crate::camera::GameplayCamera;
     use crate::controls::{Control, ControlAction, Controls, Verb};
@@ -923,6 +966,7 @@ mod tests {
     use crate::minigames::shooter3d::body::{Shooter, ShooterState, look_rotation};
     use crate::minigames::shooter3d::round::{ScoreEntry, Scoreboard};
     use crate::minigames::shooter3d::spectate::Watched;
+    use crate::minigames::shooter3d::team::{Shooter3dMode, Team};
     use crate::minigames::shooter3d::{LookAngles, ShooterInput};
 
     const ADA: PeerId = PeerId::Netcode(1);
@@ -935,6 +979,7 @@ mod tests {
                     owner,
                     name: String::new(),
                     color: 0,
+                    team: None,
                 },
                 ShooterState {
                     yaw,
@@ -993,11 +1038,13 @@ mod tests {
             player,
             name: name.into(),
             color: 0,
+            team: None,
             knockouts,
             deaths: 0,
             knocked_out_by: None,
         };
         let board = Scoreboard {
+            mode: Shooter3dMode::FreeForAll,
             entries: vec![entry(ADA, "Ada", 4), entry(BO, "Bo", 7)],
         };
         let spectator = PeerId::Netcode(3);
@@ -1010,6 +1057,36 @@ mod tests {
             "Bo: 7 / 10"
         );
         assert_eq!(score_line(&board, Some(spectator), Watched(None), 10), "");
+    }
+
+    #[test]
+    fn team_score_line_sums_team_knockouts_and_shows_personal_count() {
+        let team_entry = |player, name: &str, team: Team, knockouts| ScoreEntry {
+            player,
+            name: name.into(),
+            color: team.color_index(),
+            team: Some(team),
+            knockouts,
+            deaths: 0,
+            knocked_out_by: None,
+        };
+        let board = Scoreboard {
+            mode: Shooter3dMode::Teams,
+            entries: vec![
+                team_entry(ADA, "Ada", Team::Blue, 4),
+                team_entry(BO, "Bo", Team::Blue, 3),
+                team_entry(PeerId::Netcode(3), "Cy", Team::Red, 5),
+            ],
+        };
+        assert_eq!(team_score_line(&board, 10), "Blue 7 – 5 Red (to 10)");
+        assert_eq!(
+            personal_ko_line(&board, Some(ADA), Watched(None)),
+            "You: 4 KO"
+        );
+        assert_eq!(
+            personal_ko_line(&board, Some(ADA), Watched(Some(BO))),
+            "Bo: 3 KO"
+        );
     }
 
     #[test]
@@ -1077,10 +1154,12 @@ mod tests {
                 target_knockouts: 10,
             },
             Scoreboard {
+                mode: Shooter3dMode::FreeForAll,
                 entries: vec![ScoreEntry {
                     player: ADA,
                     name: "Ada".into(),
                     color: 0,
+                    team: None,
                     knockouts: 0,
                     deaths: 0,
                     knocked_out_by: None,

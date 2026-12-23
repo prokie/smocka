@@ -1,4 +1,5 @@
-//! 3D Shooter: a first-person paint-ball arena with raised platforms, ramps and cover.
+//! 3D Shooter: a first-person free-for-all or team paint-ball arena with raised platforms, ramps
+//! and cover.
 
 pub mod arena;
 pub mod body;
@@ -9,6 +10,7 @@ pub mod shooter_input;
 pub mod shots;
 pub mod sounds;
 pub mod spectate;
+pub mod team;
 mod visuals;
 
 pub use shooter_input::{LookAngles, ShooterInput};
@@ -26,6 +28,7 @@ use config::{
     KNOCKOUTS_TO_WIN, MAX_KNOCKOUTS_TO_WIN, MAX_TIME_LIMIT_MINUTES, MIN_KNOCKOUTS_TO_WIN,
     MIN_TIME_LIMIT_MINUTES, TIME_LIMIT_LABELS, TIME_LIMIT_MINUTES,
 };
+use team::Shooter3dMode;
 
 /// The phase 3D Shooter is played in.
 pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Shooter3d);
@@ -52,6 +55,13 @@ pub const INFO: MinigameInfo = MinigameInfo {
             max: MAX_TIME_LIMIT_MINUTES,
             default: TIME_LIMIT_MINUTES,
             labels: &TIME_LIMIT_LABELS,
+        },
+        Setting {
+            name: "Mode",
+            min: 0,
+            max: Shooter3dMode::ALL.len() as u32 - 1,
+            default: Shooter3dMode::FreeForAll as u32,
+            labels: &Shooter3dMode::NAMES,
         },
         Setting {
             name: "Arena",
@@ -95,9 +105,13 @@ pub const KNOCKOUTS_TO_WIN_SETTING: SettingId = SettingId::new(Minigame::Shooter
 /// Round time limit in minutes, picked by the host (see [`settings`](super::settings)).
 pub const TIME_LIMIT_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 1);
 
+/// Whether 3D Shooter is free-for-all or team mode, picked by the host (see
+/// [`Shooter3dMode::from_setting`]).
+pub const MODE_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 2);
+
 /// Which arena the round is played on, picked by the host: an index in [`ArenaId::ALL`] (see
 /// [`ArenaId::from_setting`]).
-pub const ARENA_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 2);
+pub const ARENA_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 3);
 
 /// 3D Shooter's picture on its lobby tile and setup screen with `settings` picked: the picked
 /// arena's preview.
@@ -131,6 +145,7 @@ impl Plugin for Shooter3dPlugin {
         // Order matters: replicated types must be registered in the same order everywhere.
         app.add_plugins((
             arena::ArenaPlugin,
+            team::Shooter3dTeamPlugin,
             body::BodyPlugin,
             shooter_input::ShooterInputPlugin,
             movement::MovementPlugin,

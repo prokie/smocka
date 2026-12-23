@@ -9,6 +9,7 @@ use crate::app_state::AppState;
 use crate::minigames::melee::loadout::{PlayerMeleeLoadout, PlayerMeleeTeam};
 use crate::minigames::paddle_skin::PlayerPaddleSkin;
 use crate::minigames::pong_paddle::PlayerPaddleShape;
+use crate::minigames::shooter3d::team::PlayerShooter3dTeam;
 use crate::minigames::shootout::team::PlayerShootoutTeam;
 use crate::network::is_host;
 use crate::profile::{LocalProfile, MAX_NAME_CHARS, clean_name, name_from_user_data};
@@ -211,6 +212,7 @@ fn spawn_player(
         PlayerPaddleShape::default(),
         PlayerPaddleSkin::default(),
         PlayerShootoutTeam::default(),
+        PlayerShooter3dTeam::default(),
         PlayerMeleeLoadout::default(),
         PlayerMeleeTeam::default(),
         // Usually removed when its client disconnects; this also covers the host leaving.

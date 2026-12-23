@@ -154,11 +154,13 @@ mod tests {
         world.add_observer(add_row);
         world.spawn((KillFeed, Node::default()));
         world.spawn(Scoreboard {
+            mode: Default::default(),
             entries: [(ada, "Ada"), (bo, "Bo")]
                 .map(|(player, name)| ScoreEntry {
                     player,
                     name: name.into(),
                     color: 0,
+                    team: None,
                     knockouts: 0,
                     deaths: 0,
                     knocked_out_by: None,
