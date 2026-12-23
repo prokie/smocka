@@ -145,8 +145,17 @@ fn main() {
     #[cfg(not(feature = "dev"))]
     smocka::embedded_assets::register_default_source(&mut app);
     app.add_plugins((
-        // Smooth filtering for the 1080p art (see `config::display::ART_SCALE`).
-        DefaultPlugins.set(ImagePlugin::default_linear()),
+        DefaultPlugins
+            // Smooth filtering for the 1080p art (see `config::display::ART_SCALE`).
+            .set(ImagePlugin::default_linear())
+            .set(WindowPlugin {
+                primary_window: Some(Window {
+                    // Bevy's default is the executable's name, which has the version in releases.
+                    title: "Smocka".into(),
+                    ..default()
+                }),
+                ..default()
+            }),
         camera::CameraPlugin,
         minigames::MinigameVisualsPlugin,
         // Loads saved settings, so before `SoundPlugin` and `DisplayPlugin`, which only add
