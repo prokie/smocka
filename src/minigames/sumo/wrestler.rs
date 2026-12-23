@@ -135,6 +135,7 @@ impl Plugin for SumoWrestlerPlugin {
                 .in_set(SumoSystems::Move)
                 .run_if(in_state(PHASE)),
         );
+        app.add_systems(Update, announce_charges.run_if(in_state(PHASE)));
         app.add_observer(emit_wrestler_eliminated);
     }
 }
@@ -210,6 +211,11 @@ type SimulatedWrestler = (
     Option<&'static ActionState<SumoInput>>,
 );
 
+/// Local only: tracks whether each wrestler was charging on the previous frame so charges that
+/// begin during a Lightyear rollback still trigger [`SumoWrestlerCharged`] sound and dust.
+#[derive(Component, Clone, Copy, Debug)]
+struct SeenCharging(bool);
+
 fn move_wrestlers(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
@@ -217,7 +223,6 @@ fn move_wrestlers(
     mut party_stats: Option<ResMut<PartyStats>>,
     start: Option<Single<&StartTick>>,
     mut wrestlers: Query<SimulatedWrestler, Without<Interpolated>>,
-    mut commands: Commands,
 ) {
     let Some(start) = start else {
         return;
@@ -233,16 +238,39 @@ fn move_wrestlers(
         let next = step_wrestler(*state, input, time.delta_secs());
         if !replaying && !was_charging && next.is_charging() {
             debug!("{} launched a Sumo Charge", wrestler.name);
-            commands.trigger(SumoWrestlerCharged {
-                position: next.position,
-                facing: next.facing,
-                color: wrestler.color,
-            });
             if let Some(stats) = party_stats.as_deref_mut() {
                 stats.record_dash(wrestler.owner);
             }
         }
         state.set_if_neq(next);
+    }
+}
+
+/// Trigger [`SumoWrestlerCharged`] whenever any wrestler transitions into charging, including
+/// charges that arrived on a joiner via a rollback replay.
+fn announce_charges(
+    mut wrestlers: Query<(
+        Entity,
+        &SumoWrestler,
+        &SumoWrestlerState,
+        Option<&mut SeenCharging>,
+    )>,
+    mut commands: Commands,
+) {
+    for (entity, wrestler, state, seen) in &mut wrestlers {
+        let charging = state.is_charging();
+        let Some(mut seen) = seen else {
+            commands.entity(entity).insert(SeenCharging(charging));
+            continue;
+        };
+        if !seen.0 && charging {
+            commands.trigger(SumoWrestlerCharged {
+                position: state.position,
+                facing: state.facing,
+                color: wrestler.color,
+            });
+        }
+        seen.0 = charging;
     }
 }
 
@@ -350,7 +378,10 @@ pub fn lerp_angle(start: f32, end: f32, t: f32) -> f32 {
 mod tests {
     use bevy::math::Vec2;
 
-    use super::{SumoWrestlerState, spawn_pose, step_wrestler};
+    use super::{
+        SumoWrestler, SumoWrestlerCharged, SumoWrestlerState, announce_charges, spawn_pose,
+        step_wrestler,
+    };
     use crate::minigames::sumo::config::{
         CHARGE_COOLDOWN, CHARGE_DURATION, MAX_SPEED, SPAWN_RADIUS,
     };
@@ -426,5 +457,41 @@ mod tests {
         assert_eq!(state.charge_cooldown, 0.0);
         let second = step_wrestler(state, charge, 1.0 / 64.0);
         assert!(second.is_charging());
+    }
+
+    #[test]
+    fn announce_charges_fires_even_after_a_rollback_transition() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::prelude::*;
+        use lightyear::prelude::{PeerId, Rollback};
+
+        #[derive(Resource, Default)]
+        struct Fired(usize);
+
+        let mut world = World::new();
+        world.init_resource::<Fired>();
+        world.insert_resource(Rollback::FromState);
+        world.add_observer(|_: On<SumoWrestlerCharged>, mut fired: ResMut<Fired>| {
+            fired.0 += 1;
+        });
+        let entity = world
+            .spawn((
+                SumoWrestler {
+                    owner: PeerId::Netcode(1),
+                    name: "Ada".into(),
+                    color: 0,
+                },
+                SumoWrestlerState::standing(Vec2::ZERO, 0.0),
+            ))
+            .id();
+        world.run_system_once(announce_charges).unwrap();
+        assert_eq!(world.resource::<Fired>().0, 0);
+
+        world
+            .get_mut::<SumoWrestlerState>(entity)
+            .unwrap()
+            .charge_remaining = 0.2;
+        world.run_system_once(announce_charges).unwrap();
+        assert_eq!(world.resource::<Fired>().0, 1);
     }
 }

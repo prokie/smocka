@@ -61,11 +61,14 @@ impl Default for RunRules {
     }
 }
 
-/// Host only: who got down, in order. Exists while skiing.
+/// Host only: who got down, in order, and who was buried (with their distance). Exists while
+/// skiing.
 #[derive(Resource, Debug, Default)]
 pub struct RunDirector {
     /// Players who leave after finishing stay in it.
     finishers: Vec<(Skier, Duration)>,
+    /// Players who leave after being buried stay in it so a 2-player run still awards a winner.
+    buried: Vec<(Skier, f32)>,
     /// Set once the run has handed control back to the session, so it only does that once.
     over: bool,
 }
@@ -185,6 +188,7 @@ fn judge_skiers(
             over_the_line.push((seconds - ago, skier, status));
         } else if state.down() <= front {
             *status = RunStatus::Buried;
+            director.buried.push((skier.clone(), state.down()));
         }
     }
     if over_the_line.is_empty() {
@@ -221,7 +225,7 @@ fn end_run(
     if director.over {
         return;
     }
-    if skiers.iter().len() < 2 && director.finishers.is_empty() {
+    if skiers.iter().len() < 2 && director.finishers.is_empty() && director.buried.is_empty() {
         match skiers.iter().next() {
             Some((skier, ..)) => info!(
                 "Abandoning the ski run: every other player left, leaving {} ({:?}) alone before \
@@ -242,11 +246,21 @@ fn end_run(
     if still_skiing && !time_is_up {
         return;
     }
-    let others = skiers
+    let mut others: Vec<_> = skiers
         .iter()
         .filter(|(.., status)| !matches!(status, RunStatus::Finished { .. }))
         .map(|(skier, state, status)| (skier.clone(), state.down(), *status))
         .collect();
+    for (buried_skier, down) in &director.buried {
+        if !skiers.iter().any(|(s, ..)| s.owner == buried_skier.owner)
+            && !director
+                .finishers
+                .iter()
+                .any(|(s, _)| s.owner == buried_skier.owner)
+        {
+            others.push((buried_skier.clone(), *down, RunStatus::Buried));
+        }
+    }
     let placements = run_placements(&director.finishers, others);
     let summary = run_summary(course.length(), &director.finishers);
     info!(
@@ -398,5 +412,57 @@ mod tests {
                 .collect::<Vec<_>>(),
             [930, 950, 50, 10]
         );
+    }
+
+    #[test]
+    fn buried_player_quitting_still_ends_with_a_winner() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::prelude::*;
+        use lightyear::prelude::LocalTimeline;
+
+        use super::{RunDirector, end_run};
+        use crate::minigames::outcome::MinigameEnded;
+        use crate::minigames::skiing::config::{Obstacles, RunLength};
+        use crate::minigames::skiing::skier::SkierState;
+        use crate::minigames::skiing::slope::{Course, Slope};
+
+        #[derive(Resource, Default)]
+        struct Outcome(Option<MinigameEnded>);
+
+        let mut world = World::new();
+        world.init_resource::<LocalTimeline>();
+        world.init_resource::<Outcome>();
+        world.add_observer(|trigger: On<MinigameEnded>, mut outcome: ResMut<Outcome>| {
+            outcome.0 = Some(trigger.event().clone());
+        });
+        let slope = Slope {
+            seed: 1,
+            length: RunLength::Short,
+            obstacles: Obstacles::Few,
+            avalanche: true,
+        };
+        world.spawn(Course::new(slope));
+        let survivor = skier(1);
+        let quit_buried = skier(2);
+        world.spawn((
+            survivor.clone(),
+            SkierState::standing_at(bevy::math::Vec3::new(0.0, 0.0, -500.0)),
+            RunStatus::Finished {
+                place: 1,
+                millis: 20_000,
+            },
+        ));
+        world.insert_resource(RunDirector {
+            finishers: vec![(survivor.clone(), std::time::Duration::from_secs(20))],
+            buried: vec![(quit_buried.clone(), 200.0)],
+            over: false,
+        });
+        world.run_system_once(end_run).unwrap();
+        let Some(MinigameEnded::Won(result)) = &world.resource::<Outcome>().0 else {
+            panic!("expected Won, got {:?}", world.resource::<Outcome>().0);
+        };
+        assert_eq!(result.placements.len(), 2);
+        assert_eq!(result.placements[0].player, survivor.owner);
+        assert_eq!(result.placements[1].player, quit_buried.owner);
     }
 }

@@ -7,7 +7,7 @@ pub const ARENA_HALF_X: f32 = 16.0;
 /// Half the playable arena's depth along Z (metres).
 pub const ARENA_HALF_Z: f32 = 12.0;
 /// Height of the outer perimeter walls (metres).
-pub const WALL_HEIGHT: f32 = 4.0;
+pub const WALL_HEIGHT: f32 = 4.6;
 /// Thickness of the outer perimeter walls and floor slab (metres).
 pub const WALL_THICKNESS: f32 = 1.0;
 

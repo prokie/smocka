@@ -688,7 +688,7 @@ mod tests {
                 highest = higher;
             }
             assert!(
-                highest + jump < WALL_HEIGHT,
+                highest + jump + PLAYER_RADIUS < WALL_HEIGHT,
                 "{arena:?}: a jump from {highest} m clears the walls"
             );
         }

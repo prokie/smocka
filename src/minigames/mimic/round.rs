@@ -215,6 +215,8 @@ impl HeardAttempts {
 struct LocalRecording {
     /// The last round this peer recorded (or is recording) an attempt for.
     round: Option<u32>,
+    /// Seconds of lead-in left before opening the microphone (so speakers don't record `go.wav`).
+    delay: f32,
     /// Seconds still to record, while recording.
     left: Option<f32>,
     /// Whether the recording started, rather than failing for want of a microphone.
@@ -678,7 +680,7 @@ fn advance_round(time: Res<Time>, mut state: RoundAdvanceState, mut commands: Co
             );
         }
         MimicStage::Ready => {
-            let secs = state.round.record_secs;
+            let secs = state.round.lead_in + state.round.record_secs;
             enter(
                 &mut state.round,
                 &mut state.director,
@@ -936,6 +938,7 @@ fn record_attempt(
         // The round moved past collecting (or on to a new round) before this recording finished:
         // stop and discard it instead of sending a late attempt or tagging it for the next round.
         recording.left = None;
+        recording.delay = 0.0;
         if recording.started
             && let Some(voice) = voice.as_mut()
         {
@@ -945,7 +948,20 @@ fn record_attempt(
     }
     if recording.left.is_none() && recording_now && recording.round != Some(round.round) {
         recording.round = Some(round.round);
+        recording.delay = round.lead_in;
         recording.left = Some(round.record_secs);
+        recording.started = false;
+    }
+    if recording.left.is_none() {
+        return;
+    }
+    if recording.delay > 0.0 {
+        recording.delay -= time.delta_secs();
+        if recording.delay > 0.0 {
+            return;
+        }
+    }
+    if !recording.started {
         let started = match voice.as_mut() {
             Some(voice) => voice.0.start(),
             None => Err("no microphone".into()),
@@ -1139,5 +1155,31 @@ mod tests {
         assert!(state.left.is_some());
         assert!(world.resource::<HeardAttempts>().get(1, me).is_none());
         assert!(world.resource::<HeardAttempts>().get(2, me).is_none());
+    }
+
+    #[test]
+    fn recording_waits_for_lead_in_so_the_go_sound_is_not_captured() {
+        let me = PeerId::Netcode(1);
+        let mut world = recording_world(me, MimicStage::Record);
+        world
+            .query::<&mut MimicRound>()
+            .single_mut(&mut world)
+            .unwrap()
+            .lead_in = 0.25;
+
+        // First 100 ms tick: still waiting for lead_in, mic must not be recording.
+        world.run_system_once(record_attempt).unwrap();
+        assert!(!world.resource::<LocalRecording>().started);
+        assert!(world.resource::<VoiceInput>().0.peek(0).is_none());
+
+        // Advance past 250 ms lead_in.
+        for _ in 0..2 {
+            world
+                .resource_mut::<Time<()>>()
+                .advance_by(Duration::from_millis(100));
+            world.run_system_once(record_attempt).unwrap();
+        }
+        assert!(world.resource::<LocalRecording>().started);
+        assert!(world.resource::<VoiceInput>().0.peek(0).is_some());
     }
 }

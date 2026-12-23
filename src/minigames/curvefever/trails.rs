@@ -93,6 +93,20 @@ impl TrailMap {
         self.segments.is_empty()
     }
 
+    /// Every stored solid segment formatted for network replication to a late-joining client.
+    pub fn net_segments(&self) -> Vec<NetTrailSegment> {
+        self.segments
+            .iter()
+            .map(|seg| NetTrailSegment {
+                owner: seg.owner,
+                color: seg.color,
+                from: seg.from,
+                to: seg.to,
+                radius: seg.radius,
+            })
+            .collect()
+    }
+
     /// Drop the active drawing anchor for `owner` (used when entering a gap, wrapping, or dying).
     pub fn break_anchor(&mut self, owner: PeerId) -> Option<Vec2> {
         self.anchors.remove(&owner)
@@ -305,6 +319,13 @@ impl CurveOutbox {
     }
 }
 
+/// Host-only marker on client links that have already received the current round's trail snapshot.
+#[derive(Component)]
+struct SyncedTrails;
+
+/// Maximum segments per snapshot message sent to a late-joining client.
+const SNAPSHOT_CHUNK: usize = 256;
+
 /// Registers [`CurveChannel`] and [`CurveNetMessage`], runs host collision & trail recording, and
 /// receives trail/power-up events on joiners.
 pub struct TrailsPlugin;
@@ -324,7 +345,10 @@ impl Plugin for TrailsPlugin {
         app.init_resource::<CurveOutbox>();
 
         app.add_systems(OnEnter(PHASE), reset_trails);
-        app.add_systems(OnExit(PHASE), reset_trails);
+        app.add_systems(
+            OnExit(PHASE),
+            (reset_trails, clear_synced_trails.run_if(is_host)),
+        );
         app.add_systems(
             FixedUpdate,
             check_collisions_and_record_trails
@@ -335,7 +359,8 @@ impl Plugin for TrailsPlugin {
         );
         app.add_systems(
             FixedUpdate,
-            flush_curve_outbox
+            (sync_trails_to_new_clients, flush_curve_outbox)
+                .chain()
                 .after(CurveFeverSystems::Finish)
                 .run_if(is_host)
                 .run_if(in_state(PHASE)),
@@ -344,6 +369,12 @@ impl Plugin for TrailsPlugin {
             Update,
             receive_curve_messages.run_if(in_state(PHASE).and_then(not(is_host))),
         );
+    }
+}
+
+fn clear_synced_trails(links: Query<Entity, With<SyncedTrails>>, mut commands: Commands) {
+    for entity in &links {
+        commands.entity(entity).remove::<SyncedTrails>();
     }
 }
 
@@ -575,8 +606,49 @@ fn emit_segment(
     outbox.push_segment(round, net);
 }
 
-type RemoteCurveLinks<'w, 's> =
-    Query<'w, 's, &'static mut MessageSender<CurveNetMessage>, (With<ClientOf>, Without<Client>)>;
+type UnsyncedCurveLinks<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static mut MessageSender<CurveNetMessage>),
+    (
+        With<ClientOf>,
+        With<Connected>,
+        Without<Client>,
+        Without<SyncedTrails>,
+    ),
+>;
+
+type RemoteCurveLinks<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut MessageSender<CurveNetMessage>,
+    (With<ClientOf>, Without<Client>, With<SyncedTrails>),
+>;
+
+/// Host only: send all existing segments of the current round to any client that just connected
+/// mid-round so spectators immediately see every trail already on the board.
+fn sync_trails_to_new_clients(
+    board: Option<Single<&CurveFeverBoard>>,
+    trail_map: Res<TrailMap>,
+    mut links: UnsyncedCurveLinks,
+    mut commands: Commands,
+) {
+    let Some(board) = board else {
+        return;
+    };
+    let round = board.round;
+    let snapshot = trail_map.net_segments();
+    for (entity, mut sender) in &mut links {
+        sender.send::<CurveChannel>(CurveNetMessage::TrailsCleared { round });
+        for chunk in snapshot.chunks(SNAPSHOT_CHUNK) {
+            sender.send::<CurveChannel>(CurveNetMessage::TrailBatch {
+                round,
+                segments: chunk.to_vec(),
+            });
+        }
+        commands.entity(entity).insert(SyncedTrails);
+    }
+}
 
 fn flush_curve_outbox(mut outbox: ResMut<CurveOutbox>, mut links: RemoteCurveLinks) {
     let messages = outbox.drain();
@@ -721,5 +793,34 @@ mod tests {
             ),
             Some(ada)
         );
+    }
+
+    #[test]
+    fn net_segments_preserves_all_stored_trails_for_late_joiners() {
+        let mut map = TrailMap::default();
+        let ada = PeerId::Netcode(1);
+        let bo = PeerId::Netcode(2);
+        map.insert(TrailSegment {
+            owner: ada,
+            color: 0,
+            from: Vec2::ZERO,
+            to: Vec2::X * 5.0,
+            radius: TRAIL_RADIUS,
+            distance_at_end: 5.0,
+        });
+        map.insert(TrailSegment {
+            owner: bo,
+            color: 3,
+            from: Vec2::Y,
+            to: Vec2::new(2.0, 4.0),
+            radius: TRAIL_RADIUS,
+            distance_at_end: 3.6,
+        });
+        let net = map.net_segments();
+        assert_eq!(net.len(), 2);
+        assert_eq!(net[0].owner, ada);
+        assert_eq!(net[0].to, Vec2::X * 5.0);
+        assert_eq!(net[1].owner, bo);
+        assert_eq!(net[1].color, 3);
     }
 }

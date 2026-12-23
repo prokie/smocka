@@ -123,7 +123,7 @@ const PADDLE_BUBBLE_HEIGHT: f32 = 2.1;
 const ROYALE_TOP_BUBBLE_OFFSET: Vec3 = Vec3::new(0.0, 0.0, 2.5);
 /// How far towards the middle of the table the bubble leans over Pong's paddles, which are at the
 /// edges of the screen.
-const PONG_BUBBLE_LEAN: f32 = 0.9;
+const PONG_BUBBLE_LEAN: f32 = 1.5;
 const CURVE_BUBBLE_HEIGHT: f32 = 0.9;
 
 /// Where the emote feed starts from the top, and where it does in 3D Shooter: below the kill feed.
@@ -1046,6 +1046,63 @@ mod tests {
             assert!(
                 y.abs() < half_height,
                 "bubble edge clipped: y={y}, half_height={half_height}, corner={corner}"
+            );
+        }
+    }
+
+    #[test]
+    fn pong_left_paddle_emote_at_bottom_corner_stays_inside_the_view() {
+        use std::time::Duration;
+
+        use bevy::ecs::system::RunSystemOnce;
+
+        use crate::minigames::two_player_pong::config::{PADDLE_MAX_Y, PADDLE_X_OFFSET};
+
+        let player = PeerId::Netcode(1);
+        let mut world = world_with_emotes(two_player_pong::PHASE);
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_millis(500));
+        world.insert_resource(time);
+
+        let camera = Transform::from_translation(Vec3::new(0.0, 18.6, 10.4))
+            .looking_at(Vec3::new(0.0, 0.0, 0.65), Vec3::Y);
+        world.spawn((GameplayCamera, camera));
+
+        world.spawn((
+            PongPaddle {
+                side: PongSide::Left,
+                owner: player,
+                name: String::new(),
+                color: 0,
+                shape: PaddleShape::default(),
+            },
+            Transform::from_xyz(-PADDLE_X_OFFSET * 0.03, 0.0, PADDLE_MAX_Y * 0.03),
+        ));
+
+        world.trigger(EmoteReceived {
+            player,
+            name: String::new(),
+            color: 0,
+            emote: Emote::Haha,
+        });
+        world.flush();
+        world.run_system_once(animate_head_bubbles).unwrap();
+
+        let bubble_tf = world
+            .query_filtered::<&Transform, With<HeadEmoteBubble>>()
+            .single(&world)
+            .unwrap();
+        let to_cam = camera.to_matrix().inverse();
+        let half_width = 0.32 * (16.0 / 9.0);
+        let half_extent = HEAD_BUBBLE_SIZE * 0.5 * bubble_tf.scale.x;
+        let right = camera.rotation * Vec3::X;
+        for sign in [-1.0, 1.0] {
+            let corner =
+                to_cam.transform_point3(bubble_tf.translation + right * (sign * half_extent));
+            let x = corner.x / -corner.z;
+            assert!(
+                x.abs() < half_width,
+                "bubble edge clipped horizontally: x={x}, half_width={half_width}, corner={corner}"
             );
         }
     }

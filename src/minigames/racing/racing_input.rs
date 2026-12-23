@@ -2,6 +2,7 @@ use bevy::ecs::entity::{EntityMapper, MapEntities};
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::{Action, TriggerState};
 use lightyear::input::client::InputSystems;
+use lightyear::input::server::InputValidationAppExt;
 use lightyear::prelude::input::InputConfig;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
@@ -56,6 +57,11 @@ impl Plugin for RacingInputPlugin {
                 ..default()
             },
         });
+        app.add_input_validator(
+            lightyear::prelude::server::input::authorize_controlled_targets::<
+                input::native::NativeStateSequence<RacingInput>,
+            >,
+        );
         app.add_observer(mark_controlled::<Car, RacingInput>);
     }
 }

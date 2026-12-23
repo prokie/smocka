@@ -310,7 +310,7 @@ impl Plugin for BodyPlugin {
         );
         app.add_systems(
             FixedUpdate,
-            respawn_shooters
+            (respawn_shooters, rescue_fallen_shooters)
                 .in_set(Shooter3dSystems::Respawn)
                 .run_if(is_host)
                 .run_if(in_state(PHASE)),
@@ -354,6 +354,50 @@ type RespawnShooter<'w> = (
     &'w mut RespawnAt,
     &'w mut SpawnShield,
 );
+
+/// Below this height, an alive shooter has slipped outside the arena and is returned to a safe
+/// spawn point.
+const FALL_RESCUE_Y: f32 = -5.0;
+
+type FallenShooter<'w> = (
+    Entity,
+    &'w Shooter,
+    &'w mut Position,
+    &'w mut Rotation,
+    &'w mut LinearVelocity,
+    &'w mut AngularVelocity,
+    &'w mut ShooterState,
+    &'w Health,
+);
+
+/// Host only: safety net returning any alive shooter who falls out of the arena to a safe spawn.
+fn rescue_fallen_shooters(arena: Single<&ArenaId>, mut shooters: Query<FallenShooter>) {
+    let others: Vec<Vec3> = shooters
+        .iter()
+        .filter(|(_, _, pos, _, _, _, _, health)| health.is_alive() && pos.0.y >= FALL_RESCUE_Y)
+        .map(|(_, _, pos, ..)| pos.0)
+        .collect();
+    for (_, shooter, mut pos, mut rot, mut vel, mut ang_vel, mut state, health) in &mut shooters {
+        if !health.is_alive() || pos.0.y >= FALL_RESCUE_Y {
+            continue;
+        }
+        let spawn = pick_respawn_point(arena.layout().spawns, &others);
+        let next_life = state.life.wrapping_add(1);
+        let fresh = ShooterState {
+            life: next_life,
+            ..ShooterState::facing_center(spawn)
+        };
+        warn!(
+            "{} ({:?}) fell out of {:?} at ({:.1}, {:.1}, {:.1}); rescuing to spawn",
+            shooter.name, shooter.owner, **arena, pos.0.x, pos.0.y, pos.0.z
+        );
+        pos.0 = body_center_from_feet(spawn);
+        rot.0 = Quat::from_rotation_y(fresh.yaw);
+        vel.0 = Vec3::ZERO;
+        ang_vel.0 = Vec3::ZERO;
+        *state = fresh;
+    }
+}
 
 /// Host only: respawn any knocked-out shooter whose [`RespawnAt`] tick has arrived at the spawn
 /// point furthest from currently alive players, with full health, bumped [`ShooterState::life`],

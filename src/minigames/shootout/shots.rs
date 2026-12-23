@@ -13,11 +13,14 @@ pub use ballistics::{
     segment_hits_circle, segment_hits_rect, wall_hit,
 };
 
+use std::time::Duration;
+
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use lightyear::core::time::{TickDelta, TickInstant};
 use lightyear::prelude::client::RemoteTimeline;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
-use lightyear::prelude::{server::ClientOf, *};
+use lightyear::prelude::{PingManager, server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
 use super::arena::ArenaId;
@@ -128,7 +131,9 @@ impl Plugin for ShotsPlugin {
                 fire_gunner_local
                     .in_set(ShootoutSystems::Fire)
                     .run_if(not(is_host)),
-                step_paint_balls.in_set(ShootoutSystems::MoveBalls),
+                step_paint_balls
+                    .in_set(ShootoutSystems::MoveBalls)
+                    .run_if(not(resource_exists::<Rollback>)),
             )
                 .run_if(in_state(PHASE)),
         );
@@ -306,9 +311,20 @@ type RemoteShotReceivers<'w, 's> = Query<
     (
         &'static mut MessageReceiver<ShotFired>,
         Option<&'static RemoteTimeline>,
+        Option<&'static PingManager>,
     ),
     (With<Client>, Without<LinkOf>),
 >;
+
+fn estimate_host_tick(
+    last_received_tick: Option<Tick>,
+    rtt: Duration,
+    tick_duration: Duration,
+) -> Option<Tick> {
+    let tick = last_received_tick?;
+    let half_rtt = TickDelta::from_duration(rtt / 2, tick_duration);
+    Some((TickInstant::from(tick) + half_rtt).tick())
+}
 
 /// Joiners only: spawn cosmetic paint balls for other players' shots sent by the host, caught up
 /// to where the host's timeline currently has them so lagged shots don't appear late.
@@ -320,8 +336,12 @@ fn receive_shots(
 ) {
     let dt = fixed.timestep().as_secs_f32();
     let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
-    for (mut receiver, remote_timeline) in &mut receivers {
-        let host_tick = remote_timeline.map(|timeline| timeline.tick());
+    for (mut receiver, remote_timeline, ping_manager) in &mut receivers {
+        let host_tick = estimate_host_tick(
+            remote_timeline.and_then(RemoteTimeline::last_received_tick),
+            ping_manager.map_or(Duration::ZERO, PingManager::rtt),
+            fixed.timestep(),
+        );
         for shot in receiver.receive() {
             if !shot.origin.is_finite() || !shot.angle.is_finite() {
                 continue;
@@ -468,12 +488,90 @@ mod tests {
             fire_cooldown_ticks(Some(BuffKind::Spread)),
             FIRE_COOLDOWN_TICKS
         );
-
         assert_eq!(shot_angle_offsets(None), &[0.0]);
         assert_eq!(shot_angle_offsets(Some(BuffKind::RapidFire)), &[0.0]);
         assert_eq!(
             shot_angle_offsets(Some(BuffKind::Spread)),
             &[-SPREAD_ANGLE, 0.0, SPREAD_ANGLE]
+        );
+    }
+
+    #[test]
+    fn step_paint_balls_is_skipped_during_rollback() {
+        use std::time::Duration;
+
+        use bevy::prelude::*;
+        use lightyear::prelude::{LocalTimeline, Rollback};
+
+        use super::{PaintBallPosition, ShootoutSystems, step_paint_balls};
+        use crate::minigames::shootout::PHASE;
+        use crate::session::SessionPhase;
+
+        let mut app = App::new();
+        app.insert_resource(State::new(SessionPhase::Playing(
+            crate::minigames::Minigame::Shootout,
+        )));
+        app.init_resource::<LocalTimeline>();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_millis(16));
+        app.insert_resource(time);
+        app.add_systems(
+            Update,
+            step_paint_balls
+                .in_set(ShootoutSystems::MoveBalls)
+                .run_if(not(resource_exists::<Rollback>))
+                .run_if(in_state(PHASE)),
+        );
+        let ball = app
+            .world_mut()
+            .spawn((
+                PaintBall {
+                    shooter: PeerId::Netcode(1),
+                    color: 0,
+                    team: None,
+                    velocity: Vec2::X * 100.0,
+                    bounces_left: 0,
+                    authoritative: false,
+                },
+                PaintBallPosition(Vec2::new(0.0, 140.0)),
+            ))
+            .id();
+
+        app.world_mut().insert_resource(Rollback::FromState);
+        app.update();
+        assert_eq!(
+            app.world().get::<PaintBallPosition>(ball).unwrap().0,
+            Vec2::new(0.0, 140.0),
+            "ball must not step during rollback"
+        );
+
+        app.world_mut().remove_resource::<Rollback>();
+        app.update();
+        assert!(
+            app.world().get::<PaintBallPosition>(ball).unwrap().0.x > 0.0,
+            "ball should step once rollback ends"
+        );
+    }
+
+    #[test]
+    fn estimate_host_tick_advances_last_received_tick_by_half_rtt() {
+        use std::time::Duration;
+
+        use lightyear::prelude::Tick;
+
+        let tick_duration = Duration::from_secs_f64(1.0 / 64.0);
+        assert_eq!(
+            super::estimate_host_tick(None, Duration::from_millis(100), tick_duration),
+            None
+        );
+        // 100 ms RTT -> 50 ms one-way -> 3.2 ticks at 64 Hz -> floor to +3 ticks.
+        assert_eq!(
+            super::estimate_host_tick(Some(Tick(100)), Duration::from_millis(100), tick_duration),
+            Some(Tick(103))
+        );
+        assert_eq!(
+            super::estimate_host_tick(Some(Tick(100)), Duration::ZERO, tick_duration),
+            Some(Tick(100))
         );
     }
 

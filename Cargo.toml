@@ -17,7 +17,7 @@ doc_markdown = "warn"
 
 [package]
 name = "smocka"
-version = "0.2.8"
+version = "0.2.9"
 edition.workspace = true
 license.workspace = true
 
@@ -50,7 +50,7 @@ avian3d = { version = "0.8.0", default-features = false, features = [
 bevy_enhanced_input = { version = "0.27.2", default-features = false, features = [
     "serialize",
 ] }
-rand = "0.10.4"
+rand = "0.10"
 lightyear = { version = "0.31.0", features = [
     "client",
     "server",

@@ -251,7 +251,7 @@ pub(super) fn update_panel(
             if let (Some((_, color)), Some(live)) = (playing, live.as_ref()) {
                 layers.push(Layer {
                     bars: live,
-                    start: 0.0,
+                    start: round.lead_in,
                     color,
                     count: usize::MAX,
                     clip: false,

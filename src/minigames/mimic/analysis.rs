@@ -317,7 +317,13 @@ pub fn compare(target: &Features, attempt: &Features) -> Similarity {
         brightness_diff += (a.brightness - b.brightness).abs();
         if noisy {
             pitch_sum += if a.pitch.is_some() == b.pitch.is_some() {
-                1.0
+                if a.pitch.is_none() {
+                    // Weight unpitched matches by loudness similarity so flat room noise doesn't
+                    // earn full pitch marks against a rhythmic sound like the Cuckoo clock.
+                    (1.0 - (a.loudness - b.loudness).abs()).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                }
             } else {
                 0.0
             };
@@ -506,6 +512,11 @@ mod tests {
         };
         assert!(Features::of(&silence).is_silent());
         assert_eq!(score(&tune(&MELODY), &silence), 0);
+        // Quiet room noise (~-54 dB) must not be amplified into a scorable attempt.
+        let room_noise = noise(1.5, 0.002);
+        let sent_noise = EncodedVoice::encode(&room_noise).decode();
+        assert!(Features::of(&sent_noise).is_silent());
+        assert_eq!(score(&noise(1.5, 0.4), &sent_noise), 0);
     }
 
     #[test]

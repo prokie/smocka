@@ -7,7 +7,7 @@ use lightyear::prelude::*;
 
 use super::config::{
     AIR_ACCELERATION, ARENA_RADIUS, GRAVITY, GROUND_ACCELERATION, HUB_RADIUS, JUMP_SPEED,
-    PLAYER_HEIGHT, PLAYER_RADIUS, RUN_SPEED, TURN_RATE,
+    PLAYER_RADIUS, RUN_SPEED, TURN_RATE,
 };
 use super::dodge_input::DodgeInput;
 use super::dodger::{Dodger, DodgerState, Hearts};
@@ -176,10 +176,14 @@ fn move_over_floor(state: &mut DodgerState, ground: Vec2) {
     state.position.z = ground.y;
 }
 
+/// Vertical separation required to clear another dodger in mid-air (a full jump peaks at ~1.44 m,
+/// slightly under [`PLAYER_HEIGHT`]).
+const JUMP_OVER_HEIGHT: f32 = 1.2;
+
 /// How far (x, z) a dodger at `b` must move to stop overlapping one at `a`, or `None` if they
 /// don't touch. One can jump over another.
 fn overlap(a: Vec3, b: Vec3) -> Option<Vec2> {
-    if (a.y - b.y).abs() >= PLAYER_HEIGHT {
+    if (a.y - b.y).abs() >= JUMP_OVER_HEIGHT {
         return None;
     }
     let gap = b.xz() - a.xz();
@@ -295,6 +299,13 @@ mod tests {
         let floor = Vec3::new(3.0, 0.0, 0.0);
         assert_eq!(overlap(floor, floor + Vec3::X), None);
         assert_eq!(overlap(floor, floor + Vec3::Y * PLAYER_HEIGHT), None);
+        let mut jumper = at(3.0, 0.0);
+        let mut apex = 0.0_f32;
+        for _ in 0..80 {
+            jumper = step(jumper, JUMP, DT);
+            apex = apex.max(jumper.position.y);
+        }
+        assert_eq!(overlap(floor, Vec3::new(3.0, apex, 0.0)), None);
         let push = overlap(floor, floor + Vec3::X * PLAYER_RADIUS).unwrap();
         assert!(push.distance(Vec2::X * PLAYER_RADIUS) < 1e-5);
     }

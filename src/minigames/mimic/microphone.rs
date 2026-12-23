@@ -22,6 +22,8 @@ struct Shared {
     samples: Mutex<Vec<f32>>,
     /// The loudest sample in the last chunk the device delivered, as `f32` bits.
     level: AtomicU32,
+    /// The latest error reported by the audio stream callback, if it failed after opening.
+    stream_error: Mutex<Option<String>>,
 }
 
 /// The default microphone, or why it couldn't be opened.
@@ -63,6 +65,34 @@ impl Microphone {
 
 impl VoiceSource for Microphone {
     fn start(&mut self) -> Result<(), String> {
+        let stream_failed = self
+            .shared
+            .stream_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if self.stream.is_none() || stream_failed {
+            self.stream = None;
+            *self
+                .shared
+                .stream_error
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = None;
+            match open_stream(&self.shared) {
+                Ok((stream, rate, name)) => {
+                    info!("Reopened microphone for Mimic: {name} at {rate} Hz");
+                    self.stream = Some(stream);
+                    self.rate = rate;
+                    self.error = None;
+                }
+                Err(err) => {
+                    warn!("Couldn't reopen microphone for Mimic: {err}");
+                    self.rate = 0;
+                    self.error = Some(err.clone());
+                    return Err(err);
+                }
+            }
+        }
         if let Some(err) = &self.error {
             return Err(err.clone());
         }
@@ -80,7 +110,13 @@ impl VoiceSource for Microphone {
     }
 
     fn problem(&self) -> Option<String> {
-        self.error.clone()
+        let stream_error = self
+            .shared
+            .stream_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        stream_error.or_else(|| self.error.clone())
     }
 
     fn peek(&self, from: usize) -> Option<VoiceClip> {
@@ -185,6 +221,7 @@ impl Input<'_> {
         f32: FromSample<T>,
     {
         let shared = Arc::clone(self.shared);
+        let err_shared = Arc::clone(self.shared);
         let (channels, max_samples) = (self.channels, self.max_samples);
         self.device.build_input_stream::<T, _, _>(
             &self.config,
@@ -212,7 +249,17 @@ impl Input<'_> {
                 }
                 shared.level.store(peak.to_bits(), Ordering::Relaxed);
             },
-            |err| warn!("Microphone stream error: {err}"),
+            move |err| {
+                let mut slot = err_shared
+                    .stream_error
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if slot.is_none() {
+                    warn!("Microphone stream error: {err}");
+                }
+                *slot = Some(err.to_string());
+                err_shared.level.store(0.0f32.to_bits(), Ordering::Relaxed);
+            },
             None,
         )
     }

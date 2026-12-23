@@ -719,7 +719,7 @@ fn format_clock(total_secs: u32) -> String {
 struct ScoreboardUi<'w, 's> {
     overlay: Single<'w, 's, &'static mut Visibility, With<ScoreboardOverlay>>,
     header: Single<'w, 's, &'static mut Text, With<ScoreboardHeader>>,
-    rows: Single<'w, 's, Entity, With<ScoreboardRows>>,
+    rows: Single<'w, 's, (Entity, Option<&'static Children>), With<ScoreboardRows>>,
     overlays: Query<'w, 's, (), MenuOverlay>,
 }
 
@@ -773,12 +773,13 @@ fn update_scoreboard_overlay(
             )
         })
         .collect();
-    if *last_rendered == rows {
+    let (rows_entity, children) = *ui.rows;
+    if *last_rendered == rows && children.is_some_and(|c| !c.is_empty()) {
         return;
     }
     *last_rendered = rows.clone();
-    commands.entity(*ui.rows).despawn_children();
-    commands.entity(*ui.rows).with_children(|list| {
+    commands.entity(rows_entity).despawn_children();
+    commands.entity(rows_entity).with_children(|list| {
         for (line, color) in rows {
             list.spawn((
                 Text::new(line),
@@ -1054,5 +1055,56 @@ mod tests {
         assert_eq!(format_clock(65), "1:05");
         assert_eq!(format_clock(9), "0:09");
         assert_eq!(format_clock(0), "0:00");
+    }
+
+    #[test]
+    fn rematch_scoreboard_populates_even_when_rows_match_previous_match() {
+        use super::{
+            RoundClock, ScoreboardHeader, ScoreboardOverlay, ScoreboardRows,
+            update_scoreboard_overlay,
+        };
+
+        let mut app = App::new();
+        let mut keys = ButtonInput::<KeyCode>::default();
+        keys.press(KeyCode::Tab);
+        app.insert_resource(keys);
+        app.add_systems(Update, update_scoreboard_overlay);
+
+        let world = app.world_mut();
+        world.spawn((
+            RoundClock {
+                end_tick: lightyear::prelude::Tick(1000),
+                target_knockouts: 10,
+            },
+            Scoreboard {
+                entries: vec![ScoreEntry {
+                    player: ADA,
+                    name: "Ada".into(),
+                    color: 0,
+                    knockouts: 0,
+                    deaths: 0,
+                    knocked_out_by: None,
+                }],
+            },
+        ));
+        world.spawn((ScoreboardOverlay, Visibility::Hidden));
+        world.spawn((ScoreboardHeader, Text::default()));
+        let first_rows = world.spawn(ScoreboardRows).id();
+        app.update();
+        assert_eq!(
+            app.world().get::<Children>(first_rows).unwrap().len(),
+            1,
+            "first match scoreboard should populate"
+        );
+
+        // Simulate rematch: previous rows node despawned and a fresh empty one spawned.
+        app.world_mut().despawn(first_rows);
+        let rematch_rows = app.world_mut().spawn(ScoreboardRows).id();
+        app.update();
+        assert_eq!(
+            app.world().get::<Children>(rematch_rows).unwrap().len(),
+            1,
+            "rematch scoreboard must populate even with identical initial scores"
+        );
     }
 }

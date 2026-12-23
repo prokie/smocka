@@ -137,23 +137,23 @@ impl Plugin for GunnerPlugin {
 }
 
 /// Trigger [`GunnerKnockedOut`] when a gunner is removed mid-round while its player is still in
-/// the session and its health was at knockout threshold (skipping disconnects and phase exit).
+/// the session (skipping disconnects and phase exit). A multi-hit Spread shot can knock a gunner
+/// out from more than 1 HP in a single tick, so we don't gate on the last-replicated [`Health`].
 fn notify_knockout(
     trigger: On<Remove<Gunner>>,
     phase: Option<Res<State<SessionPhase>>>,
-    gunners: Query<(&Gunner, Option<&GunnerState>, Option<&Health>)>,
+    gunners: Query<(&Gunner, Option<&GunnerState>)>,
     players: Query<&Player>,
     mut commands: Commands,
 ) {
     if !phase.is_some_and(|phase| *phase.get() == PHASE) {
         return;
     }
-    let Ok((gunner, state, health)) = gunners.get(trigger.entity) else {
+    let Ok((gunner, state)) = gunners.get(trigger.entity) else {
         return;
     };
     let still_here = players.iter().any(|player| player.id == gunner.owner);
-    let fatal_health = health.is_none_or(|health| health.remaining <= 1);
-    if still_here && fatal_health {
+    if still_here {
         commands.trigger(GunnerKnockedOut {
             position: state.map_or(Vec2::ZERO, |state| state.position),
             color: gunner.color,
@@ -348,6 +348,22 @@ mod tests {
             }]
         );
 
+        // Removing a gunner killed by a multi-hit burst before HP replicated to 1 still fires.
+        let spread_ko = world
+            .spawn((
+                Gunner {
+                    owner,
+                    name: "Ada".into(),
+                    color: 2,
+                    team: None,
+                },
+                GunnerState::at(Vec2::new(5.0, 6.0)),
+                Health::full(3),
+            ))
+            .id();
+        world.despawn(spread_ko);
+        assert_eq!(world.resource::<Seen>().0.len(), 2);
+
         // Removing a gunner whose player already left does not fire the event.
         world.despawn(player);
         let disconnected = world
@@ -363,7 +379,7 @@ mod tests {
             ))
             .id();
         world.despawn(disconnected);
-        assert_eq!(world.resource::<Seen>().0.len(), 1);
+        assert_eq!(world.resource::<Seen>().0.len(), 2);
 
         // Outside the shootout phase, removing a gunner does not fire the event.
         world.insert_resource(State::new(SessionPhase::Results));
@@ -386,6 +402,6 @@ mod tests {
             ))
             .id();
         world.despawn(exited);
-        assert_eq!(world.resource::<Seen>().0.len(), 1);
+        assert_eq!(world.resource::<Seen>().0.len(), 2);
     }
 }

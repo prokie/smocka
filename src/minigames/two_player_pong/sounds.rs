@@ -29,6 +29,9 @@ const GOAL_VOLUME: f32 = 0.5;
 const PADDLE_ZONE_X: f32 = PADDLE_X_OFFSET / 2.0;
 /// Likewise along y at a wall.
 const WALL_ZONE_Y: f32 = BALL_MAX_Y / 2.0;
+/// A ball that moved further than this in a frame was served again from the centre: not a bounce.
+/// As far as the fastest ball moves in a frame at 15 frames per second.
+const SERVE_JUMP: f32 = BALL_MAX_SPEED / 15.0;
 
 /// What the ball bounced off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +84,9 @@ impl BallTrack {
     /// back from there is the ball being served again after a goal, not a bounce.
     pub fn moved_to(self, position: Vec2, dt: f32) -> (Self, Option<Bounce>) {
         let step = position - self.last;
+        if step.length() > SERVE_JUMP {
+            return (Self::new(position), None);
+        }
         let turned = |step: f32, heading: f32| step * heading < 0.0;
         let bounce = if self.last.x.abs() > PADDLE_X_OFFSET {
             None
@@ -300,5 +306,16 @@ mod tests {
             bounces(&[on_joiner.as_slice(), &served].concat()),
             [None; 5]
         );
+    }
+
+    #[test]
+    fn jumping_back_to_centre_after_a_goal_freeze_is_not_a_paddle_hit() {
+        let mut track = BallTrack::new(Vec2::new(PADDLE_X_OFFSET - 80.0, 0.0));
+        let bounce;
+        (track, bounce) = track.moved_to(Vec2::new(PADDLE_X_OFFSET - 30.0, 0.0), 0.01);
+        assert_eq!(bounce, None);
+        // Goal freeze hid the ball leaving the table; next visible frame is back at centre.
+        let (_, bounce) = track.moved_to(Vec2::ZERO, 0.01);
+        assert_eq!(bounce, None);
     }
 }

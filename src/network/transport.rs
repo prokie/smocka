@@ -227,7 +227,7 @@ impl Command for JoinSession {
                     LocalAddr(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))),
                     PeerAddr(addr),
                     ReplicationReceiver,
-                    PredictionManager::default(),
+                    prediction_manager(),
                     netcode,
                     UdpIo::default(),
                 ))
@@ -310,7 +310,7 @@ impl Command for JoinRoomSession {
                     Client,
                     Link::default().with_conditioner(receive_conditioner(world)),
                     ReplicationReceiver,
-                    PredictionManager::default(),
+                    prediction_manager(),
                     netcode,
                     RelayClientIo::new(code),
                 ))
@@ -328,6 +328,19 @@ impl Command for JoinRoomSession {
 fn log_simulated_lag(world: &World) {
     if let Some(lag) = world.get_resource::<SimulatedLag>() {
         info!("Simulating lag (--lag): {}", lag.describe());
+    }
+}
+
+/// Up to 0.5 s of rollback at 128 Hz, so joiners over high-latency connections still reconcile.
+const MAX_ROLLBACK_TICKS: u16 = 64;
+
+fn prediction_manager() -> PredictionManager {
+    PredictionManager {
+        rollback_policy: RollbackPolicy {
+            max_rollback_ticks: MAX_ROLLBACK_TICKS,
+            ..default()
+        },
+        ..default()
     }
 }
 

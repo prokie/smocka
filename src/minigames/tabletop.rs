@@ -311,7 +311,13 @@ fn place_pinned(
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        let (left, top) = (px(at.x - PIN_WIDTH * 0.5), px(at.y));
+        let margin = 8.0;
+        let mut left_px = at.x - PIN_WIDTH * 0.5;
+        if let Some(viewport) = camera.logical_viewport_size() {
+            let max_left = (viewport.x - PIN_WIDTH - margin).max(margin);
+            left_px = left_px.clamp(margin, max_left);
+        }
+        let (left, top) = (px(left_px), px(at.y));
         if (node.left, node.top) != (left, top) {
             (node.left, node.top) = (left, top);
         }
@@ -353,9 +359,10 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        TableView, VIEW_ASPECT, facing, fit_views, flat_on_table, from_world, table_camera,
-        to_world,
+        PIN_WIDTH, Pinned, TableView, VIEW_ASPECT, facing, fit_views, flat_on_table, from_world,
+        place_pinned, table_camera, to_world,
     };
+    use crate::camera::GameplayCamera;
     use crate::minigames::Minigame;
     use crate::session::SessionPhase;
 
@@ -402,5 +409,57 @@ mod tests {
         };
         assert!((perspective.fov - view.angle(VIEW_ASPECT)).abs() < 1e-6);
         assert!((perspective.aspect_ratio - VIEW_ASPECT).abs() < 1e-6);
+    }
+
+    #[test]
+    fn place_pinned_keeps_labels_inside_the_viewport() {
+        use bevy::camera::{ComputedCameraValues, RenderTargetInfo, Viewport};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        let size = UVec2::new(1280, 720);
+        let view = TableView::new(0.253);
+        let cam_transform = Transform::from_translation(Vec3::new(0.0, 19.0, 9.6))
+            .looking_at(Vec3::new(0.0, 0.0, 0.45), Vec3::Y);
+        let mut projection = Projection::Perspective(PerspectiveProjection {
+            fov: view.angle(VIEW_ASPECT),
+            aspect_ratio: VIEW_ASPECT,
+            ..default()
+        });
+        projection.update(size.x as f32, size.y as f32);
+        let camera = Camera {
+            computed: ComputedCameraValues {
+                clip_from_view: projection.get_clip_from_view(),
+                target_info: Some(RenderTargetInfo {
+                    physical_size: size,
+                    scale_factor: 1.0,
+                }),
+                ..default()
+            },
+            viewport: Some(Viewport {
+                physical_size: size,
+                ..default()
+            }),
+            ..default()
+        };
+        world.spawn((GameplayCamera, camera, projection, cam_transform));
+        // Far to the right edge so the un-clamped label would extend beyond 1280 px.
+        let label = world
+            .spawn((
+                Pinned {
+                    at: to_world(Vec2::new(280.0, 0.0), 0.0),
+                },
+                Node::default(),
+                Visibility::Hidden,
+            ))
+            .id();
+        world.run_system_once(place_pinned).unwrap();
+        let Val::Px(left) = world.get::<Node>(label).unwrap().left else {
+            panic!("expected pixel left");
+        };
+        assert!(
+            left + PIN_WIDTH <= 1280.0 - 8.0 + 1e-3,
+            "label overflows right edge: left={left}"
+        );
     }
 }

@@ -130,13 +130,6 @@ pub fn camera_target(position: Vec2, velocity: Vec2) -> Vec2 {
     position + (velocity * LOOK_AHEAD_TIME).clamp_length_max(MAX_LOOK_AHEAD)
 }
 
-/// `target` clamped so a viewport of `view_size` stays inside a track of `track_size` (centred on
-/// `(0, 0)`). If the viewport is wider or taller than the track on an axis, it centres on `0.0`.
-pub fn clamp_camera(target: Vec2, track_size: Vec2, view_size: Vec2) -> Vec2 {
-    let limit = ((track_size - view_size) / 2.0).max(Vec2::ZERO);
-    target.clamp(-limit, limit)
-}
-
 /// Move `current` smoothly toward `target` over `dt` seconds with frame-rate-independent damping.
 pub fn step_camera(current: Vec2, target: Vec2, dt: f32) -> Vec2 {
     let alpha = 1.0 - (-FOLLOW_RATE * dt.max(0.0)).exp();
@@ -151,13 +144,56 @@ type FocusCar = (
     Has<InputMarker<RacingInput>>,
 );
 
+/// How far from the camera's ground focus point the perspective frustum reaches on the `y = 0`
+/// plane, in 2D simulation world units: `(half_width, south_reach, north_reach)`.
+pub fn ground_view_reach(fov: f32, aspect: f32) -> (f32, f32, f32) {
+    use super::visuals::WORLD_SCALE;
+
+    let forward = (-CAMERA_OFFSET).normalize();
+    let right = Vec3::X;
+    let up = right.cross(forward);
+    let tan_v = (fov * 0.5).tan();
+    let half_width = (CAMERA_OFFSET.length() * tan_v * aspect) / WORLD_SCALE;
+
+    let near_dir = forward - tan_v * up;
+    let t_near = -CAMERA_OFFSET.y / near_dir.y;
+    let south_reach = (CAMERA_OFFSET.z + t_near * near_dir.z).max(0.0) / WORLD_SCALE;
+
+    let far_dir = forward + tan_v * up;
+    let t_far = -CAMERA_OFFSET.y / far_dir.y;
+    let north_reach = -(CAMERA_OFFSET.z + t_far * far_dir.z).min(0.0) / WORLD_SCALE;
+
+    (half_width, south_reach, north_reach)
+}
+
+/// Clamp `target` so the tilted camera's ground footprint `(half_width, south, north)` stays
+/// inside a track of `track_size` centred on `(0, 0)`.
+pub fn clamp_camera_to_ground(
+    target: Vec2,
+    track_size: Vec2,
+    half_width: f32,
+    south: f32,
+    north: f32,
+) -> Vec2 {
+    let max_x = (track_size.x * 0.5 - half_width).max(0.0);
+    let x = target.x.clamp(-max_x, max_x);
+    let min_y = -track_size.y * 0.5 + south;
+    let max_y = track_size.y * 0.5 - north;
+    let y = if min_y >= max_y {
+        0.0
+    } else {
+        target.y.clamp(min_y, max_y)
+    };
+    Vec2::new(x, y)
+}
+
 /// Pan the 3D racing camera to follow this player's car (or the race leader for spectators),
-/// smoothly with velocity look-ahead and clamped inside the track.
+/// smoothly with velocity look-ahead and clamped to the ground area the camera actually sees.
 fn follow_car(
     time: Res<Time>,
     track: Option<Single<&TrackId>>,
     cars: Query<FocusCar, With<Car>>,
-    camera: Single<(&mut Transform, &mut RacingCamera), Without<Car>>,
+    camera: Single<(&mut Transform, &mut RacingCamera, Option<&Projection>), Without<Car>>,
 ) {
     let Some(track) = track.map(|id| id.track()) else {
         return;
@@ -177,12 +213,18 @@ fn follow_car(
         return;
     };
 
-    let (mut cam_transform, mut follow) = camera.into_inner();
-    let view_size = Vec2::new(VIEW_WIDTH, VIEW_HEIGHT);
-    let desired = clamp_camera(
+    let (mut cam_transform, mut follow, projection) = camera.into_inner();
+    let (fov, aspect) = match projection {
+        Some(Projection::Perspective(perspective)) => (perspective.fov, perspective.aspect_ratio),
+        _ => (CAMERA_FOV_DEGREES.to_radians(), VIEW_WIDTH / VIEW_HEIGHT),
+    };
+    let (half_width, south, north) = ground_view_reach(fov, aspect);
+    let desired = clamp_camera_to_ground(
         camera_target(from_world(car_transform.translation), state.velocity()),
         track.size(),
-        view_size,
+        half_width,
+        south,
+        north,
     );
 
     let next = if !follow.initialized || (is_own && !follow.snapped_to_own) {
@@ -190,10 +232,12 @@ fn follow_car(
         follow.snapped_to_own = is_own;
         desired
     } else {
-        clamp_camera(
+        clamp_camera_to_ground(
             step_camera(follow.focus, desired, time.delta_secs()),
             track.size(),
-            view_size,
+            half_width,
+            south,
+            north,
         )
     };
     follow.focus = next;
@@ -212,8 +256,8 @@ mod tests {
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        CAMERA_OFFSET, LOOK_AHEAD_TIME, MAX_LOOK_AHEAD, RacingCamera, camera_target, clamp_camera,
-        follow_car, step_camera,
+        CAMERA_FOV_DEGREES, CAMERA_OFFSET, LOOK_AHEAD_TIME, MAX_LOOK_AHEAD, RacingCamera,
+        camera_target, clamp_camera_to_ground, follow_car, ground_view_reach, step_camera,
     };
     use crate::minigames::racing::RacingInput;
     use crate::minigames::racing::car::{Car, CarState};
@@ -231,25 +275,6 @@ mod tests {
         assert!((moving.x - 200.0 * LOOK_AHEAD_TIME).abs() < 1e-3);
         let fast = camera_target(Vec2::ZERO, Vec2::new(1000.0, 0.0));
         assert!((fast.x - MAX_LOOK_AHEAD).abs() < 1e-3);
-    }
-
-    #[test]
-    fn clamp_keeps_viewport_inside_track_and_centres_when_oversized() {
-        let track = Vec2::new(1280.0, 720.0);
-        let view = Vec2::new(640.0, 360.0);
-        assert_eq!(
-            clamp_camera(Vec2::new(100.0, -50.0), track, view),
-            Vec2::new(100.0, -50.0)
-        );
-        assert_eq!(
-            clamp_camera(Vec2::new(500.0, -300.0), track, view),
-            Vec2::new(320.0, -180.0)
-        );
-        // A tall window that sees the whole track height centres vertically on 0.
-        assert_eq!(
-            clamp_camera(Vec2::new(100.0, 200.0), track, Vec2::new(640.0, 800.0)),
-            Vec2::new(100.0, 0.0)
-        );
     }
 
     #[test]
@@ -318,7 +343,7 @@ mod tests {
     fn spectator_camera_follows_the_race_leader() {
         let (mut world, camera) = camera_world(1.0 / 60.0);
         let behind_pos = Vec2::new(-200.0, -80.0);
-        let leader_pos = Vec2::new(150.0, 100.0);
+        let leader_pos = Vec2::new(150.0, 40.0);
         world.spawn((
             Car {
                 owner: PeerId::Netcode(1),
@@ -353,5 +378,37 @@ mod tests {
                 .distance(expected)
                 < 1e-4
         );
+    }
+
+    #[test]
+    fn outer_track_edges_stay_inside_the_tilted_frustum_at_16_9_and_4_3() {
+        let track_size = TrackId::Oval.track().size();
+        let fov = CAMERA_FOV_DEGREES.to_radians();
+        for aspect in [16.0 / 9.0, 4.0 / 3.0] {
+            let (half_width, south, north) = ground_view_reach(fov, aspect);
+            let tan_v = (fov * 0.5).tan();
+            for edge in [
+                Vec2::new(track_size.x * 0.5, 0.0),
+                Vec2::new(-track_size.x * 0.5, 0.0),
+                Vec2::new(0.0, track_size.y * 0.5),
+                Vec2::new(0.0, -track_size.y * 0.5),
+            ] {
+                let focus = clamp_camera_to_ground(edge, track_size, half_width, south, north);
+                let ground = to_world(focus, 0.0);
+                let cam =
+                    Transform::from_translation(ground + CAMERA_OFFSET).looking_at(ground, Vec3::Y);
+                let local = cam
+                    .to_matrix()
+                    .inverse()
+                    .transform_point3(to_world(edge, 0.0));
+                assert!(local.z < 0.0, "behind camera: aspect={aspect} edge={edge}");
+                let ndc_x = (local.x / -local.z) / (tan_v * aspect);
+                let ndc_y = (local.y / -local.z) / tan_v;
+                assert!(
+                    ndc_x.abs() <= 1.001 && ndc_y.abs() <= 1.001,
+                    "aspect={aspect} edge={edge} out of view: ndc=({ndc_x:.3}, {ndc_y:.3})"
+                );
+            }
+        }
     }
 }

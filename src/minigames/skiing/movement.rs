@@ -9,8 +9,8 @@ use lightyear::prelude::*;
 use super::config::{
     ACCELERATION, ACROSS_SHARE, AIR_TURN_SHARE, BOOST_ACCELERATION, BOOST_SPEED, BRAKE_SPEED,
     BRAKING, CRUISE_SPEED, DRAG, GATE_BOOST_TIME, GRAVITY, JUMP_SPEED, MAX_HEADING, POWDER_DRAG,
-    POWDER_SPEED, RAMP_BOOST_TIME, SAFE_TIME, SHOVE_DECELERATION, STRAIGHTEN_RATE, TUCK_SPEED,
-    TUCK_TURN_SHARE, TUMBLE_HOP, TUMBLE_TIME, TURN_RATE,
+    POWDER_SPEED, RAMP_BOOST_TIME, RAMP_HEIGHT, RAMP_LENGTH, SAFE_TIME, SHOVE_DECELERATION,
+    STRAIGHTEN_RATE, TUCK_SPEED, TUCK_TURN_SHARE, TUMBLE_HOP, TUMBLE_TIME, TURN_RATE,
 };
 use super::ski_input::SkiInput;
 use super::skier::{Skier, SkierState};
@@ -258,6 +258,10 @@ fn new_speed(state: SkierState, input: SkiInput, course: &Course, dt: f32) -> f3
     }
 }
 
+/// How fast a skier may climb relative to the snow underneath them, matching the fastest ride up a
+/// ramp so crossing a ramp's steep side edge never flings them skyward.
+const MAX_CLIMB_SPEED: f32 = BOOST_SPEED * (RAMP_HEIGHT / RAMP_LENGTH);
+
 /// How high the skier is at (`x`, `down`) `dt` seconds later, how fast they rise, and whether
 /// they're on the snow. They leave it by jumping, or where it drops away faster than they fall,
 /// such as off a ramp's lip.
@@ -270,9 +274,11 @@ fn new_height(
     dt: f32,
 ) -> (f32, f32, bool) {
     let surface = course.surface(x, down);
+    let snow_climb = (course.snow(x, down) - course.snow(state.position.x, state.down())) / dt;
+    let max_climb = snow_climb + MAX_CLIMB_SPEED;
     let falling = state.rising - GRAVITY * dt;
     if state.grounded {
-        let climb = (surface - state.position.y) / dt;
+        let climb = ((surface - state.position.y) / dt).min(max_climb);
         if jumping {
             let rising = climb.max(state.rising) + JUMP_SPEED;
             return (state.position.y + rising * dt, rising, false);
@@ -285,7 +291,7 @@ fn new_height(
     if height <= surface {
         // Lands going the way the snow does.
         let before = course.surface(state.position.x, state.down());
-        return (surface, (surface - before) / dt, true);
+        return (surface, ((surface - before) / dt).min(max_climb), true);
     }
     (height, falling, false)
 }
@@ -670,5 +676,30 @@ mod tests {
         assert!(falls >= 3, "{falls} falls");
         let stops = slope.length.metres() - AVALANCHE_STOPS_SHORT;
         assert!(slope.avalanche_front(seconds) >= stops, "{seconds} s");
+    }
+
+    #[test]
+    fn crossing_a_ramps_side_edge_does_not_fling_the_skier_skyward() {
+        use crate::minigames::skiing::config::{RAMP_HALF_WIDTH, RAMP_LENGTH};
+
+        let course = course();
+        let ramp = course.ramps()[0];
+        let down = ramp.down + RAMP_LENGTH - 0.5;
+        let x = ramp.x - RAMP_HALF_WIDTH - 0.2;
+        let mut state = SkierState {
+            heading: 0.7,
+            safe: 10.0,
+            ..moving(&course, x, down, BOOST_SPEED)
+        };
+        let mut max_above_snow = 0.0_f32;
+        for _ in 0..120 {
+            state = step(state, TUCK, &course, NO_AVALANCHE, DT);
+            let above = state.position.y - course.snow(state.position.x, state.down());
+            max_above_snow = max_above_snow.max(above);
+        }
+        assert!(
+            max_above_snow < 4.0,
+            "skier was flung {max_above_snow:.2} m above the snow"
+        );
     }
 }

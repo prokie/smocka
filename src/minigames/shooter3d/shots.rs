@@ -7,13 +7,16 @@
 //! everyone else, decides hits and knockouts, and sends [`ShotHit`] back to the shooter for its
 //! HUD hit marker.
 
+use std::time::Duration;
+
 use avian3d::prelude::*;
 use bevy::ecs::entity::EntityHashSet;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
+use lightyear::core::time::{TickDelta, TickInstant};
 use lightyear::prelude::client::RemoteTimeline;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
-use lightyear::prelude::{server::ClientOf, *};
+use lightyear::prelude::{PingManager, server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
 use super::arena::ShooterLayer;
@@ -137,7 +140,9 @@ impl Plugin for ShotsPlugin {
                 fire_shooter_local
                     .in_set(Shooter3dSystems::Fire)
                     .run_if(not(is_host)),
-                step_paint_balls.in_set(Shooter3dSystems::MoveBalls),
+                step_paint_balls
+                    .in_set(Shooter3dSystems::MoveBalls)
+                    .run_if(not(resource_exists::<Rollback>)),
             )
                 .run_if(in_state(PHASE)),
         );
@@ -371,9 +376,20 @@ type RemoteShotReceivers<'w, 's> = Query<
     (
         &'static mut MessageReceiver<ShotFired>,
         Option<&'static RemoteTimeline>,
+        Option<&'static PingManager>,
     ),
     (With<Client>, Without<LinkOf>),
 >;
+
+fn estimate_host_tick(
+    last_received_tick: Option<Tick>,
+    rtt: Duration,
+    tick_duration: Duration,
+) -> Option<Tick> {
+    let tick = last_received_tick?;
+    let half_rtt = TickDelta::from_duration(rtt / 2, tick_duration);
+    Some((TickInstant::from(tick) + half_rtt).tick())
+}
 
 /// Joiners only: spawn cosmetic paint balls for other players' shots received from the host,
 /// caught up to the host's timeline so lagged shots don't appear late.
@@ -384,8 +400,12 @@ fn receive_shots(
     mut commands: Commands,
 ) {
     let dt = fixed.timestep().as_secs_f32();
-    for (mut receiver, remote_timeline) in &mut receivers {
-        let host_tick = remote_timeline.map(|timeline| timeline.tick());
+    for (mut receiver, remote_timeline, ping_manager) in &mut receivers {
+        let host_tick = estimate_host_tick(
+            remote_timeline.and_then(RemoteTimeline::last_received_tick),
+            ping_manager.map_or(Duration::ZERO, PingManager::rtt),
+            fixed.timestep(),
+        );
         for shot in receiver.receive() {
             if !shot.origin.is_finite() || !shot.direction.is_finite() {
                 continue;

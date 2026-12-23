@@ -14,9 +14,9 @@ pub const DEFAULT_ROUNDS: u32 = 3;
 
 /// How many times everyone hears the clip before recording.
 pub const LISTEN_PLAYS: u32 = 2;
-/// Quiet before the clip plays (each time) and before an attempt is expected, so players can
-/// get ready for it to start.
-pub const LEAD_IN: Duration = Duration::from_millis(500);
+/// Quiet before the clip plays (each time) and after the "go" sound (`go.wav` lasts 0.6 s) before
+/// recording opens, so players on speakers don't record the cue.
+pub const LEAD_IN: Duration = Duration::from_millis(700);
 /// Silence after each play of the clip.
 pub const LISTEN_GAP: Duration = Duration::from_millis(700);
 /// The "Get ready" countdown between listening and recording.

@@ -57,6 +57,9 @@ const NORMALIZED_PEAK: f32 = 0.9;
 /// The most [`VoiceClip::normalized`] turns a quiet recording up: 30 dB, so a quiet microphone
 /// is still heard without turning hiss into a roar.
 const MAX_GAIN: f32 = 32.0;
+/// Recordings whose peak is quieter than this (~-42 dB) are treated as silent room noise and left
+/// alone instead of being turned up into audible noise.
+const MIN_NORMALIZE_PEAK: f32 = 0.008;
 
 /// Mono audio in memory: samples from -1 to 1, `rate` per second.
 #[derive(Debug, Clone, PartialEq)]
@@ -96,6 +99,9 @@ impl VoiceClip {
     pub fn normalized(&self) -> Self {
         let peak = self.peak();
         if peak <= f32::EPSILON {
+            return self.clone();
+        }
+        if peak <= f32::EPSILON || peak < MIN_NORMALIZE_PEAK {
             return self.clone();
         }
         let gain = (NORMALIZED_PEAK / peak).min(MAX_GAIN);
