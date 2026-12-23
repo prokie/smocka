@@ -3,6 +3,8 @@
 A skin changes how a paddle looks in Pong and Pong Royale. It doesn't change how it plays:
 the shape (Classic, Bumper, Wedge, Split) does that. Players pick both on the setup screen.
 
+In the game a skin lies on top of the 3D paddle, whose sides are in the player's colour.
+
 `wood/` is the example skin. Copy its layout.
 
 ## Files

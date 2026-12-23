@@ -3,14 +3,14 @@
 
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 
-/// Thickness of the wall drawn along the top and bottom of `arena.png`, in world units.
+/// How far the walls along the top and bottom of the arena reach into it, in world units.
 pub const WALL_THICKNESS: f32 = 4.0;
 
 /// Horizontal distance from the arena centre to each paddle, in world units.
 pub const PADDLE_X_OFFSET: f32 = 296.0;
-/// Paddle width in world units. Draw `paddle.png` with the same proportions.
+/// Paddle width in world units.
 pub const PADDLE_WIDTH: f32 = 8.0;
-/// Paddle height in world units. Draw `paddle.png` with the same proportions.
+/// Paddle height in world units.
 pub const PADDLE_HEIGHT: f32 = 48.0;
 /// Paddle speed in world units per second.
 pub const PADDLE_SPEED: f32 = 300.0;
@@ -18,7 +18,7 @@ pub const PADDLE_SPEED: f32 = 300.0;
 /// Keeps the paddle inside the walls at the top and bottom of the arena.
 pub const PADDLE_MAX_Y: f32 = VIEW_HEIGHT / 2.0 - WALL_THICKNESS - PADDLE_HEIGHT / 2.0;
 
-/// Ball width and height in world units. Draw `ball.png` square.
+/// Ball width and height in world units.
 pub const BALL_SIZE: f32 = 8.0;
 /// Ball speed when it is served, in world units per second.
 pub const BALL_SERVE_SPEED: f32 = 180.0;
@@ -55,5 +55,5 @@ pub const GOALS_TO_WIN: u32 = 5;
 pub const MIN_GOALS_TO_WIN: u32 = 1;
 /// The most goals to win the host can pick.
 pub const MAX_GOALS_TO_WIN: u32 = 10;
-/// Font size of the score at the top of the arena, in world units.
-pub const SCORE_FONT_SIZE: f32 = 32.0;
+/// Font size of the score at the top of the screen, in pixels.
+pub const SCORE_FONT_SIZE: f32 = 40.0;

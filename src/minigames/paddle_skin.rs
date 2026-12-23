@@ -6,21 +6,20 @@
 //! - the **colour layer**, tinted with the player's colour, and
 //! - the **art** on top of it, drawn as it is (optional).
 //!
+//! In the game they lie on top of the 3D paddle (see `paddle_model`).
+//!
 //! `assets/minigames/two_player_pong/skins/README.md` explains how to draw a new skin.
 
 use bevy::prelude::*;
 use lightyear::prelude::{server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
-use super::pong_paddle::{PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH, PaddleShape};
+use super::pong_paddle::PaddleShape;
 use crate::network::is_host;
 use crate::players::{Player, ProfileChannel};
 
 /// Folder in `assets/` with one subfolder per skin (see [`PaddleSkin::color_layer`]).
 const SKINS_FOLDER: &str = "minigames/two_player_pong/skins";
-
-/// How far in front of the paddle's colour layer its skin art is drawn.
-const ART_OFFSET_Z: f32 = 0.1;
 
 /// How a player's paddle looks in Pong and Pong Royale. Only looks: hits and bounces depend on
 /// the [`PaddleShape`] alone.
@@ -94,21 +93,6 @@ pub fn skin_of(owner: PeerId, players: &Query<(&Player, &PlayerPaddleSkin)>) -> 
         .iter()
         .find(|(player, _)| player.id == owner)
         .map_or_else(PaddleSkin::default, |(_, skin)| skin.0)
-}
-
-/// Local child sprite of a paddle drawing `art` (see [`PaddleSkin::art`]) just in front of the
-/// paddle's colour layer, mirrored like it with `flip_x`.
-pub fn skin_art_sprite(art: Handle<Image>, flip_x: bool) -> impl Bundle {
-    (
-        // The paddle is replicated: keep this sprite on this peer.
-        DisableReplicateHierarchy,
-        Sprite {
-            custom_size: Some(Vec2::new(PADDLE_SPRITE_WIDTH, PADDLE_SPRITE_HEIGHT)),
-            flip_x,
-            ..Sprite::from_image(art)
-        },
-        Transform::from_xyz(0.0, 0.0, ART_OFFSET_Z),
-    )
 }
 
 /// Replicated on every [`Player`]: the [`PaddleSkin`] this player picked for Pong and Pong Royale.

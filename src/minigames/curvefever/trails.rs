@@ -4,7 +4,7 @@
 //! fast hit queries), detects wall/trail/head-on crashes, and streams batches of new segments plus
 //! clear events over [`CurveChannel`] to remote clients. Every peer appends received segments into
 //! [`LocalTrailStore`], which [`CurveFeverVisualsPlugin`](super::CurveFeverVisualsPlugin) turns
-//! into a single-draw-call rounded capsule mesh.
+//! into neon tubes.
 
 use std::collections::HashMap;
 
@@ -212,7 +212,7 @@ fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
 }
 
 /// Local rendered trail buffer kept on every peer (host and clients). Visuals append newly arrived
-/// segments incrementally to a single `Mesh2d` and rebuild/wipe whenever `generation` bumps.
+/// segments incrementally to their meshes and start over whenever `generation` bumps.
 #[derive(Resource, Default, Debug)]
 pub struct LocalTrailStore {
     pub round: u32,
@@ -593,7 +593,7 @@ fn flush_curve_outbox(mut outbox: ResMut<CurveOutbox>, mut links: RemoteCurveLin
 type RemoteCurveReceivers<'w, 's> =
     Query<'w, 's, &'static mut MessageReceiver<CurveNetMessage>, (With<Client>, Without<LinkOf>)>;
 
-fn receive_curve_messages(
+pub(super) fn receive_curve_messages(
     mut receivers: RemoteCurveReceivers,
     mut local_trails: ResMut<LocalTrailStore>,
     mut commands: Commands,

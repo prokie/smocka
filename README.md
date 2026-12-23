@@ -131,8 +131,8 @@ shootout and 3D Shooter, whose tiles show the picked track or arena:
 `racing/<track>_thumbnail.png`, `shootout/<arena>_thumbnail.png` and
 `shooter3d/<arena>_thumbnail.png`. `assets/menu/gear.png` is the settings icon on the tiles.
 
-The placeholders come from `python3 tools/make_art.py`, which makes the thumbnails from the
-minigames' art, so replacing the art and running it again updates them. Run `cargo run -- art` to
+The placeholders come from `python3 tools/make_art.py`, which makes the 2D minigames' thumbnails
+from their art, so replacing the art and running it again updates them. Run `cargo run -- art` to
 open the Art Studio window, drag any image from `assets/` onto a `640×360` canvas, test player
 colour tints and layering, and watch sprites hot-reload live whenever you save a PNG or re-run
 `tools/make_art.py`. Each racing track's art
@@ -157,11 +157,17 @@ Dodge's arena is built in code too (`src/minigames/dodge/visuals.rs`): its only 
 Everything in Skiing is built in code (`src/minigames/skiing/visuals/`), so its only art is the
 thumbnail.
 
-The 3D minigames (Dodge, Sumo, Racing, 3D Shooter and Skiing) share how they're lit and how hits
-feel. In code, get the sun, its shadows, the fill light and glow from `src/minigames/lighting.rs`,
-which follows the **Display** settings, the materials of particles from
-`src/minigames/effect_materials.rs`, and shakes and freezes from `src/minigames/impact.rs`, which
-most 2D minigames use too.
+Pong, Pong Royale and Curve Fever are played flat, but drawn in 3D on a table built in code. They
+share the table, its camera and its lights (`src/minigames/tabletop.rs`), and lights, rings and
+flying bits for hits (`bursts.rs`). Pong's and Pong Royale's paddles (`paddle_model.rs`) have the
+outline of their shape, with the art of the player's skin on top (see
+`assets/minigames/two_player_pong/skins/README.md`). Curve Fever's power-ups show
+`curvefever/powerup_*.png`.
+
+The 3D minigames (all but Shootout and Mimic) share how they're lit and how hits feel. In code, get
+the sun, its shadows, the fill light and glow from `src/minigames/lighting.rs`, which follows the
+**Display** settings, the materials of particles from `src/minigames/effect_materials.rs`, and
+shakes and freezes from `src/minigames/impact.rs`, which Shootout uses too.
 
 ## Sound
 

@@ -2,6 +2,7 @@
 //! (`config.rs`), a [`MinigameInfo`] called `INFO` (with the [`settings`] the host can
 //! pick), and the [`SessionPhase`](crate::session::SessionPhase) it's played in, called `PHASE`.
 
+mod bursts;
 pub mod countdown;
 pub mod curvefever;
 pub mod dodge;
@@ -12,6 +13,7 @@ pub mod mimic;
 mod mipmaps;
 mod model;
 pub mod outcome;
+mod paddle_model;
 pub mod paddle_skin;
 pub mod pong_paddle;
 pub mod pong_royale;
@@ -23,6 +25,7 @@ pub mod skiing;
 pub mod smoothing;
 pub mod sounds;
 pub mod sumo;
+mod tabletop;
 pub mod two_player_pong;
 
 use bevy::prelude::*;
@@ -183,11 +186,17 @@ pub struct MinigameVisualsPlugin;
 impl Plugin for MinigameVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<effect_materials::EffectMaterials>();
+        // What they share.
         app.add_plugins((
             sounds::MinigameSoundsPlugin,
             impact::ImpactPlugin,
             lighting::LightingPlugin,
+            tabletop::TabletopPlugin,
+            bursts::BurstsPlugin,
+            paddle_model::PaddleModelPlugin,
             countdown::CountdownVisualsPlugin,
+        ));
+        app.add_plugins((
             two_player_pong::PongVisualsPlugin,
             racing::RacingVisualsPlugin,
             shootout::ShootoutVisualsPlugin,

@@ -1,71 +1,95 @@
-//! Local-only visuals for Pong Royale: the camera, the arena, paddles, ball and walls, and a label
-//! for each player saying which side is theirs and how many lives they have left.
+//! Local-only 3D visuals for Pong Royale: a square neon table floating in the dark with a goal on
+//! every side, the paddles, the ball and the walls on it, and in `visuals/` the effects and a
+//! label for each player. The game itself stays flat (see
+//! [`tabletop`](crate::minigames::tabletop)).
+
+mod effects;
+mod labels;
+
+use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
-use lightyear::prelude::input::native::InputMarker;
 
 use super::PHASE;
-use super::RoyaleInput;
-use super::arena::Side;
-use super::config::{ARENA_HALF, BALL_MAX_SPEED, BALL_SIZE, GOAL_HALF_WIDTH, WALL_THICKNESS};
-use super::paddles::{Lives, Paddle, PaddlePosition};
+use super::arena::{CORNERS, Side};
+use super::config::{
+    ARENA_HALF, BALL_MAX_SPEED, BALL_SIZE, CORNER_SIZE, GOAL_HALF_WIDTH, PADDLE_LENGTH,
+    PADDLE_THICKNESS, WALL_THICKNESS,
+};
+use super::paddles::{Paddle, PaddlePosition};
 use super::play::{Ball, BallPosition, Wall};
 use super::sounds::RoyaleSoundsPlugin;
-use crate::camera::gameplay_camera_2d;
-use crate::config::display::{ART_SCALE, VIEW_HEIGHT, VIEW_WIDTH};
 use crate::config::network::TICK_RATE;
-use crate::minigames::impact::{ShakyCamera, shake_margin, unfrozen};
-use crate::minigames::paddle_skin::{PlayerPaddleSkin, skin_art_sprite, skin_of};
-use crate::minigames::pong_paddle::{PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH};
+use crate::minigames::effect_materials::EffectMaterials;
+use crate::minigames::impact::unfrozen;
+use crate::minigames::lighting::brighter;
+use crate::minigames::paddle_model::{PaddleLook, PaddleModels, ball_height, spawn_ball_model};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
-use crate::players::{Player, player_color};
+use crate::minigames::tabletop::{
+    Table, TableView, WORLD_SCALE, facing, spawn_table_lights, table_camera, to_world,
+};
+use crate::players::player_color;
+use effects::EffectsPlugin;
+use labels::LabelsPlugin;
 
-const ARENA_IMAGE: &str = "minigames/pong_royale/arena.png";
-const BALL_IMAGE: &str = "minigames/two_player_pong/ball.png";
+const BACKDROP_COLOR: Color = Color::srgb(0.036, 0.020, 0.062);
+const FLOOR_COLOR: Color = Color::srgb(0.170, 0.115, 0.310);
+const SIDE_COLOR: Color = Color::srgb(0.14, 0.10, 0.24);
+const CORNER_COLOR: Color = Color::srgb(0.36, 0.28, 0.58);
+const LINE_COLOR: Color = Color::srgb(0.48, 0.34, 0.82);
+const NEON_COLOR: Color = Color::srgb(0.66, 0.34, 1.0);
+const DEPTHS_COLOR: Color = Color::srgb(0.22, 0.12, 0.38);
+/// A wall across a goal, and that goal's line.
+const WALL_COLOR: Color = Color::srgb(0.46, 0.44, 0.58);
+/// How much brighter than their colours what glows is.
+const NEON_GLOW: f32 = 3.6;
+const GOAL_GLOW: f32 = 4.5;
 
-/// The colour of a wall across a goal. The same as the arena's corner blocks.
-const WALL_COLOR: Color = Color::srgb(0.376, 0.392, 0.486);
-/// A label for a player who's out.
-const OUT_COLOR: Color = Color::srgb(0.45, 0.45, 0.5);
+/// How high the corner blocks and the walls are, in metres.
+const CORNER_HEIGHT: f32 = 0.5;
+const WALL_HEIGHT: f32 = 0.34;
+/// How long a wall takes to rise out of the table, in seconds.
+const WALL_RISES: f32 = 0.4;
+/// How far the table sticks out past the goal lines, in world units.
+const MARGIN: f32 = 6.0;
+/// How thick the table is, in metres.
+const TABLE_DEPTH: f32 = 0.7;
+/// The lines on it: how wide in world units, and how thick in metres.
+const LINE_WIDTH: f32 = 1.6;
+const LINE_HEIGHT: f32 = 0.012;
+const CENTRE_CIRCLE_RADIUS: f32 = 34.0;
+const GOAL_LINE_WIDTH: f32 = 3.0;
 
-/// Draw order: higher values are drawn on top.
-const ARENA_Z: f32 = 0.0;
-const WALL_Z: f32 = 0.5;
-const PADDLE_Z: f32 = 1.0;
-const BALL_Z: f32 = 2.0;
-const LABEL_Z: f32 = 3.0;
+/// Where the camera is when it isn't shaking, and what it looks at: steep, so the top and bottom
+/// players see their ball coming as well as the others.
+const CAMERA_EYE: Vec3 = Vec3::new(0.0, 19.0, 9.6);
+const CAMERA_TARGET: Vec3 = Vec3::new(0.0, 0.0, 0.45);
+const VIEW: TableView = TableView::new(0.253);
 
 /// A ball further than this from where the tick before left it was served again from the
 /// centre: draw it there rather than sliding it back. Twice as far as it can move in a tick.
 const BALL_RESET_STEP: f32 = 2.0 * BALL_MAX_SPEED / TICK_RATE as f32;
 
-/// Labels sit in the space either side of the arena, in world units.
-const LABEL_SIZE: f32 = 14.0;
-const LABEL_X: f32 = (ARENA_HALF + VIEW_WIDTH / 2.0) / 2.0;
-const LABEL_END_Y: f32 = ARENA_HALF - 30.0;
-
+/// The glowing line across one side's goal: in its player's colour, or dim if nobody has it.
 #[derive(Component)]
-pub struct Arena;
+struct GoalLine(Side);
 
-/// The label for whoever plays `side`, made when their paddle first arrives and kept after they
-/// go out. Holds their name, since their paddle goes when they do.
-#[derive(Component, Debug)]
-pub struct SideLabel {
-    pub side: Side,
-    name: String,
-    color: u8,
+/// On a wall that is still coming up out of the table.
+#[derive(Component, Default)]
+struct Rising {
+    age: f32,
 }
 
-/// Local-only sprites, labels and sounds for Pong Royale.
+/// Local-only 3D visuals, labels and sounds for Pong Royale.
 pub struct RoyaleVisualsPlugin;
 
 impl Plugin for RoyaleVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(RoyaleSoundsPlugin);
-        app.add_systems(OnEnter(PHASE), (spawn_camera, spawn_arena));
-        app.add_observer(add_paddle_sprite);
-        app.add_observer(add_ball_sprite);
-        app.add_observer(add_wall_sprite);
+        app.add_plugins((RoyaleSoundsPlugin, EffectsPlugin, LabelsPlugin));
+        app.add_systems(OnEnter(PHASE), (spawn_camera_and_lights, spawn_arena));
+        app.add_observer(add_paddle_model);
+        app.add_observer(add_ball_model);
+        app.add_observer(add_wall_model);
         app.add_systems(
             FixedFirst,
             (
@@ -75,122 +99,135 @@ impl Plugin for RoyaleVisualsPlugin {
                 .run_if(in_state(PHASE)),
         );
         app.add_systems(
+            Update,
+            (color_goal_lines, raise_walls.run_if(unfrozen)).run_if(in_state(PHASE)),
+        );
+        app.add_systems(
             PostUpdate,
             (sync_paddle_transform, sync_ball_transform)
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(PHASE))
                 .run_if(unfrozen),
         );
-        app.add_systems(Update, update_labels.run_if(in_state(PHASE)));
     }
 }
 
-/// The whole arena, and the labels either side of it, fit on screen.
-fn spawn_camera(mut commands: Commands) {
-    debug!("Spawning the Pong Royale camera");
-    commands.spawn((
-        gameplay_camera_2d(PHASE, VIEW_WIDTH, VIEW_HEIGHT),
-        ShakyCamera::in_2d(),
-    ));
+/// The camera when it isn't shaking.
+fn camera_at_rest() -> Transform {
+    Transform::from_translation(CAMERA_EYE).looking_at(CAMERA_TARGET, Vec3::Y)
 }
 
-fn spawn_arena(assets: Res<AssetServer>, mut commands: Commands) {
-    let image = assets.load(ARENA_IMAGE);
-    let size = Vec2::new(VIEW_WIDTH, VIEW_HEIGHT);
-    commands.spawn((
-        Arena,
-        DespawnOnExit(PHASE),
-        Sprite {
-            custom_size: Some(size),
-            ..Sprite::from_image(image.clone())
-        },
-        Transform::from_xyz(0.0, 0.0, ARENA_Z),
-        children![shake_margin(image, size)],
-    ));
+fn spawn_camera_and_lights(mut commands: Commands) {
+    debug!("Spawning the 3D Pong Royale camera and lights");
+    commands.spawn(table_camera(PHASE, camera_at_rest(), VIEW, BACKDROP_COLOR));
+    spawn_table_lights(&mut commands, PHASE);
 }
 
-/// Which way a side's paddle and wall are turned: those on the bottom and top lie on their side.
-fn side_rotation(side: Side) -> Quat {
-    match side {
-        Side::Left | Side::Right => Quat::IDENTITY,
-        Side::Bottom | Side::Top => Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-    }
+/// A box lying along `side`: `out` world units from the centre, this `long` and `thick` in world
+/// units, and `height` metres high.
+fn along_side(side: Side, out: f32, [long, thick]: [f32; 2], height: f32) -> (Vec3, Vec3) {
+    let size = (side.tangent() * long + side.normal().abs() * thick) * WORLD_SCALE;
+    (
+        Vec3::new(size.x, height, size.y),
+        to_world(side.normal() * out, 0.0),
+    )
 }
 
-/// Where `side`'s label goes: the left and right players' beside their own side, the bottom
-/// player's low on the right and the top player's high on the left.
-fn label_position(side: Side) -> Vec2 {
-    match side {
-        Side::Left => Vec2::new(-LABEL_X, 0.0),
-        Side::Right => Vec2::new(LABEL_X, 0.0),
-        Side::Bottom => Vec2::new(LABEL_X, -LABEL_END_Y),
-        Side::Top => Vec2::new(-LABEL_X, LABEL_END_Y),
-    }
-}
-
-/// What `side`'s label says: an arrow to their side and their name (and "you" for this player),
-/// then a heart for each life left, or that they're out.
-pub fn label_text(side: Side, name: &str, you: bool, lives: Option<u32>) -> String {
-    let you = if you { " (you)" } else { "" };
-    let lives = match lives {
-        Some(lives) => "♥".repeat(lives as usize),
-        None => "out".into(),
-    };
-    format!("{} {name}{you}\n{lives}", side.arrow())
-}
-
-/// Draw a paddle in its owner's [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin) (the
-/// skin's art, if any, as a child in front of the colour layer), and label its side.
-fn add_paddle_sprite(
-    trigger: On<Add<Paddle>>,
-    paddles: Query<&Paddle>,
-    players: Query<(&Player, &PlayerPaddleSkin)>,
-    labels: Query<&SideLabel>,
-    assets: Res<AssetServer>,
+fn spawn_arena(
     mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut effects: ResMut<EffectMaterials>,
 ) {
+    let mut table = Table::default();
+    let size = 2.0 * (ARENA_HALF + MARGIN) * WORLD_SCALE;
+    table.add_box(Vec3::new(size, 0.1, size), FLOOR_COLOR, Vec3::Y * -0.05);
+    let body = Vec3::new(size + 0.16, TABLE_DEPTH, size + 0.16);
+    table.add_box(body, SIDE_COLOR, Vec3::Y * -(0.06 + TABLE_DEPTH * 0.5));
+
+    for corner in CORNERS {
+        // They fill the corners of the table too, past the goal lines.
+        let outer = corner.centre + corner.centre.signum() * MARGIN / 2.0;
+        let width = (CORNER_SIZE + MARGIN) * WORLD_SCALE;
+        let block = Vec3::new(width, CORNER_HEIGHT, width);
+        table.add_box(block, CORNER_COLOR, to_world(outer, CORNER_HEIGHT * 0.5));
+        let lid = Vec3::new(width * 0.42, 0.03, width * 0.42);
+        table.add_neon(lid, NEON_COLOR, NEON_GLOW, to_world(outer, CORNER_HEIGHT));
+    }
+
+    for side in Side::ALL {
+        // A neon strip round its edge.
+        let (strip, at) = along_side(side, ARENA_HALF + MARGIN, [size / WORLD_SCALE, 1.7], 0.05);
+        let edge = at + to_world(side.normal(), 0.0) * (0.08 / WORLD_SCALE);
+        table.add_neon(strip, NEON_COLOR, NEON_GLOW, edge - Vec3::Y * 0.09);
+
+        // How far out the paddles are.
+        let long = 2.0 * GOAL_HALF_WIDTH;
+        let (line, at) = along_side(side, GOAL_HALF_WIDTH, [long, LINE_WIDTH], LINE_HEIGHT);
+        table.add_box(line, LINE_COLOR, at);
+    }
+    let circle = Torus {
+        major_radius: CENTRE_CIRCLE_RADIUS * WORLD_SCALE,
+        minor_radius: LINE_WIDTH * 0.5 * WORLD_SCALE,
+    };
+    table.solid.add(
+        circle.mesh().minor_resolution(8).major_resolution(64),
+        LINE_COLOR,
+        Transform::from_scale(Vec3::new(1.0, 0.4, 1.0)),
+    );
+    table.add_depths(Vec2::splat(size), DEPTHS_COLOR);
+    table.spawn(&mut commands, &mut meshes, &mut materials, PHASE);
+
+    for side in Side::ALL {
+        let out = ARENA_HALF - GOAL_LINE_WIDTH / 2.0;
+        let long = 2.0 * GOAL_HALF_WIDTH;
+        let (line, at) = along_side(side, out, [long, GOAL_LINE_WIDTH], 0.03);
+        commands.spawn((
+            GoalLine(side),
+            Mesh3d(meshes.add(Cuboid::from_size(line))),
+            MeshMaterial3d(effects.glowing(&mut materials, WALL_COLOR)),
+            Transform::from_translation(at),
+            DespawnOnExit(PHASE),
+        ));
+    }
+}
+
+/// Make each goal line glow in the colour of the player defending it, and go dim without one.
+fn color_goal_lines(
+    paddles: Query<&Paddle>,
+    mut lines: Query<(&GoalLine, &mut MeshMaterial3d<StandardMaterial>)>,
+    mut effects: ResMut<EffectMaterials>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for (GoalLine(side), mut material) in &mut lines {
+        let color = paddles
+            .iter()
+            .find(|paddle| paddle.side == *side)
+            .map_or(WALL_COLOR, |paddle| {
+                brighter(player_color(paddle.color), GOAL_GLOW)
+            });
+        let wanted = MeshMaterial3d(effects.glowing(&mut materials, color));
+        material.set_if_neq(wanted);
+    }
+}
+
+/// Draw a paddle in its owner's colour and [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin),
+/// its front towards the middle of the arena.
+fn add_paddle_model(trigger: On<Add<Paddle>>, paddles: Query<&Paddle>, mut models: PaddleModels) {
     let Ok(paddle) = paddles.get(trigger.entity) else {
         return;
     };
-    let skin = skin_of(paddle.owner, &players);
-    // Paddle sprites face +x (right); rotate so the shaped front points inward into the arena.
-    let paddle_rotation = Quat::from_rotation_z((-paddle.side.normal()).to_angle());
-    commands.entity(trigger.entity).insert((
-        Sprite {
-            color: player_color(paddle.color),
-            custom_size: Some(Vec2::new(PADDLE_SPRITE_WIDTH, PADDLE_SPRITE_HEIGHT)),
-            ..Sprite::from_image(assets.load(skin.color_layer(paddle.shape)))
-        },
-        Transform::from_translation(paddle.side.paddle_centre(0.0).extend(PADDLE_Z))
-            .with_rotation(paddle_rotation),
-    ));
-    if let Some(art) = skin.art(paddle.shape) {
-        commands
-            .entity(trigger.entity)
-            .with_child(skin_art_sprite(assets.load(art), false));
-    }
-    if labels.iter().any(|label| label.side == paddle.side) {
-        return;
-    }
-    commands.spawn((
-        SideLabel {
-            side: paddle.side,
-            name: paddle.name.clone(),
-            color: paddle.color,
-        },
-        DespawnOnExit(PHASE),
-        Text2d::new(""),
-        // Text2d is drawn at the window's scale factor, not the camera's zoom, so draw it
-        // ART_SCALE times bigger and shrink it back down, or it blurs when the camera zooms in.
-        TextFont {
-            font_size: FontSize::Px(LABEL_SIZE * ART_SCALE),
-            ..default()
-        },
-        TextLayout::justify(Justify::Center),
-        TextColor(player_color(paddle.color)),
-        Transform::from_translation(label_position(paddle.side).extend(LABEL_Z))
-            .with_scale(Vec3::splat(1.0 / ART_SCALE)),
-    ));
+    let look = PaddleLook {
+        owner: paddle.owner,
+        color: paddle.color,
+        shape: paddle.shape,
+        length: PADDLE_LENGTH,
+        thickness: PADDLE_THICKNESS,
+    };
+    let place = to_world(paddle.side.paddle_centre(0.0), 0.0);
+    let inward = (-paddle.side.normal()).to_angle();
+    let place = Transform::from_translation(place).with_rotation(facing(inward));
+    models.dress(trigger.entity, look, place);
 }
 
 /// Draw each paddle between its last two ticks (see [`smoothing`](crate::minigames::smoothing)).
@@ -200,20 +237,18 @@ fn sync_paddle_transform(
 ) {
     for (paddle, (position, previous, mut transform)) in &mut paddles {
         let shown = smoothed(position, previous, time.overstep_fraction());
-        let centre = paddle.side.paddle_centre(shown.0);
-        transform.translation.x = centre.x;
-        transform.translation.y = centre.y;
+        transform.translation = to_world(paddle.side.paddle_centre(shown.0), 0.0);
     }
 }
 
-fn add_ball_sprite(trigger: On<Add<Ball>>, assets: Res<AssetServer>, mut commands: Commands) {
-    commands.entity(trigger.entity).insert((
-        Sprite {
-            custom_size: Some(Vec2::splat(BALL_SIZE)),
-            ..Sprite::from_image(assets.load(BALL_IMAGE))
-        },
-        Transform::from_xyz(0.0, 0.0, BALL_Z),
-    ));
+fn add_ball_model(
+    trigger: On<Add<Ball>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    let ball = trigger.entity;
+    spawn_ball_model(&mut commands, &mut meshes, &mut materials, ball, BALL_SIZE);
 }
 
 fn sync_ball_transform(
@@ -225,56 +260,90 @@ fn sync_ball_transform(
         let previous = previous
             .filter(|PreviousTick(previous)| previous.0.distance(position.0) <= BALL_RESET_STEP);
         let shown = smoothed(position, previous, time.overstep_fraction()).0;
-        transform.translation.x = shown.x;
-        transform.translation.y = shown.y;
+        transform.translation = to_world(shown, ball_height(BALL_SIZE));
     }
 }
 
-fn add_wall_sprite(trigger: On<Add<Wall>>, walls: Query<&Wall>, mut commands: Commands) {
+/// Which way a side's wall is turned: those on the bottom and top lie across the others.
+fn side_rotation(side: Side) -> Quat {
+    match side {
+        Side::Left | Side::Right => Quat::IDENTITY,
+        Side::Bottom | Side::Top => facing(FRAC_PI_2),
+    }
+}
+
+fn add_wall_model(
+    trigger: On<Add<Wall>>,
+    walls: Query<&Wall>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
     let Ok(Wall(side)) = walls.get(trigger.entity) else {
         return;
     };
+    let size = Vec3::new(
+        WALL_THICKNESS * WORLD_SCALE,
+        WALL_HEIGHT,
+        2.0 * GOAL_HALF_WIDTH * WORLD_SCALE,
+    );
     let centre = side.normal() * (ARENA_HALF - WALL_THICKNESS / 2.0);
     commands.entity(trigger.entity).insert((
-        Sprite::from_color(WALL_COLOR, Vec2::new(WALL_THICKNESS, 2.0 * GOAL_HALF_WIDTH)),
-        Transform::from_translation(centre.extend(WALL_Z)).with_rotation(side_rotation(*side)),
+        Rising::default(),
+        Mesh3d(meshes.add(Cuboid::from_size(size))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: WALL_COLOR,
+            perceptual_roughness: 0.6,
+            ..default()
+        })),
+        Transform::from_translation(to_world(centre, -WALL_HEIGHT))
+            .with_rotation(side_rotation(*side)),
     ));
 }
 
-/// Keep each player's label up to date: their lives, or that they're out once their paddle has
-/// gone.
-fn update_labels(
-    paddles: Query<(&Paddle, &Lives, Has<InputMarker<RoyaleInput>>)>,
-    mut labels: Query<(&SideLabel, &mut Text2d, &mut TextColor)>,
+/// Bring new walls up out of the table, fast and then slower.
+fn raise_walls(
+    time: Res<Time>,
+    mut walls: Query<(Entity, &mut Rising, &mut Transform)>,
+    mut commands: Commands,
 ) {
-    for (label, mut text, mut color) in &mut labels {
-        let playing = paddles
-            .iter()
-            .find(|(paddle, _, _)| paddle.side == label.side);
-        let you = playing.is_some_and(|(_, _, you)| you);
-        let lives = playing.map(|(_, lives, _)| lives.0);
-        let shown = label_text(label.side, &label.name, you, lives);
-        if text.0 != shown {
-            text.0 = shown;
+    for (wall, mut rising, mut transform) in &mut walls {
+        rising.age += time.delta_secs();
+        let progress = (rising.age / WALL_RISES).min(1.0);
+        let up = 1.0 - (1.0 - progress).powi(3);
+        transform.translation.y = WALL_HEIGHT * (up - 0.5);
+        if progress >= 1.0 {
+            commands.entity(wall).remove::<Rising>();
         }
-        let shade = if lives.is_some() {
-            player_color(label.color)
-        } else {
-            OUT_COLOR
-        };
-        color.set_if_neq(TextColor(shade));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::label_text;
+    use bevy::prelude::*;
+
+    use super::{
+        CORNER_HEIGHT, MARGIN, VIEW, WALL_THICKNESS, along_side, camera_at_rest, side_rotation,
+    };
     use crate::minigames::pong_royale::arena::Side;
+    use crate::minigames::pong_royale::config::ARENA_HALF;
+    use crate::minigames::tabletop::{assert_table_in_view, to_world};
 
     #[test]
-    fn a_label_points_to_its_side_and_shows_lives_or_out() {
-        assert_eq!(label_text(Side::Top, "Ada", false, Some(3)), "↑ Ada\n♥♥♥");
-        assert_eq!(label_text(Side::Left, "Bo", true, Some(1)), "← Bo (you)\n♥");
-        assert_eq!(label_text(Side::Right, "Cy", false, None), "→ Cy\nout");
+    fn the_whole_table_is_in_view_on_any_screen() {
+        let half = Vec2::splat(ARENA_HALF + MARGIN);
+        assert_table_in_view(camera_at_rest(), VIEW, [-half, half], CORNER_HEIGHT);
+    }
+
+    #[test]
+    fn walls_and_lines_lie_along_their_side() {
+        for side in Side::ALL {
+            let along = to_world(side.tangent(), 0.0).normalize();
+            let wall = side_rotation(side) * Vec3::Z;
+            assert!(wall.dot(along).abs() > 0.999, "{side:?}");
+            let (size, at) = along_side(side, 100.0, [80.0, WALL_THICKNESS], 0.1);
+            assert!((size * along).length() > 2.0, "{side:?}: {size}");
+            assert!(at.dot(along).abs() < 1e-4, "{side:?}: {at}");
+        }
     }
 }

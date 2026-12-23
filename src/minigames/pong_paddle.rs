@@ -91,6 +91,16 @@ impl PaddleShape {
         }
     }
 
+    /// The solid stretches along the paddle, from lowest to highest, as distances from its midpoint:
+    /// one, or two with a gap between them for [`Self::Split`].
+    pub fn pads(self, base_length: f32) -> Vec<(f32, f32)> {
+        let half = self.half_length(base_length);
+        match self {
+            Self::Split => vec![(-half, -SPLIT_GAP_HALF), (SPLIT_GAP_HALF, half)],
+            Self::Classic | Self::Bumper | Self::Wedge => vec![(-half, half)],
+        }
+    }
+
     /// How far *inward* (towards the arena centre, relative to the paddle's centre) the front face
     /// sits at `along` units from the paddle's midpoint.
     pub fn front_face_inward(self, along: f32, base_length: f32, thickness: f32) -> f32 {

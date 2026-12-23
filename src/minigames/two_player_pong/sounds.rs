@@ -1,5 +1,5 @@
 //! Pong's sounds: the ball hitting a paddle or a wall, and goals. A fast paddle hit also shakes the
-//! camera a little.
+//! camera a little. [`BallBounced`] and [`GoalSeen`] tell the visuals when to show them.
 //!
 //! Only the host simulates the ball, so every peer works bounces out from where it draws the ball:
 //! a bounce is heard when the ball is seen to turn, even on a joiner whose ball is a moment behind
@@ -10,8 +10,10 @@ use bevy::prelude::*;
 use super::PHASE;
 use super::ball::Ball;
 use super::config::{BALL_MAX_SPEED, BALL_MAX_Y, PADDLE_X_OFFSET};
+use super::paddles::Side;
 use super::score::PongScore;
 use crate::minigames::impact::{Impact, fast_hit_shake};
+use crate::minigames::tabletop::from_world;
 use crate::sound::{play_sound, play_varied_sound};
 
 const PADDLE_HIT_SOUND: &str = "minigames/two_player_pong/paddle_hit.wav";
@@ -33,6 +35,24 @@ const WALL_ZONE_Y: f32 = BALL_MAX_Y / 2.0;
 pub enum Bounce {
     Paddle,
     Wall,
+}
+
+/// Local only: triggered as the ball is seen to bounce.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct BallBounced {
+    pub off: Bounce,
+    /// Where it turned, in world units.
+    pub position: Vec2,
+    /// How fast it came in, in world units per second.
+    pub speed: f32,
+}
+
+/// Local only: triggered as a goal is seen to count.
+#[derive(Event, Debug, Clone, Copy, PartialEq)]
+pub struct GoalSeen {
+    pub scorer: Side,
+    /// How far along the goal line the ball was.
+    pub y: f32,
 }
 
 /// Where the ball was drawn on the last frame, and which way it last moved along each axis: -1, 1,
@@ -130,13 +150,21 @@ fn hear_and_feel_bounces(
     mut commands: Commands,
 ) {
     for (entity, transform, track) in &mut balls {
-        let position = transform.translation.truncate();
+        let position = from_world(transform.translation);
         let Some(mut track) = track else {
             commands.entity(entity).insert(BallTrack::new(position));
             continue;
         };
+        let turned_at = track.last;
         let bounce;
         (*track, bounce) = track.moved_to(position, time.delta_secs());
+        if let Some(off) = bounce {
+            commands.trigger(BallBounced {
+                off,
+                position: turned_at,
+                speed: track.speed,
+            });
+        }
         match bounce {
             Some(Bounce::Paddle) => {
                 play_varied_sound(&mut commands, &sounds.paddle_hit, PADDLE_HIT_VOLUME);
@@ -152,10 +180,11 @@ fn hear_and_feel_bounces(
     }
 }
 
-/// Play the goal sound when either side's score goes up. `seen` is the score this peer last saw,
-/// so a new game's 0 – 0 makes no sound.
+/// Play the goal sound, and trigger [`GoalSeen`], when either side's score goes up. `seen` is the
+/// score this peer last saw, so a new game's 0 – 0 makes no sound.
 fn play_goal_sound(
     score: Option<Single<&PongScore>>,
+    balls: Query<&BallTrack>,
     sounds: Res<PongSounds>,
     mut seen: Local<Option<PongScore>>,
     mut commands: Commands,
@@ -163,9 +192,15 @@ fn play_goal_sound(
     let Some(score) = score.map(|score| **score) else {
         return;
     };
-    let goals = |score: PongScore| score.left + score.right;
-    if seen.is_some_and(|seen| goals(score) > goals(seen)) {
+    let scorer = seen.and_then(|seen| {
+        [Side::Left, Side::Right]
+            .into_iter()
+            .find(|&side| score.of(side) > seen.of(side))
+    });
+    if let Some(scorer) = scorer {
         play_sound(&mut commands, &sounds.goal, GOAL_VOLUME);
+        let y = balls.iter().next().map_or(0.0, |track| track.last.y);
+        commands.trigger(GoalSeen { scorer, y });
     }
     *seen = Some(score);
 }

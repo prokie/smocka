@@ -6,17 +6,19 @@ use bevy::prelude::*;
 use super::ball::Ball;
 use super::config::PADDLE_X_OFFSET;
 use super::score::PongScore;
-use super::visuals::sync_ball_transform;
+use super::visuals::{camera_at_rest, sync_ball_transform};
 use super::{GOALS_TO_WIN_SETTING, PHASE};
 use crate::camera::GameplayCamera;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use crate::minigames::impact::ShakeCameras;
 use crate::minigames::settings::PublishedSettings;
+use crate::minigames::tabletop::{FitViews, TableView, from_world, to_world};
 
-/// Orthographic scale at the centre of the arena during match point: zoomed in noticeably while
-/// still keeping both paddles (`±PADDLE_X_OFFSET`) on screen at serve.
+/// How much of the usual view the camera shows (see [`TableView::zoom`]) with the ball in the
+/// centre of the arena during match point: zoomed in noticeably while still keeping both paddles
+/// (`±PADDLE_X_OFFSET`) on screen at serve.
 const MATCH_POINT_CENTRE_SCALE: f32 = 0.94;
-/// Tighter orthographic scale as the ball nears either paddle during match point.
+/// How much it shows as the ball nears either paddle during match point.
 const MATCH_POINT_EDGE_SCALE: f32 = 0.88;
 /// Share of the ball's vertical offset the zoomed camera follows, before clamping to the arena.
 const VERTICAL_FOLLOW: f32 = 0.2;
@@ -44,6 +46,7 @@ impl Plugin for MatchPointPlugin {
             update_match_point_camera
                 .after(sync_ball_transform)
                 .before(ShakeCameras)
+                .before(FitViews)
                 .run_if(in_state(PHASE)),
         );
     }
@@ -99,11 +102,12 @@ fn update_match_point_banner(
     }
 }
 
-/// Target `(camera_position, orthographic_scale)` for the Pong camera.
+/// Target `(lean, scale)` for the Pong camera: how far it's moved over the arena, in world units,
+/// and how much of the usual view it shows.
 ///
 /// Outside match point the camera sits at the centre at `1.0` scale. During match point it zooms
 /// in smoothly (`MATCH_POINT_CENTRE_SCALE` at mid-court down to `MATCH_POINT_EDGE_SCALE` near a
-/// paddle) and leans toward `ball`, clamped so the space outside the arena never appears.
+/// paddle) and leans toward `ball`, no further than the zoom makes room for.
 pub fn match_point_camera_target(match_point: bool, ball: Option<Vec2>) -> (Vec2, f32) {
     if !match_point {
         return (Vec2::ZERO, 1.0);
@@ -141,26 +145,23 @@ fn update_match_point_camera(
     score: Option<Single<&PongScore>>,
     settings: Option<Single<&PublishedSettings>>,
     balls: Query<&Transform, (With<Ball>, Without<GameplayCamera>)>,
-    mut camera: Single<(&mut Transform, &mut Projection), With<GameplayCamera>>,
+    camera: Single<(&mut Transform, &mut TableView), With<GameplayCamera>>,
 ) {
     let match_point = is_match_point(score, settings);
-    let ball = balls.iter().next().map(|t| t.translation.truncate());
-    let (target_pos, target_scale) = match_point_camera_target(match_point, ball);
+    let ball = balls.iter().next().map(|ball| from_world(ball.translation));
+    let (target_lean, target_scale) = match_point_camera_target(match_point, ball);
 
-    let (ref mut transform, ref mut projection) = *camera;
-    let Projection::Orthographic(ortho) = projection.as_mut() else {
-        return;
-    };
-    let (next_pos, next_scale) = step_camera(
-        transform.translation.truncate(),
-        ortho.scale,
-        target_pos,
+    let (mut transform, mut view) = camera.into_inner();
+    let rest = camera_at_rest().translation;
+    let (lean, scale) = step_camera(
+        from_world(transform.translation - rest),
+        view.zoom,
+        target_lean,
         target_scale,
         time.delta_secs(),
     );
-    transform.translation.x = next_pos.x;
-    transform.translation.y = next_pos.y;
-    ortho.scale = next_scale;
+    transform.translation = rest + to_world(lean, 0.0);
+    view.zoom = scale;
 }
 
 #[cfg(test)]
@@ -178,10 +179,12 @@ mod tests {
     use crate::camera::GameplayCamera;
     use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
     use crate::minigames::settings::{PublishedSettings, SettingValues};
+    use crate::minigames::tabletop::{TableView, to_world};
     use crate::minigames::two_player_pong::GOALS_TO_WIN_SETTING;
     use crate::minigames::two_player_pong::ball::Ball;
     use crate::minigames::two_player_pong::config::PADDLE_X_OFFSET;
     use crate::minigames::two_player_pong::score::PongScore;
+    use crate::minigames::two_player_pong::visuals::camera_at_rest;
 
     fn published_goals(goals: u32) -> PublishedSettings {
         let mut values = SettingValues::default();
@@ -230,12 +233,9 @@ mod tests {
         // holds the host's custom `Goals to win` pick.
         world.spawn(published_goals(2));
         let score = world.spawn(PongScore { left: 0, right: 0 }).id();
-        world.spawn((Ball, Transform::from_xyz(200.0, 40.0, 0.0)));
-        world.spawn((
-            GameplayCamera,
-            Transform::default(),
-            Projection::Orthographic(OrthographicProjection::default_2d()),
-        ));
+        let ball = to_world(Vec2::new(200.0, 40.0), 0.1);
+        world.spawn((Ball, Transform::from_translation(ball)));
+        world.spawn((GameplayCamera, camera_at_rest(), TableView::new(0.4)));
         world.run_system_once(spawn_match_point_banner).unwrap();
 
         world.run_system_once(update_match_point_banner).unwrap();
@@ -245,6 +245,10 @@ mod tests {
             .single(&world)
             .unwrap();
         assert_eq!(vis, Visibility::Hidden);
+        let mut cameras = world.query::<(&Transform, &TableView)>();
+        let (place, view) = cameras.single(&world).unwrap();
+        assert_eq!(*place, camera_at_rest());
+        assert_eq!(*view, TableView::new(0.4));
 
         // One goal in a 2-goal game triggers match point for both banner and camera.
         world
@@ -257,17 +261,12 @@ mod tests {
             .single(&world)
             .unwrap();
         assert_eq!(vis, Visibility::Inherited);
-        let (cam_transform, projection) = world
-            .query_filtered::<(&Transform, &Projection), With<GameplayCamera>>()
-            .single(&world)
-            .unwrap();
-        let Projection::Orthographic(ortho) = projection else {
-            panic!("expected orthographic projection");
-        };
-        assert!(ortho.scale < 1.0, "camera should zoom in: {}", ortho.scale);
+        let (place, view) = cameras.single(&world).unwrap();
+        assert!(view.zoom < 1.0, "camera should zoom in: {}", view.zoom);
+        let lean = place.translation - camera_at_rest().translation;
         assert!(
-            cam_transform.translation.x > 0.0,
-            "camera should lean toward the ball"
+            lean.x > 0.0 && lean.z < 0.0,
+            "camera should lean toward the ball: {lean}"
         );
 
         world

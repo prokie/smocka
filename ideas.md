@@ -24,8 +24,9 @@ every peer can work it out the same way from what it already has.
 
 - [ ] **Spin**: a paddle that's moving when it hits the ball curves the ball's path. Rewards skill
       and varies rallies. **Cheap**: only the host simulates the ball.
-- [ ] **Rally heat**: the ball changes colour or leaves a trail as it speeds up
-      (`BALL_HIT_SPEEDUP`), so a long rally visibly gets tense.
+- [x] **Rally heat**: the ball changes colour or leaves a trail as it speeds up
+      (`BALL_HIT_SPEEDUP`), so a long rally visibly gets tense. (Done: the faster it goes, the
+      longer the streak behind it. See `minigames/paddle_model.rs`.)
 - [ ] **Serve control**: the player who conceded (or scored) holds the ball briefly and picks the
       angle, instead of a random serve.
 - [ ] **Chaos events** as a lobby setting: multi-ball after a long rally, a paddle that shrinks

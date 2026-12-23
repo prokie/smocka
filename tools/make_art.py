@@ -5,7 +5,7 @@ Everything is laid out in world units (the 640x360 virtual screen, y up, (0, 0) 
 drawn at ART_SCALE texture pixels per unit. Shapes are drawn SUPERSAMPLE times bigger still and
 then shrunk, for smooth edges.
 
-Shapes that gameplay depends on (the racing track, Pong's walls) use the same constants as each
+Shapes that gameplay depends on (the racing track, Pong's paddles) use the same constants as each
 minigame's config.rs (src/minigames/<minigame>/config.rs), and the racing track the same pieces as
 src/minigames/racing/track.rs: keep them in step. Run from the repository root:
 
@@ -21,7 +21,7 @@ from itertools import starmap
 from pathlib import Path
 from typing import Final, TypeAlias
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 RGBA: TypeAlias = tuple[int, int, int, int]
 
@@ -1051,34 +1051,6 @@ def place(
 def save_thumbnail(base: Image.Image, path: Path) -> None:
     base.resize(THUMBNAIL_SIZE, Image.Resampling.LANCZOS).save(path)
     print(f"Wrote {path} ({THUMBNAIL_SIZE[0]}x{THUMBNAIL_SIZE[1]})")
-
-
-def draw_pong_thumbnail() -> None:
-    """Needs arena.png, paddle.png and ball.png."""
-    folder = ASSETS / "two_player_pong"
-    base = Image.open(folder / "arena.png").convert("RGBA")
-    paddle = Image.open(folder / "paddle.png").convert("RGBA")
-    ball = Image.open(folder / "ball.png").convert("RGBA")
-    place(base, tinted(paddle, PLAYER_TINTS[0]), -PADDLE_X_OFFSET, 40.0)
-    place(base, tinted(paddle, PLAYER_TINTS[1]), PADDLE_X_OFFSET, -70.0)
-    place(base, ball, 150.0, -20.0)
-    save_thumbnail(base, folder / "thumbnail.png")
-
-
-def draw_royale_thumbnail() -> None:
-    """Needs pong_royale/arena.png and Pong's paddle.png and ball.png. A paddle on every side."""
-    folder = ASSETS / "pong_royale"
-    base = Image.open(folder / "arena.png").convert("RGBA")
-    pong = ASSETS / "two_player_pong"
-    paddle = Image.open(pong / "paddle.png").convert("RGBA")
-    ball = Image.open(pong / "ball.png").convert("RGBA")
-    d = ROYALE_PADDLE_DISTANCE
-    # (x, y, degrees) for the left, right, bottom and top paddles, each part way along its side.
-    paddles = [(-d, 50.0, 0.0), (d, -60.0, 0.0), (40.0, -d, 90.0), (-70.0, d, 90.0)]
-    for tint, (x, y, degrees) in zip(PLAYER_TINTS, paddles):
-        place(base, tinted(paddle, tint), x, y, degrees)
-    place(base, ball, 60.0, 30.0)
-    save_thumbnail(base, folder / "thumbnail.png")
 
 
 def draw_racing_thumbnails() -> None:
@@ -2165,6 +2137,190 @@ def draw_emotes() -> None:
     salt.save(EMOTE_ASSETS / "salt.png")
 
 
+# Pong, Pong Royale and Curve Fever (3D thumbnails). Everything lies on a table: (x, y) is where it
+# is in the minigame and `up` how high above the table, all in world units.
+
+Point: TypeAlias = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class Table:
+    """A table seen from `eye`, with `look_at` in the middle of the picture: (x, up, towards us)."""
+
+    eye: Vec3
+    look_at: Vec3
+    zoom: float
+
+    def at(self, x: float, y: float, up: float = 0.0) -> Point:
+        return project((x, up, -y), self.eye, self.look_at, self.zoom)[:2]
+
+    def circle(self, x: float, y: float, radius: float, up: float = 0.0) -> list[Point]:
+        turns = (2.0 * math.pi * step / 64 for step in range(64))
+        return [self.at(x + radius * math.cos(a), y + radius * math.sin(a), up) for a in turns]
+
+    def flat(self, canvas: Canvas, low: Point, high: Point, fill: RGBA, up: float = 0.0) -> None:
+        """A rectangle lying at `up`."""
+        corners = [(low[0], low[1]), (high[0], low[1]), (high[0], high[1]), (low[0], high[1])]
+        canvas.polygon([self.at(x, y, up) for x, y in corners], fill)
+
+    def block(self, canvas: Canvas, low: Point, high: Point, ups: Point, fill: RGBA) -> None:
+        """A box between two heights, shaded, in an outline. Draw those at the back first."""
+        bottom, top = ups
+        # The side towards us, and the one towards the middle, if we see it.
+        self.wall(canvas, (low[0], low[1]), (high[0], low[1]), ups, shaded(fill, 0.72))
+        for x, seen in ((high[0], high[0] < self.eye[0]), (low[0], low[0] > self.eye[0])):
+            if seen:
+                self.wall(canvas, (x, low[1]), (x, high[1]), ups, shaded(fill, 0.58))
+        corners = [(low[0], low[1]), (high[0], low[1]), (high[0], high[1]), (low[0], high[1])]
+        canvas.polygon([self.at(x, y, top) for x, y in corners], fill, OUTLINE, 1.4)
+
+    def wall(self, canvas: Canvas, start: Point, end: Point, ups: Point, fill: RGBA) -> None:
+        corners = [(*start, ups[0]), (*end, ups[0]), (*end, ups[1]), (*start, ups[1])]
+        canvas.polygon([self.at(*corner) for corner in corners], fill, OUTLINE, 1.4)
+
+
+def glow(canvas: Canvas, draw: "Callable[[Canvas], None]", spread: float) -> None:
+    """What `draw` draws, with its light spreading this many world units around it."""
+    layer = Canvas(canvas.width, canvas.height, supersample=canvas.supersample)
+    draw(layer)
+    for share in (1.0, 0.4):
+        blurred = layer.image.filter(ImageFilter.GaussianBlur(spread * share * layer.scale))
+        canvas.image.alpha_composite(blurred)
+    canvas.image.alpha_composite(layer.image)
+
+
+def player_fill(player: int) -> RGBA:
+    return (*(round(255 * part) for part in PLAYER_TINTS[player]), 255)
+
+
+def lighter(color: RGBA, share: float = 0.5) -> RGBA:
+    """`color` mixed with this much white."""
+    red, green, blue = (round(part + (255 - part) * share) for part in color[:3])
+    return red, green, blue, color[3]
+
+
+def draw_table_ball(canvas: Canvas, table: Table, x: float, y: float, towards: Point) -> None:
+    """The ball, bigger than life so it shows, with a streak behind it. It goes `towards`."""
+    radius = BALL_SIZE * 1.15
+
+    def streak(layer: Canvas) -> None:
+        for step in range(28, 0, -1):
+            left = 1.0 - step / 29
+            fill = (*PONG_NEON[:3], round(150 * left**1.5))
+            back = (x - towards[0] * step * 2.6, y - towards[1] * step * 2.6)
+            layer.polygon(table.circle(*back, radius * (0.25 + 0.65 * left)), fill)
+
+    def ball(layer: Canvas) -> None:
+        middle = table.at(x, y, radius)
+        size = radius * 0.98
+        layer.ellipse(middle[0] - size, middle[1] - size, middle[0] + size, middle[1] + size, WHITE, WHITE, 0.0)
+
+    glow(canvas, streak, 1.0)
+    glow(canvas, ball, 7.0)
+
+
+PONG_BACKDROP: Final[RGBA] = (6, 8, 20, 255)
+PONG_FLOOR: Final[RGBA] = (34, 46, 92, 255)
+PONG_SIDE: Final[RGBA] = (30, 38, 74, 255)
+PONG_RAIL: Final[RGBA] = (92, 112, 184, 255)
+PONG_MARK: Final[RGBA] = (92, 132, 226, 255)
+PONG_NEON: Final[RGBA] = (122, 190, 255, 255)
+PONG_TABLE: Final[Table] = Table(eye=(0.0, 560.0, 430.0), look_at=(0.0, 0.0, 12.0), zoom=585.0)
+
+
+def draw_pong_thumbnail() -> None:
+    """A rally on the neon table: two paddles, bigger than life, and the ball between them."""
+    canvas = Canvas(VIEW_W, VIEW_H, PONG_BACKDROP, supersample=2)
+    table = PONG_TABLE
+    x, y = VIEW_W / 2.0, VIEW_H / 2.0
+    table.block(canvas, (-x - 10, -y - 12), (x + 10, y + 12), (-26.0, 0.0), PONG_SIDE)
+    table.flat(canvas, (-x, -y), (x, y), PONG_FLOOR)
+
+    canvas.polygon(table.circle(0.0, 0.0, 44.0), PONG_MARK)
+    canvas.polygon(table.circle(0.0, 0.0, 41.0), PONG_FLOOR)
+    for dash in range(-4, 5):
+        table.flat(canvas, (-1.6, dash * 40.0 - 10.0), (1.6, dash * 40.0 + 10.0), PONG_MARK)
+
+    def goals(layer: Canvas) -> None:
+        for player, side in enumerate((-1.0, 1.0)):
+            edges = sorted((side * (x - 6.0), side * x))
+            table.flat(layer, (edges[0], -y), (edges[1], y), lighter(player_fill(player)))
+
+    def rail_light(layer: Canvas, inner: float) -> None:
+        table.flat(layer, (-x - 10, inner - 2.0), (x + 10, inner + 2.0), PONG_NEON, up=14.0)
+
+    glow(canvas, goals, 9.0)
+    table.block(canvas, (-x - 10, y), (x + 10, y + 14), (0.0, 14.0), PONG_RAIL)
+    glow(canvas, lambda layer: rail_light(layer, y + 3.0), 5.0)
+    for player, (side, along) in enumerate(((-1.0, 52.0), (1.0, -46.0))):
+        middle = side * (PADDLE_X_OFFSET - 14.0)
+        low, high = (middle - 10.0, along - 46.0), (middle + 10.0, along + 46.0)
+        table.block(canvas, low, high, (0.0, 24.0), player_fill(player))
+    draw_table_ball(canvas, table, 120.0, 4.0, (0.94, 0.34))
+    table.block(canvas, (-x - 10, -y - 14), (x + 10, -y), (0.0, 14.0), PONG_RAIL)
+    glow(canvas, lambda layer: rail_light(layer, -y - 3.0), 5.0)
+    save_thumbnail(canvas.image, ASSETS / "two_player_pong" / "thumbnail.png")
+
+
+ROYALE_BACKDROP: Final[RGBA] = (11, 7, 20, 255)
+ROYALE_FLOOR: Final[RGBA] = (62, 44, 108, 255)
+ROYALE_SIDE: Final[RGBA] = (44, 32, 78, 255)
+ROYALE_CORNER_TOP: Final[RGBA] = (122, 96, 190, 255)
+ROYALE_MARK: Final[RGBA] = (136, 104, 220, 255)
+ROYALE_NEON: Final[RGBA] = (208, 164, 255, 255)
+ROYALE_TABLE: Final[Table] = Table(eye=(0.0, 520.0, 330.0), look_at=(0.0, 0.0, 8.0), zoom=575.0)
+
+
+def draw_royale_thumbnail() -> None:
+    """A goal on every side of the square table, each with a paddle, bigger than life."""
+    canvas = Canvas(VIEW_W, VIEW_H, ROYALE_BACKDROP, supersample=2)
+    table = ROYALE_TABLE
+    half, corner = ROYALE_ARENA_HALF, ROYALE_CORNER
+    table.block(canvas, (-half - 8, -half - 8), (half + 8, half + 8), (-24.0, 0.0), ROYALE_SIDE)
+    table.flat(canvas, (-half, -half), (half, half), ROYALE_FLOOR)
+    canvas.polygon(table.circle(0.0, 0.0, 38.0), ROYALE_MARK)
+    canvas.polygon(table.circle(0.0, 0.0, 35.0), ROYALE_FLOOR)
+
+    goal = half - corner
+    # The left, right, bottom and top goal lines, and the paddles in front of them.
+    lines = [
+        ((-half, -goal), (-half + 6, goal)),
+        ((half - 6, -goal), (half, goal)),
+        ((-goal, -half), (goal, -half + 6)),
+        ((-goal, half - 6), (goal, half)),
+    ]
+
+    def goals(layer: Canvas) -> None:
+        for player, (low, high) in enumerate(lines):
+            table.flat(layer, low, high, lighter(player_fill(player)))
+
+    def corners(ys: tuple[float, ...]) -> None:
+        for x in (-1.0, 1.0):
+            for y in ys:
+                low = (min(x * goal, x * (half + 8)), min(y * goal, y * (half + 8)))
+                high = (max(x * goal, x * (half + 8)), max(y * goal, y * (half + 8)))
+                table.block(canvas, low, high, (0.0, 20.0), ROYALE_CORNER_TOP)
+                middle = ((low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0)
+
+                def lid(layer: Canvas) -> None:
+                    x, y = middle
+                    table.flat(layer, (x - 11, y - 11), (x + 11, y + 11), ROYALE_NEON, up=20.0)
+
+                glow(canvas, lid, 7.0)
+
+    glow(canvas, goals, 8.0)
+    d = ROYALE_PADDLE_DISTANCE - 6.0
+    long, thick, high = 38.0, 9.0, 20.0
+    corners((1.0,))
+    table.block(canvas, (-54 - long, d - thick), (-54 + long, d + thick), (0.0, high), player_fill(3))
+    table.block(canvas, (-d - thick, 26 - long), (-d + thick, 26 + long), (0.0, high), player_fill(0))
+    table.block(canvas, (d - thick, -34 - long), (d + thick, -34 + long), (0.0, high), player_fill(1))
+    draw_table_ball(canvas, table, 66.0, 46.0, (0.62, 0.78))
+    table.block(canvas, (30 - long, -d - thick), (30 + long, -d + thick), (0.0, high), player_fill(2))
+    corners((-1.0,))
+    save_thumbnail(canvas.image, ASSETS / "pong_royale" / "thumbnail.png")
+
+
 # Curve Fever (keep in step with minigames::curvefever::config)
 CURVE_LEFT: Final[float] = -304.0
 CURVE_RIGHT: Final[float] = 304.0
@@ -2364,15 +2520,35 @@ def draw_curvefever_sprites() -> None:
     c.save(folder / "powerup_clear.png")
 
 
+CURVE_TABLE_BACKDROP: Final[RGBA] = (3, 8, 14, 255)
+CURVE_TABLE_FLOOR: Final[RGBA] = (30, 46, 74, 255)
+CURVE_TABLE_SIDE: Final[RGBA] = (22, 38, 58, 255)
+CURVE_TABLE_LINE: Final[RGBA] = (44, 82, 116, 255)
+CURVE_TABLE_NEON: Final[RGBA] = (152, 228, 246, 255)
+CURVE_TABLE: Final[Table] = Table(eye=(0.0, 560.0, 400.0), look_at=(0.0, 0.0, 22.0), zoom=612.0)
+
+
 def draw_curvefever_thumbnail() -> None:
-    """Needs curvefever/backdrop.png, powerup_speed.png, powerup_ghost.png and powerup_clear.png.
-    Four glowing player curves weaving across the neon arena with crisp gaps and power-ups."""
+    """Needs curvefever/powerup_speed.png, powerup_ghost.png and powerup_clear.png. Four players'
+    neon curves weaving across the grid, with gaps, and power-ups hovering over it."""
     folder = ASSETS / "curvefever"
-    canvas = Canvas(VIEW_W, VIEW_H, CURVE_OUTER_BG, supersample=2)
-    base_img = Image.open(folder / "backdrop.png").convert("RGBA")
-    canvas.image.alpha_composite(
-        base_img.resize(canvas.image.size, Image.Resampling.LANCZOS),
-    )
+    canvas = Canvas(VIEW_W, VIEW_H, CURVE_TABLE_BACKDROP, supersample=2)
+    table = CURVE_TABLE
+    low, high = (CURVE_LEFT, CURVE_BOTTOM), (CURVE_RIGHT, CURVE_TOP)
+    outer = (low[0] - 10, low[1] - 10), (high[0] + 10, high[1] + 10)
+    table.block(canvas, *outer, (-22.0, 0.0), CURVE_TABLE_SIDE)
+
+    def walls(layer: Canvas) -> None:
+        table.flat(layer, (low[0] - 5, low[1] - 5), (high[0] + 5, high[1] + 5), CURVE_TABLE_NEON)
+
+    glow(canvas, walls, 6.0)
+    table.flat(canvas, low, high, CURVE_TABLE_FLOOR)
+    for column in range(1, 16):
+        x = low[0] + (high[0] - low[0]) * column / 16
+        table.flat(canvas, (x - 0.7, low[1]), (x + 0.7, high[1]), CURVE_TABLE_LINE)
+    for row in range(1, 8):
+        y = low[1] + (high[1] - low[1]) * row / 8
+        table.flat(canvas, (low[0], y - 0.7), (high[0], y + 0.7), CURVE_TABLE_LINE)
 
     # Four vibrant player curves with realistic smooth arcs and classic gaps.
     curves: list[tuple[RGBA, list[list[tuple[float, float]]]]] = [
@@ -2409,38 +2585,50 @@ def draw_curvefever_thumbnail() -> None:
         ),
     ]
 
-    for color, strokes in curves:
-        glow = (color[0], color[1], color[2], 78)
-        for stroke in strokes:
-            # Smoothly subdivide polylines via Chaikin smoothing for silky curves.
-            pts = stroke
-            for _ in range(3):
-                refined = [pts[0]]
-                for a, b in zip(pts, pts[1:]):
-                    refined.append((0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]))
-                    refined.append((0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]))
-                refined.append(pts[-1])
-                pts = refined
-            for a, b in zip(pts, pts[1:]):
-                canvas.line(a[0], a[1], b[0], b[1], glow, 11.5)
-            for a, b in zip(pts, pts[1:]):
-                canvas.line(a[0], a[1], b[0], b[1], color, 6.2)
-            # Round end caps
-            for x, y in (pts[0], pts[-1]):
-                canvas.ellipse(x - 3.1, y - 3.1, x + 3.1, y + 3.1, color, None, 0.0)
-        # Bright glowing head at the tip of the final stroke.
-        hx, hy = strokes[-1][-1]
-        canvas.ellipse(hx - 6.0, hy - 6.0, hx + 6.0, hy + 6.0, color, WHITE, 1.4)
+    def smooth(stroke: list[Point]) -> list[Point]:
+        """Chaikin smoothing, for silky curves."""
+        for _ in range(3):
+            refined = [stroke[0]]
+            for a, b in zip(stroke, stroke[1:]):
+                refined.append((0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]))
+                refined.append((0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]))
+            stroke = [*refined, stroke[-1]]
+        return stroke
 
-    img = supersampled(canvas)
-    for name, px, py in (
-        ("powerup_speed.png", -26.0, 22.0),
-        ("powerup_ghost.png", 174.0, 12.0),
-        ("powerup_clear.png", -124.0, -68.0),
-    ):
-        icon = Image.open(folder / name).convert("RGBA")
-        place(img, icon, px, py, 0.0, scale=1.9)
-    save_thumbnail(img, folder / "thumbnail.png")
+    def trail(layer: Canvas, stroke: list[Point], radius: float, up: float, fill: RGBA) -> None:
+        """Balls close together, so it's as wide and as round as a tube."""
+        for a, b in zip(stroke, stroke[1:]):
+            steps = max(1, round(math.dist(a, b) / 1.2))
+            for step in range(steps + 1):
+                part = step / steps
+                x, y = table.at(a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part, up)
+                layer.ellipse(x - radius, y - radius, x + radius, y + radius, fill, fill, 0.0)
+
+    for color, strokes in curves:
+        strokes = [smooth(stroke) for stroke in strokes]
+
+        def tubes(layer: Canvas) -> None:
+            for stroke in strokes:
+                trail(layer, stroke, 4.4, 2.0, shaded(color, 0.72))
+                trail(layer, stroke, 3.4, 3.4, color)
+                trail(layer, stroke, 1.5, 4.8, lighter(color, 0.75))
+
+        def head(layer: Canvas) -> None:
+            x, y = table.at(*strokes[-1][-1], 6.0)
+            layer.ellipse(x - 7.5, y - 7.5, x + 7.5, y + 7.5, lighter(color, 0.7), WHITE, 1.4)
+
+        glow(canvas, tubes, 6.0)
+        glow(canvas, head, 11.0)
+
+    pickups = [("speed", -26.0, 22.0), ("ghost", 184.0, 12.0), ("clear", -134.0, -68.0)]
+    for _, x, y in pickups:
+        # Its shadow on the floor.
+        canvas.polygon(table.circle(x + 6.0, y - 6.0, 15.0), shaded(CURVE_TABLE_FLOOR, 0.45))
+    base = supersampled(canvas)
+    for name, x, y in pickups:
+        icon = Image.open(folder / f"powerup_{name}.png").convert("RGBA")
+        place(base, icon, *table.at(x, y, 16.0), scale=2.0)
+    save_thumbnail(base, folder / "thumbnail.png")
 
 
 # Dodge

@@ -2,7 +2,8 @@
 //! second, and angles in radians.
 //!
 //! The arena is a square in the middle of the screen, with a goal on each side and a block in each
-//! corner. `tools/make_art.py` draws `arena.png` from a copy of these: keep them in step.
+//! corner. `tools/make_art.py` draws the lobby's picture of it from a copy of these: keep them in
+//! step.
 
 use crate::config::display::VIEW_HEIGHT;
 use crate::config::network::TICK_RATE;
@@ -20,7 +21,7 @@ pub const WALL_THICKNESS: f32 = 6.0;
 
 /// From the centre of the arena to each paddle's centre.
 pub const PADDLE_DISTANCE: f32 = ARENA_HALF - 14.0;
-/// Paddle length (along its side) and thickness. Pong's `paddle.png` has these proportions.
+/// Paddle length (along its side) and thickness.
 pub const PADDLE_LENGTH: f32 = 48.0;
 pub const PADDLE_THICKNESS: f32 = 8.0;
 pub const PADDLE_SPEED: f32 = 300.0;
@@ -28,7 +29,7 @@ pub const PADDLE_SPEED: f32 = 300.0;
 /// reach the corner block, so it can cover the whole goal.
 pub const PADDLE_MAX_ALONG: f32 = GOAL_HALF_WIDTH - PADDLE_LENGTH / 2.0;
 
-/// Ball width and height. Pong's `ball.png` is drawn square.
+/// Ball width and height.
 pub const BALL_SIZE: f32 = 8.0;
 /// Ball speed when it's served from the centre.
 pub const BALL_SERVE_SPEED: f32 = 160.0;
