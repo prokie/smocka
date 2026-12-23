@@ -23,7 +23,7 @@ use crate::session::SessionPhase;
 const PROBE_MAGIC: [u8; 4] = *b"SMKQ";
 const ANNOUNCE_MAGIC: [u8; 4] = *b"SMKL";
 const PROBE_LEN: usize = 4 + 8;
-const ANNOUNCE_HEADER_LEN: usize = 4 + 8 + 2 + 1 + 1 + 1;
+const ANNOUNCE_HEADER_LEN: usize = 4 + 8 + 8 + 2 + 1 + 1 + 1;
 const MAX_NAME_BYTES: usize = 64;
 const MAX_DISCOVERY_PACKET: usize = 128;
 const FLAG_IN_GAME: u8 = 1;
@@ -34,6 +34,7 @@ const STALE_AFTER: Duration = Duration::from_millis(3500);
 /// Decoded host announcement returned in reply to a LAN discovery probe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AnnouncePayload {
+    session_id: u64,
     game_port: u16,
     player_count: u8,
     in_game: bool,
@@ -67,6 +68,7 @@ fn encode_announce(protocol_id: u64, payload: &AnnouncePayload) -> Vec<u8> {
     let mut buf = Vec::with_capacity(ANNOUNCE_HEADER_LEN + name_bytes.len());
     buf.extend_from_slice(&ANNOUNCE_MAGIC);
     buf.extend_from_slice(&protocol_id.to_le_bytes());
+    buf.extend_from_slice(&payload.session_id.to_le_bytes());
     buf.extend_from_slice(&payload.game_port.to_le_bytes());
     buf.push(payload.player_count);
     buf.push(u8::from(payload.in_game) * FLAG_IN_GAME);
@@ -86,13 +88,14 @@ fn decode_announce(bytes: &[u8], expected_protocol_id: u64) -> Option<AnnouncePa
     if protocol_id != expected_protocol_id {
         return None;
     }
-    let game_port = u16::from_le_bytes(bytes[12..14].try_into().ok()?);
+    let session_id = u64::from_le_bytes(bytes[12..20].try_into().ok()?);
+    let game_port = u16::from_le_bytes(bytes[20..22].try_into().ok()?);
     if game_port == 0 {
         return None;
     }
-    let player_count = bytes[14];
-    let in_game = (bytes[15] & FLAG_IN_GAME) != 0;
-    let name_len = usize::from(bytes[16]);
+    let player_count = bytes[22];
+    let in_game = (bytes[23] & FLAG_IN_GAME) != 0;
+    let name_len = usize::from(bytes[24]);
     if name_len > MAX_NAME_BYTES || ANNOUNCE_HEADER_LEN + name_len != bytes.len() {
         return None;
     }
@@ -104,6 +107,7 @@ fn decode_announce(bytes: &[u8], expected_protocol_id: u64) -> Option<AnnouncePa
         cleaned
     };
     Some(AnnouncePayload {
+        session_id,
         game_port,
         player_count,
         in_game,
@@ -179,6 +183,7 @@ pub struct DiscoveredLanGame {
 
 #[derive(Debug, Clone)]
 struct LanEntry {
+    session_id: u64,
     game: DiscoveredLanGame,
     last_seen: Instant,
 }
@@ -206,17 +211,24 @@ impl LanGames {
         });
     }
 
-    fn upsert(&mut self, game: DiscoveredLanGame, now: Instant) -> bool {
-        if let Some(entry) = self.entries.iter_mut().find(|e| e.game.addr == game.addr) {
+    fn upsert(&mut self, session_id: u64, game: DiscoveredLanGame, now: Instant) -> bool {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.session_id == session_id) {
             entry.last_seen = now;
-            if entry.game == game {
+            let addr = if game.addr.ip().is_loopback() && !entry.game.addr.ip().is_loopback() {
+                game.addr
+            } else {
+                entry.game.addr
+            };
+            let updated = DiscoveredLanGame { addr, ..game };
+            if entry.game == updated {
                 return false;
             }
-            entry.game = game;
+            entry.game = updated;
             self.rebuild_sorted();
             return true;
         }
         self.entries.push(LanEntry {
+            session_id,
             game,
             last_seen: now,
         });
@@ -250,7 +262,9 @@ impl LanGames {
         let now = Instant::now();
         self.entries = games
             .into_iter()
-            .map(|game| LanEntry {
+            .enumerate()
+            .map(|(index, game)| LanEntry {
+                session_id: index as u64 + 1,
                 game,
                 last_seen: now,
             })
@@ -263,6 +277,7 @@ impl LanGames {
 #[derive(Resource)]
 pub struct LanHostBeacon {
     socket: UdpSocket,
+    session_id: u64,
 }
 
 impl LanHostBeacon {
@@ -332,7 +347,10 @@ fn serve_lan_probes(
                     "LAN discovery beacon listening on {:?}",
                     socket.local_addr().ok()
                 );
-                commands.insert_resource(LanHostBeacon { socket });
+                commands.insert_resource(LanHostBeacon {
+                    socket,
+                    session_id: rand::random(),
+                });
                 *warned_bind_error = false;
             }
             Err(err) => {
@@ -370,6 +388,7 @@ fn serve_lan_probes(
         None | Some(SessionPhase::Lobby)
     );
     let announce = AnnouncePayload {
+        session_id: beacon.session_id,
         game_port,
         player_count,
         in_game,
@@ -466,7 +485,7 @@ fn poll_lan_browser(
                         player_count: announce.player_count,
                         in_game: announce.in_game,
                     };
-                    changed |= games.upsert(game, now);
+                    changed |= games.upsert(announce.session_id, game, now);
                 }
             }
             Err(err) if err.kind() == ErrorKind::WouldBlock => break,
@@ -501,6 +520,7 @@ mod tests {
         assert!(!decode_probe(&probe[..5], protocol));
 
         let payload = AnnouncePayload {
+            session_id: 0xdead_beef_cafe_babe,
             game_port: 5000,
             player_count: 3,
             in_game: true,
@@ -530,6 +550,7 @@ mod tests {
         let mut bad_utf8 = Vec::new();
         bad_utf8.extend_from_slice(&ANNOUNCE_MAGIC);
         bad_utf8.extend_from_slice(&protocol.to_le_bytes());
+        bad_utf8.extend_from_slice(&1u64.to_le_bytes());
         bad_utf8.extend_from_slice(&5000u16.to_le_bytes());
         bad_utf8.push(1);
         bad_utf8.push(0);
@@ -546,6 +567,7 @@ mod tests {
         let mut list = LanGames::default();
 
         assert!(list.upsert(
+            2,
             DiscoveredLanGame {
                 addr: addr_b,
                 host_name: "Zoe".into(),
@@ -555,6 +577,7 @@ mod tests {
             base,
         ));
         assert!(list.upsert(
+            1,
             DiscoveredLanGame {
                 addr: addr_a,
                 host_name: "Ada".into(),
@@ -565,6 +588,7 @@ mod tests {
         ));
         // Duplicate unchanged update does not report dirty.
         assert!(!list.upsert(
+            1,
             DiscoveredLanGame {
                 addr: addr_a,
                 host_name: "Ada".into(),
@@ -578,6 +602,7 @@ mod tests {
 
         // Updating status reports dirty.
         assert!(list.upsert(
+            1,
             DiscoveredLanGame {
                 addr: addr_a,
                 host_name: "Ada".into(),
@@ -593,6 +618,49 @@ mod tests {
         assert!(list.expire(base + Duration::from_secs(4), Duration::from_millis(3500)));
         assert_eq!(list.games().len(), 1);
         assert_eq!(list.games()[0].host_name, "Ada");
+    }
+
+    #[test]
+    fn same_session_over_loopback_and_lan_deduplicates_to_one_entry() {
+        let base = Instant::now();
+        let lan_addr: SocketAddr = "192.168.1.10:5000".parse().unwrap();
+        let loopback_addr: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let mut list = LanGames::default();
+
+        assert!(list.upsert(
+            7,
+            DiscoveredLanGame {
+                addr: lan_addr,
+                host_name: "Host".into(),
+                player_count: 1,
+                in_game: false,
+            },
+            base,
+        ));
+        // Same host replying via loopback replaces the LAN address and stays a single entry.
+        assert!(list.upsert(
+            7,
+            DiscoveredLanGame {
+                addr: loopback_addr,
+                host_name: "Host".into(),
+                player_count: 1,
+                in_game: false,
+            },
+            base,
+        ));
+        // Subsequent LAN reply does not flap back or mark the list dirty.
+        assert!(!list.upsert(
+            7,
+            DiscoveredLanGame {
+                addr: lan_addr,
+                host_name: "Host".into(),
+                player_count: 1,
+                in_game: false,
+            },
+            base + Duration::from_secs(1),
+        ));
+        assert_eq!(list.games().len(), 1);
+        assert_eq!(list.games()[0].addr, loopback_addr);
     }
 
     #[test]
@@ -614,6 +682,7 @@ mod tests {
         let announce = encode_announce(
             protocol,
             &AnnouncePayload {
+                session_id: 99,
                 game_port: 5432,
                 player_count: 2,
                 in_game: false,
@@ -625,6 +694,7 @@ mod tests {
         let (len, from) = browser.recv_from(&mut buf).unwrap();
         let decoded = decode_announce(&buf[..len], protocol).unwrap();
         assert_eq!(from.ip(), std::net::IpAddr::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(decoded.session_id, 99);
         assert_eq!(decoded.game_port, 5432);
         assert_eq!(decoded.player_count, 2);
         assert!(!decoded.in_game);
