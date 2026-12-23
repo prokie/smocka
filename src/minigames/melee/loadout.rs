@@ -4,38 +4,12 @@ use bevy::prelude::*;
 use lightyear::prelude::{server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
-pub use crate::minigames::shootout::team::{Team, TeamPick, assign_teams};
+pub use crate::minigames::teams::{Team, TeamPick, assign_teams};
 use crate::network::is_host;
 use crate::players::{Player, ProfileChannel};
 
 /// Whether a Medieval Melee round is free-for-all or Blue team versus Red team.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum MeleeMode {
-    #[default]
-    FreeForAll = 0,
-    Teams = 1,
-}
-
-impl MeleeMode {
-    /// Both modes, in the order the host's Mode setting steps through them.
-    pub const ALL: [Self; 2] = [Self::FreeForAll, Self::Teams];
-
-    /// Display labels for the host's Mode setting.
-    pub const NAMES: [&'static str; 2] = ["Free-for-all", "Teams"];
-
-    /// Mode corresponding to a [`MODE_SETTING`](super::MODE_SETTING) value.
-    pub fn from_setting(value: u32) -> Self {
-        match value {
-            1 => Self::Teams,
-            _ => Self::FreeForAll,
-        }
-    }
-
-    /// Short display name for menus and logs.
-    pub const fn name(self) -> &'static str {
-        Self::NAMES[self as usize]
-    }
-}
+pub type MeleeMode = crate::minigames::teams::TeamMode;
 
 /// Combat parameters for one [`WeaponKind`].
 #[derive(Debug, Clone, Copy, PartialEq)]

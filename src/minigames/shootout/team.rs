@@ -7,128 +7,15 @@
 
 use bevy::prelude::*;
 use lightyear::prelude::{server::ClientOf, *};
-use rand::Rng;
-use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 
 use super::config::SPAWNS;
+pub use crate::minigames::teams::{Team, TeamPick, all_picked_same_team, assign_teams};
 use crate::network::is_host;
-use crate::players::{Player, ProfileChannel, player_color};
+use crate::players::{Player, ProfileChannel};
 
 /// Whether a shootout is every player for themselves or Blue team versus Red team.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum ShootoutMode {
-    #[default]
-    FreeForAll = 0,
-    Teams = 1,
-}
-
-impl ShootoutMode {
-    /// Every shootout mode, in the order the host's Mode setting steps through them.
-    pub const ALL: [Self; 2] = [Self::FreeForAll, Self::Teams];
-
-    /// Labels for the host's Mode setting.
-    pub const NAMES: [&'static str; 2] = ["Free-for-all", "Teams"];
-
-    /// The mode for a [`MODE_SETTING`](super::MODE_SETTING) value. Out-of-range values fall back
-    /// to [`Self::FreeForAll`].
-    pub fn from_setting(value: u32) -> Self {
-        match value {
-            1 => Self::Teams,
-            _ => Self::FreeForAll,
-        }
-    }
-
-    /// Short display name for menus and logs.
-    pub const fn name(self) -> &'static str {
-        Self::NAMES[self as usize]
-    }
-}
-
-/// Which team a gunner belongs to during a [`ShootoutMode::Teams`] round.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Team {
-    Blue,
-    Red,
-}
-
-impl Team {
-    /// Both teams, in display order.
-    pub const ALL: [Self; 2] = [Self::Blue, Self::Red];
-
-    /// Short team name shown on the setup and results screens.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Blue => "Blue",
-            Self::Red => "Red",
-        }
-    }
-
-    /// Index into [`PLAYER_COLORS`](crate::players::PLAYER_COLORS) for this team's colour.
-    pub const fn color_index(self) -> u8 {
-        match self {
-            Self::Blue => 0,
-            Self::Red => 1,
-        }
-    }
-
-    /// The colour gunners, paint balls and paint splatters use for this team.
-    pub fn color(self) -> Color {
-        player_color(self.color_index())
-    }
-
-    /// The opposing team.
-    pub const fn other(self) -> Self {
-        match self {
-            Self::Blue => Self::Red,
-            Self::Red => Self::Blue,
-        }
-    }
-}
-
-/// What a player picks on Shootout's setup screen when [`ShootoutMode::Teams`] is selected.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TeamPick {
-    /// Assigned automatically when the round starts to keep the teams balanced.
-    #[default]
-    Auto,
-    /// Play on the Blue team.
-    Blue,
-    /// Play on the Red team.
-    Red,
-}
-
-impl TeamPick {
-    /// Every team pick, in the order the setup screen lists them.
-    pub const ALL: [Self; 3] = [Self::Auto, Self::Blue, Self::Red];
-
-    /// Short display name for the setup screen and player list.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Blue => "Blue",
-            Self::Red => "Red",
-        }
-    }
-
-    /// Brief description shown under the pick name on the setup screen.
-    pub const fn summary(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto-balance",
-            Self::Blue => "Blue team",
-            Self::Red => "Red team",
-        }
-    }
-
-    /// The explicit team picked, or `None` for [`Self::Auto`].
-    pub const fn team(self) -> Option<Team> {
-        match self {
-            Self::Auto => None,
-            Self::Blue => Some(Team::Blue),
-            Self::Red => Some(Team::Red),
-        }
-    }
-}
+pub type ShootoutMode = crate::minigames::teams::TeamMode;
 
 /// Replicated on every [`Player`]: the [`TeamPick`] this player chose on Shootout's setup screen.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -213,77 +100,6 @@ fn apply_team_requests(
     }
 }
 
-/// Assign each participant a [`Team`] from their [`TeamPick`].
-///
-/// Explicit `Blue` and `Red` picks are honoured, then `Auto` players are shuffled and placed on
-/// whichever team currently has fewer players. If at least two players are present and every
-/// player ended up on the same team (for example, everyone picked Blue), half of them are moved
-/// to the other team so both teams always have at least one player.
-pub fn assign_teams(picks: &[TeamPick], rng: &mut impl Rng) -> Vec<Team> {
-    let mut assigned: Vec<Option<Team>> = vec![None; picks.len()];
-    let mut blue = 0usize;
-    let mut red = 0usize;
-    let mut auto = Vec::new();
-
-    for (index, &pick) in picks.iter().enumerate() {
-        match pick {
-            TeamPick::Blue => {
-                assigned[index] = Some(Team::Blue);
-                blue += 1;
-            }
-            TeamPick::Red => {
-                assigned[index] = Some(Team::Red);
-                red += 1;
-            }
-            TeamPick::Auto => auto.push(index),
-        }
-    }
-
-    auto.shuffle(rng);
-    for index in auto {
-        if blue <= red {
-            assigned[index] = Some(Team::Blue);
-            blue += 1;
-        } else {
-            assigned[index] = Some(Team::Red);
-            red += 1;
-        }
-    }
-
-    let mut teams: Vec<Team> = assigned
-        .into_iter()
-        .map(|team| team.unwrap_or(Team::Blue))
-        .collect();
-
-    if teams.len() >= 2 && (blue == 0 || red == 0) {
-        let mut indices: Vec<usize> = (0..teams.len()).collect();
-        indices.shuffle(rng);
-        let flip_to = teams[0].other();
-        for index in indices.into_iter().take(teams.len() / 2) {
-            teams[index] = flip_to;
-        }
-    }
-
-    teams
-}
-
-/// If at least two players are present and every single one explicitly picked the same team,
-/// returns that team so the setup screen can warn that teams will be split automatically.
-pub fn all_picked_same_team(picks: impl IntoIterator<Item = TeamPick>) -> Option<Team> {
-    let mut count = 0usize;
-    let mut only: Option<Team> = None;
-    for pick in picks {
-        count += 1;
-        let team = pick.team()?;
-        match only {
-            None => only = Some(team),
-            Some(prev) if prev != team => return None,
-            Some(_) => {}
-        }
-    }
-    (count >= 2).then_some(only?)
-}
-
 /// Spawn indices in [`SPAWNS`] ordered from left-to-right for Blue and right-to-left for Red, so
 /// teammates start on the same side of the arena facing the opposing team.
 const BLUE_SPAWN_ORDER: [usize; 8] = [0, 3, 6, 4, 5, 7, 2, 1];
@@ -313,75 +129,8 @@ pub fn team_spawns(teams: &[Team]) -> Vec<Vec2> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BLUE_SPAWN_ORDER, RED_SPAWN_ORDER, ShootoutMode, Team, TeamPick, all_picked_same_team,
-        assign_teams, team_spawns,
-    };
+    use super::{BLUE_SPAWN_ORDER, RED_SPAWN_ORDER, Team, team_spawns};
     use crate::minigames::shootout::config::SPAWNS;
-
-    #[test]
-    fn mode_parses_from_setting_with_safe_default() {
-        assert_eq!(ShootoutMode::from_setting(0), ShootoutMode::FreeForAll);
-        assert_eq!(ShootoutMode::from_setting(1), ShootoutMode::Teams);
-        assert_eq!(ShootoutMode::from_setting(99), ShootoutMode::FreeForAll);
-    }
-
-    #[test]
-    fn auto_players_split_evenly_across_both_teams() {
-        let mut rng = rand::rng();
-        for count in 2..=8 {
-            let teams = assign_teams(&vec![TeamPick::Auto; count], &mut rng);
-            let blue = teams.iter().filter(|&&t| t == Team::Blue).count();
-            let red = teams.iter().filter(|&&t| t == Team::Red).count();
-            assert_eq!(blue + red, count);
-            assert!(blue.abs_diff(red) <= 1, "{count}: {blue} vs {red}");
-        }
-    }
-
-    #[test]
-    fn explicit_picks_are_honoured_and_auto_balances_them() {
-        let mut rng = rand::rng();
-        let picks = [
-            TeamPick::Blue,
-            TeamPick::Blue,
-            TeamPick::Auto,
-            TeamPick::Auto,
-        ];
-        let teams = assign_teams(&picks, &mut rng);
-        assert_eq!(teams[0], Team::Blue);
-        assert_eq!(teams[1], Team::Blue);
-        assert_eq!(teams[2], Team::Red);
-        assert_eq!(teams[3], Team::Red);
-    }
-
-    #[test]
-    fn everyone_picking_the_same_team_still_splits_into_two_teams() {
-        let mut rng = rand::rng();
-        for pick in [TeamPick::Blue, TeamPick::Red] {
-            for count in 2..=6 {
-                let teams = assign_teams(&vec![pick; count], &mut rng);
-                let blue = teams.iter().filter(|&&t| t == Team::Blue).count();
-                let red = teams.iter().filter(|&&t| t == Team::Red).count();
-                assert!(blue >= 1 && red >= 1, "{count}: {teams:?}");
-                assert!(blue.abs_diff(red) <= 1, "{count}: {blue} vs {red}");
-            }
-        }
-    }
-
-    #[test]
-    fn detects_when_every_player_explicitly_picked_the_same_team() {
-        assert_eq!(all_picked_same_team([TeamPick::Blue]), None);
-        assert_eq!(
-            all_picked_same_team([TeamPick::Blue, TeamPick::Blue]),
-            Some(Team::Blue)
-        );
-        assert_eq!(
-            all_picked_same_team([TeamPick::Red, TeamPick::Red, TeamPick::Red]),
-            Some(Team::Red)
-        );
-        assert_eq!(all_picked_same_team([TeamPick::Blue, TeamPick::Auto]), None);
-        assert_eq!(all_picked_same_team([TeamPick::Blue, TeamPick::Red]), None);
-    }
 
     #[test]
     fn team_spawns_are_distinct_and_group_blue_left_and_red_right() {

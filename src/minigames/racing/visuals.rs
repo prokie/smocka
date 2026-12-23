@@ -27,7 +27,7 @@ use super::race::{RaceStatus, status_label};
 use super::skid_marks::SkidMarksPlugin;
 use super::sounds::RacingSoundsPlugin;
 use super::track::{Track, TrackId};
-use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
+use crate::minigames::gltf_models::{TeamColorTint, asset_exists, load_glb_scene};
 use crate::minigames::lighting::brighter;
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
@@ -125,9 +125,8 @@ pub struct StatusText;
 #[derive(Resource, Debug, Default)]
 pub struct TrackGizmos(pub bool);
 
-/// Shared meshes and materials for spawning 3D arcade race cars.
-#[derive(Resource)]
-struct RacingCarAssets {
+/// Procedural fallback meshes and materials for cars when `car.glb` isn't present.
+struct ProceduralCarAssets {
     body: Handle<Mesh>,
     nose: Handle<Mesh>,
     stripe: Handle<Mesh>,
@@ -137,14 +136,20 @@ struct RacingCarAssets {
     wheel: Handle<Mesh>,
     rim: Handle<Mesh>,
     light: Handle<Mesh>,
-    shadow: Handle<Mesh>,
-    local_ring: Handle<Mesh>,
     stripe_mat: Handle<StandardMaterial>,
     canopy_mat: Handle<StandardMaterial>,
     tire_mat: Handle<StandardMaterial>,
     rim_mat: Handle<StandardMaterial>,
     headlight_mat: Handle<StandardMaterial>,
     taillight_mat: Handle<StandardMaterial>,
+}
+
+/// Shared meshes and materials for spawning 3D arcade race cars.
+#[derive(Resource)]
+struct RacingCarAssets {
+    fallback: Option<ProceduralCarAssets>,
+    shadow: Handle<Mesh>,
+    local_ring: Handle<Mesh>,
     shadow_mat: Handle<StandardMaterial>,
     local_ring_mat: Handle<StandardMaterial>,
 }
@@ -218,7 +223,7 @@ fn load_car_assets(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    commands.insert_resource(RacingCarAssets {
+    let fallback = (!asset_exists(CAR_GLB_PATH)).then(|| ProceduralCarAssets {
         body: meshes.add(Cuboid::new(0.62, 0.14, 0.40)),
         nose: meshes.add(Cuboid::new(0.22, 0.09, 0.34)),
         stripe: meshes.add(Cuboid::new(0.76, 0.012, 0.09)),
@@ -228,8 +233,6 @@ fn load_car_assets(
         wheel: meshes.add(Cylinder::new(0.095, 0.09).mesh().resolution(14)),
         rim: meshes.add(Cylinder::new(0.05, 0.095).mesh().resolution(10)),
         light: meshes.add(Cuboid::new(0.03, 0.045, 0.085)),
-        shadow: meshes.add(Circle::new(0.45)),
-        local_ring: meshes.add(Annulus::new(0.50, 0.58).mesh().resolution(48)),
         stripe_mat: materials.add(StandardMaterial {
             base_color: Color::srgb(0.96, 0.96, 0.98),
             perceptual_roughness: 0.35,
@@ -262,6 +265,11 @@ fn load_car_assets(
             unlit: true,
             ..default()
         }),
+    });
+    commands.insert_resource(RacingCarAssets {
+        fallback,
+        shadow: meshes.add(Circle::new(0.45)),
+        local_ring: meshes.add(Annulus::new(0.50, 0.58).mesh().resolution(48)),
         shadow_mat: materials.add(StandardMaterial {
             base_color: SHADOW_COLOR,
             unlit: true,
@@ -519,20 +527,24 @@ fn spawn_scenery(
     let grandstand_glb = load_glb_scene(assets, GRANDSTAND_GLB_PATH);
 
     // Stylized low-poly trees scattered deterministically across grass and outer meadow.
-    let trunk_mesh = meshes.add(Cylinder::new(0.11, 0.58).mesh().resolution(8));
-    let canopy_low = meshes.add(Cone::new(0.56, 0.95).mesh().resolution(9));
-    let canopy_high = meshes.add(Cone::new(0.42, 0.80).mesh().resolution(9));
-    let trunk_mat = materials.add(StandardMaterial {
-        base_color: TRUNK_COLOR,
-        perceptual_roughness: 0.95,
-        ..default()
-    });
-    let foliage_mats = FOLIAGE_COLORS.map(|color| {
-        materials.add(StandardMaterial {
-            base_color: color,
-            perceptual_roughness: 0.88,
-            ..default()
-        })
+    let tree_fallback = tree_glb.is_none().then(|| {
+        (
+            meshes.add(Cylinder::new(0.11, 0.58).mesh().resolution(8)),
+            meshes.add(Cone::new(0.56, 0.95).mesh().resolution(9)),
+            meshes.add(Cone::new(0.42, 0.80).mesh().resolution(9)),
+            materials.add(StandardMaterial {
+                base_color: TRUNK_COLOR,
+                perceptual_roughness: 0.95,
+                ..default()
+            }),
+            FOLIAGE_COLORS.map(|color| {
+                materials.add(StandardMaterial {
+                    base_color: color,
+                    perceptual_roughness: 0.88,
+                    ..default()
+                })
+            }),
+        )
     });
 
     let bounds_x = layout.size.x * 0.5 + 360.0;
@@ -577,7 +589,6 @@ fn spawn_scenery(
             }
 
             let scale = 0.80 + (((seed >> 20) & 0xFF) as f32 / 255.0) * 0.60;
-            let foliage = foliage_mats[tree_count % foliage_mats.len()].clone();
             let base = to_world(pos, 0.0);
             if let Some(scene) = &tree_glb {
                 commands.spawn((
@@ -586,7 +597,10 @@ fn spawn_scenery(
                     Visibility::default(),
                     DespawnOnExit(PHASE),
                 ));
-            } else {
+            } else if let Some((trunk_mesh, canopy_low, canopy_high, trunk_mat, foliage_mats)) =
+                &tree_fallback
+            {
+                let foliage = foliage_mats[tree_count % foliage_mats.len()].clone();
                 commands.spawn((
                     Transform::from_translation(base).with_scale(Vec3::splat(scale)),
                     Visibility::default(),
@@ -615,7 +629,9 @@ fn spawn_scenery(
     }
 
     // Trackside red/white tire stacks tucked outside the road outline.
-    let tire_mesh = meshes.add(Cylinder::new(0.20, 0.16).mesh().resolution(12));
+    let tire_mesh = tire_stack_glb
+        .is_none()
+        .then(|| meshes.add(Cylinder::new(0.20, 0.16).mesh().resolution(12)));
     let outline = track.outline(half_road + 11.5, 42.0);
     for (i, &pos) in outline.iter().enumerate() {
         if i % 3 != 0 {
@@ -643,7 +659,7 @@ fn spawn_scenery(
                 Visibility::default(),
                 DespawnOnExit(PHASE),
             ));
-        } else {
+        } else if let Some(tire_mesh) = &tire_mesh {
             commands.spawn((
                 Mesh3d(tire_mesh.clone()),
                 MeshMaterial3d(mat.clone()),
@@ -664,18 +680,22 @@ fn spawn_scenery(
     }
 
     // A pair of spectator grandstands just north of the start straight (behind the cars).
-    let stand_base = materials.add(StandardMaterial {
-        base_color: GRANDSTAND_BASE_COLOR,
-        perceptual_roughness: 0.82,
-        ..default()
+    let stand_fallback = grandstand_glb.is_none().then(|| {
+        (
+            materials.add(StandardMaterial {
+                base_color: GRANDSTAND_BASE_COLOR,
+                perceptual_roughness: 0.82,
+                ..default()
+            }),
+            materials.add(StandardMaterial {
+                base_color: GRANDSTAND_ROOF_COLOR,
+                perceptual_roughness: 0.65,
+                ..default()
+            }),
+            meshes.add(Cuboid::new(3.6, 0.9, 1.4)),
+            meshes.add(Cuboid::new(3.9, 0.14, 1.65)),
+        )
     });
-    let stand_roof = materials.add(StandardMaterial {
-        base_color: GRANDSTAND_ROOF_COLOR,
-        perceptual_roughness: 0.65,
-        ..default()
-    });
-    let stand_body_mesh = meshes.add(Cuboid::new(3.6, 0.9, 1.4));
-    let stand_roof_mesh = meshes.add(Cuboid::new(3.9, 0.14, 1.65));
     let north = Vec2::from_angle(layout.start_heading).perp();
     for along_offset in [-56.0_f32, 34.0] {
         let pos = layout.start_line
@@ -692,7 +712,9 @@ fn spawn_scenery(
                 Visibility::default(),
                 DespawnOnExit(PHASE),
             ));
-        } else {
+        } else if let Some((stand_base, stand_roof, stand_body_mesh, stand_roof_mesh)) =
+            &stand_fallback
+        {
             commands.spawn((
                 Transform::from_translation(to_world(pos, 0.0))
                     .with_rotation(car_rotation(layout.start_heading)),
@@ -744,7 +766,7 @@ fn attach_car_visuals(
                 bevy::world_serialization::WorldAssetRoot(scene.clone()),
                 TeamColorTint::new(color),
             ));
-        } else {
+        } else if let Some(fb) = &assets.fallback {
             let hull_mat = materials.add(StandardMaterial {
                 base_color: color,
                 perceptual_roughness: 0.36,
@@ -765,36 +787,36 @@ fn attach_car_visuals(
 
             // Main chassis, tapered nose, center racing stripe, and cockpit canopy.
             add_part(
-                assets.body.clone(),
+                fb.body.clone(),
                 hull_mat.clone(),
                 Transform::from_xyz(-0.04, 0.145, 0.0),
             );
             add_part(
-                assets.nose.clone(),
+                fb.nose.clone(),
                 hull_mat.clone(),
                 Transform::from_xyz(0.30, 0.115, 0.0),
             );
             add_part(
-                assets.stripe.clone(),
-                assets.stripe_mat.clone(),
+                fb.stripe.clone(),
+                fb.stripe_mat.clone(),
                 Transform::from_xyz(-0.01, 0.218, 0.0),
             );
             add_part(
-                assets.canopy.clone(),
-                assets.canopy_mat.clone(),
+                fb.canopy.clone(),
+                fb.canopy_mat.clone(),
                 Transform::from_xyz(-0.05, 0.255, 0.0),
             );
 
             // Raised rear wing spoiler on twin struts.
             add_part(
-                assets.spoiler_wing.clone(),
+                fb.spoiler_wing.clone(),
                 hull_mat,
                 Transform::from_xyz(-0.34, 0.30, 0.0),
             );
             for side in [-1.0_f32, 1.0] {
                 add_part(
-                    assets.spoiler_strut.clone(),
-                    assets.canopy_mat.clone(),
+                    fb.spoiler_strut.clone(),
+                    fb.canopy_mat.clone(),
                     Transform::from_xyz(-0.33, 0.24, side * 0.14),
                 );
             }
@@ -803,13 +825,13 @@ fn attach_car_visuals(
             let wheel_rot = Quat::from_rotation_x(FRAC_PI_2);
             for (wx, wz) in [(-0.21, -0.21), (0.21, -0.21), (-0.21, 0.21), (0.21, 0.21)] {
                 add_part(
-                    assets.wheel.clone(),
-                    assets.tire_mat.clone(),
+                    fb.wheel.clone(),
+                    fb.tire_mat.clone(),
                     Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
                 );
                 add_part(
-                    assets.rim.clone(),
-                    assets.rim_mat.clone(),
+                    fb.rim.clone(),
+                    fb.rim_mat.clone(),
                     Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
                 );
             }
@@ -817,13 +839,13 @@ fn attach_car_visuals(
             // Headlights (+X) and taillights (-X).
             for side in [-1.0_f32, 1.0] {
                 add_part(
-                    assets.light.clone(),
-                    assets.headlight_mat.clone(),
+                    fb.light.clone(),
+                    fb.headlight_mat.clone(),
                     Transform::from_xyz(0.41, 0.125, side * 0.115),
                 );
                 add_part(
-                    assets.light.clone(),
-                    assets.taillight_mat.clone(),
+                    fb.light.clone(),
+                    fb.taillight_mat.clone(),
                     Transform::from_xyz(-0.355, 0.155, side * 0.13),
                 );
             }

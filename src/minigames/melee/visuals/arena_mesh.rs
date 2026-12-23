@@ -14,7 +14,7 @@ use crate::minigames::melee::arena::{ArenaId, BlockKind, PickupOffer, Ramp, Ramp
 use crate::minigames::melee::config::{ARENA_HALF_X, ARENA_HALF_Z, WALL_HEIGHT};
 use crate::minigames::melee::pickups::WeaponRack;
 use crate::minigames::melee::zone::FireRing;
-use crate::minigames::shootout::team::Team;
+use crate::minigames::teams::Team;
 
 const BRAZIER_GLB: &str = "minigames/melee/brazier.glb";
 const WEAPON_RACK_GLB: &str = "minigames/melee/weapon_rack.glb";
@@ -98,11 +98,6 @@ fn spawn_arena_visuals(
     let platform_mat = materials.add(StandardMaterial {
         base_color: Color::srgb(0.55, 0.52, 0.48),
         perceptual_roughness: 0.82,
-        ..default()
-    });
-    let wood_mat = materials.add(StandardMaterial {
-        base_color: WOOD,
-        perceptual_roughness: 0.80,
         ..default()
     });
     let flame_mat = materials.add(StandardMaterial {
@@ -189,7 +184,9 @@ fn spawn_arena_visuals(
 
     // Corner braziers with blooming flames.
     let brazier_glb = load_glb_scene(&assets, BRAZIER_GLB);
-    let bowl_mesh = meshes.add(Cylinder::new(0.45, 0.35).mesh().resolution(10));
+    let bowl_mesh = brazier_glb
+        .is_none()
+        .then(|| meshes.add(Cylinder::new(0.45, 0.35).mesh().resolution(10)));
     let flame_mesh = meshes.add(Cone::new(0.28, 0.72).mesh().resolution(8));
     for (idx, (cx, cz)) in [(-13.5, -13.5), (13.5, -13.5), (-13.5, 13.5), (13.5, 13.5)]
         .into_iter()
@@ -202,7 +199,7 @@ fn spawn_arena_visuals(
                 WorldAssetRoot(scene.clone()),
                 Transform::from_xyz(cx, 0.0, cz),
             ));
-        } else {
+        } else if let Some(bowl_mesh) = &bowl_mesh {
             commands.spawn((
                 ArenaVisual,
                 DespawnOnExit(PHASE),
@@ -244,30 +241,34 @@ fn spawn_arena_visuals(
     }
 
     // Wooden stands for weapon racks.
-    let stand_mesh = meshes.add(Cuboid::new(0.75, 0.45, 0.75));
+    let rack_glb = load_glb_scene(&assets, WEAPON_RACK_GLB);
+    let stand_fallback = rack_glb.is_none().then(|| {
+        (
+            meshes.add(Cuboid::new(0.75, 0.45, 0.75)),
+            materials.add(StandardMaterial {
+                base_color: WOOD,
+                perceptual_roughness: 0.80,
+                ..default()
+            }),
+        )
+    });
     for (index, &(spot, _)) in layout.pickup_spots.iter().enumerate() {
-        let stand = commands
-            .spawn((
-                ArenaVisual,
-                RackDisplay {
-                    spot_index: index as u8,
-                    shown: None,
-                    item_entity: None,
-                },
-                DespawnOnExit(PHASE),
-                Visibility::default(),
-                Transform::from_translation(spot + Vec3::Y * 0.225),
-            ))
-            .id();
-        attach_glb_or_mesh(
-            &mut commands,
-            &assets,
-            stand,
-            WEAPON_RACK_GLB,
-            TeamColorTint::NONE,
-            || stand_mesh.clone(),
-            wood_mat.clone(),
-        );
+        let mut stand = commands.spawn((
+            ArenaVisual,
+            RackDisplay {
+                spot_index: index as u8,
+                shown: None,
+                item_entity: None,
+            },
+            DespawnOnExit(PHASE),
+            Visibility::default(),
+            Transform::from_translation(spot + Vec3::Y * 0.225),
+        ));
+        if let Some(scene) = &rack_glb {
+            stand.insert(WorldAssetRoot(scene.clone()));
+        } else if let Some((stand_mesh, wood_mat)) = &stand_fallback {
+            stand.insert((Mesh3d(stand_mesh.clone()), MeshMaterial3d(wood_mat.clone())));
+        }
     }
 
     // Sudden-death fire ring wall (hidden until active).
@@ -478,7 +479,7 @@ mod tests {
     use super::{PILLAR_SIZE, banner_places};
     use crate::minigames::melee::arena::{ArenaId, BlockKind};
     use crate::minigames::melee::config::{ARENA_HALF_X, ARENA_HALF_Z};
-    use crate::minigames::shootout::team::Team;
+    use crate::minigames::teams::Team;
 
     #[test]
     fn banners_hang_on_the_walls_and_face_into_the_arena() {

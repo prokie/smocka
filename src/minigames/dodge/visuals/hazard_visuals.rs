@@ -17,7 +17,7 @@ use crate::minigames::dodge::config::{
 };
 use crate::minigames::dodge::dodger::on_floor;
 use crate::minigames::dodge::hazards::{Bomb, Cannonball, Lasers, cannon_position};
-use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh, load_glb_scene};
+use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::lighting::brighter;
 
@@ -240,29 +240,47 @@ fn spawn_cannons(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let mut material = |color: Color| {
+    let barrel_glb = load_glb_scene(&assets, CANNON_BARREL_GLB);
+    let stand_glb = load_glb_scene(&assets, CANNON_STAND_GLB);
+    let need_iron = barrel_glb.is_none() || stand_glb.is_none();
+    let iron = need_iron.then(|| {
         materials.add(StandardMaterial {
-            base_color: color,
+            base_color: CANNON_COLOR,
             perceptual_roughness: 0.55,
             ..default()
         })
-    };
-    let iron = material(CANNON_COLOR);
-    let band = material(BALL_COLOR);
-    let dark = material(BORE_COLOR);
-    let barrel_glb = load_glb_scene(&assets, CANNON_BARREL_GLB);
-    let stand = meshes.add(Cylinder::new(0.75, 1.2));
-    let breech = meshes.add(Sphere::new(BARREL_RADIUS * 1.15));
-    let tube = meshes.add(Cylinder::new(BARREL_RADIUS, BARREL_LENGTH));
-    let ring = meshes.add(Cylinder::new(BARREL_RADIUS * 1.12, 0.16));
-    let bore = meshes.add(Cylinder::new(BARREL_RADIUS * 0.85, 0.17));
+    });
+    let barrel_fallback = barrel_glb.is_none().then(|| {
+        let mut material = |color: Color| {
+            materials.add(StandardMaterial {
+                base_color: color,
+                perceptual_roughness: 0.55,
+                ..default()
+            })
+        };
+        (
+            iron.clone().expect("allocated for barrel fallback"),
+            material(BALL_COLOR),
+            material(BORE_COLOR),
+            meshes.add(Sphere::new(BARREL_RADIUS * 1.15)),
+            meshes.add(Cylinder::new(BARREL_RADIUS, BARREL_LENGTH)),
+            meshes.add(Cylinder::new(BARREL_RADIUS * 1.12, 0.16)),
+            meshes.add(Cylinder::new(BARREL_RADIUS * 0.85, 0.17)),
+        )
+    });
+    let stand_fallback = stand_glb.is_none().then(|| {
+        (
+            meshes.add(Cylinder::new(0.75, 1.2)),
+            iron.expect("allocated for stand fallback"),
+        )
+    });
 
     for index in 0..CANNON_COUNT {
         let at = cannon_position(index);
         let mut barrel = commands.spawn((Transform::default(), Visibility::default()));
         if let Some(scene) = &barrel_glb {
             barrel.insert(WorldAssetRoot(scene.clone()));
-        } else {
+        } else if let Some((iron, band, dark, breech, tube, ring, bore)) = &barrel_fallback {
             barrel.insert(children![
                 (
                     Mesh3d(tube.clone()),
@@ -286,18 +304,14 @@ fn spawn_cannons(
             ]);
         }
         let barrel = barrel.id();
-        let pedestal = commands
-            .spawn((Transform::from_xyz(0.0, -1.0, 0.0), Visibility::default()))
-            .id();
-        attach_glb_or_mesh(
-            &mut commands,
-            &assets,
-            pedestal,
-            CANNON_STAND_GLB,
-            TeamColorTint::NONE,
-            || stand.clone(),
-            iron.clone(),
-        );
+        let mut pedestal =
+            commands.spawn((Transform::from_xyz(0.0, -1.0, 0.0), Visibility::default()));
+        if let Some(scene) = &stand_glb {
+            pedestal.insert(WorldAssetRoot(scene.clone()));
+        } else if let Some((stand, iron)) = &stand_fallback {
+            pedestal.insert((Mesh3d(stand.clone()), MeshMaterial3d(iron.clone())));
+        }
+        let pedestal = pedestal.id();
         commands
             .spawn((
                 CannonVisual { index, barrel },

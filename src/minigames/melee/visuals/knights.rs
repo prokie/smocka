@@ -158,7 +158,7 @@ fn spawn_missing_knights(
             mat.clone(),
         );
 
-        let leg_mesh = meshes.add(leg_model().build());
+        let mut leg_mesh: Option<Handle<Mesh>> = None;
         let left_leg = commands.spawn(Transform::from_xyz(-0.14, HIP_Y, 0.0)).id();
         attach_glb_or_mesh(
             &mut commands,
@@ -166,7 +166,11 @@ fn spawn_missing_knights(
             left_leg,
             KNIGHT_LEG_GLB_PATH,
             tint,
-            || leg_mesh.clone(),
+            || {
+                leg_mesh
+                    .get_or_insert_with(|| meshes.add(leg_model().build()))
+                    .clone()
+            },
             mat.clone(),
         );
         let right_leg = commands.spawn(Transform::from_xyz(0.14, HIP_Y, 0.0)).id();
@@ -176,7 +180,11 @@ fn spawn_missing_knights(
             right_leg,
             KNIGHT_LEG_GLB_PATH,
             tint,
-            || leg_mesh.clone(),
+            || {
+                leg_mesh
+                    .get_or_insert_with(|| meshes.add(leg_model().build()))
+                    .clone()
+            },
             mat.clone(),
         );
 

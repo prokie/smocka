@@ -13,8 +13,8 @@ use super::config::{
     PLAYER_HEIGHT, PLAYER_RADIUS, health_from_setting,
 };
 use super::loadout::{
-    Loadout, MeleeMode, PlayerMeleeLoadout, PlayerMeleeTeam, ShieldKind, Team, WeaponKind,
-    assign_teams,
+    Loadout, MeleeMode, PlayerMeleeLoadout, PlayerMeleeTeam, ShieldKind, Team, TeamPick,
+    WeaponKind, assign_teams,
 };
 use super::round::start_round;
 use super::{HEALTH_SETTING, MODE_SETTING, PHASE};
@@ -364,9 +364,9 @@ fn spawn_fighters(
             .iter()
             .map(|(_, _, pick, _)| {
                 if in_party {
-                    crate::minigames::shootout::team::TeamPick::Auto
+                    TeamPick::Auto
                 } else {
-                    pick.map_or(crate::minigames::shootout::team::TeamPick::Auto, |p| p.0)
+                    pick.map_or(TeamPick::Auto, |p| p.0)
                 }
             })
             .collect();

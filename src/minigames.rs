@@ -28,6 +28,7 @@ pub mod smoothing;
 pub mod sounds;
 pub mod sumo;
 mod tabletop;
+pub mod teams;
 pub mod two_player_pong;
 
 use bevy::prelude::*;

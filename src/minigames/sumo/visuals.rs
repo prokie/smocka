@@ -24,7 +24,7 @@ use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::config::network::TICK_RATE;
 use crate::minigames::effect_materials::EffectMaterials;
-use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
+use crate::minigames::gltf_models::{TeamColorTint, asset_exists, load_glb_scene};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
@@ -132,9 +132,9 @@ fn flat_on_floor() -> Quat {
     Quat::from_rotation_x(-FRAC_PI_2)
 }
 
-/// Shared meshes and materials for spawning 3D sumo wrestlers (live wrestlers and ring-outs).
-#[derive(Resource)]
-pub(super) struct SumoWrestlerAssets {
+/// Procedural fallback meshes and materials for the wrestler body when `wrestler_body.glb` is
+/// absent.
+struct ProceduralWrestlerBody {
     torso: Handle<Mesh>,
     head: Handle<Mesh>,
     hair_cap: Handle<Mesh>,
@@ -146,15 +146,20 @@ pub(super) struct SumoWrestlerAssets {
     mawashi: Handle<Mesh>,
     musubi: Handle<Mesh>,
     sagari: Handle<Mesh>,
-    leg: Handle<Mesh>,
-    arm: Handle<Mesh>,
-    hand: Handle<Mesh>,
-    charge_aura: Handle<Mesh>,
-    shadow: Handle<Mesh>,
-    local_ring: Handle<Mesh>,
     skin_mat: Handle<StandardMaterial>,
     hair_mat: Handle<StandardMaterial>,
     eye_mat: Handle<StandardMaterial>,
+}
+
+/// Shared meshes and materials for spawning 3D sumo wrestlers (live wrestlers and ring-outs).
+#[derive(Resource)]
+pub(super) struct SumoWrestlerAssets {
+    body_fallback: Option<ProceduralWrestlerBody>,
+    leg_fallback: Option<(Handle<Mesh>, Handle<StandardMaterial>)>,
+    arm_fallback: Option<(Handle<Mesh>, Handle<Mesh>, Handle<StandardMaterial>)>,
+    charge_aura: Handle<Mesh>,
+    shadow: Handle<Mesh>,
+    local_ring: Handle<Mesh>,
     charge_aura_mat: Handle<StandardMaterial>,
     shadow_mat: Handle<StandardMaterial>,
     local_ring_mat: Handle<StandardMaterial>,
@@ -230,7 +235,17 @@ fn load_wrestler_assets(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    commands.insert_resource(SumoWrestlerAssets {
+    let need_body = !asset_exists(WRESTLER_BODY_GLB);
+    let need_leg = !asset_exists(WRESTLER_LEG_GLB);
+    let need_arm = !asset_exists(WRESTLER_ARM_GLB);
+    let skin_mat = (need_body || need_leg || need_arm).then(|| {
+        materials.add(StandardMaterial {
+            base_color: SKIN_COLOR,
+            perceptual_roughness: 0.68,
+            ..default()
+        })
+    });
+    let body_fallback = need_body.then(|| ProceduralWrestlerBody {
         torso: meshes.add(Sphere::new(0.46).mesh().uv(20, 14)),
         head: meshes.add(Sphere::new(0.24).mesh().uv(16, 12)),
         hair_cap: meshes.add(Sphere::new(0.246).mesh().uv(16, 10)),
@@ -258,9 +273,35 @@ fn load_wrestler_assets(
         ),
         musubi: meshes.add(Cuboid::new(0.18, 0.20, 0.34)),
         sagari: meshes.add(Cuboid::new(0.06, 0.24, 0.072)),
-        leg: meshes.add(Capsule3d::new(0.12, 0.22)),
-        arm: meshes.add(Capsule3d::new(0.105, 0.26)),
-        hand: meshes.add(Sphere::new(0.115).mesh().uv(12, 8)),
+        skin_mat: skin_mat.clone().expect("allocated for body fallback"),
+        hair_mat: materials.add(StandardMaterial {
+            base_color: HAIR_COLOR,
+            perceptual_roughness: 0.55,
+            ..default()
+        }),
+        eye_mat: materials.add(StandardMaterial {
+            base_color: EYE_COLOR,
+            perceptual_roughness: 0.25,
+            ..default()
+        }),
+    });
+    let leg_fallback = need_leg.then(|| {
+        (
+            meshes.add(Capsule3d::new(0.12, 0.22)),
+            skin_mat.clone().expect("allocated for leg fallback"),
+        )
+    });
+    let arm_fallback = need_arm.then(|| {
+        (
+            meshes.add(Capsule3d::new(0.105, 0.26)),
+            meshes.add(Sphere::new(0.115).mesh().uv(12, 8)),
+            skin_mat.expect("allocated for arm fallback"),
+        )
+    });
+    commands.insert_resource(SumoWrestlerAssets {
+        body_fallback,
+        leg_fallback,
+        arm_fallback,
         charge_aura: meshes.add(
             Torus {
                 major_radius: 0.62,
@@ -272,21 +313,6 @@ fn load_wrestler_assets(
         ),
         shadow: meshes.add(Circle::new(0.56)),
         local_ring: meshes.add(Annulus::new(0.60, 0.70).mesh().resolution(48)),
-        skin_mat: materials.add(StandardMaterial {
-            base_color: SKIN_COLOR,
-            perceptual_roughness: 0.68,
-            ..default()
-        }),
-        hair_mat: materials.add(StandardMaterial {
-            base_color: HAIR_COLOR,
-            perceptual_roughness: 0.55,
-            ..default()
-        }),
-        eye_mat: materials.add(StandardMaterial {
-            base_color: EYE_COLOR,
-            perceptual_roughness: 0.25,
-            ..default()
-        }),
         charge_aura_mat: materials.add(StandardMaterial {
             base_color: brighter(CHARGE_AURA_COLOR, CHARGE_AURA_GLOW),
             unlit: true,
@@ -682,7 +708,7 @@ pub(super) fn spawn_wrestler_meshes(
             ChildOf(pivot),
             DisableReplicateHierarchy,
         ));
-    } else {
+    } else if let Some(body) = &assets.body_fallback {
         let mawashi_mat = materials.add(StandardMaterial {
             base_color: color,
             perceptual_roughness: 0.52,
@@ -704,25 +730,25 @@ pub(super) fn spawn_wrestler_meshes(
 
         // Big plump torso / belly.
         add_part(
-            assets.torso.clone(),
-            assets.skin_mat.clone(),
+            body.torso.clone(),
+            body.skin_mat.clone(),
             Transform::from_xyz(0.0, 0.56, 0.0).with_scale(Vec3::new(0.96, 0.90, 1.06)),
         );
 
         // Player-colored mawashi belt, chunky back knot (musubi), and front sagari apron strips.
         add_part(
-            assets.mawashi.clone(),
+            body.mawashi.clone(),
             mawashi_mat.clone(),
             Transform::from_xyz(0.0, 0.44, 0.0).with_scale(Vec3::new(0.96, 1.0, 1.04)),
         );
         add_part(
-            assets.musubi.clone(),
+            body.musubi.clone(),
             mawashi_mat.clone(),
             Transform::from_xyz(-0.44, 0.46, 0.0),
         );
         for z in [-0.12_f32, 0.0, 0.12] {
             add_part(
-                assets.sagari.clone(),
+                body.sagari.clone(),
                 mawashi_mat.clone(),
                 Transform::from_xyz(0.41, 0.34, z),
             );
@@ -730,39 +756,39 @@ pub(super) fn spawn_wrestler_meshes(
 
         // Round head, black hair cap, player-colored headband, chonmage topknot, eyes & angry brows.
         add_part(
-            assets.head.clone(),
-            assets.skin_mat.clone(),
+            body.head.clone(),
+            body.skin_mat.clone(),
             Transform::from_xyz(0.05, 0.98, 0.0),
         );
         add_part(
-            assets.hair_cap.clone(),
-            assets.hair_mat.clone(),
+            body.hair_cap.clone(),
+            body.hair_mat.clone(),
             Transform::from_xyz(-0.02, 1.03, 0.0).with_scale(Vec3::new(0.96, 0.92, 0.98)),
         );
         add_part(
-            assets.headband.clone(),
+            body.headband.clone(),
             mawashi_mat,
             Transform::from_xyz(0.04, 1.06, 0.0),
         );
         add_part(
-            assets.topknot_stem.clone(),
-            assets.hair_mat.clone(),
+            body.topknot_stem.clone(),
+            body.hair_mat.clone(),
             Transform::from_xyz(0.01, 1.22, 0.0).with_rotation(Quat::from_rotation_z(-0.22)),
         );
         add_part(
-            assets.topknot_bun.clone(),
-            assets.hair_mat.clone(),
+            body.topknot_bun.clone(),
+            body.hair_mat.clone(),
             Transform::from_xyz(0.04, 1.28, 0.0).with_scale(Vec3::new(1.25, 0.72, 0.90)),
         );
         for side in [-1.0_f32, 1.0] {
             add_part(
-                assets.eye.clone(),
-                assets.eye_mat.clone(),
+                body.eye.clone(),
+                body.eye_mat.clone(),
                 Transform::from_xyz(0.255, 0.995, side * 0.085),
             );
             add_part(
-                assets.brow.clone(),
-                assets.hair_mat.clone(),
+                body.brow.clone(),
+                body.hair_mat.clone(),
                 Transform::from_xyz(0.26, 1.045, side * 0.088)
                     .with_rotation(Quat::from_rotation_x(-side * 0.35)),
             );
@@ -782,10 +808,10 @@ pub(super) fn spawn_wrestler_meshes(
                     DisableReplicateHierarchy,
                 ))
                 .id()
-        } else {
+        } else if let Some((leg_mesh, skin_mat)) = &assets.leg_fallback {
             let mut entity = commands.spawn((
-                Mesh3d(assets.leg.clone()),
-                MeshMaterial3d(assets.skin_mat.clone()),
+                Mesh3d(leg_mesh.clone()),
+                MeshMaterial3d(skin_mat.clone()),
                 Transform::from_xyz(-0.02, 0.21, side * 0.22),
                 ChildOf(pivot),
                 DisableReplicateHierarchy,
@@ -794,6 +820,14 @@ pub(super) fn spawn_wrestler_meshes(
                 entity.insert(NotShadowCaster);
             }
             entity.id()
+        } else {
+            commands
+                .spawn((
+                    Transform::from_xyz(-0.02, 0.21, side * 0.22),
+                    ChildOf(pivot),
+                    DisableReplicateHierarchy,
+                ))
+                .id()
         }
     };
     let left_leg = spawn_leg(commands, -1.0);
@@ -818,10 +852,10 @@ pub(super) fn spawn_wrestler_meshes(
                 ChildOf(arm_pivot),
                 DisableReplicateHierarchy,
             ));
-        } else {
+        } else if let Some((arm_mesh, hand_mesh, skin_mat)) = &assets.arm_fallback {
             let mut upper = commands.spawn((
-                Mesh3d(assets.arm.clone()),
-                MeshMaterial3d(assets.skin_mat.clone()),
+                Mesh3d(arm_mesh.clone()),
+                MeshMaterial3d(skin_mat.clone()),
                 Transform::from_xyz(0.18, -0.02, side * 0.05)
                     .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
                 ChildOf(arm_pivot),
@@ -831,8 +865,8 @@ pub(super) fn spawn_wrestler_meshes(
                 upper.insert(NotShadowCaster);
             }
             let mut hand = commands.spawn((
-                Mesh3d(assets.hand.clone()),
-                MeshMaterial3d(assets.skin_mat.clone()),
+                Mesh3d(hand_mesh.clone()),
+                MeshMaterial3d(skin_mat.clone()),
                 Transform::from_xyz(0.36, -0.02, side * 0.05),
                 ChildOf(arm_pivot),
                 DisableReplicateHierarchy,

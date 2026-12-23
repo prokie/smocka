@@ -6,35 +6,44 @@
 //! their [`PaddleShape`] and [`PaddleSkin`], and for Shootout in team mode every player picks their
 //! [`TeamPick`].
 
+mod paddles;
+mod teams;
+
 use bevy::input_focus::AutoFocus;
-use bevy::input_focus::tab_navigation::TabIndex;
-use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Button;
 use lightyear::prelude::*;
+
+pub use paddles::has_paddle_pick;
+use paddles::{paddle_shape_slot_width, spawn_paddle_picker, update_paddle_cards};
+pub use teams::{has_melee_loadout_pick, has_team_pick};
+use teams::{
+    melee_teams_enabled, shootout_teams_enabled, spawn_melee_pickers, spawn_shootout_team_picker,
+    team_pick_slot_width, update_melee_setup_cards, update_shootout_team_cards,
+};
+#[cfg(test)]
+use {
+    paddles::PaddleShapeCard,
+    teams::{
+        MeleeLoadoutCard, MeleeTeamPicker, ShootoutTeamPicker, ShootoutThumbnailSlot, TeamPickCard,
+    },
+};
 
 use super::MenuButton;
 use super::lobby::{Thumbnail, picker, player_label, setting_name_width, show_pick};
 use super::widgets::{
-    BUTTON_COLOR, HINT_COLOR, ROW_FONT_SIZE, ShownRows, label, menu_button, player_row,
-    player_row_ending, player_row_ending_colored, screen, show_rows_with, status_line,
-    text_slot_width, wide_menu_button,
+    HINT_COLOR, ROW_FONT_SIZE, ShownRows, label, menu_button, player_row, player_row_ending,
+    player_row_ending_colored, screen, show_rows_with, status_line, text_slot_width,
+    wide_menu_button,
 };
 use crate::minigames::Minigame;
-use crate::minigames::melee::MODE_SETTING as MELEE_MODE_SETTING;
-use crate::minigames::melee::loadout::{Loadout, MeleeMode, PlayerMeleeLoadout, PlayerMeleeTeam};
-use crate::minigames::paddle_skin::{PaddleSkin, PlayerPaddleSkin};
-use crate::minigames::pong_paddle::{
-    PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH, PaddleShape, PlayerPaddleShape,
-};
+use crate::minigames::melee::loadout::{Loadout, PlayerMeleeLoadout, PlayerMeleeTeam};
+use crate::minigames::pong_paddle::{PaddleShape, PlayerPaddleShape};
 use crate::minigames::settings::{PublishedSettings, SettingId};
-use crate::minigames::shootout::MODE_SETTING;
-use crate::minigames::shootout::team::{
-    PlayerShootoutTeam, ShootoutMode, Team, TeamPick, all_picked_same_team,
-};
+use crate::minigames::shootout::team::PlayerShootoutTeam;
+use crate::minigames::teams::{Team, TeamPick, all_picked_same_team};
 use crate::network::Hosting;
-use crate::players::{Player, local_peer_id, player_color};
+use crate::players::{Player, local_peer_id};
 use crate::session::SessionPhase;
 
 /// Pre-game setup screen shown before starting a minigame from the lobby.
@@ -61,13 +70,7 @@ impl Plugin for SetupMenuPlugin {
     }
 }
 
-/// Width and height of one paddle shape or skin choice card, in pixels.
-const SHAPE_CARD_WIDTH: f32 = 216.0;
-const SHAPE_CARD_HEIGHT: f32 = 96.0;
-const SHAPE_PREVIEW_SCALE: f32 = 1.3;
 const SETUP_THUMBNAIL_WIDTH: f32 = 320.0;
-const TEAM_CARD_HEIGHT: f32 = 54.0;
-const TEAM_SWATCH_SIZE: f32 = 24.0;
 
 /// Shows the value of one minigame setting on the setup screen.
 #[derive(Component, Debug)]
@@ -77,54 +80,6 @@ pub(super) struct SetupSettingValue(pub SettingId);
 #[derive(Component)]
 pub(super) struct SetupPlayerList;
 
-/// A clickable card picking a [`PaddleShape`] on the setup screen.
-#[derive(Component, Debug, Clone, Copy)]
-pub(super) struct PaddleShapeCard(pub PaddleShape);
-
-/// A clickable card picking a [`PaddleSkin`] on the setup screen.
-#[derive(Component, Debug, Clone, Copy)]
-pub(super) struct PaddleSkinCard(pub PaddleSkin);
-
-/// A paddle drawn on a [`PaddleShapeCard`] or [`PaddleSkinCard`] in this player's colour: the
-/// [colour layer](PaddleSkin::color_layer) on this node, and the skin's art, if any, on a
-/// [`PaddlePreviewArt`] child in front of it. A `None` shape or skin follows this player's pick,
-/// so shape cards show the picked skin and skin cards the picked shape.
-#[derive(Component, Debug, Clone, Copy)]
-pub(super) struct PaddlePreview {
-    shape: Option<PaddleShape>,
-    skin: Option<PaddleSkin>,
-    /// The shape and skin the images show now; `None` until [`update_paddle_cards`] loads them.
-    shown: Option<(PaddleShape, PaddleSkin)>,
-}
-
-/// The skin art layer of a [`PaddlePreview`]. Hidden for skins without art.
-#[derive(Component, Debug, Clone, Copy)]
-pub(super) struct PaddlePreviewArt;
-
-/// Wrapper holding Shootout's thumbnail on the setup screen (shown in free-for-all mode).
-#[derive(Component, Debug)]
-pub(super) struct ShootoutThumbnailSlot;
-
-/// Wrapper holding Shootout's team picker on the setup screen (shown in team mode).
-#[derive(Component, Debug)]
-pub(super) struct ShootoutTeamPicker;
-
-/// A clickable card picking a [`TeamPick`] on Shootout's setup screen.
-#[derive(Component, Debug, Clone, Copy)]
-pub(super) struct TeamPickCard(pub TeamPick);
-
-/// A clickable card picking a [`Loadout`] on Medieval Melee's setup screen.
-#[derive(Component, Debug, Clone, Copy)]
-pub(super) struct MeleeLoadoutCard(pub Loadout);
-
-/// Wrapper holding Medieval Melee's team picker (shown when `Mode == Teams`).
-#[derive(Component, Debug)]
-pub(super) struct MeleeTeamPicker;
-
-/// A clickable card picking a [`TeamPick`] on Medieval Melee's setup screen.
-#[derive(Component, Debug, Clone, Copy)]
-pub(super) struct MeleeTeamPickCard(pub TeamPick);
-
 /// Status line below the setup screen's action buttons.
 #[derive(Component)]
 pub(super) struct SetupHint;
@@ -132,35 +87,6 @@ pub(super) struct SetupHint;
 /// Run condition: true while the session is on any minigame's [`SessionPhase::Setup`] screen.
 pub(super) fn in_setup(phase: Option<Res<State<SessionPhase>>>) -> bool {
     phase.is_some_and(|phase| matches!(*phase.get(), SessionPhase::Setup(_)))
-}
-
-/// Whether `game` lets every player pick a [`PaddleShape`] on the setup screen.
-pub fn has_paddle_pick(game: Minigame) -> bool {
-    matches!(game, Minigame::TwoPlayerPong | Minigame::PongRoyale)
-}
-
-/// Whether `game` has a team mode where players pick a [`TeamPick`] on the setup screen.
-pub fn has_team_pick(game: Minigame) -> bool {
-    matches!(game, Minigame::Shootout)
-}
-
-/// Whether `game` lets every player pick a Medieval Melee [`Loadout`] on the setup screen.
-pub fn has_melee_loadout_pick(game: Minigame) -> bool {
-    matches!(game, Minigame::Melee)
-}
-
-/// Whether Shootout's team mode is currently selected in `settings`.
-fn shootout_teams_enabled(settings: Option<&PublishedSettings>) -> bool {
-    settings.is_some_and(|settings| {
-        ShootoutMode::from_setting(settings.get(MODE_SETTING)) == ShootoutMode::Teams
-    })
-}
-
-/// Whether Medieval Melee's team mode is currently selected in `settings`.
-fn melee_teams_enabled(settings: Option<&PublishedSettings>) -> bool {
-    settings.is_some_and(|settings| {
-        MeleeMode::from_setting(settings.get(MELEE_MODE_SETTING)) == MeleeMode::Teams
-    })
 }
 
 /// One player's row on the setup screen: their name (marking host and you) plus their paddle
@@ -177,28 +103,6 @@ pub fn setup_player_row(
     } else {
         (base, None)
     }
-}
-
-/// Width reserved for the paddle shape name at the end of a setup player row so picking between
-/// `"Classic"`, `"Bumper"`, `"Wedge"` and `"Split"` never shifts the screen's columns.
-fn paddle_shape_slot_width() -> f32 {
-    let max_chars = PaddleShape::ALL
-        .iter()
-        .map(|shape| shape.name().chars().count())
-        .max()
-        .unwrap_or(0);
-    text_slot_width(max_chars, ROW_FONT_SIZE)
-}
-
-/// Width reserved for the Shootout team pick at the end of a setup player row so picking between
-/// `"Auto"`, `"Blue"` and `"Red"` never shifts the screen's columns.
-fn team_pick_slot_width() -> f32 {
-    let max_chars = TeamPick::ALL
-        .iter()
-        .map(|pick| pick.name().chars().count())
-        .max()
-        .unwrap_or(0);
-    text_slot_width(max_chars, ROW_FONT_SIZE)
 }
 
 /// Trailing tag on one row in [`SetupPlayerList`].
@@ -329,145 +233,11 @@ fn spawn_setup_screen_for(
         })
         .id();
     if has_paddle_pick(game) {
-        commands
-            .entity(right)
-            .with_child(label("Your paddle", 20.0, HINT_COLOR));
-        let grid = commands.spawn(paddle_card_grid()).id();
-        for shape in PaddleShape::ALL {
-            let card = spawn_paddle_card(
-                (PaddleShapeCard(shape), MenuButton::PickPaddleShape(shape)),
-                paddle_preview(Some(shape), None, image(shape.image())),
-                (shape.name(), shape.summary()),
-                commands,
-            );
-            commands.entity(grid).add_child(card);
-        }
-        commands.entity(right).add_child(grid);
-        commands
-            .entity(right)
-            .with_child(label("Style", 20.0, HINT_COLOR));
-        let skins = commands.spawn(paddle_card_grid()).id();
-        for skin in PaddleSkin::ALL {
-            let card = spawn_paddle_card(
-                (PaddleSkinCard(skin), MenuButton::PickPaddleSkin(skin)),
-                // update_paddle_cards swaps in this player's shape.
-                paddle_preview(None, Some(skin), image(PaddleShape::default().image())),
-                (skin.name(), skin.summary()),
-                commands,
-            );
-            commands.entity(skins).add_child(card);
-        }
-        commands.entity(right).add_child(skins);
+        spawn_paddle_picker(right, image, commands);
     } else if has_team_pick(game) {
-        let thumb_slot = commands
-            .spawn((
-                ShootoutThumbnailSlot,
-                Node::default(),
-                children![(
-                    Thumbnail {
-                        game,
-                        shown: info.thumbnail,
-                    },
-                    ImageNode::new(image(info.thumbnail)),
-                    Node {
-                        width: px(SETUP_THUMBNAIL_WIDTH),
-                        height: px(SETUP_THUMBNAIL_WIDTH * 9.0 / 16.0),
-                        border_radius: BorderRadius::all(px(8)),
-                        ..default()
-                    },
-                )],
-            ))
-            .id();
-        let team_picker = commands
-            .spawn((
-                ShootoutTeamPicker,
-                Node {
-                    display: Display::None,
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::FlexStart,
-                    row_gap: px(10),
-                    width: px(SETUP_THUMBNAIL_WIDTH),
-                    ..default()
-                },
-                children![label("Your team", 20.0, HINT_COLOR)],
-            ))
-            .id();
-        for pick in TeamPick::ALL {
-            let card = spawn_team_card(pick, commands);
-            commands.entity(team_picker).add_child(card);
-        }
-        commands
-            .entity(right)
-            .add_children(&[thumb_slot, team_picker]);
+        spawn_shootout_team_picker(right, game, info.thumbnail, image, commands);
     } else if has_melee_loadout_pick(game) {
-        commands
-            .entity(right)
-            .with_child(label("Your loadout", 20.0, HINT_COLOR));
-        let grid = commands
-            .spawn(Node {
-                display: Display::Grid,
-                grid_template_columns: RepeatedGridTrack::px(2, SHAPE_CARD_WIDTH),
-                column_gap: px(12),
-                row_gap: px(12),
-                ..default()
-            })
-            .id();
-        for loadout in Loadout::ALL {
-            let card = commands
-                .spawn((
-                    MeleeLoadoutCard(loadout),
-                    MenuButton::PickMeleeLoadout(loadout),
-                    Button,
-                    Hovered::default(),
-                    TabIndex(0),
-                    Node {
-                        width: px(SHAPE_CARD_WIDTH),
-                        height: px(76),
-                        padding: UiRect::horizontal(px(14)),
-                        flex_direction: FlexDirection::Column,
-                        justify_content: JustifyContent::Center,
-                        row_gap: px(4),
-                        border: px(2).all(),
-                        border_radius: BorderRadius::all(px(8)),
-                        ..default()
-                    },
-                    BackgroundColor(BUTTON_COLOR),
-                    BorderColor::all(Color::NONE),
-                    children![
-                        label(loadout.name(), 20.0, Color::WHITE),
-                        label(loadout.summary(), 13.0, HINT_COLOR),
-                    ],
-                ))
-                .id();
-            commands.entity(grid).add_child(card);
-        }
-        commands.entity(right).add_child(grid);
-
-        let team_picker = commands
-            .spawn((
-                MeleeTeamPicker,
-                Node {
-                    display: Display::None,
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::FlexStart,
-                    row_gap: px(10),
-                    margin: UiRect::top(px(8)),
-                    width: px(SETUP_THUMBNAIL_WIDTH),
-                    ..default()
-                },
-                children![label("Your team", 20.0, HINT_COLOR)],
-            ))
-            .id();
-        for pick in TeamPick::ALL {
-            let card = spawn_team_card_with(
-                MeleeTeamPickCard(pick),
-                MenuButton::PickMeleeTeam(pick),
-                pick,
-                commands,
-            );
-            commands.entity(team_picker).add_child(card);
-        }
-        commands.entity(right).add_child(team_picker);
+        spawn_melee_pickers(right, commands);
     } else {
         commands.entity(right).with_child((
             Thumbnail {
@@ -506,189 +276,6 @@ fn spawn_setup_screen_for(
     commands
         .entity(root)
         .with_child((SetupHint, status_line("", HINT_COLOR)));
-}
-
-/// Two columns of paddle cards.
-fn paddle_card_grid() -> Node {
-    Node {
-        display: Display::Grid,
-        grid_template_columns: RepeatedGridTrack::px(2, SHAPE_CARD_WIDTH),
-        column_gap: px(12),
-        row_gap: px(12),
-        ..default()
-    }
-}
-
-/// A paddle drawn on a setup screen card (see [`PaddlePreview`]), starting out as `image` until
-/// [`update_paddle_cards`] loads the right layers.
-fn paddle_preview(
-    shape: Option<PaddleShape>,
-    skin: Option<PaddleSkin>,
-    image: Handle<Image>,
-) -> impl Bundle {
-    (
-        PaddlePreview {
-            shape,
-            skin,
-            shown: None,
-        },
-        ImageNode::new(image),
-        Node {
-            width: px(PADDLE_SPRITE_WIDTH * SHAPE_PREVIEW_SCALE),
-            height: px(PADDLE_SPRITE_HEIGHT * SHAPE_PREVIEW_SCALE),
-            flex_shrink: 0.0,
-            ..default()
-        },
-        children![(
-            PaddlePreviewArt,
-            ImageNode::default(),
-            Visibility::Hidden,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-        )],
-    )
-}
-
-/// A clickable card with a paddle `preview`, a name and a one-line summary. `card` holds the
-/// card's marker and the [`MenuButton`] it presses.
-fn spawn_paddle_card(
-    card: impl Bundle,
-    preview: impl Bundle,
-    (name, summary): (&'static str, &'static str),
-    commands: &mut Commands,
-) -> Entity {
-    commands
-        .spawn((
-            card,
-            Button,
-            Hovered::default(),
-            TabIndex(0),
-            Node {
-                width: px(SHAPE_CARD_WIDTH),
-                height: px(SHAPE_CARD_HEIGHT),
-                column_gap: px(14),
-                padding: UiRect::horizontal(px(14)),
-                align_items: AlignItems::Center,
-                border: px(2).all(),
-                border_radius: BorderRadius::all(px(8)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_COLOR),
-            BorderColor::all(Color::NONE),
-            children![
-                preview,
-                (
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: px(4),
-                        ..default()
-                    },
-                    children![
-                        label(name, 20.0, Color::WHITE),
-                        label(summary, 13.0, HINT_COLOR),
-                    ],
-                ),
-            ],
-        ))
-        .id()
-}
-
-fn spawn_team_card(pick: TeamPick, commands: &mut Commands) -> Entity {
-    spawn_team_card_with(
-        TeamPickCard(pick),
-        MenuButton::PickShootoutTeam(pick),
-        pick,
-        commands,
-    )
-}
-
-fn spawn_team_card_with(
-    marker: impl Bundle,
-    button: MenuButton,
-    pick: TeamPick,
-    commands: &mut Commands,
-) -> Entity {
-    let card = commands
-        .spawn((
-            marker,
-            button,
-            Button,
-            Hovered::default(),
-            TabIndex(0),
-            Node {
-                width: px(SETUP_THUMBNAIL_WIDTH),
-                height: px(TEAM_CARD_HEIGHT),
-                column_gap: px(14),
-                padding: UiRect::horizontal(px(14)),
-                align_items: AlignItems::Center,
-                border: px(2).all(),
-                border_radius: BorderRadius::all(px(8)),
-                ..default()
-            },
-            BackgroundColor(BUTTON_COLOR),
-            BorderColor::all(Color::NONE),
-        ))
-        .id();
-    match pick.team() {
-        Some(team) => {
-            commands.entity(card).with_child((
-                Node {
-                    width: px(TEAM_SWATCH_SIZE),
-                    height: px(TEAM_SWATCH_SIZE),
-                    border_radius: BorderRadius::all(px(4)),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                BackgroundColor(team.color()),
-            ));
-        }
-        None => {
-            commands.entity(card).with_child((
-                Node {
-                    width: px(TEAM_SWATCH_SIZE),
-                    height: px(TEAM_SWATCH_SIZE),
-                    border_radius: BorderRadius::all(px(4)),
-                    overflow: Overflow::clip(),
-                    flex_shrink: 0.0,
-                    ..default()
-                },
-                children![
-                    (
-                        Node {
-                            width: px(TEAM_SWATCH_SIZE / 2.0),
-                            height: px(TEAM_SWATCH_SIZE),
-                            ..default()
-                        },
-                        BackgroundColor(Team::Blue.color()),
-                    ),
-                    (
-                        Node {
-                            width: px(TEAM_SWATCH_SIZE / 2.0),
-                            height: px(TEAM_SWATCH_SIZE),
-                            ..default()
-                        },
-                        BackgroundColor(Team::Red.color()),
-                    ),
-                ],
-            ));
-        }
-    }
-    commands.entity(card).with_child((
-        Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(2),
-            ..default()
-        },
-        children![
-            label(pick.name(), 20.0, Color::WHITE),
-            label(pick.summary(), 13.0, HINT_COLOR),
-        ],
-    ));
-    card
 }
 
 /// Keep every setting row on the setup screen up to date from the replicated [`PublishedSettings`].
@@ -824,170 +411,6 @@ pub(super) fn update_setup_players(
             }
         },
     );
-}
-
-/// The art layers of every [`PaddlePreview`].
-type PreviewArt<'w, 's> = Query<
-    'w,
-    's,
-    (&'static mut ImageNode, &'static mut Visibility),
-    (With<PaddlePreviewArt>, Without<PaddlePreview>),
->;
-
-/// Highlight this player's picked paddle shape and skin cards, and draw every [`PaddlePreview`]
-/// in their colour, with their picks.
-pub(super) fn update_paddle_cards(
-    players: Query<(
-        &Player,
-        Option<&PlayerPaddleShape>,
-        Option<&PlayerPaddleSkin>,
-    )>,
-    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
-    assets: Res<AssetServer>,
-    mut shape_cards: Query<(&PaddleShapeCard, &mut BorderColor), Without<PaddleSkinCard>>,
-    mut skin_cards: Query<(&PaddleSkinCard, &mut BorderColor), Without<PaddleShapeCard>>,
-    mut previews: Query<(&mut PaddlePreview, &mut ImageNode, &Children)>,
-    mut art: PreviewArt,
-) {
-    let you = local_peer_id(&clients);
-    let local = you.and_then(|you| players.iter().find(|(player, ..)| player.id == you));
-    let picked_shape = local
-        .and_then(|(_, shape, _)| shape.map(|shape| shape.0))
-        .unwrap_or_default();
-    let picked_skin = local
-        .and_then(|(_, _, skin)| skin.map(|skin| skin.0))
-        .unwrap_or_default();
-    let tint = local.map_or(Color::WHITE, |(player, ..)| player_color(player.color));
-
-    let highlight =
-        |picked: bool| BorderColor::all(if picked { Color::WHITE } else { Color::NONE });
-    for (PaddleShapeCard(shape), mut border) in &mut shape_cards {
-        border.set_if_neq(highlight(*shape == picked_shape));
-    }
-    for (PaddleSkinCard(skin), mut border) in &mut skin_cards {
-        border.set_if_neq(highlight(*skin == picked_skin));
-    }
-
-    for (mut preview, mut image, children) in &mut previews {
-        if image.color != tint {
-            image.color = tint;
-        }
-        let shape = preview.shape.unwrap_or(picked_shape);
-        let skin = preview.skin.unwrap_or(picked_skin);
-        if preview.shown == Some((shape, skin)) {
-            continue;
-        }
-        preview.shown = Some((shape, skin));
-        image.image = assets.load(skin.color_layer(shape));
-        for child in children.iter() {
-            let Ok((mut art_image, mut visibility)) = art.get_mut(child) else {
-                continue;
-            };
-            match skin.art(shape) {
-                Some(path) => {
-                    art_image.image = assets.load(path);
-                    *visibility = Visibility::Inherited;
-                }
-                None => *visibility = Visibility::Hidden,
-            }
-        }
-    }
-}
-
-/// Show Shootout's team picker instead of its thumbnail when team mode is selected, and highlight
-/// this player's current [`TeamPick`].
-pub(super) fn update_shootout_team_cards(
-    settings: Option<Single<&PublishedSettings>>,
-    players: Query<(&Player, Option<&PlayerShootoutTeam>)>,
-    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
-    mut thumbnails: Query<&mut Node, (With<ShootoutThumbnailSlot>, Without<ShootoutTeamPicker>)>,
-    mut pickers: Query<&mut Node, (With<ShootoutTeamPicker>, Without<ShootoutThumbnailSlot>)>,
-    mut cards: Query<(&TeamPickCard, &mut BorderColor)>,
-) {
-    let teams_on = shootout_teams_enabled(settings.as_deref().copied());
-    let thumb_display = if teams_on {
-        Display::None
-    } else {
-        Display::Flex
-    };
-    let picker_display = if teams_on {
-        Display::Flex
-    } else {
-        Display::None
-    };
-    for mut node in &mut thumbnails {
-        if node.display != thumb_display {
-            node.display = thumb_display;
-        }
-    }
-    for mut node in &mut pickers {
-        if node.display != picker_display {
-            node.display = picker_display;
-        }
-    }
-
-    let you = local_peer_id(&clients);
-    let picked = you
-        .and_then(|you| players.iter().find(|(player, _)| player.id == you))
-        .and_then(|(_, team)| team.map(|team| team.0))
-        .unwrap_or_default();
-    for (TeamPickCard(choice), mut border) in &mut cards {
-        let outline = if *choice == picked {
-            Color::WHITE
-        } else {
-            Color::NONE
-        };
-        border.set_if_neq(BorderColor::all(outline));
-    }
-}
-
-/// Highlight the local player's picked Medieval Melee loadout and toggle its team picker when
-/// `Mode == Teams`.
-pub(super) fn update_melee_setup_cards(
-    settings: Option<Single<&PublishedSettings>>,
-    players: Query<(
-        &Player,
-        Option<&PlayerMeleeLoadout>,
-        Option<&PlayerMeleeTeam>,
-    )>,
-    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
-    mut pickers: Query<&mut Node, With<MeleeTeamPicker>>,
-    mut loadout_cards: Query<(&MeleeLoadoutCard, &mut BorderColor), Without<MeleeTeamPickCard>>,
-    mut team_cards: Query<(&MeleeTeamPickCard, &mut BorderColor), Without<MeleeLoadoutCard>>,
-) {
-    let teams_on = melee_teams_enabled(settings.as_deref().copied());
-    let display = if teams_on {
-        Display::Flex
-    } else {
-        Display::None
-    };
-    for mut node in &mut pickers {
-        if node.display != display {
-            node.display = display;
-        }
-    }
-
-    let you = local_peer_id(&clients);
-    let me = you.and_then(|you| players.iter().find(|(p, ..)| p.id == you));
-    let picked_loadout = me.and_then(|(_, l, _)| l.map(|l| l.0)).unwrap_or_default();
-    let picked_team = me.and_then(|(_, _, t)| t.map(|t| t.0)).unwrap_or_default();
-
-    for (MeleeLoadoutCard(choice), mut border) in &mut loadout_cards {
-        let outline = if *choice == picked_loadout {
-            Color::WHITE
-        } else {
-            Color::NONE
-        };
-        border.set_if_neq(BorderColor::all(outline));
-    }
-    for (MeleeTeamPickCard(choice), mut border) in &mut team_cards {
-        let outline = if *choice == picked_team {
-            Color::WHITE
-        } else {
-            Color::NONE
-        };
-        border.set_if_neq(BorderColor::all(outline));
-    }
 }
 
 /// Keep the setup screen's Start button and hint in sync with the player count (and warn if every
