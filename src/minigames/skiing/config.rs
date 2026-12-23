@@ -55,7 +55,7 @@ pub const TUCK_TURN_SHARE: f32 = 0.55;
 /// What share of that is left in the air.
 pub const AIR_TURN_SHARE: f32 = 0.35;
 /// How fast a skier who isn't steering turns back straight down the slope.
-pub const STRAIGHTEN_RATE: f32 = 1.3;
+pub const STRAIGHTEN_RATE: f32 = 0.55;
 /// How far from straight down the slope a skier can turn.
 pub const MAX_HEADING: f32 = 1.15;
 

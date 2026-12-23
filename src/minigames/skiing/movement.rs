@@ -467,7 +467,12 @@ mod tests {
         };
         let wider = run(moving(&course, 0.0, 0.0, 15.0), tucked, &course, 0.4);
         assert!(wider.heading < turned.heading - 0.2, "a tuck turns less");
-        let straight = run(turned, NOTHING, &course, 1.0);
+        let partial = run(turned, NOTHING, &course, 1.0);
+        assert!(
+            partial.heading > 0.0 && partial.heading < turned.heading,
+            "straightens gently over time: {partial:?}"
+        );
+        let straight = run(turned, NOTHING, &course, 2.5);
         assert!(straight.heading.abs() < 1e-3);
     }
 

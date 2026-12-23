@@ -61,11 +61,3 @@ every peer can work it out the same way from what it already has.
       decided before the end.
 - [ ] **Comeback help**: last place starts at the front of the racing grid, or gets an extra hit
       point in Shootout.
-
-## New minigames that reuse what's built
-
-- [ ] **Pong Royale: a second ball** once three or four are playing, if one feels slow.
-- [ ] **King of the Hill**: Shootout's movement with no guns, just shoving. Points for time spent
-      in a zone that moves.
-- [ ] **Hot Potato**: tag games are cheap to network, and the "who has it" moments are a lot of
-      fun.
