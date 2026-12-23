@@ -70,9 +70,20 @@ const SCROLLBAR_MIN_THUMB: f32 = 32.0;
 const SCROLLBAR_COLOR: Color = Color::srgba(0.7, 0.7, 0.75, 0.45);
 const SCROLLBAR_ACTIVE_COLOR: Color = Color::srgb(0.85, 0.85, 0.9);
 
-/// A [`scroll_column`]'s scrollbar, shown only while the column has more than fits.
+/// A [`column_scrollbar`], shown only while what it scrolls has more than fits.
 #[derive(Component, Debug)]
 pub struct ColumnScrollbar;
+
+/// What a [`scroll_fade`] fades to. The menus' backdrop is a picture, so this is its evening sky
+/// about where the lobby's grid ends: what fades seems to dissolve into it.
+const FADE_COLOR: Color = Color::srgb(0.36, 0.31, 0.37);
+
+/// A [`scroll_fade`] over the bottom `height` pixels of `area`.
+#[derive(Component, Debug)]
+pub struct ScrollFade {
+    area: Entity,
+    height: f32,
+}
 
 /// A full-window column, centred, that is despawned when `state` is left.
 pub fn screen<S: States>(state: S) -> impl Bundle {
@@ -558,29 +569,69 @@ pub fn scroll_column(
                     .with_children(content);
                 })
                 .id();
-            frame.spawn((
-                ColumnScrollbar,
-                Scrollbar::new(area, ControlOrientation::Vertical, SCROLLBAR_MIN_THUMB),
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(0),
-                    bottom: px(0),
-                    right: px(0),
-                    width: px(SCROLLBAR_WIDTH),
-                    ..default()
-                },
-                Visibility::Hidden,
-                children![(
-                    Hovered::default(),
-                    BackgroundColor(SCROLLBAR_COLOR),
-                    ScrollbarThumb {
-                        border_radius: BorderRadius::all(px(SCROLLBAR_WIDTH / 2.0)),
-                        border: UiRect::ZERO,
-                    },
-                )],
-            ));
+            frame.spawn(column_scrollbar(area, 0.0));
         })),
     )
+}
+
+/// A thin scrollbar for `area`, a [`ScrollArea`] that fills the node this is spawned in. It's as
+/// tall as that node and `gap` pixels to the right of its content, or inside its right edge if
+/// `gap` is 0. It takes no room in the layout.
+pub fn column_scrollbar(area: Entity, gap: f32) -> impl Bundle {
+    let right = if gap > 0.0 {
+        -(gap + SCROLLBAR_WIDTH)
+    } else {
+        0.0
+    };
+    (
+        ColumnScrollbar,
+        Scrollbar::new(area, ControlOrientation::Vertical, SCROLLBAR_MIN_THUMB),
+        Node {
+            position_type: PositionType::Absolute,
+            top: px(0),
+            bottom: px(0),
+            right: px(right),
+            width: px(SCROLLBAR_WIDTH),
+            ..default()
+        },
+        Visibility::Hidden,
+        children![(
+            Hovered::default(),
+            BackgroundColor(SCROLLBAR_COLOR),
+            ScrollbarThumb {
+                border_radius: BorderRadius::all(px(SCROLLBAR_WIDTH / 2.0)),
+                border: UiRect::ZERO,
+            },
+        )],
+    )
+}
+
+/// Fades out the bottom `height` pixels of `area`, a [`ScrollArea`] that fills the node this is
+/// spawned in, while there's more to scroll down to. Spawn it after `area`, to be drawn over it.
+/// Clicks and the mouse wheel go through it.
+pub fn scroll_fade(area: Entity, height: f32) -> impl Bundle {
+    (
+        ScrollFade { area, height },
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            right: px(0),
+            bottom: px(0),
+            height: px(height),
+            ..default()
+        },
+        fade_gradient(0.0),
+    )
+}
+
+/// From clear at the top to [`FADE_COLOR`] at the bottom, `strength` (0 to 1) opaque.
+fn fade_gradient(strength: f32) -> BackgroundGradient {
+    LinearGradient::to_bottom(vec![
+        ColorStop::auto(FADE_COLOR.with_alpha(0.0)),
+        ColorStop::auto(FADE_COLOR.with_alpha(strength)),
+    ])
+    .into()
 }
 
 /// Whether a scroll box laid out as `area` has content cut off, so it can scroll.
@@ -589,8 +640,28 @@ pub fn can_scroll(area: &ComputedNode) -> bool {
     area.content_size().y - area.size().y > 0.5
 }
 
-/// Show each [`scroll_column`]'s scrollbar only while its column has more than fits: with
-/// nothing to scroll, the thumb would fill the whole bar.
+/// How far down a scroll box laid out as `area` can scroll in all, in logical pixels.
+fn scroll_range(area: &ComputedNode) -> f32 {
+    ((area.content_size().y - area.size().y) * area.inverse_scale_factor).max(0.0)
+}
+
+/// Fade each [`ScrollFade`] away over the last stretch of its box, so nothing covers the end.
+pub(super) fn update_scroll_fades(
+    mut fades: Query<(&ScrollFade, &mut BackgroundGradient)>,
+    areas: Query<(&ComputedNode, &ScrollPosition)>,
+) {
+    for (fade, mut gradient) in &mut fades {
+        let left_to_scroll = areas
+            .get(fade.area)
+            .map_or(0.0, |(area, scrolled)| scroll_range(area) - scrolled.y);
+        gradient.set_if_neq(fade_gradient(
+            (left_to_scroll / fade.height).clamp(0.0, 1.0),
+        ));
+    }
+}
+
+/// Show each [`column_scrollbar`] only while its box has more than fits: with nothing to scroll,
+/// the thumb would fill the whole bar.
 pub(super) fn show_scrollbars_when_needed(
     mut scrollbars: Query<(&Scrollbar, &mut Visibility), With<ColumnScrollbar>>,
     areas: Query<&ComputedNode>,
@@ -621,19 +692,41 @@ pub(super) fn style_scrollbar_thumbs(
 
 /// When `Tab` or a gamepad moves keyboard focus to something scrolled out of sight in a
 /// [`ScrollArea`](bevy::ui_widgets::ScrollArea), such as a minigame tile in the lobby, scroll it
-/// into view. Bevy doesn't do this by itself. Clicks are left alone: what's clicked is in view.
+/// into view, and out from under a [`ScrollFade`]. Bevy doesn't do this by itself. Clicks are left
+/// alone: what's clicked is in view.
 pub(super) fn scroll_focus_into_view(
     focus: Res<InputFocus>,
     focus_visible: Res<InputFocusVisible>,
-    nodes: Query<(), With<Node>>,
+    nodes: Query<(&ComputedNode, &UiGlobalTransform)>,
+    parents: Query<&ChildOf>,
+    fades: Query<&ScrollFade>,
+    mut scrolled: Query<&mut ScrollPosition>,
     mut commands: Commands,
 ) {
     if !focus.is_changed() || !focus_visible.0 {
         return;
     }
-    if let Some(entity) = focus.get().filter(|entity| nodes.contains(*entity)) {
-        commands.trigger(ScrollIntoView { entity });
+    let Some((entity, (node, at))) = focus.get().and_then(|e| Some((e, nodes.get(e).ok()?))) else {
+        return;
+    };
+    let bottom = |node: &ComputedNode, at: &UiGlobalTransform| {
+        (at.translation.y + node.size().y / 2.0) * node.inverse_scale_factor
+    };
+    let fade = parents
+        .iter_ancestors(entity)
+        .find_map(|ancestor| fades.iter().find(|fade| fade.area == ancestor));
+    if let Some(fade) = fade
+        && let Ok((area, area_at)) = nodes.get(fade.area)
+        && let Ok(mut position) = scrolled.get_mut(fade.area)
+    {
+        let covered = bottom(node, at) - (bottom(area, area_at) - fade.height);
+        // Less is only rounding.
+        if covered > 1.0 {
+            position.y = (position.y + covered).min(scroll_range(area));
+            return;
+        }
     }
+    commands.trigger(ScrollIntoView { entity });
 }
 
 pub(super) fn style_buttons(
@@ -671,9 +764,9 @@ pub(super) mod tests {
     use bevy::ui_widgets::ScrollArea;
 
     use super::{
-        ColumnScrollbar, ShownRows, can_scroll, control_button, corner_button, fitted_button,
-        menu_button, scroll_column, show_rows, show_scrollbars_when_needed, skip_hint_label,
-        small_button, update_menu_button, wide_menu_button,
+        ColumnScrollbar, ScrollFade, ShownRows, can_scroll, control_button, corner_button,
+        fitted_button, menu_button, scroll_column, show_rows, show_scrollbars_when_needed,
+        skip_hint_label, small_button, update_menu_button, wide_menu_button,
     };
     use crate::menu::MenuButton;
 
@@ -768,6 +861,18 @@ pub(super) mod tests {
             unmeasured.is_empty(),
             "font must measure text: {unmeasured:?}"
         );
+    }
+
+    /// How opaque the only [`ScrollFade`]'s bottom edge is.
+    pub(in crate::menu) fn fade_strength(world: &mut World) -> f32 {
+        let gradient = world
+            .query_filtered::<&BackgroundGradient, With<ScrollFade>>()
+            .single(world)
+            .unwrap();
+        let [Gradient::Linear(LinearGradient { stops, .. })] = gradient.0.as_slice() else {
+            panic!("expected one linear gradient, got {gradient:?}");
+        };
+        stops.last().unwrap().color.alpha()
     }
 
     /// Panics unless every [`MenuButton`] is at least as wide as each text directly in it.

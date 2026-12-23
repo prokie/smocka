@@ -223,6 +223,7 @@ impl Plugin for MenuPlugin {
                     widgets::style_buttons,
                     widgets::scroll_focus_into_view,
                     widgets::show_scrollbars_when_needed,
+                    widgets::update_scroll_fades,
                     widgets::style_scrollbar_thumbs,
                     widgets::update_countdowns,
                 ),

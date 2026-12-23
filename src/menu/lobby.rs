@@ -8,8 +8,9 @@ use lightyear::prelude::*;
 
 use super::MenuButton;
 use super::widgets::{
-    BUTTON_COLOR, HINT_COLOR, ShownRows, fitted_button, icon_button, icon_button_node, label,
-    menu_button, screen, show_rows, small_button, text_slot_width,
+    BUTTON_COLOR, HINT_COLOR, ShownRows, column_scrollbar, fitted_button, icon_button,
+    icon_button_node, label, menu_button, screen, scroll_fade, show_rows, small_button,
+    text_slot_width,
 };
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
 use crate::minigames::Minigame;
@@ -102,6 +103,8 @@ const GRID_ROWS_SHOWN: usize = 2;
 /// How much of the next row the grid's box shows below the whole rows: only the top of its
 /// thumbnails, so the cut-off row shows there's more to scroll to without cutting through a name.
 const ROW_PEEK: f32 = TILE_PADDING + 30.0;
+/// Space between the grid and its scrollbar, in pixels.
+const GRID_SCROLLBAR_GAP: f32 = 8.0;
 /// The settings icon on a tile.
 const GEAR_ICON: &str = "menu/gear.png";
 /// Font sizes for a [`picker`]'s name and value, in pixels.
@@ -251,7 +254,8 @@ fn column() -> Node {
 }
 
 /// The minigames, as a grid of tiles under `parent`, [`GRID_COLUMNS`] to a row, in a box that
-/// scrolls once there are more than [`GRID_ROWS_SHOWN`] rows. Each tile has the minigame's
+/// scrolls once there are more than [`GRID_ROWS_SHOWN`] rows, with a scrollbar beside it and its
+/// bottom faded out while there's more below. Each tile has the minigame's
 /// thumbnail and name. On the host the whole tile opens its pre-game setup screen, with a gear in
 /// the corner that opens its settings directly (for parties). Joiners see the same tiles, to see
 /// what can be played. `image` loads an image by its path under `assets/`.
@@ -297,7 +301,17 @@ fn spawn_games(
         ))
         .add_child(grid)
         .id();
-    commands.entity(parent).add_child(scroll);
+    let frame = commands
+        .spawn(Node {
+            flex_direction: FlexDirection::Column,
+            ..default()
+        })
+        .add_child(scroll)
+        // Covers the peek and the gap over it, never a whole row.
+        .with_child(scroll_fade(scroll, ROW_PEEK + GRID_GAP))
+        .with_child(column_scrollbar(scroll, GRID_SCROLLBAR_GAP))
+        .id();
+    commands.entity(parent).add_child(frame);
 }
 
 /// `game`'s tile in the lobby's grid (see [`spawn_games`]).
@@ -788,6 +802,7 @@ pub fn lobby_hint(hosting: bool, startable: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    use bevy::input_focus::{FocusCause, InputFocus, InputFocusVisible};
     use bevy::prelude::*;
     use bevy::ui::{InteractionDisabled, UiGlobalTransform};
     use bevy::ui_widgets::ScrollArea;
@@ -799,7 +814,11 @@ mod tests {
     };
     use crate::menu::MenuButton;
     use crate::menu::widgets::tests::{
-        assert_texts_fit_their_buttons, layout_app, text_layout_app,
+        assert_texts_fit_their_buttons, fade_strength, layout_app, text_layout_app,
+    };
+    use crate::menu::widgets::{
+        ColumnScrollbar, ScrollFade, scroll_focus_into_view, show_scrollbars_when_needed,
+        update_scroll_fades,
     };
     use crate::minigames::Minigame;
     use crate::minigames::racing::TRACK_SETTING;
@@ -992,9 +1011,19 @@ mod tests {
         (at.translation.y - half, at.translation.y + half)
     }
 
-    #[test]
-    fn the_grid_shows_whole_rows_and_never_cuts_through_a_name() {
+    /// The host's grid laid out on a window, with the systems that scroll and fade it.
+    fn grid_app() -> App {
         let mut app = layout_app(1280, 720);
+        app.init_resource::<InputFocus>()
+            .insert_resource(InputFocusVisible(true))
+            .add_systems(
+                Update,
+                (
+                    scroll_focus_into_view,
+                    show_scrollbars_when_needed,
+                    update_scroll_fades,
+                ),
+            );
         let root = app
             .world_mut()
             .spawn(Node {
@@ -1009,13 +1038,83 @@ mod tests {
             &|_| Handle::default(),
             &mut app.world_mut().commands(),
         );
+        // Once to lay it out, and once more for the systems that go by the layout.
         app.update();
+        app.update();
+        app
+    }
 
-        let world = app.world_mut();
-        let area = world
+    fn scroll_area(world: &mut World) -> Entity {
+        world
             .query_filtered::<Entity, With<ScrollArea>>()
             .single(world)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_grid_fades_out_and_has_a_scrollbar_until_scrolled_to_the_end() {
+        let mut app = grid_app();
+        let world = app.world_mut();
+        let area = scroll_area(world);
+        let bar = world
+            .query_filtered::<&Visibility, With<ColumnScrollbar>>()
+            .single(world)
             .unwrap();
+        assert_eq!(*bar, Visibility::Inherited);
+        assert_eq!(fade_strength(world), 1.0);
+
+        let node = world.get::<ComputedNode>(area).unwrap();
+        let end = node.content_size().y - node.size().y;
+        world.get_mut::<ScrollPosition>(area).unwrap().y = end;
+        app.update();
+        assert_eq!(fade_strength(app.world_mut()), 0.0);
+    }
+
+    #[test]
+    fn tabbing_to_a_tile_brings_it_out_from_under_the_fade() {
+        let mut app = grid_app();
+        let world = app.world_mut();
+        let area = scroll_area(world);
+        let tiles: Vec<(MenuButton, Entity)> = world
+            .query::<(&MenuButton, Entity)>()
+            .iter(world)
+            .map(|(button, entity)| (*button, entity))
+            .collect();
+        for game in Minigame::ALL {
+            let (_, tile) = *tiles
+                .iter()
+                .find(|(button, _)| *button == MenuButton::OpenSetup(game))
+                .unwrap();
+            app.world_mut()
+                .resource_mut::<InputFocus>()
+                .set(tile, FocusCause::Navigated);
+            // Scroll, lay that out, then fade by the new layout.
+            app.update();
+            app.update();
+            let world = app.world_mut();
+            let fade = world
+                .query_filtered::<Entity, With<ScrollFade>>()
+                .single(world)
+                .unwrap();
+            let clear_to = if fade_strength(world) > 0.0 {
+                top_and_bottom(world, fade).0
+            } else {
+                top_and_bottom(world, area).1
+            };
+            let (_, bottom) = top_and_bottom(world, tile);
+            assert!(
+                bottom <= clear_to + 1.0,
+                "{}'s tile ends at {bottom}, but is only clear to {clear_to}",
+                game.info().name
+            );
+        }
+    }
+
+    #[test]
+    fn the_grid_shows_whole_rows_and_never_cuts_through_a_name() {
+        let mut app = grid_app();
+        let world = app.world_mut();
+        let area = scroll_area(world);
         let tiles: Vec<(Minigame, Entity, Entity)> = world
             .query::<(&Thumbnail, Entity, &ChildOf)>()
             .iter(world)
