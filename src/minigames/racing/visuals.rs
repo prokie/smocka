@@ -27,6 +27,7 @@ use super::race::{RaceStatus, status_label};
 use super::skid_marks::SkidMarksPlugin;
 use super::sounds::RacingSoundsPlugin;
 use super::track::{Track, TrackId};
+use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::lighting::brighter;
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
@@ -34,6 +35,11 @@ use crate::players::{local_peer_id, player_color};
 
 /// Metres per 2D world unit (20 2D units = 1.0 m).
 pub(super) const WORLD_SCALE: f32 = 0.05;
+
+const CAR_GLB_PATH: &str = "minigames/racing/car.glb";
+const TREE_GLB_PATH: &str = "minigames/racing/tree.glb";
+const GRANDSTAND_GLB_PATH: &str = "minigames/racing/grandstand.glb";
+const TIRE_STACK_GLB_PATH: &str = "minigames/racing/tire_stack.glb";
 
 /// Toggles [`TrackGizmos`].
 const TRACK_GIZMOS_KEY: KeyCode = KeyCode::F3;
@@ -360,6 +366,7 @@ fn spawn_track(
     );
     spawn_scenery(
         &mut commands,
+        &assets,
         &mut meshes,
         &mut materials,
         track,
@@ -498,6 +505,7 @@ fn spawn_start_gantry(
 
 fn spawn_scenery(
     commands: &mut Commands,
+    assets: &AssetServer,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     track: &Track,
@@ -506,6 +514,9 @@ fn spawn_scenery(
 ) {
     let layout = track.layout();
     let half_road = layout.road_half_width;
+    let tree_glb = load_glb_scene(assets, TREE_GLB_PATH);
+    let tire_stack_glb = load_glb_scene(assets, TIRE_STACK_GLB_PATH);
+    let grandstand_glb = load_glb_scene(assets, GRANDSTAND_GLB_PATH);
 
     // Stylized low-poly trees scattered deterministically across grass and outer meadow.
     let trunk_mesh = meshes.add(Cylinder::new(0.11, 0.58).mesh().resolution(8));
@@ -568,28 +579,37 @@ fn spawn_scenery(
             let scale = 0.80 + (((seed >> 20) & 0xFF) as f32 / 255.0) * 0.60;
             let foliage = foliage_mats[tree_count % foliage_mats.len()].clone();
             let base = to_world(pos, 0.0);
-            commands.spawn((
-                Transform::from_translation(base).with_scale(Vec3::splat(scale)),
-                Visibility::default(),
-                DespawnOnExit(PHASE),
-                children![
-                    (
-                        Mesh3d(trunk_mesh.clone()),
-                        MeshMaterial3d(trunk_mat.clone()),
-                        Transform::from_xyz(0.0, 0.29, 0.0),
-                    ),
-                    (
-                        Mesh3d(canopy_low.clone()),
-                        MeshMaterial3d(foliage.clone()),
-                        Transform::from_xyz(0.0, 0.90, 0.0),
-                    ),
-                    (
-                        Mesh3d(canopy_high.clone()),
-                        MeshMaterial3d(foliage),
-                        Transform::from_xyz(0.0, 1.38, 0.0),
-                    ),
-                ],
-            ));
+            if let Some(scene) = &tree_glb {
+                commands.spawn((
+                    bevy::world_serialization::WorldAssetRoot(scene.clone()),
+                    Transform::from_translation(base).with_scale(Vec3::splat(scale)),
+                    Visibility::default(),
+                    DespawnOnExit(PHASE),
+                ));
+            } else {
+                commands.spawn((
+                    Transform::from_translation(base).with_scale(Vec3::splat(scale)),
+                    Visibility::default(),
+                    DespawnOnExit(PHASE),
+                    children![
+                        (
+                            Mesh3d(trunk_mesh.clone()),
+                            MeshMaterial3d(trunk_mat.clone()),
+                            Transform::from_xyz(0.0, 0.29, 0.0),
+                        ),
+                        (
+                            Mesh3d(canopy_low.clone()),
+                            MeshMaterial3d(foliage.clone()),
+                            Transform::from_xyz(0.0, 0.90, 0.0),
+                        ),
+                        (
+                            Mesh3d(canopy_high.clone()),
+                            MeshMaterial3d(foliage),
+                            Transform::from_xyz(0.0, 1.38, 0.0),
+                        ),
+                    ],
+                ));
+            }
             tree_count += 1;
         }
     }
@@ -616,22 +636,31 @@ fn spawn_scenery(
             tire_white.clone()
         };
         let base = to_world(pos, 0.0);
-        commands.spawn((
-            Mesh3d(tire_mesh.clone()),
-            MeshMaterial3d(mat.clone()),
-            Transform::from_xyz(base.x, 0.08, base.z),
-            DespawnOnExit(PHASE),
-        ));
-        commands.spawn((
-            Mesh3d(tire_mesh.clone()),
-            MeshMaterial3d(if (i / 3) % 2 == 0 {
-                tire_white.clone()
-            } else {
-                tire_red.clone()
-            }),
-            Transform::from_xyz(base.x, 0.24, base.z),
-            DespawnOnExit(PHASE),
-        ));
+        if let Some(scene) = &tire_stack_glb {
+            commands.spawn((
+                bevy::world_serialization::WorldAssetRoot(scene.clone()),
+                Transform::from_translation(base),
+                Visibility::default(),
+                DespawnOnExit(PHASE),
+            ));
+        } else {
+            commands.spawn((
+                Mesh3d(tire_mesh.clone()),
+                MeshMaterial3d(mat.clone()),
+                Transform::from_xyz(base.x, 0.08, base.z),
+                DespawnOnExit(PHASE),
+            ));
+            commands.spawn((
+                Mesh3d(tire_mesh.clone()),
+                MeshMaterial3d(if (i / 3) % 2 == 0 {
+                    tire_white.clone()
+                } else {
+                    tire_red.clone()
+                }),
+                Transform::from_xyz(base.x, 0.24, base.z),
+                DespawnOnExit(PHASE),
+            ));
+        }
     }
 
     // A pair of spectator grandstands just north of the start straight (behind the cars).
@@ -655,30 +684,41 @@ fn spawn_scenery(
         if track.distance_from_centre_line(pos) < half_road + 28.0 {
             continue;
         }
-        commands.spawn((
-            Transform::from_translation(to_world(pos, 0.0))
-                .with_rotation(car_rotation(layout.start_heading)),
-            Visibility::default(),
-            DespawnOnExit(PHASE),
-            children![
-                (
-                    Mesh3d(stand_body_mesh.clone()),
-                    MeshMaterial3d(stand_base.clone()),
-                    Transform::from_xyz(0.0, 0.45, 0.0),
-                ),
-                (
-                    Mesh3d(stand_roof_mesh.clone()),
-                    MeshMaterial3d(stand_roof.clone()),
-                    Transform::from_xyz(0.0, 1.38, 0.0),
-                ),
-            ],
-        ));
+        if let Some(scene) = &grandstand_glb {
+            commands.spawn((
+                bevy::world_serialization::WorldAssetRoot(scene.clone()),
+                Transform::from_translation(to_world(pos, 0.0))
+                    .with_rotation(car_rotation(layout.start_heading)),
+                Visibility::default(),
+                DespawnOnExit(PHASE),
+            ));
+        } else {
+            commands.spawn((
+                Transform::from_translation(to_world(pos, 0.0))
+                    .with_rotation(car_rotation(layout.start_heading)),
+                Visibility::default(),
+                DespawnOnExit(PHASE),
+                children![
+                    (
+                        Mesh3d(stand_body_mesh.clone()),
+                        MeshMaterial3d(stand_base.clone()),
+                        Transform::from_xyz(0.0, 0.45, 0.0),
+                    ),
+                    (
+                        Mesh3d(stand_roof_mesh.clone()),
+                        MeshMaterial3d(stand_roof.clone()),
+                        Transform::from_xyz(0.0, 1.38, 0.0),
+                    ),
+                ],
+            ));
+        }
     }
 }
 
 fn attach_car_visuals(
     cars: Query<(Entity, &Car, &CarState), Without<CarVisual>>,
     assets: Option<Res<RacingCarAssets>>,
+    asset_server: Res<AssetServer>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
@@ -686,17 +726,11 @@ fn attach_car_visuals(
     let Some(assets) = assets else {
         return;
     };
+    let car_glb = load_glb_scene(&asset_server, CAR_GLB_PATH);
     let local_id = local_peer_id(&local_client);
 
     for (entity, car, state) in &cars {
         let color = player_color(car.color);
-        let hull_mat = materials.add(StandardMaterial {
-            base_color: color,
-            perceptual_roughness: 0.36,
-            metallic: 0.20,
-            ..default()
-        });
-
         let pivot = commands
             .spawn((
                 Transform::default(),
@@ -705,80 +739,94 @@ fn attach_car_visuals(
             ))
             .id();
 
-        let mut add_part =
-            |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, transform: Transform| {
-                commands.spawn((
-                    Mesh3d(mesh),
-                    MeshMaterial3d(mat),
-                    transform,
-                    ChildOf(pivot),
-                    DisableReplicateHierarchy,
-                ));
-            };
+        if let Some(scene) = &car_glb {
+            commands.entity(pivot).insert((
+                bevy::world_serialization::WorldAssetRoot(scene.clone()),
+                TeamColorTint::new(color),
+            ));
+        } else {
+            let hull_mat = materials.add(StandardMaterial {
+                base_color: color,
+                perceptual_roughness: 0.36,
+                metallic: 0.20,
+                ..default()
+            });
 
-        // Main chassis, tapered nose, center racing stripe, and cockpit canopy.
-        add_part(
-            assets.body.clone(),
-            hull_mat.clone(),
-            Transform::from_xyz(-0.04, 0.145, 0.0),
-        );
-        add_part(
-            assets.nose.clone(),
-            hull_mat.clone(),
-            Transform::from_xyz(0.30, 0.115, 0.0),
-        );
-        add_part(
-            assets.stripe.clone(),
-            assets.stripe_mat.clone(),
-            Transform::from_xyz(-0.01, 0.218, 0.0),
-        );
-        add_part(
-            assets.canopy.clone(),
-            assets.canopy_mat.clone(),
-            Transform::from_xyz(-0.05, 0.255, 0.0),
-        );
+            let mut add_part =
+                |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, transform: Transform| {
+                    commands.spawn((
+                        Mesh3d(mesh),
+                        MeshMaterial3d(mat),
+                        transform,
+                        ChildOf(pivot),
+                        DisableReplicateHierarchy,
+                    ));
+                };
 
-        // Raised rear wing spoiler on twin struts.
-        add_part(
-            assets.spoiler_wing.clone(),
-            hull_mat,
-            Transform::from_xyz(-0.34, 0.30, 0.0),
-        );
-        for side in [-1.0_f32, 1.0] {
+            // Main chassis, tapered nose, center racing stripe, and cockpit canopy.
             add_part(
-                assets.spoiler_strut.clone(),
+                assets.body.clone(),
+                hull_mat.clone(),
+                Transform::from_xyz(-0.04, 0.145, 0.0),
+            );
+            add_part(
+                assets.nose.clone(),
+                hull_mat.clone(),
+                Transform::from_xyz(0.30, 0.115, 0.0),
+            );
+            add_part(
+                assets.stripe.clone(),
+                assets.stripe_mat.clone(),
+                Transform::from_xyz(-0.01, 0.218, 0.0),
+            );
+            add_part(
+                assets.canopy.clone(),
                 assets.canopy_mat.clone(),
-                Transform::from_xyz(-0.33, 0.24, side * 0.14),
+                Transform::from_xyz(-0.05, 0.255, 0.0),
             );
-        }
 
-        // Four chunky rubber wheels with metallic hubs (axles along Z).
-        let wheel_rot = Quat::from_rotation_x(FRAC_PI_2);
-        for (wx, wz) in [(-0.21, -0.21), (0.21, -0.21), (-0.21, 0.21), (0.21, 0.21)] {
+            // Raised rear wing spoiler on twin struts.
             add_part(
-                assets.wheel.clone(),
-                assets.tire_mat.clone(),
-                Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
+                assets.spoiler_wing.clone(),
+                hull_mat,
+                Transform::from_xyz(-0.34, 0.30, 0.0),
             );
-            add_part(
-                assets.rim.clone(),
-                assets.rim_mat.clone(),
-                Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
-            );
-        }
+            for side in [-1.0_f32, 1.0] {
+                add_part(
+                    assets.spoiler_strut.clone(),
+                    assets.canopy_mat.clone(),
+                    Transform::from_xyz(-0.33, 0.24, side * 0.14),
+                );
+            }
 
-        // Headlights (+X) and taillights (-X).
-        for side in [-1.0_f32, 1.0] {
-            add_part(
-                assets.light.clone(),
-                assets.headlight_mat.clone(),
-                Transform::from_xyz(0.41, 0.125, side * 0.115),
-            );
-            add_part(
-                assets.light.clone(),
-                assets.taillight_mat.clone(),
-                Transform::from_xyz(-0.355, 0.155, side * 0.13),
-            );
+            // Four chunky rubber wheels with metallic hubs (axles along Z).
+            let wheel_rot = Quat::from_rotation_x(FRAC_PI_2);
+            for (wx, wz) in [(-0.21, -0.21), (0.21, -0.21), (-0.21, 0.21), (0.21, 0.21)] {
+                add_part(
+                    assets.wheel.clone(),
+                    assets.tire_mat.clone(),
+                    Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
+                );
+                add_part(
+                    assets.rim.clone(),
+                    assets.rim_mat.clone(),
+                    Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
+                );
+            }
+
+            // Headlights (+X) and taillights (-X).
+            for side in [-1.0_f32, 1.0] {
+                add_part(
+                    assets.light.clone(),
+                    assets.headlight_mat.clone(),
+                    Transform::from_xyz(0.41, 0.125, side * 0.115),
+                );
+                add_part(
+                    assets.light.clone(),
+                    assets.taillight_mat.clone(),
+                    Transform::from_xyz(-0.355, 0.155, side * 0.13),
+                );
+            }
         }
 
         // Grounded blob shadow.

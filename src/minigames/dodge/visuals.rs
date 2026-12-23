@@ -13,6 +13,7 @@ use std::f32::consts::FRAC_PI_2;
 use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{
     Client, Connected, DisableReplicateHierarchy, Interpolated, InterpolationTimeline, LocalId,
@@ -27,6 +28,7 @@ use super::dodge_input::DodgeInput;
 use super::dodger::{Dodger, DodgerState, Hearts};
 use super::sounds::DodgeSoundsPlugin;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
+use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::lighting::{Glow, arena_shadows, fill_light, sunlight};
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
@@ -35,6 +37,9 @@ use effects::EffectsPlugin;
 use hazard_visuals::HazardVisualsPlugin;
 pub use hazard_visuals::{BallBurst, BombExploded, CannonFired, LaserLit};
 use hud::HudPlugin;
+
+const LASER_HUB_GLB: &str = "minigames/dodge/laser_hub.glb";
+const RUNNER_GLB: &str = "minigames/dodge/runner.glb";
 
 const BACKDROP_COLOR: Color = Color::srgb(0.08, 0.07, 0.15);
 const FLOOR_COLOR: Color = Color::srgb(0.17, 0.19, 0.31);
@@ -233,6 +238,7 @@ fn fit_view(mut cameras: Query<&mut Projection, With<GameplayCamera>>) {
 
 fn spawn_arena(
     mut commands: Commands,
+    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -297,26 +303,32 @@ fn spawn_arena(
         rim.clone(),
         Transform::from_xyz(0.0, 0.05, 0.0),
     );
-    part(
-        disc(HUB_RADIUS, HUB_HEIGHT).build(),
-        hub.clone(),
-        Transform::from_xyz(0.0, HUB_HEIGHT * 0.5, 0.0),
-    );
-    part(
-        Sphere::new(HUB_RADIUS * 0.8).mesh().uv(48, 24),
-        hub,
-        Transform::from_xyz(0.0, HUB_HEIGHT, 0.0).with_scale(Vec3::new(1.0, 0.45, 1.0)),
-    );
-    part(
-        tube(HUB_RADIUS, 0.09),
-        rim,
-        Transform::from_xyz(0.0, HUB_HEIGHT, 0.0),
-    );
-    part(
-        tube(HUB_RADIUS, 0.07),
-        line,
-        Transform::from_xyz(0.0, LASER_HEIGHT, 0.0),
-    );
+    let hub_glb = load_glb_scene(&assets, LASER_HUB_GLB);
+    if hub_glb.is_none() {
+        part(
+            disc(HUB_RADIUS, HUB_HEIGHT).build(),
+            hub.clone(),
+            Transform::from_xyz(0.0, HUB_HEIGHT * 0.5, 0.0),
+        );
+        part(
+            Sphere::new(HUB_RADIUS * 0.8).mesh().uv(48, 24),
+            hub,
+            Transform::from_xyz(0.0, HUB_HEIGHT, 0.0).with_scale(Vec3::new(1.0, 0.45, 1.0)),
+        );
+        part(
+            tube(HUB_RADIUS, 0.09),
+            rim,
+            Transform::from_xyz(0.0, HUB_HEIGHT, 0.0),
+        );
+        part(
+            tube(HUB_RADIUS, 0.07),
+            line,
+            Transform::from_xyz(0.0, LASER_HEIGHT, 0.0),
+        );
+    }
+    if let Some(scene) = hub_glb {
+        commands.spawn((WorldAssetRoot(scene), DespawnOnExit(PHASE)));
+    }
 
     let shaft = materials.add(StandardMaterial {
         base_color: SHAFT_COLOR,
@@ -337,17 +349,18 @@ fn spawn_arena(
 /// On a dodger once it has its figure.
 #[derive(Component)]
 struct DodgerVisual {
-    /// The capsule and its visor.
+    /// The figure itself.
     body: Entity,
     /// The dark spot under it, which stays on the floor as it jumps.
     shadow: Entity,
     in_air: bool,
 }
 
-/// Give every new dodger its figure: a capsule in its player's colour with a visor, a shadow on
-/// the floor, and a ring round this player's own.
+/// Give every new dodger its figure in its player's colour (a capsule with a visor if its Blender
+/// model is missing), a shadow on the floor, and a ring round this player's own.
 fn attach_dodger_visuals(
     mut commands: Commands,
+    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     dodgers: Query<(Entity, &Dodger, &DodgerState), Without<DodgerVisual>>,
@@ -367,24 +380,35 @@ fn attach_dodger_visuals(
                 ..default()
             })
         };
-        let capsule = Capsule3d::new(PLAYER_RADIUS, PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS);
-        let visor = Cuboid::new(0.2, 0.2, 0.56);
+        let color = player_color(dodger.color);
         let body = commands
             .spawn((
-                Mesh3d(meshes.add(capsule)),
-                MeshMaterial3d(material(player_color(dodger.color), false)),
-                // The sun's shadow would fall beside the one below, which shows where it lands.
-                NotShadowCaster,
                 Transform::from_xyz(0.0, PLAYER_HEIGHT * 0.5, 0.0),
+                Visibility::default(),
                 DisableReplicateHierarchy,
+            ))
+            .id();
+        // The sun's shadow would fall beside the one below, which shows where it lands.
+        if let Some(scene) = load_glb_scene(&assets, RUNNER_GLB) {
+            commands.entity(body).insert((
+                WorldAssetRoot(scene),
+                TeamColorTint::new(color).without_shadow(),
+            ));
+        } else {
+            let capsule = Capsule3d::new(PLAYER_RADIUS, PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS);
+            let visor = Cuboid::new(0.2, 0.2, 0.56);
+            commands.entity(body).insert((
+                Mesh3d(meshes.add(capsule)),
+                MeshMaterial3d(material(color, false)),
+                NotShadowCaster,
                 children![(
                     Mesh3d(meshes.add(visor)),
                     MeshMaterial3d(material(VISOR_COLOR, false)),
                     NotShadowCaster,
                     Transform::from_xyz(PLAYER_RADIUS * 0.8, 0.32, 0.0),
                 )],
-            ))
-            .id();
+            ));
+        }
         let shadow = commands
             .spawn((
                 Mesh3d(meshes.add(Circle::new(PLAYER_RADIUS * 1.15))),

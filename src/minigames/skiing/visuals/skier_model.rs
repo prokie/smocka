@@ -1,5 +1,6 @@
-//! The skiers: built out of rounded shapes, in their player's colour. They lean into turns, crouch
-//! as they speed up, snowplough to brake, spread their arms in the air and tumble when they fall.
+//! The skiers, in their player's colour: Blender models, or rounded shapes for any that's missing.
+//! They lean into turns, crouch as they speed up, snowplough to brake, spread their arms in the air
+//! and tumble when they fall.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -8,6 +9,7 @@ use lightyear::prelude::DisableReplicateHierarchy;
 use lightyear::prelude::input::native::ActionState;
 
 use super::{DrawSkiers, Drawn, Run, approach, smooth_skiers};
+use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded};
 use crate::minigames::skiing::config::{CRUISE_SPEED, TUCK_SPEED, TUMBLE_TIME, TURN_RATE};
@@ -15,6 +17,15 @@ use crate::minigames::skiing::run::RunStatus;
 use crate::minigames::skiing::skier::Skier;
 use crate::minigames::skiing::{PHASE, SkiInput};
 use crate::players::player_color;
+
+const SKI_GLB: &str = "minigames/skiing/ski.glb";
+const LEGS_GLB: &str = "minigames/skiing/skier_legs.glb";
+const UPPER_GLB: &str = "minigames/skiing/skier_upper.glb";
+/// Left, right.
+const ARM_GLBS: [&str; 2] = [
+    "minigames/skiing/skier_arm_left.glb",
+    "minigames/skiing/skier_arm_right.glb",
+];
 
 const TROUSERS: Color = Color::srgb(0.13, 0.15, 0.24);
 const BOOTS: Color = Color::srgb(0.10, 0.10, 0.13);
@@ -99,6 +110,7 @@ type NewSkiers<'w, 's> =
 
 fn build_skiers(
     skiers: NewSkiers,
+    assets: Res<AssetServer>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -110,20 +122,31 @@ fn build_skiers(
             reflectance: 0.3,
             ..default()
         });
-        let mut part = |model: Model, at: Vec3| {
-            commands
-                .spawn((
-                    Mesh3d(meshes.add(model.build())),
-                    MeshMaterial3d(material.clone()),
-                    Transform::from_translation(at),
-                ))
-                .id()
+        let mut part = |glb: &str, model: &dyn Fn() -> Model, at: Vec3| {
+            let part = commands
+                .spawn((Transform::from_translation(at), Visibility::default()))
+                .id();
+            attach_glb_or_mesh(
+                &mut commands,
+                &assets,
+                part,
+                glb,
+                TeamColorTint::new(color),
+                || meshes.add(model().build()),
+                material.clone(),
+            );
+            part
         };
-        let skis = [-1.0, 1.0].map(|side| part(ski(color), Vec3::new(side * 0.17, 0.0, 0.0)));
-        let legs = part(legs(), Vec3::ZERO);
-        let upper = part(upper(color), Vec3::Y * HIPS.0);
-        let arms =
-            [-1.0, 1.0].map(|side| part(arm(side, color), Vec3::new(side * 0.25, 0.47, 0.0)));
+        let skis = [-1.0, 1.0].map(|side| {
+            let at = Vec3::new(side * 0.17, 0.0, 0.0);
+            part(SKI_GLB, &|| ski(color), at)
+        });
+        let legs = part(LEGS_GLB, &legs, Vec3::ZERO);
+        let upper = part(UPPER_GLB, &|| upper(color), Vec3::Y * HIPS.0);
+        let arms = [(-1.0, ARM_GLBS[0]), (1.0, ARM_GLBS[1])].map(|(side, glb)| {
+            let at = Vec3::new(side * 0.25, 0.47, 0.0);
+            part(glb, &|| arm(side, color), at)
+        });
         let body = commands
             .spawn((Transform::default(), Visibility::default()))
             .add_children(&[skis[0], skis[1], legs, upper])

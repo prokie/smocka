@@ -13,6 +13,7 @@ use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
 use lightyear::prelude::{Client, Connected, DisableReplicateHierarchy, LocalId};
 
 use super::PHASE;
@@ -23,6 +24,7 @@ use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::config::network::TICK_RATE;
 use crate::minigames::effect_materials::EffectMaterials;
+use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
@@ -32,6 +34,10 @@ use hud::HudPlugin;
 
 /// Metres per 2D world unit (20 2D units = 1.0 m).
 pub(super) const WORLD_SCALE: f32 = 0.05;
+
+const WRESTLER_BODY_GLB: &str = "minigames/sumo/wrestler_body.glb";
+const WRESTLER_LEG_GLB: &str = "minigames/sumo/wrestler_leg.glb";
+const WRESTLER_ARM_GLB: &str = "minigames/sumo/wrestler_arm.glb";
 /// Starting platform radius in 3D metres.
 pub(super) const ARENA_RADIUS: f32 = INITIAL_RADIUS * WORLD_SCALE;
 const SPAWN_RADIUS_3D: f32 = SPAWN_RADIUS * WORLD_SCALE;
@@ -648,16 +654,17 @@ pub(super) struct WrestlerRig {
 /// *sagari* apron strips, *hachimaki* headband, and *chonmage* topknot facing `+X`.
 pub(super) fn spawn_wrestler_meshes(
     commands: &mut Commands,
+    asset_server: &AssetServer,
     materials: &mut Assets<StandardMaterial>,
     assets: &SumoWrestlerAssets,
     color: Color,
     cast_shadows: bool,
 ) -> WrestlerRig {
-    let mawashi_mat = materials.add(StandardMaterial {
-        base_color: color,
-        perceptual_roughness: 0.52,
-        ..default()
-    });
+    let tint = TeamColorTint {
+        color,
+        no_shadow: !cast_shadows,
+        depth_bias: 0.0,
+    };
 
     let pivot = commands
         .spawn((
@@ -667,103 +674,133 @@ pub(super) fn spawn_wrestler_meshes(
         ))
         .id();
 
-    let mut add_part = |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, transform: Transform| {
-        let mut entity = commands.spawn((
-            Mesh3d(mesh),
-            MeshMaterial3d(mat),
-            transform,
+    if let Some(body_scene) = load_glb_scene(asset_server, WRESTLER_BODY_GLB) {
+        commands.spawn((
+            WorldAssetRoot(body_scene),
+            tint,
+            Transform::IDENTITY,
             ChildOf(pivot),
             DisableReplicateHierarchy,
         ));
-        if !cast_shadows {
-            entity.insert(NotShadowCaster);
-        }
-    };
+    } else {
+        let mawashi_mat = materials.add(StandardMaterial {
+            base_color: color,
+            perceptual_roughness: 0.52,
+            ..default()
+        });
+        let mut add_part =
+            |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, transform: Transform| {
+                let mut entity = commands.spawn((
+                    Mesh3d(mesh),
+                    MeshMaterial3d(mat),
+                    transform,
+                    ChildOf(pivot),
+                    DisableReplicateHierarchy,
+                ));
+                if !cast_shadows {
+                    entity.insert(NotShadowCaster);
+                }
+            };
 
-    // Big plump torso / belly.
-    add_part(
-        assets.torso.clone(),
-        assets.skin_mat.clone(),
-        Transform::from_xyz(0.0, 0.56, 0.0).with_scale(Vec3::new(0.96, 0.90, 1.06)),
-    );
-
-    // Player-colored mawashi belt, chunky back knot (musubi), and front sagari apron strips.
-    add_part(
-        assets.mawashi.clone(),
-        mawashi_mat.clone(),
-        Transform::from_xyz(0.0, 0.44, 0.0).with_scale(Vec3::new(0.96, 1.0, 1.04)),
-    );
-    add_part(
-        assets.musubi.clone(),
-        mawashi_mat.clone(),
-        Transform::from_xyz(-0.44, 0.46, 0.0),
-    );
-    for z in [-0.12_f32, 0.0, 0.12] {
+        // Big plump torso / belly.
         add_part(
-            assets.sagari.clone(),
+            assets.torso.clone(),
+            assets.skin_mat.clone(),
+            Transform::from_xyz(0.0, 0.56, 0.0).with_scale(Vec3::new(0.96, 0.90, 1.06)),
+        );
+
+        // Player-colored mawashi belt, chunky back knot (musubi), and front sagari apron strips.
+        add_part(
+            assets.mawashi.clone(),
             mawashi_mat.clone(),
-            Transform::from_xyz(0.41, 0.34, z),
+            Transform::from_xyz(0.0, 0.44, 0.0).with_scale(Vec3::new(0.96, 1.0, 1.04)),
         );
-    }
+        add_part(
+            assets.musubi.clone(),
+            mawashi_mat.clone(),
+            Transform::from_xyz(-0.44, 0.46, 0.0),
+        );
+        for z in [-0.12_f32, 0.0, 0.12] {
+            add_part(
+                assets.sagari.clone(),
+                mawashi_mat.clone(),
+                Transform::from_xyz(0.41, 0.34, z),
+            );
+        }
 
-    // Round head, black hair cap, player-colored headband, chonmage topknot, eyes & angry brows.
-    add_part(
-        assets.head.clone(),
-        assets.skin_mat.clone(),
-        Transform::from_xyz(0.05, 0.98, 0.0),
-    );
-    add_part(
-        assets.hair_cap.clone(),
-        assets.hair_mat.clone(),
-        Transform::from_xyz(-0.02, 1.03, 0.0).with_scale(Vec3::new(0.96, 0.92, 0.98)),
-    );
-    add_part(
-        assets.headband.clone(),
-        mawashi_mat,
-        Transform::from_xyz(0.04, 1.06, 0.0),
-    );
-    add_part(
-        assets.topknot_stem.clone(),
-        assets.hair_mat.clone(),
-        Transform::from_xyz(0.01, 1.22, 0.0).with_rotation(Quat::from_rotation_z(-0.22)),
-    );
-    add_part(
-        assets.topknot_bun.clone(),
-        assets.hair_mat.clone(),
-        Transform::from_xyz(0.04, 1.28, 0.0).with_scale(Vec3::new(1.25, 0.72, 0.90)),
-    );
-    for side in [-1.0_f32, 1.0] {
+        // Round head, black hair cap, player-colored headband, chonmage topknot, eyes & angry brows.
         add_part(
-            assets.eye.clone(),
-            assets.eye_mat.clone(),
-            Transform::from_xyz(0.255, 0.995, side * 0.085),
+            assets.head.clone(),
+            assets.skin_mat.clone(),
+            Transform::from_xyz(0.05, 0.98, 0.0),
         );
         add_part(
-            assets.brow.clone(),
+            assets.hair_cap.clone(),
             assets.hair_mat.clone(),
-            Transform::from_xyz(0.26, 1.045, side * 0.088)
-                .with_rotation(Quat::from_rotation_x(-side * 0.35)),
+            Transform::from_xyz(-0.02, 1.03, 0.0).with_scale(Vec3::new(0.96, 0.92, 0.98)),
         );
+        add_part(
+            assets.headband.clone(),
+            mawashi_mat,
+            Transform::from_xyz(0.04, 1.06, 0.0),
+        );
+        add_part(
+            assets.topknot_stem.clone(),
+            assets.hair_mat.clone(),
+            Transform::from_xyz(0.01, 1.22, 0.0).with_rotation(Quat::from_rotation_z(-0.22)),
+        );
+        add_part(
+            assets.topknot_bun.clone(),
+            assets.hair_mat.clone(),
+            Transform::from_xyz(0.04, 1.28, 0.0).with_scale(Vec3::new(1.25, 0.72, 0.90)),
+        );
+        for side in [-1.0_f32, 1.0] {
+            add_part(
+                assets.eye.clone(),
+                assets.eye_mat.clone(),
+                Transform::from_xyz(0.255, 0.995, side * 0.085),
+            );
+            add_part(
+                assets.brow.clone(),
+                assets.hair_mat.clone(),
+                Transform::from_xyz(0.26, 1.045, side * 0.088)
+                    .with_rotation(Quat::from_rotation_x(-side * 0.35)),
+            );
+        }
     }
 
     // Two stout legs.
+    let leg_scene = load_glb_scene(asset_server, WRESTLER_LEG_GLB);
     let spawn_leg = |commands: &mut Commands, side: f32| {
-        let mut entity = commands.spawn((
-            Mesh3d(assets.leg.clone()),
-            MeshMaterial3d(assets.skin_mat.clone()),
-            Transform::from_xyz(-0.02, 0.21, side * 0.22),
-            ChildOf(pivot),
-            DisableReplicateHierarchy,
-        ));
-        if !cast_shadows {
-            entity.insert(NotShadowCaster);
+        if let Some(scene) = &leg_scene {
+            commands
+                .spawn((
+                    WorldAssetRoot(scene.clone()),
+                    tint,
+                    Transform::from_xyz(-0.02, 0.21, side * 0.22),
+                    ChildOf(pivot),
+                    DisableReplicateHierarchy,
+                ))
+                .id()
+        } else {
+            let mut entity = commands.spawn((
+                Mesh3d(assets.leg.clone()),
+                MeshMaterial3d(assets.skin_mat.clone()),
+                Transform::from_xyz(-0.02, 0.21, side * 0.22),
+                ChildOf(pivot),
+                DisableReplicateHierarchy,
+            ));
+            if !cast_shadows {
+                entity.insert(NotShadowCaster);
+            }
+            entity.id()
         }
-        entity.id()
     };
     let left_leg = spawn_leg(commands, -1.0);
     let right_leg = spawn_leg(commands, 1.0);
 
     // Two chunky arms with round palms that thrust forward during a Sumo Charge.
+    let arm_scene = load_glb_scene(asset_server, WRESTLER_ARM_GLB);
     let spawn_arm = |commands: &mut Commands, side: f32| {
         let arm_pivot = commands
             .spawn((
@@ -773,26 +810,36 @@ pub(super) fn spawn_wrestler_meshes(
                 DisableReplicateHierarchy,
             ))
             .id();
-        let mut upper = commands.spawn((
-            Mesh3d(assets.arm.clone()),
-            MeshMaterial3d(assets.skin_mat.clone()),
-            Transform::from_xyz(0.18, -0.02, side * 0.05)
-                .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
-            ChildOf(arm_pivot),
-            DisableReplicateHierarchy,
-        ));
-        if !cast_shadows {
-            upper.insert(NotShadowCaster);
-        }
-        let mut hand = commands.spawn((
-            Mesh3d(assets.hand.clone()),
-            MeshMaterial3d(assets.skin_mat.clone()),
-            Transform::from_xyz(0.36, -0.02, side * 0.05),
-            ChildOf(arm_pivot),
-            DisableReplicateHierarchy,
-        ));
-        if !cast_shadows {
-            hand.insert(NotShadowCaster);
+        if let Some(scene) = &arm_scene {
+            commands.spawn((
+                WorldAssetRoot(scene.clone()),
+                tint,
+                Transform::IDENTITY,
+                ChildOf(arm_pivot),
+                DisableReplicateHierarchy,
+            ));
+        } else {
+            let mut upper = commands.spawn((
+                Mesh3d(assets.arm.clone()),
+                MeshMaterial3d(assets.skin_mat.clone()),
+                Transform::from_xyz(0.18, -0.02, side * 0.05)
+                    .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                ChildOf(arm_pivot),
+                DisableReplicateHierarchy,
+            ));
+            if !cast_shadows {
+                upper.insert(NotShadowCaster);
+            }
+            let mut hand = commands.spawn((
+                Mesh3d(assets.hand.clone()),
+                MeshMaterial3d(assets.skin_mat.clone()),
+                Transform::from_xyz(0.36, -0.02, side * 0.05),
+                ChildOf(arm_pivot),
+                DisableReplicateHierarchy,
+            ));
+            if !cast_shadows {
+                hand.insert(NotShadowCaster);
+            }
         }
         arm_pivot
     };
@@ -825,6 +872,7 @@ pub(super) fn spawn_wrestler_meshes(
 fn attach_wrestler_visuals(
     wrestlers: Query<(Entity, &SumoWrestler, &SumoWrestlerState), Without<WrestlerVisual>>,
     assets: Option<Res<SumoWrestlerAssets>>,
+    asset_server: Res<AssetServer>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
@@ -835,7 +883,14 @@ fn attach_wrestler_visuals(
     let local_id = local_peer_id(&local_client);
     for (entity, wrestler, state) in &wrestlers {
         let color = player_color(wrestler.color);
-        let rig = spawn_wrestler_meshes(&mut commands, &mut materials, &assets, color, true);
+        let rig = spawn_wrestler_meshes(
+            &mut commands,
+            &asset_server,
+            &mut materials,
+            &assets,
+            color,
+            true,
+        );
         let shadow = commands
             .spawn((
                 Mesh3d(assets.shadow.clone()),

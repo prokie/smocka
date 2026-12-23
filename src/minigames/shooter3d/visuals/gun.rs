@@ -4,12 +4,14 @@
 use avian3d::prelude::LinearVelocity;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
 use lightyear::prelude::PeerId;
 use lightyear::prelude::input::native::InputMarker;
 
 use super::characters::CharacterLook;
 use super::feel::Feel;
 use super::paint::flash_size;
+use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded};
 use crate::minigames::shooter3d::body::{Shooter, ShooterState};
@@ -17,6 +19,9 @@ use crate::minigames::shooter3d::config::WALK_SPEED;
 use crate::minigames::shooter3d::spectate::Watched;
 use crate::minigames::shooter3d::{PHASE, ShooterInput};
 use crate::players::PLAYER_COLORS;
+
+/// Optional Blender `.glb` override for the paint gun.
+pub(super) const PAINT_GUN_GLB_PATH: &str = "minigames/shooter3d/paint_gun.glb";
 
 /// The end of the barrel. The gun points towards `-Z`, with the middle of its body at the origin.
 const MUZZLE: Vec3 = Vec3::new(0.0, 0.02, -0.47);
@@ -196,6 +201,7 @@ fn view_pose(kick: f32, sway: Vec2) -> Transform {
 
 /// Give the gun the colour of the player whose eyes this peer sees through.
 fn color_view_gun(
+    asset_server: Option<Res<AssetServer>>,
     look: Res<CharacterLook>,
     watched: Res<Watched>,
     players: Query<(&Shooter, Has<InputMarker<ShooterInput>>)>,
@@ -206,19 +212,35 @@ fn color_view_gun(
         .iter()
         .find(|(shooter, own)| watched.sees_through(shooter, *own))
         .map(|(shooter, _)| shooter.color);
+    let gun_glb = asset_server
+        .as_deref()
+        .and_then(|server| load_glb_scene(server, PAINT_GUN_GLB_PATH));
     for (entity, mut gun) in &mut guns {
         let (Some(color), true) = (viewed, gun.color != viewed) else {
             continue;
         };
         gun.color = viewed;
-        commands
-            .entity(entity)
-            .insert((
-                Mesh3d(look.guns[usize::from(color) % look.guns.len()].clone()),
+        let idx = usize::from(color) % PLAYER_COLORS.len();
+        let mut cmd = commands.entity(entity);
+        cmd.despawn_children();
+        if let Some(scene) = &gun_glb {
+            cmd.remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+            cmd.with_child((
+                WorldAssetRoot(scene.clone()),
+                TeamColorTint {
+                    color: PLAYER_COLORS[idx],
+                    no_shadow: true,
+                    depth_bias: OVER_WALLS,
+                },
+                Transform::IDENTITY,
+            ));
+        } else {
+            cmd.insert((
+                Mesh3d(look.guns[idx % look.guns.len()].clone()),
                 MeshMaterial3d(look.view_gun.clone()),
-            ))
-            .despawn_children()
-            .with_child(muzzle(None, &look, color));
+            ));
+        }
+        cmd.with_child(muzzle(None, &look, color));
     }
 }
 

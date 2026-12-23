@@ -16,6 +16,7 @@ use rand::rngs::StdRng;
 use rand::{RngExt, SeedableRng};
 
 use super::FollowSkiers;
+use super::props::{LoadingProps, PropAssets, Props, in_color, is_lamplight, load_props, pine_at};
 use crate::camera::GameplayCamera;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::lighting::{brighter, fill_light, shadows, sunlight};
@@ -109,6 +110,8 @@ pub(super) struct SceneryPlugin;
 
 impl Plugin for SceneryPlugin {
     fn build(&self, app: &mut App) {
+        app.add_systems(OnEnter(PHASE), load_props);
+        app.add_systems(OnExit(PHASE), forget_props);
         app.add_systems(
             Update,
             build_mountain.run_if(in_state(PHASE).and_then(not(any_with_component::<Mountain>))),
@@ -139,11 +142,17 @@ fn horizon_light() -> LinearRgba {
     (HORIZON.to_linear() * SKY_BRIGHTNESS).with_alpha(1.0)
 }
 
-/// Build the mountain once the [`Course`] is known: immediately on the host, and on a joiner as
-/// soon as the run arrives.
+fn forget_props(mut commands: Commands) {
+    commands.remove_resource::<LoadingProps>();
+}
+
+/// Build the mountain once the [`Course`] is known, immediately on the host, and on a joiner as
+/// soon as the run arrives, and the [`Props`] on it have loaded.
+#[allow(clippy::too_many_arguments)]
 fn build_mountain(
     course: Option<Single<&Course>>,
     camera: Option<Single<Entity, With<GameplayCamera>>>,
+    prop_assets: PropAssets,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -151,6 +160,9 @@ fn build_mountain(
     mut images: ResMut<Assets<Image>>,
 ) {
     let (Some(course), Some(camera)) = (course, camera) else {
+        return;
+    };
+    let Some(props) = prop_assets.props(&meshes) else {
         return;
     };
     let course: &Course = &course;
@@ -180,7 +192,7 @@ fn build_mountain(
     };
     let right: Vec<f32> = BESIDE.to_vec();
     let left: Vec<f32> = BESIDE.iter().rev().map(|offset| -offset).collect();
-    let (things, glowing) = things_on(course, &mut rng);
+    let (things, glowing) = things_on(course, &props, &mut rng);
     for (index, things) in things.into_iter().enumerate() {
         let from = index as f32 * PIECE - ABOVE;
         let rows = from..from + PIECE;
@@ -381,7 +393,7 @@ fn deep_texture(rng: &mut StdRng) -> Image {
 
 /// What's on each piece of the mountain, from the top down, and everything on it that glows. There's
 /// so little of that, that it's all in one.
-fn things_on(course: &Course, rng: &mut StdRng) -> (Vec<Model>, Model) {
+fn things_on(course: &Course, props: &Props, rng: &mut StdRng) -> (Vec<Model>, Model) {
     let mut glowing = Model::default();
     let pieces = ((ABOVE + course.length() + BELOW) / PIECE).ceil() as usize;
     let mut things = vec![Model::default(); pieces];
@@ -390,11 +402,11 @@ fn things_on(course: &Course, rng: &mut StdRng) -> (Vec<Model>, Model) {
         things[piece.min(pieces - 1)].append(thing);
     };
     for obstacle in course.obstacles() {
-        add(obstacle.down, obstacle_model(course, *obstacle, rng));
+        add(obstacle.down, obstacle_model(course, props, *obstacle, rng));
     }
     for (index, gate) in course.gates().iter().enumerate() {
         let color = if index % 2 == 0 { RED } else { BLUE };
-        add(gate.down, gate_model(course, *gate, color));
+        add(gate.down, gate_model(course, props, *gate, color));
     }
     for ramp in course.ramps() {
         add(ramp.down, ramp_model(course, *ramp, &mut glowing));
@@ -412,7 +424,15 @@ fn things_on(course: &Course, rng: &mut StdRng) -> (Vec<Model>, Model) {
                 let place = Vec3::new(x, course.snow(x, down) - 0.2, -down);
                 let height = rng.random_range(8.0..14.0);
                 let mut tree = Model::default();
-                add_tree(&mut tree, rng, place, height, height * 0.17, FAR_PINE);
+                add_tree(
+                    &mut tree,
+                    props,
+                    rng,
+                    place,
+                    height,
+                    height * 0.17,
+                    FAR_PINE,
+                );
                 add(down, tree);
             }
         }
@@ -439,7 +459,7 @@ fn things_on(course: &Course, rng: &mut StdRng) -> (Vec<Model>, Model) {
         let down = course.length() + past;
         let x = course.middle(down) + side * (PISTE_HALF_WIDTH + 9.0);
         let place = Vec3::new(x, course.snow(x, down), -down);
-        add(down, cabin(place, side, &mut glowing));
+        add(down, cabin(props, place, side, &mut glowing));
     }
     for (side, past) in [(1.0, 10.0), (1.0, 14.0), (-1.0, 9.0), (-1.0, 46.0)] {
         let down = course.length() + past;
@@ -450,18 +470,36 @@ fn things_on(course: &Course, rng: &mut StdRng) -> (Vec<Model>, Model) {
     (things, glowing)
 }
 
-fn obstacle_model(course: &Course, obstacle: Obstacle, rng: &mut StdRng) -> Model {
+fn obstacle_model(course: &Course, props: &Props, obstacle: Obstacle, rng: &mut StdRng) -> Model {
     let Obstacle { x, down, scale, .. } = obstacle;
     let place = Vec3::new(x, course.snow(x, down), -down);
     let mut model = Model::default();
     match obstacle.kind {
         ObstacleKind::Tree => {
             let sunk = place - Vec3::Y * 0.15;
-            add_tree(&mut model, rng, sunk, 6.2 * scale, 1.25 * scale, PINE);
+            add_tree(
+                &mut model,
+                props,
+                rng,
+                sunk,
+                6.2 * scale,
+                1.25 * scale,
+                PINE,
+            );
         }
         ObstacleKind::Rock => {
             let turned = Quat::from_rotation_y(rng.random_range(0.0..TAU));
             let radius = obstacle.radius();
+            if let Some(rock) = &props.rock {
+                let at = Transform {
+                    translation: place,
+                    rotation: turned,
+                    scale: Vec3::new(radius, obstacle.height(), radius),
+                };
+                let light = rng.random_range(0.9..1.1);
+                rock.add_to(&mut model, at, |_, color| Some(color * light));
+                return model;
+            }
             for (color, up, size) in [
                 (STONE, 0.05, Vec3::new(1.0, 0.95, 1.0)),
                 (SNOW, 0.34, Vec3::new(0.8, 0.70, 0.8)),
@@ -504,6 +542,7 @@ fn obstacle_model(course: &Course, obstacle: Obstacle, rng: &mut StdRng) -> Mode
 /// A pine with snow on every layer.
 fn add_tree(
     model: &mut Model,
+    props: &Props,
     rng: &mut StdRng,
     place: Vec3,
     height: f32,
@@ -513,6 +552,15 @@ fn add_tree(
     let color = color.to_linear() * rng.random_range(0.8..1.2);
     let turned = Quat::from_rotation_y(rng.random_range(0.0..TAU));
     let mut tree = Model::default();
+    if let Some(pine) = &props.pine {
+        let at = pine_at(place, turned, height, width);
+        pine.add_to(&mut tree, at, |material, own| {
+            Some(if material == "Foliage" { color } else { own })
+        });
+        tree.shade(place.y, place.y + height * 0.75);
+        model.append(tree);
+        return;
+    }
     let up = |share: f32| place + Vec3::Y * height * share;
     tree.add_stick(place, up(0.4), height * 0.028, BARK);
     for (bottom, tall, wide) in [(0.14, 0.44, 1.0), (0.38, 0.38, 0.78), (0.62, 0.38, 0.52)] {
@@ -533,13 +581,18 @@ fn add_tree(
 }
 
 /// Two flags with a line painted on the snow between them, and arrows down the slope to it.
-fn gate_model(course: &Course, gate: Gate, color: Color) -> Model {
+fn gate_model(course: &Course, props: &Props, gate: Gate, color: Color) -> Model {
     let mut model = Model::default();
     for side in [-1.0, 1.0] {
         let [inner, outer] = [GATE_HALF_WIDTH, GATE_HALF_WIDTH + 1.15].map(|out| {
             let x = gate.x + side * out;
             Vec3::new(x, course.snow(x, gate.down), -gate.down)
         });
+        if let Some(flag) = &props.gate_flag {
+            let at = Transform::from_translation(inner.midpoint(outer));
+            flag.add_to(&mut model, at, in_color(color));
+            continue;
+        }
         let top = Vec3::Y * 2.1;
         for foot in [inner, outer] {
             model.add_stick(foot, foot + top, 0.05, color);
@@ -730,8 +783,21 @@ fn finish_model(course: &Course) -> Model {
 
 /// A log cabin with snow on its roof, its door and its `glowing` windows towards the run. `side` is
 /// which side it's on.
-fn cabin(place: Vec3, side: f32, glowing: &mut Model) -> Model {
+fn cabin(props: &Props, place: Vec3, side: f32, glowing: &mut Model) -> Model {
     let mut model = Model::default();
+    if let Some(cabin) = &props.cabin {
+        // Its door is on the right.
+        let turned = Quat::from_rotation_y(if side > 0.0 { PI } else { 0.0 });
+        let at = Transform::from_translation(place).with_rotation(turned);
+        cabin.add_to(&mut model, at, |material, color| {
+            (!is_lamplight(material)).then_some(color)
+        });
+        let light = brighter(LAMPLIGHT, LAMPLIGHT_GLOW).to_linear();
+        cabin.add_to(glowing, at, |material, _| {
+            is_lamplight(material).then_some(light)
+        });
+        return model;
+    }
     let at = |x: f32, y: f32, z: f32| Transform::from_translation(place + Vec3::new(x, y, z));
     let facing = -side;
     model.add(Cuboid::new(5.0, 5.4, 6.6), WOOD, at(0.0, 0.9, 0.0));
@@ -945,6 +1011,8 @@ mod tests {
     use rand::SeedableRng;
     use rand::rngs::StdRng;
 
+    use super::super::props::Props;
+    use super::super::props::tests::load_real_props;
     use super::{PIECE, haze, sky_color, things_on};
     use crate::minigames::skiing::config::{Obstacles, RunLength};
     use crate::minigames::skiing::slope::{Course, Slope};
@@ -957,16 +1025,19 @@ mod tests {
             obstacles: Obstacles::Many,
             avalanche: true,
         });
-        let (pieces, _) = things_on(&course, &mut StdRng::seed_from_u64(1));
-        for (index, piece) in pieces.iter().enumerate() {
-            assert!(!piece.positions.is_empty(), "nothing on piece {index}");
-            let down = |corner: &Vec3| -corner.z;
-            let first = piece.positions.iter().map(down).fold(f32::MAX, f32::min);
-            let last = piece.positions.iter().map(down).fold(f32::MIN, f32::max);
-            assert!(
-                last - first < PIECE + 20.0,
-                "piece {index}: {first} to {last}"
-            );
+        // Built in code, and with the Blender models.
+        for props in [Props::default(), load_real_props()] {
+            let (pieces, _) = things_on(&course, &props, &mut StdRng::seed_from_u64(1));
+            for (index, piece) in pieces.iter().enumerate() {
+                assert!(!piece.positions.is_empty(), "nothing on piece {index}");
+                let down = |corner: &Vec3| -corner.z;
+                let first = piece.positions.iter().map(down).fold(f32::MAX, f32::min);
+                let last = piece.positions.iter().map(down).fold(f32::MIN, f32::max);
+                assert!(
+                    last - first < PIECE + 20.0,
+                    "piece {index}: {first} to {last}"
+                );
+            }
         }
     }
 

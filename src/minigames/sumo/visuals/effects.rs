@@ -189,6 +189,7 @@ impl Effects<'_, '_> {
 fn spawn_falling_wrestler(
     trigger: On<SumoWrestlerEliminated>,
     wrestler_assets: Option<Res<SumoWrestlerAssets>>,
+    asset_server: Res<AssetServer>,
     mut effects: Effects,
     mut impact: ResMut<Impact>,
 ) {
@@ -200,6 +201,7 @@ fn spawn_falling_wrestler(
     if let Some(assets) = wrestler_assets {
         let rig = spawn_wrestler_meshes(
             &mut effects.commands,
+            &asset_server,
             &mut effects.materials,
             &assets,
             color,

@@ -90,6 +90,25 @@ impl Model {
         );
     }
 
+    /// Add `shape`, all in `color` whatever its own colours are, moved to `at` as in [`add`].
+    ///
+    /// [`add`]: Self::add
+    pub(super) fn add_model(&mut self, shape: &Model, color: LinearRgba, at: Transform) {
+        let first = self.positions.len() as u32;
+        self.positions
+            .extend(shape.positions.iter().map(|&p| at.transform_point(p)));
+        self.normals.extend(
+            shape
+                .normals
+                .iter()
+                .map(|&n| (at.rotation * (n / at.scale)).normalize_or_zero()),
+        );
+        self.colors
+            .resize(self.positions.len(), color.with_alpha(1.0));
+        self.indices
+            .extend(shape.indices.iter().map(|index| first + index));
+    }
+
     /// Add everything in `other`.
     pub(super) fn append(&mut self, other: Model) {
         let first = self.positions.len() as u32;

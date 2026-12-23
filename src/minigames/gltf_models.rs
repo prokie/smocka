@@ -11,19 +11,42 @@
 //! - Any material named `TeamColor` (or `TeamColor.001`, etc., case-insensitive) has its
 //!   `base_color` replaced with the owning fighter's player or team colour when the scene spawns.
 
-use std::path::PathBuf;
-
+use bevy::asset::io::file::FileAssetReader;
 use bevy::gltf::GltfMaterialName;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 
 /// Marker placed alongside [`WorldAssetRoot`] so [`GltfModelsPlugin`] tints any `TeamColor`
-/// materials and optionally disables shadow casting once the `.glb` finishes spawning.
+/// materials, optionally disables shadow casting, and optionally applies a `depth_bias` once the
+/// `.glb` finishes spawning.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct TeamColorTint {
     pub color: Color,
     pub no_shadow: bool,
+    pub depth_bias: f32,
+}
+
+impl TeamColorTint {
+    /// For a model without a `TeamColor`, or with one that's to be left white.
+    pub const NONE: Self = Self::new(Color::WHITE);
+
+    /// Standard team-colour tint with shadows enabled and no depth bias.
+    pub const fn new(color: Color) -> Self {
+        Self {
+            color,
+            no_shadow: false,
+            depth_bias: 0.0,
+        }
+    }
+
+    /// The same without shadows: for what has its own drawn on the floor.
+    pub const fn without_shadow(self) -> Self {
+        Self {
+            no_shadow: true,
+            ..self
+        }
+    }
 }
 
 /// Installs the [`WorldInstanceReady`] observer that applies [`TeamColorTint`] to spawned `.glb`
@@ -37,16 +60,17 @@ impl Plugin for GltfModelsPlugin {
 }
 
 /// Whether `relative_path` (forward-slash path under `assets/`) exists either in the embedded
-/// release asset table or on disk under `BEVY_ASSET_ROOT` (defaulting to `assets/`).
+/// release asset table or on disk, in the same `assets/` folder Bevy loads from: next to
+/// `Cargo.toml` with `cargo run`, or in `BEVY_ASSET_ROOT`, which `tools/dev.sh` sets.
 pub fn asset_exists(relative_path: &str) -> bool {
     #[cfg(not(feature = "dev"))]
     if crate::embedded_assets::get(relative_path).is_some() {
         return true;
     }
-    let root = std::env::var_os("BEVY_ASSET_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("assets"));
-    root.join(relative_path).is_file()
+    FileAssetReader::get_base_path()
+        .join("assets")
+        .join(relative_path)
+        .is_file()
 }
 
 /// Load scene 0 of a `.glb` at `relative_path` under `assets/`, returning `None` if the file
@@ -146,15 +170,19 @@ fn apply_team_color(
             if tint.no_shadow {
                 commands.entity(entity).insert(NotShadowCaster);
             }
-            if let Some(name) = mat_name
-                && is_team_color_material(&name.0)
-                && mat_handle.is_some()
-            {
+            let should_tint = mat_name.is_some_and(|name| is_team_color_material(&name.0));
+            let needs_bias = tint.depth_bias != 0.0;
+            if (should_tint || needs_bias) && mat_handle.is_some() {
                 let mut mat = mat_handle
                     .and_then(|h| materials.get(&h.0))
                     .cloned()
                     .unwrap_or_default();
-                mat.base_color = tint.color;
+                if should_tint {
+                    mat.base_color = tint.color;
+                }
+                if needs_bias {
+                    mat.depth_bias = tint.depth_bias;
+                }
                 let tinted = materials.add(mat);
                 commands.entity(entity).insert(MeshMaterial3d(tinted));
             }
@@ -205,6 +233,7 @@ mod tests {
             .spawn(TeamColorTint {
                 color: team_color,
                 no_shadow: true,
+                depth_bias: 123.0,
             })
             .id();
         let team_child = world
@@ -253,13 +282,22 @@ mod tests {
             .0;
         let mats = world.resource::<Assets<StandardMaterial>>();
         assert_eq!(mats.get(new_team_handle).unwrap().base_color, team_color);
+        assert_eq!(mats.get(new_team_handle).unwrap().depth_bias, 123.0);
         assert_ne!(new_team_handle, &team_mat);
 
-        // Steel child keeps its original material untouched.
+        // Steel child keeps its original colour but receives the requested depth_bias.
         let steel_handle = &world
             .get::<MeshMaterial3d<StandardMaterial>>(steel_child)
             .unwrap()
             .0;
-        assert_eq!(steel_handle, &steel_mat);
+        assert_eq!(
+            mats.get(steel_handle).unwrap().base_color,
+            Color::srgb(0.7, 0.7, 0.75)
+        );
+        assert_eq!(mats.get(steel_handle).unwrap().depth_bias, 123.0);
+
+        let plain = TeamColorTint::new(team_color);
+        assert!(!plain.no_shadow);
+        assert_eq!(plain.depth_bias, 0.0);
     }
 }

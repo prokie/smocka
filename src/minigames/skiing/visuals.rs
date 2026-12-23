@@ -6,6 +6,7 @@ mod avalanche;
 mod camera;
 mod effects;
 mod hud;
+mod props;
 mod scenery;
 mod skier_model;
 mod tracks;

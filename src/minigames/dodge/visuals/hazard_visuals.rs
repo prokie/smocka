@@ -5,6 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
 use lightyear::prelude::DisableReplicateHierarchy;
 
 use super::{ViewClock, flat_on_floor, pointing};
@@ -16,8 +17,13 @@ use crate::minigames::dodge::config::{
 };
 use crate::minigames::dodge::dodger::on_floor;
 use crate::minigames::dodge::hazards::{Bomb, Cannonball, Lasers, cannon_position};
+use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::lighting::brighter;
+
+const CANNON_BARREL_GLB: &str = "minigames/dodge/cannon_barrel.glb";
+const CANNON_STAND_GLB: &str = "minigames/dodge/cannon_stand.glb";
+const BOMB_GLB: &str = "minigames/dodge/bomb.glb";
 
 const LASER_COLOR: Color = Color::srgb(1.0, 0.08, 0.22);
 const LASER_CORE_COLOR: Color = Color::srgb(1.0, 0.86, 0.88);
@@ -227,8 +233,10 @@ struct CannonVisual {
     barrel: Entity,
 }
 
+/// Every cannon round the rim: Blender models, or cylinders for any that's missing.
 fn spawn_cannons(
     mut commands: Commands,
+    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -242,41 +250,54 @@ fn spawn_cannons(
     let iron = material(CANNON_COLOR);
     let band = material(BALL_COLOR);
     let dark = material(BORE_COLOR);
+    let barrel_glb = load_glb_scene(&assets, CANNON_BARREL_GLB);
     let stand = meshes.add(Cylinder::new(0.75, 1.2));
     let breech = meshes.add(Sphere::new(BARREL_RADIUS * 1.15));
-    let barrel = meshes.add(Cylinder::new(BARREL_RADIUS, BARREL_LENGTH));
+    let tube = meshes.add(Cylinder::new(BARREL_RADIUS, BARREL_LENGTH));
     let ring = meshes.add(Cylinder::new(BARREL_RADIUS * 1.12, 0.16));
     let bore = meshes.add(Cylinder::new(BARREL_RADIUS * 0.85, 0.17));
 
     for index in 0..CANNON_COUNT {
         let at = cannon_position(index);
-        let barrel = commands
-            .spawn((
-                Transform::default(),
-                Visibility::default(),
-                children![
-                    (
-                        Mesh3d(barrel.clone()),
-                        MeshMaterial3d(iron.clone()),
-                        Transform::from_xyz(BARREL_LENGTH * 0.5, 0.0, 0.0)
-                            .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
-                    ),
-                    (
-                        Mesh3d(ring.clone()),
-                        MeshMaterial3d(band.clone()),
-                        Transform::from_xyz(BARREL_LENGTH, 0.0, 0.0)
-                            .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
-                    ),
-                    (
-                        Mesh3d(bore.clone()),
-                        MeshMaterial3d(dark.clone()),
-                        Transform::from_xyz(BARREL_LENGTH, 0.0, 0.0)
-                            .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
-                    ),
-                    (Mesh3d(breech.clone()), MeshMaterial3d(iron.clone())),
-                ],
-            ))
+        let mut barrel = commands.spawn((Transform::default(), Visibility::default()));
+        if let Some(scene) = &barrel_glb {
+            barrel.insert(WorldAssetRoot(scene.clone()));
+        } else {
+            barrel.insert(children![
+                (
+                    Mesh3d(tube.clone()),
+                    MeshMaterial3d(iron.clone()),
+                    Transform::from_xyz(BARREL_LENGTH * 0.5, 0.0, 0.0)
+                        .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                ),
+                (
+                    Mesh3d(ring.clone()),
+                    MeshMaterial3d(band.clone()),
+                    Transform::from_xyz(BARREL_LENGTH, 0.0, 0.0)
+                        .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                ),
+                (
+                    Mesh3d(bore.clone()),
+                    MeshMaterial3d(dark.clone()),
+                    Transform::from_xyz(BARREL_LENGTH, 0.0, 0.0)
+                        .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                ),
+                (Mesh3d(breech.clone()), MeshMaterial3d(iron.clone())),
+            ]);
+        }
+        let barrel = barrel.id();
+        let pedestal = commands
+            .spawn((Transform::from_xyz(0.0, -1.0, 0.0), Visibility::default()))
             .id();
+        attach_glb_or_mesh(
+            &mut commands,
+            &assets,
+            pedestal,
+            CANNON_STAND_GLB,
+            TeamColorTint::NONE,
+            || stand.clone(),
+            iron.clone(),
+        );
         commands
             .spawn((
                 CannonVisual { index, barrel },
@@ -284,13 +305,8 @@ fn spawn_cannons(
                     .with_rotation(pointing((-at).to_angle())),
                 Visibility::default(),
                 DespawnOnExit(PHASE),
-                children![(
-                    Mesh3d(stand.clone()),
-                    MeshMaterial3d(iron.clone()),
-                    Transform::from_xyz(0.0, -1.0, 0.0),
-                )],
             ))
-            .add_child(barrel);
+            .add_children(&[barrel, pedestal]);
     }
 }
 
@@ -493,6 +509,7 @@ fn draw_balls(
 /// Mark each new bomb's circle on the floor. As with cannonballs, only its parts move.
 fn attach_bomb_visuals(
     clock: ViewClock,
+    assets: Res<AssetServer>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -502,28 +519,37 @@ fn attach_bomb_visuals(
         let edge = brighter(BLAST_MARK_COLOR.with_alpha(0.9), BLAST_MARK_GLOW);
         let mark_material = materials.add(glowing(edge));
         let filling_material = materials.add(glowing(BLAST_MARK_COLOR.with_alpha(0.35)));
-        let shell = materials.add(StandardMaterial {
-            base_color: BOMB_COLOR,
-            perceptual_roughness: 0.35,
-            ..default()
-        });
-        let fuse = materials.add(glowing(brighter(FUSE_COLOR, FUSE_GLOW)));
         let body = commands
             .spawn((
+                Transform::from_xyz(0.0, 100.0, 0.0),
+                Visibility::default(),
+                DisableReplicateHierarchy,
+            ))
+            .id();
+        // Its shadow would fall beside where it lands.
+        if let Some(scene) = load_glb_scene(&assets, BOMB_GLB) {
+            commands
+                .entity(body)
+                .insert((WorldAssetRoot(scene), TeamColorTint::NONE.without_shadow()));
+        } else {
+            let shell = materials.add(StandardMaterial {
+                base_color: BOMB_COLOR,
+                perceptual_roughness: 0.35,
+                ..default()
+            });
+            let fuse = materials.add(glowing(brighter(FUSE_COLOR, FUSE_GLOW)));
+            commands.entity(body).insert((
                 Mesh3d(meshes.add(Sphere::new(BOMB_RADIUS))),
                 MeshMaterial3d(shell),
-                // Its shadow would fall beside where it lands.
                 NotShadowCaster,
-                Transform::from_xyz(0.0, 100.0, 0.0),
-                DisableReplicateHierarchy,
                 children![(
                     Mesh3d(meshes.add(Sphere::new(0.13))),
                     MeshMaterial3d(fuse),
                     NotShadowCaster,
                     Transform::from_xyz(0.0, BOMB_RADIUS + 0.06, 0.0),
                 )],
-            ))
-            .id();
+            ));
+        }
         let on_target = on_floor(bomb.target) + Vec3::Y * BLAST_MARK_HEIGHT;
         let ring = Annulus::new(BLAST_RADIUS - 0.09, BLAST_RADIUS).mesh();
         let filling = commands

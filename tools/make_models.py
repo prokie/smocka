@@ -1109,18 +1109,57 @@ def parse_flag_arg(argv: list[str], flag: str) -> Path | None:
     return None
 
 
+def parse_str_flag_arg(argv: list[str], flag: str) -> str | None:
+    if "--" not in argv:
+        return None
+    rest = argv[argv.index("--") + 1 :]
+    if flag in rest:
+        i = rest.index(flag)
+        if i + 1 < len(rest):
+            return rest[i + 1]
+    return None
+
+
 def main() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import make_tier1_models
+    import make_tier2_models
+
+    game = (parse_str_flag_arg(sys.argv, "--game") or "all").lower()
     preview_path = parse_flag_arg(sys.argv, "--preview")
     knight_preview_path = parse_flag_arg(sys.argv, "--knight-preview")
+    tier1_preview_path = parse_flag_arg(sys.argv, "--tier1-preview")
+    tier2_preview_path = parse_flag_arg(sys.argv, "--tier2-preview")
+    tier2_props_preview_path = parse_flag_arg(sys.argv, "--tier2-props-preview")
 
-    for name, builder in BUILDERS:
-        clear_scene()
-        pal = build_palette()
-        objs = builder(pal)
-        out = OUT_DIR / f"{name}.glb"
-        export_selected(out, objs)
-        print(f"Exported {out} ({out.stat().st_size} bytes)")
+    if game in ("melee", "all"):
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        for name, builder in BUILDERS:
+            clear_scene()
+            pal = build_palette()
+            objs = builder(pal)
+            out = OUT_DIR / f"{name}.glb"
+            export_selected(out, objs)
+            print(f"Exported {out} ({out.stat().st_size} bytes)")
+        make_tier2_models.export_games(["melee_props"])
+
+    tier1_games = (
+        list(make_tier1_models.GAME_EXPORTS.keys())
+        if game == "all"
+        else [g for g in [game] if g in make_tier1_models.GAME_EXPORTS]
+    )
+    if tier1_games:
+        make_tier1_models.export_games(tier1_games)
+
+    tier2_games = (
+        [g for g in make_tier2_models.GAME_EXPORTS if g != "melee_props"]
+        if game == "all"
+        else [g for g in [game] if g in make_tier2_models.GAME_EXPORTS and g != "melee_props"]
+    )
+    if tier2_games:
+        make_tier2_models.export_games(tier2_games)
 
     if preview_path is not None:
         render_preview(preview_path, {})
@@ -1129,6 +1168,18 @@ def main() -> None:
     if knight_preview_path is not None:
         render_knight_preview(knight_preview_path)
         print(f"Rendered knight preview {knight_preview_path}")
+
+    if tier1_preview_path is not None:
+        make_tier1_models.render_tier1_preview(tier1_preview_path)
+        print(f"Rendered tier1 preview {tier1_preview_path}")
+
+    if tier2_preview_path is not None:
+        make_tier2_models.render_tier2_preview(tier2_preview_path)
+        print(f"Rendered tier2 preview {tier2_preview_path}")
+
+    if tier2_props_preview_path is not None:
+        make_tier2_models.render_tier2_props_preview(tier2_props_preview_path)
+        print(f"Rendered tier2 props preview {tier2_props_preview_path}")
 
 
 if __name__ == "__main__":

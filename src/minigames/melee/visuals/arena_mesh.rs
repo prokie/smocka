@@ -1,16 +1,33 @@
-//! Arena geometry meshes, battlements, flickering wall braziers, rotating weapon racks, and the
-//! sudden-death glowing fire ring.
+//! Arena geometry meshes, battlements, pillars, banners, flickering wall braziers, rotating weapon
+//! racks, and the sudden-death glowing fire ring.
+
+use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
 
 use super::weapons::{shield_glb_path, shield_model, weapon_glb_path, weapon_model};
-use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh};
+use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh, load_glb_scene};
 use crate::minigames::lighting::brighter;
 use crate::minigames::melee::PHASE;
 use crate::minigames::melee::arena::{ArenaId, BlockKind, PickupOffer, Ramp, RampDirection};
 use crate::minigames::melee::config::{ARENA_HALF_X, ARENA_HALF_Z, WALL_HEIGHT};
 use crate::minigames::melee::pickups::WeaponRack;
 use crate::minigames::melee::zone::FireRing;
+use crate::minigames::shootout::team::Team;
+
+const BRAZIER_GLB: &str = "minigames/melee/brazier.glb";
+const WEAPON_RACK_GLB: &str = "minigames/melee/weapon_rack.glb";
+const BANNER_GLB: &str = "minigames/melee/banner.glb";
+const PILLAR_GLB: &str = "minigames/melee/pillar.glb";
+
+/// The size of the block `pillar.glb` fills. It's stretched to each block of cover.
+const PILLAR_SIZE: Vec3 = Vec3::new(2.0, 4.2, 2.0);
+/// How high up the walls the banners hang from, and where: along the walls at each team's end, and
+/// along the side walls from the middle.
+const BANNER_HEIGHT: f32 = 4.3;
+const BANNERS_AT_END: [f32; 3] = [-6.0, 0.0, 6.0];
+const BANNERS_AT_SIDE: f32 = 9.5;
 
 const STONE: Color = Color::srgb(0.46, 0.44, 0.42);
 const DARK_STONE: Color = Color::srgb(0.32, 0.30, 0.29);
@@ -55,6 +72,7 @@ impl Plugin for ArenaVisualsPlugin {
 
 fn spawn_arena_visuals(
     arena: Option<Single<&ArenaId, Added<ArenaId>>>,
+    assets: Res<AssetServer>,
     existing: Query<Entity, With<ArenaVisual>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -93,8 +111,21 @@ fn spawn_arena_visuals(
         ..default()
     });
 
+    let pillar_glb = load_glb_scene(&assets, PILLAR_GLB);
     for block in layout.blocks() {
         let size = block.size();
+        if block.kind == BlockKind::Cover
+            && let Some(scene) = &pillar_glb
+        {
+            commands.spawn((
+                ArenaVisual,
+                DespawnOnExit(PHASE),
+                WorldAssetRoot(scene.clone()),
+                Transform::from_translation(block.center().with_y(block.min.y))
+                    .with_scale(size / PILLAR_SIZE),
+            ));
+            continue;
+        }
         let mat = match block.kind {
             BlockKind::Floor => floor_mat.clone(),
             BlockKind::Wall | BlockKind::Cover => wall_mat.clone(),
@@ -128,7 +159,19 @@ fn spawn_arena_visuals(
                 Mesh3d(merlon_mesh.clone()),
                 MeshMaterial3d(wall_mat.clone()),
                 Transform::from_xyz(x, WALL_HEIGHT + 0.425, i as f32)
-                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)),
+                    .with_rotation(Quat::from_rotation_y(FRAC_PI_2)),
+            ));
+        }
+    }
+
+    if let Some(scene) = load_glb_scene(&assets, BANNER_GLB) {
+        for (team, at) in banner_places() {
+            commands.spawn((
+                ArenaVisual,
+                DespawnOnExit(PHASE),
+                WorldAssetRoot(scene.clone()),
+                TeamColorTint::new(team.color()),
+                at,
             ));
         }
     }
@@ -145,26 +188,36 @@ fn spawn_arena_visuals(
     }
 
     // Corner braziers with blooming flames.
+    let brazier_glb = load_glb_scene(&assets, BRAZIER_GLB);
     let bowl_mesh = meshes.add(Cylinder::new(0.45, 0.35).mesh().resolution(10));
     let flame_mesh = meshes.add(Cone::new(0.28, 0.72).mesh().resolution(8));
     for (idx, (cx, cz)) in [(-13.5, -13.5), (13.5, -13.5), (-13.5, 13.5), (13.5, 13.5)]
         .into_iter()
         .enumerate()
     {
-        commands.spawn((
-            ArenaVisual,
-            DespawnOnExit(PHASE),
-            Mesh3d(meshes.add(Cylinder::new(0.14, 1.4).mesh().resolution(8))),
-            MeshMaterial3d(wall_mat.clone()),
-            Transform::from_xyz(cx, 0.7, cz),
-        ));
-        commands.spawn((
-            ArenaVisual,
-            DespawnOnExit(PHASE),
-            Mesh3d(bowl_mesh.clone()),
-            MeshMaterial3d(wall_mat.clone()),
-            Transform::from_xyz(cx, 1.45, cz),
-        ));
+        if let Some(scene) = &brazier_glb {
+            commands.spawn((
+                ArenaVisual,
+                DespawnOnExit(PHASE),
+                WorldAssetRoot(scene.clone()),
+                Transform::from_xyz(cx, 0.0, cz),
+            ));
+        } else {
+            commands.spawn((
+                ArenaVisual,
+                DespawnOnExit(PHASE),
+                Mesh3d(meshes.add(Cylinder::new(0.14, 1.4).mesh().resolution(8))),
+                MeshMaterial3d(wall_mat.clone()),
+                Transform::from_xyz(cx, 0.7, cz),
+            ));
+            commands.spawn((
+                ArenaVisual,
+                DespawnOnExit(PHASE),
+                Mesh3d(bowl_mesh.clone()),
+                MeshMaterial3d(wall_mat.clone()),
+                Transform::from_xyz(cx, 1.45, cz),
+            ));
+        }
         commands.spawn((
             ArenaVisual,
             BrazierFlame {
@@ -193,18 +246,28 @@ fn spawn_arena_visuals(
     // Wooden stands for weapon racks.
     let stand_mesh = meshes.add(Cuboid::new(0.75, 0.45, 0.75));
     for (index, &(spot, _)) in layout.pickup_spots.iter().enumerate() {
-        commands.spawn((
-            ArenaVisual,
-            RackDisplay {
-                spot_index: index as u8,
-                shown: None,
-                item_entity: None,
-            },
-            DespawnOnExit(PHASE),
-            Mesh3d(stand_mesh.clone()),
-            MeshMaterial3d(wood_mat.clone()),
-            Transform::from_translation(spot + Vec3::Y * 0.225),
-        ));
+        let stand = commands
+            .spawn((
+                ArenaVisual,
+                RackDisplay {
+                    spot_index: index as u8,
+                    shown: None,
+                    item_entity: None,
+                },
+                DespawnOnExit(PHASE),
+                Visibility::default(),
+                Transform::from_translation(spot + Vec3::Y * 0.225),
+            ))
+            .id();
+        attach_glb_or_mesh(
+            &mut commands,
+            &assets,
+            stand,
+            WEAPON_RACK_GLB,
+            TeamColorTint::NONE,
+            || stand_mesh.clone(),
+            wood_mat.clone(),
+        );
     }
 
     // Sudden-death fire ring wall (hidden until active).
@@ -223,6 +286,28 @@ fn spawn_arena_visuals(
         Transform::from_xyz(0.0, 2.75, 0.0),
         Visibility::Hidden,
     ));
+}
+
+/// Where banners hang on the outer walls, and whose: each team's on the half of the arena it starts
+/// from, Blue's towards `-Z`. In a free-for-all they're only decoration.
+fn banner_places() -> impl Iterator<Item = (Team, Transform)> {
+    [(Team::Blue, -1.0), (Team::Red, 1.0)]
+        .into_iter()
+        .flat_map(|(team, end)| {
+            // The model faces +Z.
+            let facing_in = Quat::from_rotation_y(if end < 0.0 { 0.0 } else { PI });
+            let along_end = BANNERS_AT_END.map(|x| {
+                Transform::from_xyz(x, BANNER_HEIGHT, end * ARENA_HALF_Z).with_rotation(facing_in)
+            });
+            let along_sides = [-1.0, 1.0].map(|side| {
+                Transform::from_xyz(side * ARENA_HALF_X, BANNER_HEIGHT, end * BANNERS_AT_SIDE)
+                    .with_rotation(Quat::from_rotation_y(-side * FRAC_PI_2))
+            });
+            along_end
+                .into_iter()
+                .chain(along_sides)
+                .map(move |at| (team, at))
+        })
 }
 
 fn ramp_mesh(ramp: Ramp) -> Mesh {
@@ -350,10 +435,7 @@ fn sync_weapon_racks(
                     &assets,
                     item_e,
                     glb_path,
-                    TeamColorTint {
-                        color: tint_color,
-                        no_shadow: false,
-                    },
+                    TeamColorTint::new(tint_color),
                     || match offer {
                         PickupOffer::Weapon(w) => meshes.add(weapon_model(w).build()),
                         PickupOffer::Shield(s) => meshes.add(shield_model(s, tint_color).build()),
@@ -386,5 +468,41 @@ fn sync_fire_ring(
         visual.0.scale = Vec3::new(ring.radius, 1.0, ring.radius);
     } else {
         *visual.1 = Visibility::Hidden;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+
+    use super::{PILLAR_SIZE, banner_places};
+    use crate::minigames::melee::arena::{ArenaId, BlockKind};
+    use crate::minigames::melee::config::{ARENA_HALF_X, ARENA_HALF_Z};
+    use crate::minigames::shootout::team::Team;
+
+    #[test]
+    fn banners_hang_on_the_walls_and_face_into_the_arena() {
+        for (team, at) in banner_places() {
+            let on_wall = (at.translation.x.abs() - ARENA_HALF_X).abs() < 1e-3
+                || (at.translation.z.abs() - ARENA_HALF_Z).abs() < 1e-3;
+            assert!(on_wall, "{at:?}");
+            let front = at.rotation * Vec3::Z;
+            assert!(front.dot(at.translation.with_y(0.0)) < 0.0, "{at:?}");
+            assert_eq!(team == Team::Blue, at.translation.z < 0.0);
+        }
+    }
+
+    #[test]
+    fn all_cover_is_shaped_like_a_pillar() {
+        for arena in ArenaId::ALL {
+            for block in arena.layout().blocks() {
+                if block.kind == BlockKind::Cover {
+                    // Close enough to the model's shape not to look squashed.
+                    let stretched = block.size() / PILLAR_SIZE;
+                    assert_eq!(stretched.x, stretched.z);
+                    assert!(stretched.min_element() / stretched.max_element() > 0.7);
+                }
+            }
+        }
     }
 }

@@ -144,10 +144,7 @@ fn spawn_missing_knights(
             continue;
         }
         let color = player_color(fighter.color);
-        let tint = TeamColorTint {
-            color,
-            no_shadow: false,
-        };
+        let tint = TeamColorTint::new(color);
 
         // Dedicated child holds the torso mesh or .glb scene so swapping never touches arm children.
         let torso = commands.spawn(Transform::IDENTITY).id();
@@ -302,10 +299,7 @@ fn sync_knight_bodies(
             f_tf.rotation
         };
 
-        let tint = TeamColorTint {
-            color: player_color(fighter.color),
-            no_shadow: false,
-        };
+        let tint = TeamColorTint::new(player_color(fighter.color));
         if body.shown_weapon != gear.weapon {
             body.shown_weapon = gear.weapon;
             attach_glb_or_mesh(

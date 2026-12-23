@@ -10,12 +10,14 @@ use avian3d::prelude::{LinearVelocity, Position, Rotation};
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::Face;
+use bevy::world_serialization::WorldAssetRoot;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
-use super::gun::{Muzzle, gun_model, muzzle, view_gun_material};
+use super::gun::{Muzzle, PAINT_GUN_GLB_PATH, gun_model, muzzle, view_gun_material};
 use super::paint::{flash_size, glowing_paint};
 use crate::avatars::AVATARS;
 use crate::minigames::effect_materials::EffectMaterials;
+use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded, surface};
 use crate::minigames::shooter3d::PHASE;
@@ -518,10 +520,14 @@ type ReadyOpponents<'w, 's> =
 /// 1-frame flash at the origin on interpolated peers). The local player's own body is not drawn.
 fn attach_characters(
     mut commands: Commands,
+    asset_server: Option<Res<AssetServer>>,
     look: Res<CharacterLook>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     shooters: ReadyOpponents,
 ) {
+    let gun_glb = asset_server
+        .as_deref()
+        .and_then(|server| load_glb_scene(server, PAINT_GUN_GLB_PATH));
     let local_owner = local_peer_id(&local_client);
     for (entity, shooter) in &shooters {
         if Some(shooter.owner) == local_owner {
@@ -536,7 +542,6 @@ fn attach_characters(
         let feet = look.feet[color]
             .as_ref()
             .map(|foot| [-1.0, 1.0].map(|side| part(foot, foot_at(side), figure)));
-        let gun = part(&look.held_guns[color], HELD, figure);
         let arms = commands
             .spawn((
                 Transform::from_translation(SHOULDERS),
@@ -544,13 +549,33 @@ fn attach_characters(
                 ChildOf(figure),
             ))
             .id();
-        commands
-            .entity(gun)
-            .insert((
-                ChildOf(arms),
-                Transform::from_translation(HELD).with_scale(Vec3::splat(HELD_SCALE)),
-            ))
-            .with_child(muzzle(Some(shooter.owner), &look, shooter.color));
+        if let Some(scene) = &gun_glb {
+            commands
+                .spawn((
+                    WorldAssetRoot(scene.clone()),
+                    TeamColorTint::new(PLAYER_COLORS[color]),
+                    Transform::from_translation(HELD).with_scale(Vec3::splat(HELD_SCALE)),
+                    Visibility::default(),
+                    ChildOf(arms),
+                ))
+                .with_child(muzzle(Some(shooter.owner), &look, shooter.color));
+        } else {
+            let gun = spawn_part(
+                &mut commands,
+                &look,
+                &look.held_guns[color],
+                entity,
+                HELD,
+                figure,
+            );
+            commands
+                .entity(gun)
+                .insert((
+                    ChildOf(arms),
+                    Transform::from_translation(HELD).with_scale(Vec3::splat(HELD_SCALE)),
+                ))
+                .with_child(muzzle(Some(shooter.owner), &look, shooter.color));
+        }
         commands.entity(entity).insert((
             Character {
                 figure,
