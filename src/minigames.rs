@@ -64,7 +64,7 @@ pub enum Minigame {
     Dodge,
     /// A 3D downhill race through a forest, ahead of an avalanche: first to the bottom wins.
     Skiing,
-    /// First-person 3D medieval fighting arena with swords, axes, spears and shields.
+    /// Third-person 3D medieval fighting arena with swords, axes, spears and shields.
     Melee,
 }
 

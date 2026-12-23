@@ -43,7 +43,7 @@ impl MeleeInput {
         self.yaw.is_finite().then(|| normalize_angle(self.yaw))
     }
 
-    /// Validated vertical pitch angle clamped to `[-MAX_PITCH, MAX_PITCH]`.
+    /// Validated vertical pitch angle clamped to `[MIN_PITCH, MAX_PITCH]`.
     pub fn pitch_angle(self) -> Option<f32> {
         self.pitch.is_finite().then(|| clamp_pitch(self.pitch))
     }

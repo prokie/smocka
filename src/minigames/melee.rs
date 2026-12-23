@@ -1,4 +1,4 @@
-//! Medieval Melee: a first-person 3D sword, axe, spear, mace and shield arena. Players pick a
+//! Medieval Melee: a third-person 3D sword, axe, spear, mace and shield arena. Players pick a
 //! starting loadout on the setup screen, swap into heavier weapons or fresh shields at arena
 //! racks, and fight until one fighter — or one team — is left standing.
 

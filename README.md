@@ -1,269 +1,275 @@
 # Smocka
 
-A multiplayer party game, built with [Bevy](https://bevyengine.org/) and [Lightyear](https://github.com/cBournhonesque/lightyear). Players gather in a shared session and play a series of short minigames against each other.
+A multiplayer party game, built with [Bevy](https://bevyengine.org/) and
+[Lightyear](https://github.com/cBournhonesque/lightyear). Players gather in a shared session and
+play 11 short minigames over LAN or internet room codes.
 
 ## Download and play
 
 Download the single-file executable for your system from the
-[Releases page](https://github.com/prokie/smocka/releases) and run it — all art and sound are
-built in, with nothing to unzip.
+[Releases page](https://github.com/prokie/smocka/releases) and run it — all art, models and sound
+are built in, with nothing to unzip.
 
-- **Everyone needs the same version.** The main menu shows it under the title and checks GitHub
-  Releases in the background for a newer build. When one is available, an **Update to vX** button
-  downloads this system's build, replaces the executable in place, and restarts. You can
-  turn off automatic update checks with the **Update check** toggle in the bottom-right corner of
-  the main menu. A player on another version can't join: their join times out.
-- The builds aren't signed, so the first launch shows a warning. On **Windows**, click
-  *More info → Run anyway*. On **Linux**, mark the file executable (`chmod +x smocka-*`). On
-  **macOS**, mark it executable and right-click → *Open* (or run
-  `xattr -dr com.apple.quarantine smocka-*`). The macOS build is for Apple Silicon.
-- **Same network** (home Wi-Fi or LAN): join with the host's local address, such as
+- **Everyone needs the same version.** The main menu shows the version under the title and checks
+  GitHub Releases in the background for a newer build. When one is available, an **Update to vX**
+  button downloads this system's build, replaces the executable in place, and restarts. Turn off
+  automatic checks with the **Update check** toggle in the bottom-right corner of the main menu. A
+  player on another version can't join: their join times out.
+- **First launch (unsigned builds):** on **Windows**, click *More info → Run anyway*. On **Linux**,
+  mark the file executable (`chmod +x smocka-*`). On **macOS** (Apple Silicon), mark it executable
+  and right-click → *Open*, or run `xattr -dr com.apple.quarantine smocka-*`.
+- **Same network** (home Wi-Fi or LAN): join with the host's local IP address, such as
   `192.168.1.10`.
 - **Over the internet:** the host's lobby shows a 4-letter **room code** (with a *Copy* button).
-  The others type it into the join field on the main menu. No port forwarding needed: the game
-  connects through a relay server (see [Relay server](#relay-server)). If the relay can't be
-  reached, the lobby says so. The host can then forward **UDP port 5000** on their router to their
-  computer, and the others join with the host's public IP address instead.
+  Others type it into the join field on the main menu — no port forwarding needed, as traffic goes
+  through the [relay server](#relay-server). If the relay can't be reached, the lobby says so; the
+  host can then forward **UDP port 5000** and others can join with the host's public IP instead.
 
-## Requirements
+## Minigames and controls
 
-- Rust (edition 2024)
-- Bevy's native dependencies for your platform (see the
-  [Bevy setup guide](https://bevyengine.org/learn/quick-start/getting-started/setup/))
+Play with keyboard or gamepad. These are the defaults — rebind them under **Controls** in the main
+menu or in the `Esc` menu during a session. Opened during a minigame or its setup screen, Controls
+shows only that minigame's bindings, and **Defaults** resets only those. 3D Shooter and Medieval
+Melee also share mouse/gamepad look sensitivity and *Invert Y* there.
 
-## Running
+- **Pong:** `W` / `S` / `↑` / `↓` / left stick move. While waiting for your match, bet on who wins
+  the next one with `←` / `→`, `A` / `D`, gamepad LB / RB, or a click: a right call is worth a
+  point.
+- **Racing:** `W` / `↑` / right trigger accelerate, `S` / `↓` / left trigger brake and reverse,
+  `A` / `D` / `←` / `→` / left stick steer. Two tracks; press `F3` to draw road edges, checkpoints
+  and boost pads over the track.
+- **Shootout:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick aim, left
+  click / right trigger fire, `Space` / `Left Shift` / gamepad `A` dodge roll (the bar under you
+  shows cooldown). Free-for-All or Teams across four arenas; `F3` draws cover blocks and pickup
+  spots.
+- **Pong Royale:** up to four players, one per side — `W` / `S` / `↑` / `↓` / left stick on left
+  or right sides, `A` / `D` / `←` / `→` / left stick on bottom or top.
+- **Sumo:** `W` / `A` / `S` / `D` / arrows / left stick move, `Space` / `Left Shift` / gamepad `A`
+  Sumo Charge to shove rivals off the shrinking *dohyō*. The host picks ring shrink speed, shrink
+  delay and rounds.
+- **Mimic:** microphone only (uses the system default input). Listen to the clip, then copy it when
+  the screen says *Mimic it now!* Bars show loudness over time after half a second of quiet; during
+  playback, each avatar takes the stage and sings along. The host scores pitch contour, rhythm,
+  tone and length. Everyone records at the same time, so players in one room will bleed into each
+  other's mics. Without a microphone you still play along, but score nothing; if recordings are
+  silent, check microphone permissions for the game (or your terminal).
+- **Curve Fever:** `A` / `←` / left stick turn left, `D` / `→` / left stick turn right. Steer a
+  growing glowing trail with random gaps and seven power-ups; every crash gives +1 point to each
+  curve still alive. The host picks speed, power-ups and rounds.
+- **3D Shooter:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
+  `Space` / gamepad `A` jump, left click / right trigger fire. First-person paint-ball across four
+  arenas.
+- **Dodge:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump. Jump over
+  laser arms and cannonballs and escape marked danger lanes and circles before they hit. The host
+  picks hearts and which hazards appear.
+- **Skiing:** `A` / `D` / `←` / `→` / left stick turn, `W` / `↑` / right trigger tuck (faster,
+  turns wider), `S` / `↓` / left trigger brake, `Space` / gamepad `A` jump. Gates and ramps boost
+  you, deep snow slows you down, logs can be jumped, and an optional avalanche chases you down a
+  new slope each run.
+- **Medieval Melee:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
+  `Space` / gamepad `A` jump, left click / right trigger strike, right click / left trigger block
+  and timed parry, `E` / gamepad `X` pick up weapons or shields from arena racks. Third-person
+  Free-for-All or Teams melee across two arenas (Castle Yard and Colosseum), with starting loadouts
+  on the setup screen and a shrinking sudden-death fire ring.
+
+### Session controls
+
+- `Tab` (or gamepad Back): hold during a minigame, tournament wait, or results screen to view
+  standings.
+- `1`–`4` (or gamepad D-pad, or click the corner emote bar between minigames): pop a quick emote.
+- `Space`, `Enter`, or gamepad `A`: vote to skip waiting screens (moves on once everyone agrees).
+- `Esc`: open the in-session menu (Resume, Controls, Display, Sound, **Back to lobby** for the host
+  outside the lobby, or Leave session).
+
+## Running from source
+
+Requires **Rust (edition 2024)** and Bevy's native platform dependencies (see the
+[Bevy setup guide](https://bevyengine.org/learn/quick-start/getting-started/setup/)).
 
 ```sh
 cargo run
 ```
 
-To skip the menu while developing:
+Command-line shortcuts for development:
 
 ```sh
-cargo run -- host                # host straight away
-cargo run -- join                # join a host on this machine
-cargo run -- join 192.168.1.10   # join another machine (port 5000 unless given)
-cargo run -- host --name=Ada     # play as "Ada" this time, without changing the saved name
-cargo run -- join --mute         # play without sound
-cargo run -- join --lag=poor     # play as if over a bad internet connection (see below)
-cargo run -- art                 # open the live-reloading Art Studio window
+cargo run -- host                  # host straight away
+cargo run -- join                  # join a host on this machine
+cargo run -- join 192.168.1.10     # join an address or 4-letter room code (default port 5000)
+cargo run -- host --name=Ada       # play as "Ada" this run without changing the saved name
+cargo run -- join --mute           # play without sound
+cargo run -- join --lag=poor       # simulate a bad internet connection (see below)
+cargo run -- join --relay=off      # disable room codes (or --relay=host:port for a custom relay)
+cargo run -- art                   # open the live-reloading Art Studio window
 ```
 
-To test two players on one machine, `tools/dev.sh` builds once and starts a host on the left half
-of the secondary monitor and a joiner on the right (`SMOCKA_MONITOR=primary tools/dev.sh` for
-the primary one); closing the joiner closes both. The halves come from `--left` / `--right`, plus
-`--secondary`, which also work on their own. Wayland doesn't let apps place their windows,
-so the script runs the game on X11 (XWayland) there. It shows the game's debug logs from both
-players (unless `RUST_LOG` is set), each line marked `[host]` or `[join]`, and keeps each
-player's log in `logs/host.log` and `logs/join.log` until the next run. Only the host plays sound:
-the joiner runs with `--mute`.
+### Two players on one machine
 
-To try the game as if over the internet, use `--lag` (`--lag=good`, `--lag=average`, the default,
-or `--lag=poor`), or `SMOCKA_LAG=average tools/dev.sh` to give it to both windows. Every packet
-the game receives is then held back, jittered and sometimes dropped. Each player's `--lag` adds
-half the connection, so with it on both ends the round trip is about 40 ms (good), 100 ms
-(average) or 200 ms (poor), with 0.2%, 2% or 10% of packets lost. The host's own player never
-lags, as for real.
+`tools/dev.sh` builds once and launches a host on the left half of the secondary monitor and a
+joiner on the right (`SMOCKA_MONITOR=primary tools/dev.sh` uses the primary monitor); closing the
+joiner closes both. The layout uses `--left` / `--right` and `--secondary`, which also work
+standalone. Because Wayland doesn't let apps position windows, the script runs on X11 (XWayland).
+Debug logs from both clients appear inline with `[host]` / `[join]` prefixes (unless `RUST_LOG` is
+set) and are saved in `logs/host.log` and `logs/join.log` until the next run. The joiner starts
+with `--mute` so audio plays once.
 
-## Controls
+### Simulating internet lag
 
-Keyboard or gamepad. These are the defaults: change them with **Controls** in the main menu, or in
-the `Esc` menu during a session. Opened during a minigame or its setup screen, Controls shows only
-that minigame's, and its **Defaults** button resets only those.
+Pass `--lag` (`good`, `average` [default], or `poor`), or run `SMOCKA_LAG=average tools/dev.sh` to
+apply it to both windows. Incoming packets are delayed, jittered and occasionally dropped. Each
+side adds half the delay, so with `--lag` on both ends the round trip is roughly 40 ms (`good`),
+100 ms (`average`), or 200 ms (`poor`), with 0.2%, 2% or 10% packet loss. The host's local player
+never lags.
 
-- **Pong:** `W` / `↑` / left stick up, `S` / `↓` / left stick down. While you wait for your match,
-  bet on who wins the next one with `←` / `→`, `A` / `D`, gamepad LB / RB or a click: a right call
-  is worth a point.
-- **Racing:** `W` / `↑` / right trigger accelerate, `S` / `↓` / left trigger brake and reverse,
-  `A` / `←` and `D` / `→` / left stick steer. `F3` draws the track's road edges, checkpoints
-  and boost pads over the art.
-- **Shootout:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick aim,
-  left click / right trigger fire, `Space` / `Left Shift` / gamepad `A` dodge roll the way you're
-  moving (the bar under you shows when you can again). `F3` draws the arena's cover blocks and
-  pickup spots over the art.
-- **Pong Royale:** `W` / `S` / `↑` / `↓` / left stick move a paddle on the left or right side,
-  `A` / `D` / `←` / `→` / left stick one on the bottom or top.
-- **3D Shooter:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
-  `Space` / gamepad `A` jump, left click / right trigger fire. Controls also has mouse and gamepad
-  look sensitivity and *Invert Y*. The host picks one of four arenas.
-- **Dodge:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump. Jump over
-  the laser arms and the cannonballs, and run from the marked lanes and circles before something
-  lands on them. The host picks how many hearts everyone has and which hazards come.
-- **Skiing:** `A` / `D` / `←` / `→` / left stick turn, `W` / `↑` / right trigger tuck (faster, but
-  turns wider), `S` / `↓` / left trigger brake, `Space` / gamepad `A` jump. Gates and ramps boost
-  you, deep snow slows you down, and logs can be jumped. First down wins, and the avalanche buries
-  whoever it catches. The host picks how long the run is, how much is in the way, and whether
-  there's an avalanche. Every run is on a new slope.
-- **Mimic:** no controls, just a microphone (the system's default input). Listen to the sound,
-  then copy it when the screen says *Mimic it now!*. Bars show how loud the sound is over time,
-  after half a second of quiet: while you record, a line sweeps across them and your own bars
-  grow in your colour, so you can keep time. When the attempts play back, each player's avatar
-  takes the stage and sings along. Everyone records at the same time, so players
-  in one room will be heard on each other's microphones. Without a microphone you still play
-  along, but score nothing. If your attempts come out silent, check that the game (or the terminal
-  it was started from) is allowed to use the microphone.
-- **Session:** Hold `Tab` (or gamepad Back) during a minigame, tournament wait, or results screen
-  to view the current standings. Press `1`–`4` (or gamepad D-pad) at any time in a session — or
-  click the corner emote bar between minigames — to pop a quick emote over your character or on
-  the HUD. Press `Space`, `Enter`, or gamepad `A` on waiting screens to vote
-  to skip (moves on once everyone agrees). `Esc` leaves the session, except for the host outside
-  the lobby: it takes everyone back to the lobby, ending the minigame or party.
+## Art and 3D models
 
-## Art
+### 2D sprites, avatars, and thumbnails
 
-The art is flat and stylized (solid colours, bold outlines), drawn for a 1080p screen: 3 texture
-pixels per world unit of the 640×360 virtual screen (`ART_SCALE` in `src/config.rs`). Every
-sprite is given its size in world units, so an image's resolution never changes gameplay; 4K
-screens scale it up and smaller ones down, with smooth filtering.
+The art is flat and stylized (solid colours, bold outlines), authored for 1080p: 3 texture pixels
+per world unit on the 640×360 virtual screen (`ART_SCALE` in `src/config.rs`). Sprites are placed
+by world-unit size, so image resolution never changes gameplay. Draw player-coloured parts in
+white or grey so the game can tint them.
 
-Sprites live in `assets/minigames/<minigame>/`. To replace one, overwrite the PNG with the same
-name, at 3× its size in world units (e.g. a 16×10 car is 48×30 pixels; a full-screen background is
-1920×1080), keeping the same proportions. Draw player-coloured parts in white or grey: the game
-tints them.
+- **Sprites:** live in `assets/minigames/<minigame>/`. Replace any PNG in place at 3× its world
+  size (e.g. a 16×10 car is 48×30 px; a full-screen background is 1920×1080).
+- **Avatars:** live in `assets/avatars/` (listed in `AVATARS` in `src/avatars.rs`, matching the
+  player colour order): a white `<name>.png` body (tinted per player), `<name>_face.png` drawn as
+  is, and a shared `mouth.png` that opens and closes (leave room for it in the same spot on every
+  face).
+- **Thumbnails:** each minigame has a `thumbnail.png` (480×270) for its lobby tile, except Racing,
+  Shootout, 3D Shooter and Medieval Melee, which show the chosen track or arena
+  (`<track>_thumbnail.png` / `<arena>_thumbnail.png`). `assets/menu/gear.png` is the tile settings
+  icon.
 
-Every player colour has an avatar, a little character in `assets/avatars/` (listed in `AVATARS`
-in `src/avatars.rs`, in the same order as the colours): a white `<name>.png` body that the game
-tints, and a `<name>_face.png` drawn over it as it is. All of them share `mouth.png`, which the
-game opens and closes, so leave room for it in the same place on every face.
+Placeholders are generated by `python3 tools/make_art.py`, which also builds the 2D thumbnails from
+their source sprites. Run `cargo run -- art` to open the Art Studio window, drag PNGs from `assets/`
+onto a 640×360 canvas, preview player colour tints and layering, and watch edits hot-reload live.
 
-Each minigame also has a `thumbnail.png` (480×270) for its tile in the lobby, except racing,
-shootout and 3D Shooter, whose tiles show the picked track or arena:
-`racing/<track>_thumbnail.png`, `shootout/<arena>_thumbnail.png` and
-`shooter3d/<arena>_thumbnail.png`. `assets/menu/gear.png` is the settings icon on the tiles.
+### 3D scenes
 
-The placeholders come from `python3 tools/make_art.py`, which makes the 2D minigames' thumbnails
-from their art, so replacing the art and running it again updates them. Run `cargo run -- art` to
-open the Art Studio window, drag any image from `assets/` onto a `640×360` canvas, test player
-colour tints and layering, and watch sprites hot-reload live whenever you save a PNG or re-run
-`tools/make_art.py`. Each racing track's art
-(`racing/figure_eight.png`, `racing/oval.png`) must match its `Layout` in
-`src/minigames/racing/track.rs`, as must the copy of those layouts in the script; press `F3` in a
-race to check. Boost pads aren't in the track art: the game draws `racing/boost_pad.png` wherever
-a `Layout` puts one.
+Nine of the eleven minigames render in 3D (all except Shootout and Mimic). They share lighting,
+shadows and glow (`src/minigames/lighting.rs`, respecting **Display** settings), particle materials
+(`src/minigames/effect_materials.rs`), and camera shake/hit-stop (`src/minigames/impact.rs`, also
+used by Shootout).
 
-3D Shooter's arenas are built from the blocks and ramps in `src/minigames/shooter3d/arena.rs`, and
-covered in `shooter3d/floor.png`, `wall.png`, `crate.png` (cover), `plate.png` (platforms),
-`chevrons.png` (ramps) and `stripes.png` (along the top of cover). Those are drawn in white and grey
-and have to repeat without a seam (`wall.png` only sideways): the game tints them with each arena's
-own colours, in `src/minigames/shooter3d/visuals/scenery.rs`. The script draws the thumbnails from
-its own copy of the layouts and about the same colours, so change both and run it again. Everything
-else in 3D Shooter is built in code out of simple shapes, in the same folder: the players
-(`characters.rs`, one 3D figure for each avatar), the paint gun (`gun.rs`), and what's beyond the
-walls (`backdrop.rs`).
+- **Tabletop (Pong, Pong Royale, Curve Fever):** played flat in 2D simulation, rendered on a shared
+  3D table (`src/minigames/tabletop.rs`) with hit bursts (`bursts.rs`) and extruded paddles
+  (`paddle_model.rs`). Paddle skin art lives under `assets/minigames/two_player_pong/skins/` (see
+  its `README.md`). Curve Fever's power-ups use `curvefever/powerup_*.png`.
+- **Racing:** 2D simulation rendered as a 3D diorama over `racing/figure_eight.png` and
+  `racing/oval.png`. Track art must match `Layout` in `src/minigames/racing/track.rs` and the copy
+  in `tools/make_art.py`; press `F3` in a race to check alignment. Boost pads are drawn separately
+  from `racing/boost_pad.png`.
+- **3D Shooter:** arenas in `src/minigames/shooter3d/arena.rs` use seamless white/grey textures
+  (`floor.png`, `wall.png`, `crate.png`, `plate.png`, `chevrons.png`, `stripes.png`; `wall.png`
+  tiles horizontally only), tinted per arena in `src/minigames/shooter3d/visuals/scenery.rs`.
+  Characters (`characters.rs`), paint gun (`gun.rs`) and backdrop (`backdrop.rs`) are built in
+  code.
+- **Dodge, Skiing and Sumo:** arenas and models are built in code (`src/minigames/dodge/visuals.rs`,
+  `skiing/visuals/`, `sumo/visuals.rs`). Dodge uses `dodge/heart.png` (white) for the HUD; Skiing
+  and Sumo only use their thumbnails.
+- **Medieval Melee:** arenas and knights are built in code; weapons and shields use Blender `.glb`
+  models with procedural mesh fallback.
 
-Dodge's arena is built in code too (`src/minigames/dodge/visuals.rs`): its only art is
-`dodge/heart.png`, in white, for the HUD.
+### Blender `.glb` models
 
-Everything in Skiing is built in code (`src/minigames/skiing/visuals/`), so its only art is the
-thumbnail.
+`src/minigames/gltf_models.rs` loads optional glTF Binary (`.glb`) models from `assets/` —
+hot-reloading in dev builds and embedded automatically into single-file releases — and falls back to
+procedural meshes whenever a file is missing. Any material named `TeamColor` (including numbered
+variants like `TeamColor.001`) is tinted to the owning player or team colour on spawn.
 
-Pong, Pong Royale and Curve Fever are played flat, but drawn in 3D on a table built in code. They
-share the table, its camera and its lights (`src/minigames/tabletop.rs`), and lights, rings and
-flying bits for hits (`bursts.rs`). Pong's and Pong Royale's paddles (`paddle_model.rs`) have the
-outline of their shape, with the art of the player's skin on top (see
-`assets/minigames/two_player_pong/skins/README.md`). Curve Fever's power-ups show
-`curvefever/powerup_*.png`.
+Medieval Melee's 11 models (`assets/minigames/melee/*.glb`: 6 weapons, 3 shields, knight torso
+and legs) are generated by `tools/make_models.py` with Blender:
 
-The 3D minigames (all but Shootout and Mimic) share how they're lit and how hits feel. In code, get
-the sun, its shadows, the fill light and glow from `src/minigames/lighting.rs`, which follows the
-**Display** settings, the materials of particles from `src/minigames/effect_materials.rs`, and
-shakes and freezes from `src/minigames/impact.rs`, which Shootout uses too.
+```sh
+blender --background --python tools/make_models.py
+blender --background --python tools/make_models.py -- --preview /tmp/melee_preview.png
+blender --background --python tools/make_models.py -- --knight-preview /tmp/melee_knight.png
+```
 
 ## Sound
 
-Sounds are 16-bit WAV files next to each minigame's art in `assets/minigames/<minigame>/`, plus
-`assets/minigames/minigame_won.wav` for the jingle when any minigame is won. To replace one,
-overwrite the WAV with the same name. `racing/engine.wav` loops, and the game plays it faster the
-faster your car goes, so it should be a short, steady hum that loops without a click.
-`skiing/skis.wav` and `skiing/rumble.wav` (the avalanche) loop too, and get louder with speed and as
-the avalanche gets closer.
+Sound effects are 16-bit WAV files in `assets/minigames/<minigame>/`, plus shared cues in
+`assets/minigames/` (`countdown.wav`, `go.wav`, `minigame_won.wav`). Replace any file in place with
+the same name. `racing/engine.wav`, `skiing/skis.wav` and `skiing/rumble.wav` loop continuously
+(pitch/volume scales with speed and avalanche distance), so they should loop cleanly without clicks.
 
-The placeholders come from `python3 tools/make_sounds.py`, which needs nothing outside Python's
-standard library.
+Placeholders are generated with `python3 tools/make_sounds.py` (Python standard library only).
 
-Mimic's sounds to copy are in `assets/minigames/mimic/`, listed with their names in `CLIPS` in
-`src/minigames/mimic/config.rs`. They are real CC0 / Public Domain recordings fetched and trimmed
-by `python3 tools/fetch_mimic_sounds.py` (requires `gst-launch-1.0`; sources and licenses are in
-[CREDITS.md](CREDITS.md)). You can replace any of them with another WAV recording of the same
-name, ideally 1 to 3 seconds long (at most 5), at any sample rate, mono or stereo, 16, 24 or
-32-bit or float WAV. To add a sound, add its file and an entry in
-`CLIPS`. The host scores each attempt on pitch (rising and falling with the sound, whatever the
-player's own pitch), rhythm, tone and length: the weights and tolerances are at the top of
+Mimic's reference clips live in `assets/minigames/mimic/`, listed in `CLIPS` in
+`src/minigames/mimic/config.rs`. They are CC0 / Public Domain recordings fetched and trimmed by
+`python3 tools/fetch_mimic_sounds.py` (requires `gst-launch-1.0`; see [CREDITS.md](CREDITS.md) for
+sources and licenses). Replace any clip with a WAV (1–3 s ideal, max 5 s; mono/stereo, 16/24/32-bit
+or float) or add a file plus a `CLIPS` entry. Scoring weights live at the top of
 `src/minigames/mimic/analysis.rs`.
 
-**Sound** in the main menu sets three volumes: master, effects and music. They change sounds
-already playing too, and are saved with the other settings. In code, play every sound with
-`sound::play_sound` (or spawn it with a `sound::Sound`) so it follows them.
+The **Sound** menu adjusts master, effects and music volumes live and saves them with your other
+settings. In code, play effects via `sound::play_sound` (or spawn a `sound::Sound`) so they follow
+those sliders.
 
-There's no music yet, but the game is ready for it: put an Ogg Vorbis file (`.ogg`) under
-`assets/`, then queue `PlayMusic(assets.load("music/theme.ogg"))` from `src/sound.rs` where it
-should start. It loops until `StopMusic` or the next `PlayMusic`, at the music volume.
+Music isn't included yet, but the hook is ready: place an Ogg Vorbis (`.ogg`) file under `assets/`
+and queue `PlayMusic(assets.load("music/theme.ogg"))` from `src/sound.rs`. It loops at the music
+volume until `StopMusic` or another `PlayMusic`.
 
 ## Development
+
+Checks run in CI (`.github/workflows/ci.yml`) on every push to `main` and every pull request:
 
 ```sh
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo doc --workspace --no-deps
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
-`--workspace` includes the relay server in `crates/smocka-relay`.
+`--workspace` includes `crates/smocka-relay`. Shipped single-file releases build with
+`--no-default-features`, which embeds `assets/` and drops `art_studio` and the dev file watcher.
 
-GitHub Actions runs these checks on every push to `main` and every pull request
-(`.github/workflows/ci.yml`).
+Integration tests run real host and client apps headlessly over localhost UDP; add new suites as
+modules in `tests/integration/main.rs`, not as separate files under `tests/`.
 
-Integration tests run real host and client apps headlessly over localhost UDP. Add new suites as
-modules in `tests/integration/main.rs`, not as new files under `tests/`.
-
-To also see the game's `debug!` logs (goals, car spawns and the like):
+To view game `debug!` logs without noisy graphics output:
 
 ```sh
 RUST_LOG=info,smocka=debug,wgpu=error,naga=warn cargo run
 ```
 
-`RUST_LOG` replaces Bevy's default log filter, so the last two parts keep the graphics libraries
-quiet again.
-
 ### Making a release
 
-1. Bump `version` in `Cargo.toml` (and commit it, with the updated `Cargo.lock`). The version
-   decides who can play together, so every release needs a new one.
-2. Tag the commit with the same version and push the tag:
+1. Bump `version` in `Cargo.toml` and commit it with the updated `Cargo.lock` (players must match
+   versions to play together).
+2. Tag the commit and push the tag:
    ```sh
-   git tag v0.2.0
-   git push origin v0.2.0
+   git tag v0.2.10
+   git push origin v0.2.10
    ```
-3. `.github/workflows/release.yml` builds Linux, Windows and macOS zips and publishes them as a
-   GitHub Release. It fails if the tag doesn't match the version in `Cargo.toml`.
+3. `.github/workflows/release.yml` builds Linux, Windows and macOS zips and publishes the GitHub
+   Release. It fails if the tag doesn't match `Cargo.toml`.
 
-The release notes are written for you: a download link per system, then every commit since the
-previous tag, grouped by its first word (Add…, Fix…, Remove…, everything else under Changed) by
-[git-cliff](https://git-cliff.org) using `cliff.toml`. So write commit messages as one-line,
-imperative summaries a player could read. To preview the notes before tagging, run
+Release notes are generated automatically by [git-cliff](https://git-cliff.org) using `cliff.toml`,
+grouping commits by first word (Add…, Fix…, Remove…, and Changed). Write commit messages as
+one-line, imperative summaries a player can read. Preview notes locally with
 `git cliff --unreleased`.
 
 ## Relay server
 
-Online games use a small UDP relay (`crates/smocka-relay`) so players can join with a 4-letter
-room code instead of the host forwarding a port. The game uses `tallunden.duckdns.org:443` unless
-started with `--relay=host:port` (or `--relay=off` for LAN only); the default is
-`DEFAULT_RELAY_ADDR` in `src/config.rs`.
+Online games use a small UDP relay (`crates/smocka-relay`) so players join with a 4-letter room
+code without forwarding ports. The default relay is `tallunden.duckdns.org:443`
+(`DEFAULT_RELAY_ADDR` in `src/config.rs`); override it with `--relay=host:port` or disable it with
+`--relay=off`.
 
-To run your own relay on a Linux server as a systemd service, here on UDP port 5001:
+To self-host the relay on Linux with systemd (here on UDP port 5001):
 
-1. Build and install it (or take `smocka-relay` from the relay zip on the Releases page):
+1. Build and install (or grab `smocka-relay` from the Releases page):
    ```sh
    cargo build -r -p smocka-relay
    sudo install -m 0755 target/release/smocka-relay /usr/local/bin/smocka-relay
    ```
-2. Stop any relay you started by hand, so the port is free (`sudo ss -ulnp | grep :5001` should
-   print nothing):
+2. Stop any manually started instance (`sudo ss -ulnp | grep :5001` should be empty):
    ```sh
    pkill -f smocka-relay || true
    ```
-3. Create the service. Ports above 1024 need no extra capabilities; `DynamicUser` runs it as a
-   throwaway unprivileged user:
+3. Create the unit file:
    ```sh
    sudo tee /etc/systemd/system/smocka-relay.service > /dev/null <<'UNIT'
    [Unit]
@@ -282,20 +288,16 @@ To run your own relay on a Linux server as a systemd service, here on UDP port 5
    UNIT
    sudo systemd-analyze verify /etc/systemd/system/smocka-relay.service
    ```
-4. Start it now and on every boot:
+4. Enable and start it:
    ```sh
    sudo systemctl daemon-reload
    sudo systemctl enable --now smocka-relay
    ```
-   `journalctl -u smocka-relay -n 10` should show `smocka-relay listening on udp://0.0.0.0:5001`,
-   and rooms being created and joined after that.
-5. Let UDP traffic reach that port: open it in the server's firewall, and forward it on the
-   router. Players reach the relay at the port the game is given (443 by default), so either
-   forward external UDP 443 to the server's 5001, or bind the relay to the port players use.
+   `journalctl -u smocka-relay -n 10` should log `smocka-relay listening on udp://0.0.0.0:5001`.
+5. Open the UDP port in your firewall and router. Players connect to port `443` by default, so
+   either forward external UDP `443` to `5001` or bind the relay directly to the port clients use.
 
-`smocka-relay --help` lists the options (`--bind`, `--max-rooms`).
-
-To update the relay after pulling changes to `crates/smocka-relay`:
+See `smocka-relay --help` for options (`--bind`, `--max-rooms`). To update after pulling changes:
 
 ```sh
 cargo build -r -p smocka-relay && sudo install -m 0755 target/release/smocka-relay /usr/local/bin/smocka-relay && sudo systemctl restart smocka-relay

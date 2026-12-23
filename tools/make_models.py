@@ -704,12 +704,212 @@ def build_tower_shield(pal: dict[str, bpy.types.Material]) -> list[bpy.types.Obj
     return parts
 
 
+def _oct_ring(rx: float, ry: float, z: float, cy: float = 0.0) -> list[tuple[float, float, float]]:
+    """8-point rounded oval cross-section in Blender XY at height z."""
+    c = 0.72
+    return [
+        (rx, cy, z),
+        (rx * c, cy + ry * c, z),
+        (0.0, cy + ry, z),
+        (-rx * c, cy + ry * c, z),
+        (-rx, cy, z),
+        (-rx * c, cy - ry * c, z),
+        (0.0, cy - ry, z),
+        (rx * c, cy - ry * c, z),
+    ]
+
+
+def build_knight(pal: dict[str, bpy.types.Material]) -> list[bpy.types.Object]:
+    """Stylized gothic knight torso, surcoat, cape, pauldrons and plumed greathelm.
+
+    Origin sits at the fighter capsule centre (0.90 m above ground). Front faces Blender +Y
+    (Bevy -Z) and back cape trails toward -Y (Bevy +Z).
+    """
+    parts: list[bpy.types.Object] = []
+
+    # Team-coloured surcoat / tasset skirt overlapping hip joints cleanly during walk strides.
+    skirt_rings = [
+        _oct_ring(0.285, 0.205, -0.34, cy=0.0),
+        _oct_ring(0.255, 0.185, -0.20, cy=0.0),
+        _oct_ring(0.225, 0.168, -0.05, cy=0.0),
+    ]
+    parts.append(make_mesh_object("SurcoatSkirt", loft_profiles(skirt_rings), pal["TeamColor"]))
+    # Gold bottom trim along the skirt hem.
+    hem_rings = [
+        _oct_ring(0.292, 0.212, -0.348, cy=0.0),
+        _oct_ring(0.286, 0.206, -0.312, cy=0.0),
+    ]
+    parts.append(make_mesh_object("SurcoatTrim", loft_profiles(hem_rings), pal["Gold"]))
+
+    # Leather belt + brass front buckle and hip studs.
+    belt_rings = [
+        _oct_ring(0.238, 0.178, -0.115, cy=0.0),
+        _oct_ring(0.236, 0.176, -0.055, cy=0.0),
+    ]
+    parts.append(make_mesh_object("Belt", loft_profiles(belt_rings), pal["Leather"]))
+    parts.append(make_box("Buckle", (0.095, 0.036, 0.082), (0.0, 0.172, -0.085), pal["Gold"], bevel=0.008))
+    for side in (-1.0, 1.0):
+        parts.append(make_rivet(f"BeltStud_{side}", (side * 0.19, 0.11, -0.085), 0.016, pal["Gold"]))
+
+    # Heroic V-tapered gothic cuirass (wider at chest/shoulders, pinched at waist).
+    cuirass_rings = [
+        _oct_ring(0.218, 0.160, -0.06, cy=0.0),
+        _oct_ring(0.248, 0.186, 0.08, cy=0.01),
+        _oct_ring(0.288, 0.208, 0.26, cy=0.01),
+        _oct_ring(0.262, 0.172, 0.37, cy=0.0),
+    ]
+    parts.append(make_mesh_object("Cuirass", loft_profiles(cuirass_rings), pal["Steel"]))
+
+    # Front heraldic tabard strip + raised polished breastplate ridge.
+    parts.append(make_box("ChestTabard", (0.135, 0.028, 0.34), (0.0, 0.182, 0.11), pal["TeamColor"], bevel=0.006))
+    parts.append(make_box("ChestRidge", (0.038, 0.044, 0.30), (0.0, 0.196, 0.16), pal["EdgeSteel"], bevel=0.008))
+    # Angled brass chest chevron trim.
+    for side in (-1.0, 1.0):
+        parts.append(
+            make_box(
+                f"ChestTrim_{side}",
+                (0.16, 0.026, 0.028),
+                (side * 0.11, 0.186, 0.26),
+                pal["Gold"],
+                bevel=0.005,
+                rot=(0.0, side * -0.26, 0.0),
+            )
+        )
+
+    # Flowing heraldic back cape (clearly visible from the third-person camera behind the knight).
+    cape_bm = bmesh.new()
+    rows = [
+        # (z, half_w, back_y, thickness)
+        (0.35, 0.22, -0.170, 0.026),
+        (0.18, 0.27, -0.205, 0.024),
+        (-0.04, 0.31, -0.250, 0.022),
+        (-0.26, 0.35, -0.300, 0.020),
+        (-0.46, 0.39, -0.355, 0.018),
+    ]
+    cape_rings = []
+    for z, hw, by, th in rows:
+        cape_rings.append([
+            (-hw, by, z),
+            (-hw * 0.35, by - 0.028, z),
+            (hw * 0.35, by - 0.028, z),
+            (hw, by, z),
+            (hw, by + th, z),
+            (hw * 0.35, by - 0.028 + th, z),
+            (-hw * 0.35, by - 0.028 + th, z),
+            (-hw, by + th, z),
+        ])
+    cape_bm = loft_profiles(cape_rings)
+    parts.append(make_mesh_object("Cape", cape_bm, pal["TeamColor"]))
+    # Gold cape border following the exact curved bottom contour of the cape.
+    hw, by, th = 0.394, -0.358, 0.024
+    trim_rings = []
+    for tz in (-0.470, -0.426):
+        trim_rings.append([
+            (-hw, by, tz),
+            (-hw * 0.35, by - 0.030, tz),
+            (hw * 0.35, by - 0.030, tz),
+            (hw, by, tz),
+            (hw, by + th, tz),
+            (hw * 0.35, by - 0.030 + th, tz),
+            (-hw * 0.35, by - 0.030 + th, tz),
+            (-hw, by + th, tz),
+        ])
+    parts.append(make_mesh_object("CapeTrim", loft_profiles(trim_rings), pal["Gold"]))
+    for side in (-1.0, 1.0):
+        parts.append(make_rivet(f"CapeClasp_{side}", (side * 0.21, -0.17, 0.35), 0.036, pal["Gold"]))
+
+    # Layered pauldrons + upper-arm rerebrace sleeves angling subtly forward.
+    for side in (-1.0, 1.0):
+        p_x = side * 0.335
+        parts.append(make_sphere(f"PauldronTop_{side}", (0.145, 0.148, 0.135), (p_x, 0.0, 0.305), pal["Steel"], subdivisions=2))
+        parts.append(make_box(f"PauldronRim_{side}", (0.17, 0.22, 0.038), (p_x + side * 0.025, 0.0, 0.235), pal["Gold"], bevel=0.008, rot=(0.0, side * 0.24, 0.0)))
+        parts.append(make_box(f"Rerebrace_{side}", (0.105, 0.11, 0.22), (side * 0.37, 0.08, 0.16), pal["DarkSteel"], bevel=0.015, rot=(-0.45, side * -0.18, 0.0)))
+
+    # Gorget collar framing the neck.
+    gorget_rings = [
+        _oct_ring(0.185, 0.165, 0.35, cy=0.0),
+        _oct_ring(0.160, 0.150, 0.44, cy=0.0),
+    ]
+    parts.append(make_mesh_object("Gorget", loft_profiles(gorget_rings), pal["DarkSteel"]))
+    gorget_rim = [
+        _oct_ring(0.195, 0.172, 0.365, cy=0.0),
+        _oct_ring(0.188, 0.166, 0.398, cy=0.0),
+    ]
+    parts.append(make_mesh_object("GorgetRim", loft_profiles(gorget_rim), pal["Steel"]))
+
+    # Crusader greathelm facing Blender +Y (Bevy -Z).
+    helm_rings = [
+        _oct_ring(0.200, 0.205, 0.43, cy=0.0),
+        _oct_ring(0.208, 0.214, 0.56, cy=0.01),
+        _oct_ring(0.196, 0.202, 0.72, cy=0.0),
+        _oct_ring(0.150, 0.156, 0.785, cy=0.0),
+    ]
+    parts.append(make_mesh_object("Greathelm", loft_profiles(helm_rings), pal["Steel"]))
+    # Front ridge & brass cross faceplate band (eye-slits sit boldly in front of the rim).
+    parts.append(make_box("HelmVBand", (0.040, 0.034, 0.315), (0.0, 0.214, 0.60), pal["Gold"], bevel=0.005))
+    parts.append(make_box("HelmHBand", (0.30, 0.026, 0.032), (0.0, 0.194, 0.672), pal["Gold"], bevel=0.005))
+    # Recessed dark visor eye-slits facing +Y, clearly readable beneath the brow band.
+    for side in (-1.0, 1.0):
+        parts.append(make_box(f"Visor_{side}", (0.105, 0.036, 0.034), (side * 0.072, 0.208, 0.625), pal["DarkSteel"], bevel=0.003))
+    # Crown ridge.
+    parts.append(make_box("HelmCrestBase", (0.044, 0.28, 0.042), (0.0, -0.01, 0.79), pal["EdgeSteel"], bevel=0.007))
+
+    # Sweeping team-coloured plume arching over the helm and trailing backward (-Y).
+    plume_rings = [
+        [(-0.032, 0.08, 0.79), (0.032, 0.08, 0.79), (0.032, 0.04, 0.87), (-0.032, 0.04, 0.87)],
+        [(-0.046, -0.02, 0.80), (0.046, -0.02, 0.80), (0.048, -0.06, 0.96), (-0.048, -0.06, 0.96)],
+        [(-0.052, -0.14, 0.76), (0.052, -0.14, 0.76), (0.048, -0.19, 0.94), (-0.048, -0.19, 0.94)],
+        [(-0.040, -0.26, 0.64), (0.040, -0.26, 0.64), (0.030, -0.32, 0.82), (-0.030, -0.32, 0.82)],
+        [(-0.018, -0.34, 0.49), (0.018, -0.34, 0.49), (0.012, -0.39, 0.60), (-0.012, -0.39, 0.60)],
+    ]
+    parts.append(make_mesh_object("Plume", loft_profiles(plume_rings), pal["TeamColor"]))
+
+    return parts
+
+
+def build_knight_leg(pal: dict[str, bpy.types.Material]) -> list[bpy.types.Object]:
+    """Armoured knight leg pivoted at the hip (0, 0, 0), extending down to z = -0.72.
+
+    Toe points toward Blender +Y (Bevy -Z front).
+    """
+    parts: list[bpy.types.Object] = []
+
+    # Thigh cuisse / mail.
+    thigh_rings = [
+        _oct_ring(0.095, 0.098, -0.29, cy=0.0),
+        _oct_ring(0.114, 0.118, -0.01, cy=0.0),
+    ]
+    parts.append(make_mesh_object("Thigh", loft_profiles(thigh_rings), pal["DarkSteel"]))
+
+    # Sculpted steel knee poleyn + brass rivets.
+    parts.append(make_sphere("KneePoleyn", (0.105, 0.118, 0.088), (0.0, 0.024, -0.33), pal["Steel"], subdivisions=2))
+    for side in (-1.0, 1.0):
+        parts.append(make_rivet(f"KneeRiv_{side}", (side * 0.102, 0.01, -0.33), 0.014, pal["Gold"]))
+
+    # Tapered steel shin greave.
+    greave_rings = [
+        _oct_ring(0.082, 0.088, -0.63, cy=0.0),
+        _oct_ring(0.100, 0.106, -0.38, cy=0.0),
+    ]
+    parts.append(make_mesh_object("Greave", loft_profiles(greave_rings), pal["Steel"]))
+
+    # Armoured sabaton boot extending forward along +Y (sole sits exactly at z = -0.72).
+    parts.append(make_box("BootSole", (0.150, 0.275, 0.036), (0.0, 0.055, -0.702), pal["DarkSteel"], bevel=0.008))
+    boot_rings = [
+        _oct_ring(0.078, 0.095, -0.688, cy=0.005),
+        _oct_ring(0.074, 0.090, -0.625, cy=0.0),
+    ]
+    parts.append(make_mesh_object("BootAnkle", loft_profiles(boot_rings), pal["Steel"]))
+    parts.append(make_sphere("BootToe", (0.076, 0.115, 0.052), (0.0, 0.118, -0.668), pal["Steel"], subdivisions=2))
+    return parts
+
+
 # ---------------------------------------------------------------------------
 # Export & optional preview render
 # ---------------------------------------------------------------------------
 
 
-BUILDERS = [
+WEAPON_AND_SHIELD_BUILDERS = [
     ("longsword", build_longsword),
     ("greatsword", build_greatsword),
     ("battle_axe", build_battle_axe),
@@ -719,6 +919,12 @@ BUILDERS = [
     ("buckler", build_buckler),
     ("heater_shield", build_heater_shield),
     ("tower_shield", build_tower_shield),
+]
+
+BUILDERS = [
+    *WEAPON_AND_SHIELD_BUILDERS,
+    ("knight", build_knight),
+    ("knight_leg", build_knight_leg),
 ]
 
 
@@ -745,7 +951,7 @@ def render_preview(preview_path: Path, pal: dict[str, bpy.types.Material]) -> No
     # Separate weapons (left-to-right, upper row) and shields (lower row) with zero overlap.
     weapon_x = [-2.05, -1.32, -0.50, 0.30, 1.05, 1.85]
     shield_x = [-1.15, 0.0, 1.15]
-    for idx, (name, builder) in enumerate(BUILDERS):
+    for idx, (name, builder) in enumerate(WEAPON_AND_SHIELD_BUILDERS):
         objs = builder(pal)
         if idx < 6:
             x = weapon_x[idx]
@@ -809,12 +1015,95 @@ def render_preview(preview_path: Path, pal: dict[str, bpy.types.Material]) -> No
     bpy.ops.render.render(write_still=True)
 
 
-def parse_preview_arg(argv: list[str]) -> Path | None:
+def _spawn_assembled_knight(
+    pal: dict[str, bpy.types.Material],
+    offset: tuple[float, float, float],
+    yaw: float,
+) -> list[bpy.types.Object]:
+    """Assemble torso, legs, longsword and heater shield in the exact game layout."""
+    root = bpy.data.objects.new(f"KnightRoot_{yaw:.2f}", None)
+    bpy.context.collection.objects.link(root)
+    root.location = offset
+    root.rotation_euler = (0.0, 0.0, yaw)
+
+    def parent(objs: list[bpy.types.Object], loc: tuple[float, float, float], rot: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> None:
+        anchor = bpy.data.objects.new("Anchor", None)
+        bpy.context.collection.objects.link(anchor)
+        anchor.parent = root
+        anchor.location = loc
+        anchor.rotation_euler = rot
+        for obj in objs:
+            obj.parent = anchor
+
+    parent(build_knight(pal), (0.0, 0.0, 0.0))
+    parent(build_knight_leg(pal), (-0.14, 0.0, -0.18), (0.28, 0.0, 0.0))
+    parent(build_knight_leg(pal), (0.14, 0.0, -0.18), (-0.28, 0.0, 0.0))
+    parent(build_longsword(pal), (0.42, 0.25, 0.15), (-0.65, 0.0, 0.0))
+    parent(build_heater_shield(pal), (-0.42, 0.22, 0.10), (0.0, 0.0, 0.0))
+    return [root]
+
+
+def render_knight_preview(preview_path: Path) -> None:
+    """Render an assembled knight from front 3/4 (left) and third-person back 3/4 (right)."""
+    clear_scene()
+    pal = build_palette()
+
+    # Left: front 3/4 facing the camera (+Y rotated to look toward camera).
+    _spawn_assembled_knight(pal, (-1.05, 0.0, 0.90), math.radians(152))
+    # Right: third-person back 3/4 (showing cape, plume, pauldrons, weapons & stance).
+    _spawn_assembled_knight(pal, (1.05, 0.0, 0.90), math.radians(-28))
+
+    bm = bmesh.new()
+    bmesh.ops.create_grid(bm, x_segments=1, y_segments=1, size=10.0)
+    floor_mat = make_material("Floor", (0.13, 0.13, 0.16, 1.0), 0.1, 0.78)
+    make_mesh_object("Floor", bm, floor_mat)
+
+    world = bpy.data.worlds.new("Studio")
+    bpy.context.scene.world = world
+    bg = world.node_tree.nodes.get("Background")
+    if bg:
+        bg.inputs["Color"].default_value = (0.18, 0.20, 0.25, 1.0)
+        bg.inputs["Strength"].default_value = 0.95
+
+    for lname, loc, rot, energy, color, size in (
+        ("Key", (3.5, 4.2, 4.0), (math.radians(52), 0.0, math.radians(142)), 580.0, (1.0, 0.94, 0.85), 3.0),
+        ("Fill", (-4.0, 3.0, 2.5), (math.radians(65), 0.0, math.radians(-135)), 260.0, (0.72, 0.84, 1.0), 4.0),
+        ("Rim", (0.0, -3.8, 3.6), (math.radians(58), 0.0, 0.0), 340.0, (1.0, 0.92, 0.78), 4.0),
+    ):
+        ldata = bpy.data.lights.new(lname, type="AREA")
+        ldata.energy = energy
+        ldata.color = color
+        ldata.size = size
+        lobj = bpy.data.objects.new(lname, ldata)
+        lobj.location = loc
+        lobj.rotation_euler = rot
+        bpy.context.collection.objects.link(lobj)
+
+    cdata = bpy.data.cameras.new("Cam")
+    cdata.lens = 42.0
+    cobj = bpy.data.objects.new("Cam", cdata)
+    cobj.location = (0.0, 4.85, 1.75)
+    direction = Vector((0.0, 0.0, 0.96)) - cobj.location
+    cobj.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    bpy.context.collection.objects.link(cobj)
+
+    scene = bpy.context.scene
+    scene.camera = cobj
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 24
+    scene.render.resolution_x = 1280
+    scene.render.resolution_y = 720
+    scene.render.filepath = str(preview_path)
+    bpy.ops.render.render(write_still=True)
+
+
+def parse_flag_arg(argv: list[str], flag: str) -> Path | None:
     if "--" not in argv:
         return None
     rest = argv[argv.index("--") + 1 :]
-    if "--preview" in rest:
-        i = rest.index("--preview")
+    if flag in rest:
+        i = rest.index(flag)
         if i + 1 < len(rest):
             return Path(rest[i + 1])
     return None
@@ -822,7 +1111,8 @@ def parse_preview_arg(argv: list[str]) -> Path | None:
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    preview_path = parse_preview_arg(sys.argv)
+    preview_path = parse_flag_arg(sys.argv, "--preview")
+    knight_preview_path = parse_flag_arg(sys.argv, "--knight-preview")
 
     for name, builder in BUILDERS:
         clear_scene()
@@ -835,6 +1125,10 @@ def main() -> None:
     if preview_path is not None:
         render_preview(preview_path, {})
         print(f"Rendered preview {preview_path}")
+
+    if knight_preview_path is not None:
+        render_knight_preview(knight_preview_path)
+        print(f"Rendered knight preview {knight_preview_path}")
 
 
 if __name__ == "__main__":

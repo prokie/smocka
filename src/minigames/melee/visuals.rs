@@ -1,23 +1,24 @@
-//! Local-only 3D visuals and HUD for Medieval Melee: first-person camera, cursor grab, lighting,
-//! procedural weapons/shields/knights, flickering braziers, fire ring, spark/splinter bursts, and
-//! combat HUD.
+//! Local-only 3D visuals and HUD for Medieval Melee: third-person orbit camera, cursor grab,
+//! lighting, procedural/Blender weapons & shields, knights, flickering braziers, fire ring,
+//! spark/splinter bursts, and combat HUD.
 
 mod arena_mesh;
 mod effects;
 mod hud;
 mod knights;
-mod viewmodel;
 mod weapons;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
+use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId};
 
 use super::PHASE;
+use super::arena::MeleeLayer;
 use super::body::{Fighter, FighterState, Health, look_rotation};
-use super::config::{ARENA_HALF_X, ARENA_HALF_Z, EYE_HEIGHT, PLAYER_HEIGHT};
+use super::config::{ARENA_HALF_X, ARENA_HALF_Z};
 use super::melee_input::{LookAngles, MeleeInput};
 use super::sounds::MeleeSoundsPlugin;
 use super::spectate::Watched;
@@ -31,7 +32,6 @@ use arena_mesh::ArenaVisualsPlugin;
 use effects::EffectsPlugin;
 use hud::HudPlugin;
 use knights::KnightsPlugin;
-use viewmodel::ViewModelPlugin;
 
 const SKY_COLOR: Color = Color::srgb(0.42, 0.36, 0.34);
 const HAZE_COLOR: Color = Color::srgb(0.55, 0.45, 0.38);
@@ -46,7 +46,11 @@ const GLOW: Glow = Glow {
     strength: 0.45,
 };
 const SHAKE_ANGLE: f32 = 3.0_f32.to_radians();
-const EYE_OFFSET_Y: f32 = EYE_HEIGHT - PLAYER_HEIGHT * 0.5;
+const CAMERA_PIVOT_Y: f32 = 0.72;
+const CAMERA_DISTANCE: f32 = 4.6;
+const CAMERA_SHOULDER_X: f32 = 0.35;
+const CAMERA_WALL_MARGIN: f32 = 0.35;
+const CAMERA_MIN_DISTANCE: f32 = 0.85;
 const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X + 2.0, 8.5, -ARENA_HALF_Z + 2.0);
 
 /// Local-only visuals, sound and HUD for Medieval Melee.
@@ -58,7 +62,6 @@ impl Plugin for MeleeVisualsPlugin {
             MeleeSoundsPlugin,
             ArenaVisualsPlugin,
             KnightsPlugin,
-            ViewModelPlugin,
             EffectsPlugin,
             HudPlugin,
         ));
@@ -82,37 +85,34 @@ fn spawn_camera(display: Option<Res<DisplaySettings>>, mut commands: Commands) {
     let fov = display
         .map_or(DisplaySettings::default().fov_degrees, |d| d.fov_degrees)
         .clamp(60, 110);
-    let cam = commands
-        .spawn((
-            gameplay_camera_3d(PHASE),
-            ShakyCamera::turning(SHAKE_ANGLE),
-            GLOW,
-            Projection::Perspective(PerspectiveProjection {
-                fov: (fov as f32).to_radians(),
-                near: 0.05,
-                ..default()
-            }),
-            Camera {
-                clear_color: ClearColorConfig::Custom(SKY_COLOR),
-                ..default()
+    commands.spawn((
+        gameplay_camera_3d(PHASE),
+        ShakyCamera::turning(SHAKE_ANGLE),
+        GLOW,
+        Projection::Perspective(PerspectiveProjection {
+            fov: (fov as f32).to_radians(),
+            near: 0.05,
+            ..default()
+        }),
+        Camera {
+            clear_color: ClearColorConfig::Custom(SKY_COLOR),
+            ..default()
+        },
+        DistanceFog {
+            color: HAZE_COLOR,
+            falloff: FogFalloff::Linear {
+                start: 22.0,
+                end: 78.0,
             },
-            DistanceFog {
-                color: HAZE_COLOR,
-                falloff: FogFalloff::Linear {
-                    start: 22.0,
-                    end: 78.0,
-                },
-                ..default()
-            },
-            AmbientLight {
-                color: Color::srgb(0.95, 0.88, 0.80),
-                brightness: AMBIENT_BRIGHTNESS,
-                ..default()
-            },
-            Transform::from_translation(WAITING_VIEW).looking_at(Vec3::ZERO, Vec3::Y),
-        ))
-        .id();
-    viewmodel::spawn_view_rig(&mut commands, cam);
+            ..default()
+        },
+        AmbientLight {
+            color: Color::srgb(0.95, 0.88, 0.80),
+            brightness: AMBIENT_BRIGHTNESS,
+            ..default()
+        },
+        Transform::from_translation(WAITING_VIEW).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
     commands.spawn((
         sunlight(
             SUN_COLOR,
@@ -146,27 +146,33 @@ fn apply_camera_fov(
 }
 
 fn update_cursor_grab(
+    mut window: Option<Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>>,
     overlays: Query<(), MenuOverlay>,
-    mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    own_player: Query<&Health, With<InputMarker<MeleeInput>>>,
 ) {
-    let want_grab = overlays.is_empty();
-    for mut opts in &mut cursor {
-        let target_mode = if want_grab {
-            CursorGrabMode::Locked
-        } else {
-            CursorGrabMode::None
-        };
-        if opts.grab_mode != target_mode {
-            opts.grab_mode = target_mode;
-            opts.visible = !want_grab;
-        }
+    let Some((window, cursor)) = window.as_deref_mut() else {
+        return;
+    };
+    let should_grab =
+        window.focused && overlays.is_empty() && own_player.iter().any(|h| h.is_alive());
+    let target_mode = if should_grab {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
+    let target_visible = !should_grab;
+    if cursor.grab_mode != target_mode {
+        cursor.grab_mode = target_mode;
+    }
+    if cursor.visible != target_visible {
+        cursor.visible = target_visible;
     }
 }
 
-fn release_cursor(mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>) {
-    for mut opts in &mut cursor {
-        opts.grab_mode = CursorGrabMode::None;
-        opts.visible = true;
+fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWindow>>>) {
+    if let Some(ref mut cursor) = cursor {
+        cursor.grab_mode = CursorGrabMode::None;
+        cursor.visible = true;
     }
 }
 
@@ -178,9 +184,27 @@ type CameraFighterRow<'w> = (
     Has<InputMarker<MeleeInput>>,
 );
 
+fn third_person_camera_pose(
+    fighter_pos: Vec3,
+    yaw: f32,
+    pitch: f32,
+    hit_distance: Option<f32>,
+) -> (Vec3, Quat) {
+    let rot = look_rotation(yaw, pitch);
+    let pivot = fighter_pos + Vec3::Y * CAMERA_PIVOT_Y;
+    let offset = rot * Vec3::new(CAMERA_SHOULDER_X, 0.0, CAMERA_DISTANCE);
+    let desired_len = offset.length();
+    let len = hit_distance.map_or(desired_len, |d| {
+        (d - CAMERA_WALL_MARGIN).clamp(CAMERA_MIN_DISTANCE, desired_len)
+    });
+    let pos = pivot + (offset / desired_len) * len;
+    (pos, rot)
+}
+
 fn sync_camera(
     look: Res<LookAngles>,
     watched: Res<Watched>,
+    spatial_query: SpatialQuery,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<CameraFighterRow>,
     mut camera: Single<&mut Transform, (With<GameplayCamera>, Without<Fighter>)>,
@@ -196,11 +220,96 @@ fn sync_camera(
         .iter()
         .find(|(f, _, h, _, own)| h.is_alive() && watched.sees_through(f, *own, own_alive))
     {
-        camera.translation = tf.translation + Vec3::Y * EYE_OFFSET_Y;
-        camera.rotation = if own_alive && look.initialized {
-            look.rotation()
+        let (yaw, pitch) = if own_alive && look.initialized {
+            (look.yaw, look.pitch)
         } else {
-            look_rotation(state.yaw, state.pitch)
+            (state.yaw, state.pitch)
         };
+        let rot = look_rotation(yaw, pitch);
+        let pivot = tf.translation + Vec3::Y * CAMERA_PIVOT_Y;
+        let offset = rot * Vec3::new(CAMERA_SHOULDER_X, 0.0, CAMERA_DISTANCE);
+        let max_dist = offset.length();
+        let hit_distance = Dir3::new(offset / max_dist).ok().and_then(|dir| {
+            let filter = SpatialQueryFilter::from_mask(MeleeLayer::Arena);
+            spatial_query
+                .cast_ray(pivot, dir, max_dist, true, &filter)
+                .map(|hit| hit.distance)
+        });
+        let (pos, rot) = third_person_camera_pose(tf.translation, yaw, pitch, hit_distance);
+        camera.translation = pos;
+        camera.rotation = rot;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn third_person_camera_orbits_and_clamps_to_walls() {
+        let fighter = Vec3::new(0.0, 0.9, 0.0);
+        let pitch = -16.0_f32.to_radians();
+        let (pos, _) = third_person_camera_pose(fighter, 0.0, pitch, None);
+        let pivot = fighter + Vec3::Y * CAMERA_PIVOT_Y;
+
+        assert!(pos.z > fighter.z + 3.5, "expected camera behind fighter");
+        assert!(pos.x > fighter.x, "expected slight right-shoulder offset");
+        assert!(pos.y > pivot.y, "negative pitch should elevate camera");
+
+        // Wall hit pulls the camera forward by CAMERA_WALL_MARGIN.
+        let (clamped, _) = third_person_camera_pose(fighter, 0.0, pitch, Some(2.0));
+        let clamped_dist = (clamped - pivot).length();
+        assert!((clamped_dist - (2.0 - CAMERA_WALL_MARGIN)).abs() < 1e-4);
+
+        // Very close wall still respects CAMERA_MIN_DISTANCE.
+        let (min_clamped, _) = third_person_camera_pose(fighter, 0.0, pitch, Some(0.2));
+        let min_dist = (min_clamped - pivot).length();
+        assert!((min_dist - CAMERA_MIN_DISTANCE).abs() < 1e-4);
+    }
+
+    fn run_grab(focused: bool, fighter_health: Option<Health>) -> CursorOptions {
+        let mut world = World::new();
+        let win = world
+            .spawn((
+                Window {
+                    focused,
+                    ..default()
+                },
+                CursorOptions::default(),
+                PrimaryWindow,
+            ))
+            .id();
+        if let Some(health) = fighter_health {
+            world.spawn((health, InputMarker::<MeleeInput>::default()));
+        }
+        let mut schedule = Schedule::default();
+        schedule.add_systems(update_cursor_grab);
+        schedule.run(&mut world);
+        world.get::<CursorOptions>(win).unwrap().clone()
+    }
+
+    #[test]
+    fn grabs_cursor_only_when_focused_and_alive() {
+        let grabbed = run_grab(true, Some(Health::full(100)));
+        assert_eq!(grabbed.grab_mode, CursorGrabMode::Locked);
+        assert!(!grabbed.visible);
+
+        let unfocused = run_grab(false, Some(Health::full(100)));
+        assert_eq!(unfocused.grab_mode, CursorGrabMode::None);
+        assert!(unfocused.visible);
+
+        let eliminated = run_grab(
+            true,
+            Some(Health {
+                remaining: 0,
+                max: 100,
+            }),
+        );
+        assert_eq!(eliminated.grab_mode, CursorGrabMode::None);
+        assert!(eliminated.visible);
+
+        let no_fighter = run_grab(true, None);
+        assert_eq!(no_fighter.grab_mode, CursorGrabMode::None);
+        assert!(no_fighter.visible);
     }
 }

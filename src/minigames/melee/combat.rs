@@ -371,7 +371,10 @@ fn resolve_melee_hits(
         resolved.0 = Some(swing_start);
 
         let eye = eye_position(attacker.pos);
-        let dir = look_direction(attacker.state.yaw, attacker.state.pitch);
+        // Aim strikes horizontally at chest height so orbiting the third-person camera down never
+        // makes narrow attacks (like the spear) whiff into the floor.
+        let attack_origin = attacker.pos + Vec3::Y * 0.25;
+        let dir = look_direction(attacker.state.yaw, 0.0);
 
         for defender in &snapshots {
             if defender.entity == attacker.entity || !defender.alive {
@@ -381,7 +384,7 @@ fn resolve_melee_hits(
                 continue;
             }
             let Some(hit_point) = in_melee_cone(
-                eye,
+                attack_origin,
                 dir,
                 defender.pos,
                 stats.reach,
@@ -507,7 +510,7 @@ mod tests {
     use bevy::math::Vec3;
 
     use super::{HitKind, evaluate_strike, guard_covers_attack, in_melee_cone};
-    use crate::minigames::melee::body::Gear;
+    use crate::minigames::melee::body::{Gear, look_direction};
     use crate::minigames::melee::loadout::{Loadout, ShieldKind, WeaponKind};
 
     #[test]
@@ -582,5 +585,24 @@ mod tests {
         assert_eq!(broken.kind, HitKind::ShieldBroken);
         assert!(broken.shield_broken);
         assert!(broken.hp_damage > 0);
+    }
+
+    #[test]
+    fn horizontal_strike_cone_hits_flat_and_ramp_targets() {
+        let spear = WeaponKind::Spear.stats();
+        let origin = Vec3::new(0.0, 0.9, 0.0) + Vec3::Y * 0.25;
+        let dir = look_direction(0.0, 0.0);
+
+        // Close-range target on flat ground is hit even with Spear's narrow cone.
+        let close = Vec3::new(0.0, 0.9, -1.2);
+        assert!(
+            in_melee_cone(origin, dir, close, spear.reach, spear.cone_half_angle_deg).is_some()
+        );
+
+        // Target slightly up a ramp stays inside the cone.
+        let on_ramp = Vec3::new(0.0, 1.45, -2.0);
+        assert!(
+            in_melee_cone(origin, dir, on_ramp, spear.reach, spear.cone_half_angle_deg).is_some()
+        );
     }
 }

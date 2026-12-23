@@ -1,5 +1,5 @@
-//! Procedural 3D medieval weapon and shield [`Model`] builders shared by first-person viewmodels,
-//! third-person knights, and arena weapon racks, plus optional Blender `.glb` asset paths.
+//! Procedural 3D medieval weapon and shield [`Model`] builders shared by third-person knights and
+//! arena weapon racks, plus optional Blender `.glb` asset paths.
 //!
 //! Dropping a `.glb` at any of the paths below automatically overrides the procedural fallback
 //! (hot-reloaded in dev builds, embedded in release builds by `build.rs`):
@@ -16,6 +16,8 @@
 //!   - `assets/minigames/melee/tower_shield.glb`
 //! - Knight torso/helm (`+Y` up, capsule centre at `(0, 0, 0)`, front facing `-Z`):
 //!   - `assets/minigames/melee/knight.glb`
+//! - Knight leg (`+Y` up, hip pivot at `(0, 0, 0)`, boot sole at `y = -0.72`, toe facing `-Z`):
+//!   - `assets/minigames/melee/knight_leg.glb`
 //!
 //! Name any tintable material `TeamColor` (or `TeamColor.001`) in Blender to have it tinted with
 //! the owning player's or team's colour on spawn.
@@ -29,6 +31,9 @@ use crate::minigames::model::{Model, Rounded};
 
 /// Optional `.glb` override for third-person knight bodies.
 pub(super) const KNIGHT_GLB_PATH: &str = "minigames/melee/knight.glb";
+
+/// Optional `.glb` override for third-person knight legs (hip pivot at origin).
+pub(super) const KNIGHT_LEG_GLB_PATH: &str = "minigames/melee/knight_leg.glb";
 
 /// Optional `.glb` override path under `assets/` for `weapon`.
 pub(super) const fn weapon_glb_path(weapon: WeaponKind) -> &'static str {

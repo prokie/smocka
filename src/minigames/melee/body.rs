@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::arena::{ArenaId, MeleeLayer};
 use super::config::{
-    EYE_HEIGHT, FALL_RESCUE_Y, MAX_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
-    health_from_setting,
+    DEFAULT_PITCH, EYE_HEIGHT, FALL_RESCUE_Y, MAX_PITCH, MIN_PITCH, PLAYER_CAPSULE_LENGTH,
+    PLAYER_HEIGHT, PLAYER_RADIUS, health_from_setting,
 };
 use super::loadout::{
     Loadout, MeleeMode, PlayerMeleeLoadout, PlayerMeleeTeam, ShieldKind, Team, WeaponKind,
@@ -100,7 +100,7 @@ impl FighterState {
         };
         Self {
             yaw,
-            pitch: 0.0,
+            pitch: DEFAULT_PITCH,
             grounded: true,
             knockback: Vec3::ZERO,
             life: 0,
@@ -195,9 +195,9 @@ pub fn normalize_angle(angle: f32) -> f32 {
     wrapped
 }
 
-/// Clamp vertical look pitch into `[-MAX_PITCH, MAX_PITCH]`.
+/// Clamp vertical look pitch into `[MIN_PITCH, MAX_PITCH]`.
 pub fn clamp_pitch(pitch: f32) -> f32 {
-    pitch.clamp(-MAX_PITCH, MAX_PITCH)
+    pitch.clamp(MIN_PITCH, MAX_PITCH)
 }
 
 /// Shortest-arc angular lerp between two yaw angles.

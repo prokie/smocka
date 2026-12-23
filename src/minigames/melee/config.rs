@@ -41,8 +41,12 @@ pub const RAMP_SNAP_DISTANCE: f32 = 0.45;
 /// Exponential decay rate of horizontal knockback velocity (per second).
 pub const KNOCKBACK_DECAY: f32 = 12.0;
 
-/// Maximum vertical look pitch (radians).
-pub const MAX_PITCH: f32 = 85.0_f32.to_radians();
+/// Lowest vertical look pitch (radians): steep downward third-person orbit.
+pub const MIN_PITCH: f32 = -55.0_f32.to_radians();
+/// Highest vertical look pitch (radians): prevents camera diving below the floor.
+pub const MAX_PITCH: f32 = 22.0_f32.to_radians();
+/// Default behind-the-back elevated camera pitch (radians).
+pub const DEFAULT_PITCH: f32 = -16.0_f32.to_radians();
 /// Mouse look radians per logical pixel at 100% sensitivity.
 pub const MOUSE_SENSITIVITY: f32 = 0.0024;
 /// Gamepad right-stick look speed in radians per second at 100% sensitivity.
