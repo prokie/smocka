@@ -97,3 +97,60 @@ fn host_drops_client_that_vanishes() {
         "host's own client should stay connected"
     );
 }
+
+#[test]
+fn lan_discovery_finds_host_and_joins_without_relay() {
+    use smocka::network::{LanDiscoveryConfig, LanGames, LanHostBeacon, RelayConfig};
+    use smocka::profile::LocalProfile;
+
+    let mut host = TestApp::new();
+    host.0
+        .world_mut()
+        .insert_resource(LocalProfile { name: "Ada".into() });
+    host.0.world_mut().insert_resource(RelayConfig::disabled());
+    host.0
+        .world_mut()
+        .insert_resource(LanDiscoveryConfig::loopback_host());
+    host.start_hosting();
+    let game_addr = host.host_addr();
+
+    update_until(&mut [&mut host], |apps| {
+        apps[0].connected_clients() == 1
+            && apps[0].0.world().get_resource::<LanHostBeacon>().is_some()
+    });
+    let discovery_port = host
+        .0
+        .world()
+        .resource::<LanHostBeacon>()
+        .local_port()
+        .expect("beacon should be bound");
+
+    let mut client = TestApp::new();
+    client
+        .0
+        .world_mut()
+        .insert_resource(LocalProfile { name: "Bo".into() });
+    client
+        .0
+        .world_mut()
+        .insert_resource(LanDiscoveryConfig::loopback_client(discovery_port));
+
+    update_until(&mut [&mut host, &mut client], |apps| {
+        !apps[1].0.world().resource::<LanGames>().games().is_empty()
+    });
+    let discovered = client.0.world().resource::<LanGames>().games()[0].clone();
+    assert_eq!(discovered.host_name, "Ada");
+    assert_eq!(discovered.player_count, 1);
+    assert!(!discovered.in_game);
+    assert_eq!(discovered.addr.port(), game_addr.port());
+
+    client.start_joining(discovered.addr);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps[0].players() == 2 && apps[1].players() == 2
+    });
+
+    host.leave();
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps[0].0.world().get_resource::<LanHostBeacon>().is_none()
+    });
+}

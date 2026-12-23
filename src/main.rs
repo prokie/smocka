@@ -14,8 +14,8 @@ use smocka::config::network::{DEFAULT_RELAY_ADDR, HOST_ADDR, SERVER_ADDR};
 use smocka::display::DisplaySettings;
 use smocka::menu::MenuPlugin;
 use smocka::network::{
-    HostSession, JoinRoomSession, JoinSession, JoinTarget, LagPreset, RelayConfig, SimulatedLag,
-    parse_join_target,
+    HostSession, JoinRoomSession, JoinSession, JoinTarget, LagPreset, LanDiscoveryConfig,
+    RelayConfig, SimulatedLag, parse_join_target,
 };
 use smocka::profile::{LastAddress, LocalProfile, clean_name};
 use smocka::{SmockaPlugin, camera, display, minigames, sound, window_icon};
@@ -170,6 +170,7 @@ fn main() {
     let relay_config = RelayConfig::from_endpoint(&relay_spec);
     info!("Relay endpoint: {}", relay_config.describe());
     app.insert_resource(relay_config);
+    app.insert_resource(LanDiscoveryConfig::enabled());
 
     if let Some(lag) = lag {
         info!("Lag is on (--lag={lag}): sessions will be slower than this network is");

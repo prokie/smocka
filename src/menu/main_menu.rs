@@ -3,19 +3,24 @@
 
 use bevy::app::OnAppExitSystems;
 use bevy::ecs::error::warn;
+use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{AutoFocus, InputFocus};
+use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::InteractionDisabled;
+use bevy::ui_widgets::Button;
 
 use super::MenuButton;
 use super::widgets::{
-    ERROR_COLOR, HINT_COLOR, corner_button, label, menu_button, screen, status_line, text_field,
-    update_menu_button,
+    BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, corner_button, label, menu_button, screen, status_line,
+    text_field, update_menu_button,
 };
 use crate::app_state::{AppState, CONNECT_FAILED_MESSAGE, SessionEndReason};
 use crate::config::network::VERSION;
-use crate::network::{JoinRoomSession, JoinSession, JoinTarget, parse_join_target};
+use crate::network::{
+    DiscoveredLanGame, JoinRoomSession, JoinSession, JoinTarget, LanGames, parse_join_target,
+};
 use crate::profile::{LastAddress, LocalProfile, MAX_NAME_CHARS, clean_name};
 use crate::updater::{self, UpdateSettings, UpdateState};
 
@@ -45,6 +50,7 @@ impl Plugin for MainMenuPlugin {
                 (
                     join_on_enter.run_if(address_input_focused),
                     show_session_end_reason,
+                    sync_lan_games_ui,
                     sync_update_ui,
                     follow_name_input,
                 )
@@ -91,6 +97,14 @@ pub struct UpdateButton;
 /// Bottom-right toggle controlling whether the game checks GitHub for updates on launch.
 #[derive(Component)]
 pub struct UpdateCheckToggle;
+
+/// Section holding discovered LAN games on the main menu (hidden when none are found).
+#[derive(Component)]
+pub struct LanGamesSection;
+
+/// Column holding one clickable [`MenuButton::JoinLan`] button per discovered LAN host.
+#[derive(Component)]
+pub struct LanGamesList;
 
 /// Fixed width for [`UpdateCheckToggle`] so toggling `"On"` / `"Off"` never shifts it.
 const UPDATE_TOGGLE_WIDTH: f32 = 200.0;
@@ -177,6 +191,28 @@ pub(super) fn spawn_main_menu(
                 menu_button(MenuButton::Join, "Join"),
             ],
         ));
+        screen.spawn((
+            LanGamesSection,
+            Node {
+                display: Display::None,
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(8),
+                ..default()
+            },
+            children![
+                label("LAN games", 16.0, HINT_COLOR),
+                (
+                    LanGamesList,
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: px(8),
+                        ..default()
+                    },
+                ),
+            ],
+        ));
         screen.spawn(menu_button(MenuButton::Controls, "Controls"));
         screen.spawn(menu_button(MenuButton::Display, "Display"));
         screen.spawn(menu_button(MenuButton::Sound, "Sound"));
@@ -222,6 +258,76 @@ pub fn main_menu_message(reason: Option<&str>, update: &UpdateState) -> String {
         );
     }
     reason.unwrap_or_default().to_string()
+}
+
+/// Button caption for one discovered LAN host: `"Ada · 1 player · Lobby"` or
+/// `"Ada · 3 players · In game"`.
+pub fn lan_game_label(game: &DiscoveredLanGame) -> String {
+    let players = if game.player_count == 1 {
+        "1 player".to_string()
+    } else {
+        format!("{} players", game.player_count)
+    };
+    let status = if game.in_game { "In game" } else { "Lobby" };
+    format!("{} · {players} · {status}", game.host_name)
+}
+
+/// Show the LAN games list whenever hosts are discovered on the local network.
+pub(super) fn sync_lan_games_ui(
+    lan_games: Option<Res<LanGames>>,
+    mut sections: Query<&mut Node, With<LanGamesSection>>,
+    lists: Query<(Entity, Option<&Children>), With<LanGamesList>>,
+    mut last_shown: Local<Vec<DiscoveredLanGame>>,
+    mut commands: Commands,
+) {
+    let games: &[DiscoveredLanGame] = lan_games.as_deref().map_or(&[], LanGames::games);
+    let display = if games.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    for mut node in &mut sections {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+    let Ok((list_entity, children)) = lists.single() else {
+        return;
+    };
+    let empty_children = children.is_none_or(|c| c.is_empty());
+    if games.is_empty() {
+        if !empty_children {
+            commands.entity(list_entity).despawn_children();
+        }
+        last_shown.clear();
+        return;
+    }
+    if *last_shown == games && !empty_children {
+        return;
+    }
+    *last_shown = games.to_vec();
+    commands.entity(list_entity).despawn_children();
+    commands.entity(list_entity).with_children(|list| {
+        for game in games {
+            list.spawn((
+                MenuButton::JoinLan(game.addr),
+                Button,
+                Hovered::default(),
+                TabIndex(0),
+                Node {
+                    width: px(360.0),
+                    height: px(40.0),
+                    padding: UiRect::horizontal(px(12.0)),
+                    justify_content: JustifyContent::Center,
+                    align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(px(6)),
+                    ..default()
+                },
+                BackgroundColor(BUTTON_COLOR),
+                children![label(lan_game_label(game), 18.0, Color::WHITE)],
+            ));
+        }
+    });
 }
 
 /// Keep the main menu's update button and corner toggle in sync with [`UpdateState`] and
@@ -519,5 +625,91 @@ mod tests {
         );
         assert_eq!(update_check_toggle_label(true), "Update check: On");
         assert_eq!(update_check_toggle_label(false), "Update check: Off");
+    }
+
+    #[test]
+    fn lan_games_section_hides_when_empty_and_lists_discovered_hosts() {
+        use super::{LanGamesList, LanGamesSection, lan_game_label, sync_lan_games_ui};
+        use crate::menu::MenuButton;
+        use crate::network::{DiscoveredLanGame, LanGames};
+
+        let mut app = App::new();
+        app.init_resource::<LanGames>();
+        app.add_systems(Update, sync_lan_games_ui);
+
+        let section = app
+            .world_mut()
+            .spawn((
+                LanGamesSection,
+                Node {
+                    display: Display::None,
+                    ..default()
+                },
+            ))
+            .id();
+        let list = app.world_mut().spawn(LanGamesList).id();
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(section).unwrap().display,
+            Display::None
+        );
+        assert!(app.world().get::<Children>(list).is_none());
+
+        let addr1 = "192.168.1.10:5000".parse().unwrap();
+        let addr2 = "192.168.1.20:5000".parse().unwrap();
+        let games = vec![
+            DiscoveredLanGame {
+                addr: addr1,
+                host_name: "Ada".into(),
+                player_count: 1,
+                in_game: false,
+            },
+            DiscoveredLanGame {
+                addr: addr2,
+                host_name: "Bo".into(),
+                player_count: 3,
+                in_game: true,
+            },
+        ];
+        assert_eq!(lan_game_label(&games[0]), "Ada · 1 player · Lobby");
+        assert_eq!(lan_game_label(&games[1]), "Bo · 3 players · In game");
+
+        app.world_mut()
+            .resource_mut::<LanGames>()
+            .set_games_for_test(games);
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(section).unwrap().display,
+            Display::Flex
+        );
+        let buttons: Vec<MenuButton> = app
+            .world()
+            .get::<Children>(list)
+            .unwrap()
+            .iter()
+            .map(|child| *app.world().get::<MenuButton>(child).unwrap())
+            .collect();
+        assert_eq!(
+            buttons,
+            [MenuButton::JoinLan(addr1), MenuButton::JoinLan(addr2)]
+        );
+
+        // Re-entering the main menu spawns a fresh empty list; it must still populate even when
+        // the discovered host list is unchanged.
+        app.world_mut().despawn(list);
+        let fresh_list = app.world_mut().spawn(LanGamesList).id();
+        app.update();
+        assert_eq!(app.world().get::<Children>(fresh_list).unwrap().len(), 2);
+
+        // Clearing LAN games hides the section and clears the list.
+        app.world_mut()
+            .resource_mut::<LanGames>()
+            .set_games_for_test(Vec::new());
+        app.update();
+        assert_eq!(
+            app.world().get::<Node>(section).unwrap().display,
+            Display::None
+        );
+        assert!(app.world().get::<Children>(fresh_list).is_none());
     }
 }

@@ -31,6 +31,8 @@ pub type MenuOverlay = Or<(
     With<minigame_settings::MinigameSettingsScreen>,
 )>;
 
+use std::net::SocketAddr;
+
 use bevy::clipboard::Clipboard;
 use bevy::ecs::error::warn;
 use bevy::ecs::system::SystemParam;
@@ -56,7 +58,7 @@ use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
 use crate::minigames::settings::{ChangeSetting, SettingId};
 use crate::minigames::shooter3d::team::PickShooter3dTeam;
 use crate::minigames::shootout::team::{PickShootoutTeam, TeamPick};
-use crate::network::{HostSession, LeaveSession, close_session};
+use crate::network::{HostSession, JoinSession, LeaveSession, close_session};
 use crate::party::{ChangeRounds, StartParty};
 use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
@@ -76,6 +78,8 @@ const UI_FONT: &[u8] = include_bytes!(concat!(
 pub enum MenuButton {
     Host,
     Join,
+    /// Join a game discovered on the local network.
+    JoinLan(SocketAddr),
     Quit,
     Cancel,
     /// Host only: open the pre-game setup screen for a minigame from the lobby.
@@ -328,6 +332,9 @@ fn on_menu_button(
         }
         MenuButton::Quit => {
             commands.write_message(AppExit::Success);
+        }
+        MenuButton::JoinLan(addr) => {
+            commands.queue_handled(JoinSession { addr: *addr }, warn);
         }
         MenuButton::Cancel => commands.queue(LeaveSession),
         MenuButton::OpenSetup(game) => commands.queue(OpenMinigameSetup(*game)),

@@ -1,10 +1,12 @@
 mod client;
 mod lag;
+mod lan;
 mod relay;
 mod server;
 mod transport;
 
 pub use lag::{LagPreset, SimulatedLag};
+pub use lan::{DiscoveredLanGame, LanDiscoveryConfig, LanGames, LanHostBeacon};
 pub use relay::{RelayConfig, RelayRoomStatus, RoomCode, SessionRoomCode};
 pub use transport::{HostSession, JoinRoomSession, JoinSession, LeaveSession, close_session};
 
@@ -28,6 +30,7 @@ impl Plugin for NetworkPlugin {
             server::ServerPlugin,
             client::ClientPlugin,
             relay::RelayPlugin,
+            lan::LanDiscoveryPlugin,
         ));
 
         app.insert_resource(ReplicationMetadata::new(SEND_INTERVAL));

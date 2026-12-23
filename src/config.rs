@@ -11,6 +11,8 @@ pub mod network {
 
     /// UDP port the host listens on, and the port joiners use if they don't give one.
     pub const SERVER_PORT: u16 = 5000;
+    /// UDP port hosts listen on for LAN discovery probes (and clients probe on the local network).
+    pub const LAN_DISCOVERY_PORT: u16 = 5001;
     /// Where the host listens: every network interface, so players on the same network can join.
     pub const HOST_ADDR: SocketAddr =
         SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, SERVER_PORT));
