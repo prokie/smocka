@@ -19,6 +19,7 @@ mod tiles;
 use std::f32::consts::FRAC_PI_4;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
+use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -26,6 +27,7 @@ use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
 use super::PHASE;
+use super::arena::ShooterLayer;
 use super::body::{Health, RespawnAt, Shooter, ShooterState, SpawnShield, look_rotation};
 use super::config::{ARENA_HALF_X, ARENA_HALF_Z, EYE_HEIGHT, MAX_HEALTH, PLAYER_HEIGHT};
 use super::round::{RoundClock, Scoreboard, shooter3d_placements, team_shooter3d_placements};
@@ -912,13 +914,31 @@ fn attach_name_tags(
     }
 }
 
+/// Whether `from` (the camera) has an unobstructed line of sight to a player centred at
+/// `target_center` — checking both eye level and chest centre against static arena geometry so
+/// cover blocks hide tags while peeking over low walls or under overhangs still shows them.
+fn has_line_of_sight(spatial_query: &SpatialQuery, from: Vec3, target_center: Vec3) -> bool {
+    let arena_filter = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
+    [target_center + Vec3::Y * EYE_OFFSET_Y, target_center]
+        .into_iter()
+        .any(|point| {
+            let Ok((dir, dist)) = Dir3::new_and_length(point - from) else {
+                return true;
+            };
+            spatial_query
+                .cast_ray(from, dir, dist, true, &arena_filter)
+                .is_none()
+        })
+}
+
 /// Project each alive opponent's head position into screen coordinates for its floating
-/// [`NameTag`], hiding it when knocked out, behind the camera, or being watched through, and
-/// despawning it once the opponent leaves.
+/// [`NameTag`], hiding it when knocked out, behind the camera, occluded by arena geometry, or
+/// being watched through, and despawning it once the opponent leaves.
 fn update_name_tags(
     mut commands: Commands,
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
     watched: Res<Watched>,
+    spatial_query: SpatialQuery,
     targets: Query<(&GlobalTransform, &Health, &Shooter)>,
     mut tags: Query<(Entity, &NameTag, &mut Node, &mut Visibility)>,
 ) {
@@ -926,16 +946,21 @@ fn update_name_tags(
         return;
     };
     let (camera, camera_transform) = *camera;
+    let camera_pos = camera_transform.translation();
     for (tag_entity, tag, mut node, mut visibility) in &mut tags {
         let Ok((target_transform, health, shooter)) = targets.get(tag.target) else {
             commands.entity(tag_entity).despawn();
             continue;
         };
-        if !health.is_alive() || watched.sees_through(shooter, false) {
+        let target_center = target_transform.translation();
+        if !health.is_alive()
+            || watched.sees_through(shooter, false)
+            || !has_line_of_sight(&spatial_query, camera_pos, target_center)
+        {
             *visibility = Visibility::Hidden;
             continue;
         }
-        let head = target_transform.translation() + Vec3::Y * NAME_TAG_HEIGHT;
+        let head = target_center + Vec3::Y * NAME_TAG_HEIGHT;
         match camera.world_to_viewport(camera_transform, head) {
             Ok(screen_pos) => {
                 node.left = px(screen_pos.x - 32.0);
@@ -1184,6 +1209,63 @@ mod tests {
             app.world().get::<Children>(rematch_rows).unwrap().len(),
             1,
             "rematch scoreboard must populate even with identical initial scores"
+        );
+    }
+
+    #[test]
+    fn name_tag_line_of_sight_is_blocked_by_cover_and_clear_in_the_open() {
+        use avian3d::prelude::{Physics, PhysicsTime, SpatialQuery};
+        use bevy::ecs::system::SystemState;
+
+        use super::has_line_of_sight;
+        use crate::minigames::shooter3d::arena::{COURTYARD, spawn_layout_colliders};
+        use crate::minigames::shooter3d::body::{body_center_from_feet, eye_position};
+        use crate::network::NetworkPlugin;
+        use crate::physics::PhysicsPlugin;
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            NetworkPlugin,
+            PhysicsPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        app.world_mut().resource_mut::<Time<Physics>>().unpause();
+        spawn_layout_colliders(&mut app.world_mut().commands(), &COURTYARD);
+        app.update();
+        app.world_mut().run_schedule(FixedPostUpdate);
+
+        let mut sys = SystemState::<SpatialQuery>::new(app.world_mut());
+        let query = sys.get(app.world()).unwrap();
+
+        // Central 2.2 m cover block sits at x in [-1.5, 1.5], z in [-2.5, 2.5].
+        let cam = eye_position(body_center_from_feet(Vec3::new(-4.0, 0.0, 0.0)));
+        assert!(
+            !has_line_of_sight(&query, cam, body_center_from_feet(Vec3::new(4.0, 0.0, 0.0))),
+            "central cover block must hide name tag"
+        );
+
+        // Quadrant 1.8 m cover block sits at x in [-7.0, -4.0], z in [-8.5, -6.5].
+        let cam_near_quad = eye_position(body_center_from_feet(Vec3::new(-5.5, 0.0, -4.0)));
+        assert!(
+            !has_line_of_sight(
+                &query,
+                cam_near_quad,
+                body_center_from_feet(Vec3::new(-5.5, 0.0, -10.0))
+            ),
+            "1.8 m quadrant cover must hide name tag even though the tag floats above 1.8 m"
+        );
+
+        // Clear sightline down the west lane.
+        assert!(
+            has_line_of_sight(
+                &query,
+                cam,
+                body_center_from_feet(Vec3::new(-4.0, 0.0, -5.0))
+            ),
+            "unobstructed opponent must keep name tag visible"
         );
     }
 }
