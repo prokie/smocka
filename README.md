@@ -174,10 +174,12 @@ used by Shootout).
 
 ### Blender `.glb` models
 
-`src/minigames/gltf_models.rs` loads optional glTF Binary (`.glb`) models from `assets/` —
-hot-reloading in dev builds and embedded automatically into single-file releases — and falls back to
-procedural meshes whenever a file is missing. Any material named `TeamColor` (including numbered
-variants like `TeamColor.001`) is tinted to the owning player or team colour on spawn.
+`src/minigames/gltf_models.rs` loads glTF Binary (`.glb`) models from `assets/` —
+hot-reloading in dev builds and embedded automatically into single-file releases. At runtime,
+callers fall back to procedural meshes if a file is missing; this repository ships every referenced
+`.glb` under `assets/minigames/` and checks them with `every_glb_asset_exists_and_is_referenced`.
+Any material named `TeamColor` (including numbered variants like `TeamColor.001`) is tinted to the
+owning player or team colour on spawn.
 
 Skiing's slope props are the exception: there are thousands, so
 `src/minigames/skiing/visuals/props.rs` bakes them into the mountain's own meshes. Only their

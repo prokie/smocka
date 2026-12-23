@@ -1,10 +1,12 @@
-//! Optional Blender `.glb` model loading with seamless fallback to procedural [`Model`](super::model::Model)
+//! Blender `.glb` model loading with runtime fallback to procedural [`Model`](super::model::Model)
 //! meshes and automatic `TeamColor` material tinting.
 //!
 //! Any `.glb` placed under `assets/` is loaded from disk in dev builds (with hot-reload via
 //! `bevy/file_watcher`) and automatically embedded into single-file release builds by `build.rs`.
-//! If a `.glb` file isn't present yet, callers fall back to their procedural mesh so the game
-//! always runs cleanly.
+//! At runtime, if a `.glb` file is absent, callers fall back to their procedural mesh so the game
+//! always runs cleanly. In this repository, every referenced model is shipped under
+//! `assets/minigames/`, and `every_glb_asset_exists_and_is_referenced` verifies that code
+//! references and shipped files stay in sync.
 //!
 //! # Blender export conventions
 //! - Export format: **glTF Binary (`.glb`)**, `+Y Up`.

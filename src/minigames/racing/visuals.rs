@@ -10,6 +10,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, DisableReplicateHierarchy, LocalId};
 
@@ -27,7 +28,7 @@ use super::race::{RaceStatus, status_label};
 use super::skid_marks::SkidMarksPlugin;
 use super::sounds::RacingSoundsPlugin;
 use super::track::{Track, TrackId};
-use crate::minigames::gltf_models::{TeamColorTint, asset_exists, load_glb_scene};
+use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::lighting::brighter;
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
@@ -144,10 +145,15 @@ struct ProceduralCarAssets {
     taillight_mat: Handle<StandardMaterial>,
 }
 
+enum CarModel {
+    Glb(Handle<WorldAsset>),
+    Procedural(Box<ProceduralCarAssets>),
+}
+
 /// Shared meshes and materials for spawning 3D arcade race cars.
 #[derive(Resource)]
 struct RacingCarAssets {
-    fallback: Option<ProceduralCarAssets>,
+    model: CarModel,
     shadow: Handle<Mesh>,
     local_ring: Handle<Mesh>,
     shadow_mat: Handle<StandardMaterial>,
@@ -220,54 +226,58 @@ impl Plugin for RacingVisualsPlugin {
 
 fn load_car_assets(
     mut commands: Commands,
+    asset_server: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let fallback = (!asset_exists(CAR_GLB_PATH)).then(|| ProceduralCarAssets {
-        body: meshes.add(Cuboid::new(0.62, 0.14, 0.40)),
-        nose: meshes.add(Cuboid::new(0.22, 0.09, 0.34)),
-        stripe: meshes.add(Cuboid::new(0.76, 0.012, 0.09)),
-        canopy: meshes.add(Cuboid::new(0.32, 0.12, 0.28)),
-        spoiler_wing: meshes.add(Cuboid::new(0.11, 0.03, 0.44)),
-        spoiler_strut: meshes.add(Cuboid::new(0.05, 0.11, 0.035)),
-        wheel: meshes.add(Cylinder::new(0.095, 0.09).mesh().resolution(14)),
-        rim: meshes.add(Cylinder::new(0.05, 0.095).mesh().resolution(10)),
-        light: meshes.add(Cuboid::new(0.03, 0.045, 0.085)),
-        stripe_mat: materials.add(StandardMaterial {
-            base_color: Color::srgb(0.96, 0.96, 0.98),
-            perceptual_roughness: 0.35,
-            ..default()
-        }),
-        canopy_mat: materials.add(StandardMaterial {
-            base_color: CANOPY_COLOR,
-            metallic: 0.45,
-            perceptual_roughness: 0.18,
-            ..default()
-        }),
-        tire_mat: materials.add(StandardMaterial {
-            base_color: TIRE_COLOR,
-            perceptual_roughness: 0.92,
-            ..default()
-        }),
-        rim_mat: materials.add(StandardMaterial {
-            base_color: RIM_COLOR,
-            metallic: 0.65,
-            perceptual_roughness: 0.32,
-            ..default()
-        }),
-        headlight_mat: materials.add(StandardMaterial {
-            base_color: HEADLIGHT_COLOR,
-            unlit: true,
-            ..default()
-        }),
-        taillight_mat: materials.add(StandardMaterial {
-            base_color: brighter(TAILLIGHT_COLOR, TAILLIGHT_GLOW),
-            unlit: true,
-            ..default()
-        }),
-    });
+    let model = match load_glb_scene(&asset_server, CAR_GLB_PATH) {
+        Some(scene) => CarModel::Glb(scene),
+        None => CarModel::Procedural(Box::new(ProceduralCarAssets {
+            body: meshes.add(Cuboid::new(0.62, 0.14, 0.40)),
+            nose: meshes.add(Cuboid::new(0.22, 0.09, 0.34)),
+            stripe: meshes.add(Cuboid::new(0.76, 0.012, 0.09)),
+            canopy: meshes.add(Cuboid::new(0.32, 0.12, 0.28)),
+            spoiler_wing: meshes.add(Cuboid::new(0.11, 0.03, 0.44)),
+            spoiler_strut: meshes.add(Cuboid::new(0.05, 0.11, 0.035)),
+            wheel: meshes.add(Cylinder::new(0.095, 0.09).mesh().resolution(14)),
+            rim: meshes.add(Cylinder::new(0.05, 0.095).mesh().resolution(10)),
+            light: meshes.add(Cuboid::new(0.03, 0.045, 0.085)),
+            stripe_mat: materials.add(StandardMaterial {
+                base_color: Color::srgb(0.96, 0.96, 0.98),
+                perceptual_roughness: 0.35,
+                ..default()
+            }),
+            canopy_mat: materials.add(StandardMaterial {
+                base_color: CANOPY_COLOR,
+                metallic: 0.45,
+                perceptual_roughness: 0.18,
+                ..default()
+            }),
+            tire_mat: materials.add(StandardMaterial {
+                base_color: TIRE_COLOR,
+                perceptual_roughness: 0.92,
+                ..default()
+            }),
+            rim_mat: materials.add(StandardMaterial {
+                base_color: RIM_COLOR,
+                metallic: 0.65,
+                perceptual_roughness: 0.32,
+                ..default()
+            }),
+            headlight_mat: materials.add(StandardMaterial {
+                base_color: HEADLIGHT_COLOR,
+                unlit: true,
+                ..default()
+            }),
+            taillight_mat: materials.add(StandardMaterial {
+                base_color: brighter(TAILLIGHT_COLOR, TAILLIGHT_GLOW),
+                unlit: true,
+                ..default()
+            }),
+        })),
+    };
     commands.insert_resource(RacingCarAssets {
-        fallback,
+        model,
         shadow: meshes.add(Circle::new(0.45)),
         local_ring: meshes.add(Annulus::new(0.50, 0.58).mesh().resolution(48)),
         shadow_mat: materials.add(StandardMaterial {
@@ -740,7 +750,6 @@ fn spawn_scenery(
 fn attach_car_visuals(
     cars: Query<(Entity, &Car, &CarState), Without<CarVisual>>,
     assets: Option<Res<RacingCarAssets>>,
-    asset_server: Res<AssetServer>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
@@ -748,7 +757,6 @@ fn attach_car_visuals(
     let Some(assets) = assets else {
         return;
     };
-    let car_glb = load_glb_scene(&asset_server, CAR_GLB_PATH);
     let local_id = local_peer_id(&local_client);
 
     for (entity, car, state) in &cars {
@@ -761,93 +769,95 @@ fn attach_car_visuals(
             ))
             .id();
 
-        if let Some(scene) = &car_glb {
-            commands.entity(pivot).insert((
-                bevy::world_serialization::WorldAssetRoot(scene.clone()),
-                TeamColorTint::new(color),
-            ));
-        } else if let Some(fb) = &assets.fallback {
-            let hull_mat = materials.add(StandardMaterial {
-                base_color: color,
-                perceptual_roughness: 0.36,
-                metallic: 0.20,
-                ..default()
-            });
+        match &assets.model {
+            CarModel::Glb(scene) => {
+                commands
+                    .entity(pivot)
+                    .insert((WorldAssetRoot(scene.clone()), TeamColorTint::new(color)));
+            }
+            CarModel::Procedural(fb) => {
+                let hull_mat = materials.add(StandardMaterial {
+                    base_color: color,
+                    perceptual_roughness: 0.36,
+                    metallic: 0.20,
+                    ..default()
+                });
 
-            let mut add_part =
-                |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, transform: Transform| {
-                    commands.spawn((
-                        Mesh3d(mesh),
-                        MeshMaterial3d(mat),
-                        transform,
-                        ChildOf(pivot),
-                        DisableReplicateHierarchy,
-                    ));
-                };
+                let mut add_part =
+                    |mesh: Handle<Mesh>, mat: Handle<StandardMaterial>, transform: Transform| {
+                        commands.spawn((
+                            Mesh3d(mesh),
+                            MeshMaterial3d(mat),
+                            transform,
+                            ChildOf(pivot),
+                            DisableReplicateHierarchy,
+                        ));
+                    };
 
-            // Main chassis, tapered nose, center racing stripe, and cockpit canopy.
-            add_part(
-                fb.body.clone(),
-                hull_mat.clone(),
-                Transform::from_xyz(-0.04, 0.145, 0.0),
-            );
-            add_part(
-                fb.nose.clone(),
-                hull_mat.clone(),
-                Transform::from_xyz(0.30, 0.115, 0.0),
-            );
-            add_part(
-                fb.stripe.clone(),
-                fb.stripe_mat.clone(),
-                Transform::from_xyz(-0.01, 0.218, 0.0),
-            );
-            add_part(
-                fb.canopy.clone(),
-                fb.canopy_mat.clone(),
-                Transform::from_xyz(-0.05, 0.255, 0.0),
-            );
-
-            // Raised rear wing spoiler on twin struts.
-            add_part(
-                fb.spoiler_wing.clone(),
-                hull_mat,
-                Transform::from_xyz(-0.34, 0.30, 0.0),
-            );
-            for side in [-1.0_f32, 1.0] {
+                // Main chassis, tapered nose, center racing stripe, and cockpit canopy.
                 add_part(
-                    fb.spoiler_strut.clone(),
+                    fb.body.clone(),
+                    hull_mat.clone(),
+                    Transform::from_xyz(-0.04, 0.145, 0.0),
+                );
+                add_part(
+                    fb.nose.clone(),
+                    hull_mat.clone(),
+                    Transform::from_xyz(0.30, 0.115, 0.0),
+                );
+                add_part(
+                    fb.stripe.clone(),
+                    fb.stripe_mat.clone(),
+                    Transform::from_xyz(-0.01, 0.218, 0.0),
+                );
+                add_part(
+                    fb.canopy.clone(),
                     fb.canopy_mat.clone(),
-                    Transform::from_xyz(-0.33, 0.24, side * 0.14),
+                    Transform::from_xyz(-0.05, 0.255, 0.0),
                 );
-            }
 
-            // Four chunky rubber wheels with metallic hubs (axles along Z).
-            let wheel_rot = Quat::from_rotation_x(FRAC_PI_2);
-            for (wx, wz) in [(-0.21, -0.21), (0.21, -0.21), (-0.21, 0.21), (0.21, 0.21)] {
+                // Raised rear wing spoiler on twin struts.
                 add_part(
-                    fb.wheel.clone(),
-                    fb.tire_mat.clone(),
-                    Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
+                    fb.spoiler_wing.clone(),
+                    hull_mat,
+                    Transform::from_xyz(-0.34, 0.30, 0.0),
                 );
-                add_part(
-                    fb.rim.clone(),
-                    fb.rim_mat.clone(),
-                    Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
-                );
-            }
+                for side in [-1.0_f32, 1.0] {
+                    add_part(
+                        fb.spoiler_strut.clone(),
+                        fb.canopy_mat.clone(),
+                        Transform::from_xyz(-0.33, 0.24, side * 0.14),
+                    );
+                }
 
-            // Headlights (+X) and taillights (-X).
-            for side in [-1.0_f32, 1.0] {
-                add_part(
-                    fb.light.clone(),
-                    fb.headlight_mat.clone(),
-                    Transform::from_xyz(0.41, 0.125, side * 0.115),
-                );
-                add_part(
-                    fb.light.clone(),
-                    fb.taillight_mat.clone(),
-                    Transform::from_xyz(-0.355, 0.155, side * 0.13),
-                );
+                // Four chunky rubber wheels with metallic hubs (axles along Z).
+                let wheel_rot = Quat::from_rotation_x(FRAC_PI_2);
+                for (wx, wz) in [(-0.21, -0.21), (0.21, -0.21), (-0.21, 0.21), (0.21, 0.21)] {
+                    add_part(
+                        fb.wheel.clone(),
+                        fb.tire_mat.clone(),
+                        Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
+                    );
+                    add_part(
+                        fb.rim.clone(),
+                        fb.rim_mat.clone(),
+                        Transform::from_xyz(wx, 0.095, wz).with_rotation(wheel_rot),
+                    );
+                }
+
+                // Headlights (+X) and taillights (-X).
+                for side in [-1.0_f32, 1.0] {
+                    add_part(
+                        fb.light.clone(),
+                        fb.headlight_mat.clone(),
+                        Transform::from_xyz(0.41, 0.125, side * 0.115),
+                    );
+                    add_part(
+                        fb.light.clone(),
+                        fb.taillight_mat.clone(),
+                        Transform::from_xyz(-0.355, 0.155, side * 0.13),
+                    );
+                }
             }
         }
 

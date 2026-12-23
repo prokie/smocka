@@ -1,8 +1,11 @@
 //! Shootout team picker and Medieval Melee loadout + team pickers on the setup screen.
 
+use bevy::ecs::system::SystemParam;
+use bevy::input_focus::InputFocus;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
+use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::Button;
 use lightyear::prelude::*;
 
@@ -226,7 +229,7 @@ fn spawn_team_card_with(
             button,
             Button,
             Hovered::default(),
-            TabIndex(0),
+            InteractionDisabled,
             Node {
                 width: px(SETUP_THUMBNAIL_WIDTH),
                 height: px(TEAM_CARD_HEIGHT),
@@ -299,6 +302,50 @@ fn spawn_team_card_with(
     card
 }
 
+fn set_card_enabled(
+    entity: Entity,
+    enabled: bool,
+    has_tab: bool,
+    disabled: bool,
+    focus: Option<&mut InputFocus>,
+    commands: &mut Commands,
+) {
+    if enabled {
+        if !has_tab {
+            commands.entity(entity).insert(TabIndex(0));
+        }
+        if disabled {
+            commands.entity(entity).remove::<InteractionDisabled>();
+        }
+    } else {
+        if has_tab {
+            commands.entity(entity).remove::<TabIndex>();
+        }
+        if !disabled {
+            commands.entity(entity).insert(InteractionDisabled);
+        }
+        if let Some(focus) = focus
+            && focus.get() == Some(entity)
+        {
+            focus.clear();
+        }
+    }
+}
+
+type TeamCardRow<'a, C> = (
+    Entity,
+    &'a C,
+    &'a mut BorderColor,
+    Has<TabIndex>,
+    Has<InteractionDisabled>,
+);
+
+#[derive(SystemParam)]
+pub(super) struct TeamCardFocus<'w, 's> {
+    focus: Option<ResMut<'w, InputFocus>>,
+    commands: Commands<'w, 's>,
+}
+
 /// Show Shootout's team picker instead of its thumbnail when team mode is selected, and highlight
 /// this player's current [`TeamPick`].
 pub(super) fn update_shootout_team_cards(
@@ -307,7 +354,8 @@ pub(super) fn update_shootout_team_cards(
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut thumbnails: Query<&mut Node, (With<ShootoutThumbnailSlot>, Without<ShootoutTeamPicker>)>,
     mut pickers: Query<&mut Node, (With<ShootoutTeamPicker>, Without<ShootoutThumbnailSlot>)>,
-    mut cards: Query<(&TeamPickCard, &mut BorderColor)>,
+    mut cards: Query<TeamCardRow<TeamPickCard>>,
+    mut card_focus: TeamCardFocus,
 ) {
     let teams_on = shootout_teams_enabled(settings.as_deref().copied());
     let thumb_display = if teams_on {
@@ -336,7 +384,15 @@ pub(super) fn update_shootout_team_cards(
         .and_then(|you| players.iter().find(|(player, _)| player.id == you))
         .and_then(|(_, team)| team.map(|team| team.0))
         .unwrap_or_default();
-    for (TeamPickCard(choice), mut border) in &mut cards {
+    for (entity, TeamPickCard(choice), mut border, has_tab, disabled) in &mut cards {
+        set_card_enabled(
+            entity,
+            teams_on,
+            has_tab,
+            disabled,
+            card_focus.focus.as_deref_mut(),
+            &mut card_focus.commands,
+        );
         let outline = if *choice == picked {
             Color::WHITE
         } else {
@@ -358,7 +414,8 @@ pub(super) fn update_melee_setup_cards(
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut pickers: Query<&mut Node, With<MeleeTeamPicker>>,
     mut loadout_cards: Query<(&MeleeLoadoutCard, &mut BorderColor), Without<MeleeTeamPickCard>>,
-    mut team_cards: Query<(&MeleeTeamPickCard, &mut BorderColor), Without<MeleeLoadoutCard>>,
+    mut team_cards: Query<TeamCardRow<MeleeTeamPickCard>, Without<MeleeLoadoutCard>>,
+    mut card_focus: TeamCardFocus,
 ) {
     let teams_on = melee_teams_enabled(settings.as_deref().copied());
     let display = if teams_on {
@@ -385,7 +442,15 @@ pub(super) fn update_melee_setup_cards(
         };
         border.set_if_neq(BorderColor::all(outline));
     }
-    for (MeleeTeamPickCard(choice), mut border) in &mut team_cards {
+    for (entity, MeleeTeamPickCard(choice), mut border, has_tab, disabled) in &mut team_cards {
+        set_card_enabled(
+            entity,
+            teams_on,
+            has_tab,
+            disabled,
+            card_focus.focus.as_deref_mut(),
+            &mut card_focus.commands,
+        );
         let outline = if *choice == picked_team {
             Color::WHITE
         } else {

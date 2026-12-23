@@ -133,16 +133,21 @@ fn spawn_missing_knights(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
-    let mat = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.48,
-        metallic: 0.28,
-        ..default()
-    });
+    let mut mat: Option<Handle<StandardMaterial>> = None;
     for (fighter_entity, fighter, gear) in &fighters {
         if existing.iter().any(|k| k.target == fighter_entity) {
             continue;
         }
+        let mat = mat
+            .get_or_insert_with(|| {
+                materials.add(StandardMaterial {
+                    base_color: Color::WHITE,
+                    perceptual_roughness: 0.48,
+                    metallic: 0.28,
+                    ..default()
+                })
+            })
+            .clone();
         let color = player_color(fighter.color);
         let tint = TeamColorTint::new(color);
 

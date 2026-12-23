@@ -3,8 +3,8 @@
 //!
 //! Every minigame gets this screen: the host can tweak its settings here (with joiners seeing the
 //! live values), everyone sees who is in the session, for Pong and Pong Royale every player picks
-//! their [`PaddleShape`] and [`PaddleSkin`], and for Shootout in team mode every player picks their
-//! [`TeamPick`].
+//! their [`PaddleShape`] and [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin), and for
+//! Shootout in team mode every player picks their [`TeamPick`].
 
 mod paddles;
 mod teams;
@@ -25,7 +25,8 @@ use teams::{
 use {
     paddles::PaddleShapeCard,
     teams::{
-        MeleeLoadoutCard, MeleeTeamPicker, ShootoutTeamPicker, ShootoutThumbnailSlot, TeamPickCard,
+        MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, ShootoutTeamPicker,
+        ShootoutThumbnailSlot, TeamPickCard,
     },
 };
 
@@ -487,7 +488,7 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        MeleeLoadoutCard, MeleeTeamPicker, PaddleShapeCard, ShootoutTeamPicker,
+        MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, PaddleShapeCard, ShootoutTeamPicker,
         ShootoutThumbnailSlot, TeamPickCard, has_paddle_pick, has_team_pick, setup_hint,
         setup_player_row, spawn_setup_screen_for, update_melee_setup_cards, update_setup_players,
         update_setup_settings, update_shootout_team_cards,
@@ -672,7 +673,41 @@ mod tests {
 
     #[test]
     fn shootout_team_picker_toggles_with_mode_and_never_shifts_layout() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::input_focus::tab_navigation::{NavAction, TabIndex, TabNavigation};
+        use bevy::input_focus::{FocusCause, InputFocus};
+        use bevy::ui::InteractionDisabled;
+
+        let tab_cycle = |app: &mut App| -> Vec<Entity> {
+            // `text_layout_app` omits `VisibilityPlugin`, so mark nodes visible for `TabNavigation`.
+            for mut inherited in app
+                .world_mut()
+                .query_filtered::<&mut InheritedVisibility, With<Visibility>>()
+                .iter_mut(app.world_mut())
+            {
+                *inherited = InheritedVisibility::VISIBLE;
+            }
+            app.world_mut()
+                .run_system_once(|nav: TabNavigation| {
+                    let mut visited = Vec::new();
+                    let mut focus = InputFocus::default();
+                    for _ in 0..32 {
+                        let Ok(next) = nav.navigate(&focus, NavAction::Next) else {
+                            break;
+                        };
+                        if visited.contains(&next) {
+                            break;
+                        }
+                        visited.push(next);
+                        focus.set(next, FocusCause::Navigated);
+                    }
+                    visited
+                })
+                .unwrap()
+        };
+
         let mut app = text_layout_app(1280, 720);
+        app.init_resource::<InputFocus>();
         app.insert_resource(State::new(SessionPhase::Setup(Minigame::Shootout)));
         let published = app
             .world_mut()
@@ -706,7 +741,7 @@ mod tests {
         );
         app.update();
 
-        // Free-for-all: thumbnail visible, team picker hidden.
+        // Free-for-all: thumbnail visible, team picker hidden, cards disabled and skipped by Tab.
         let thumb_display = app
             .world_mut()
             .query_filtered::<&Node, With<ShootoutThumbnailSlot>>()
@@ -722,7 +757,28 @@ mod tests {
         assert_eq!(thumb_display, Display::Flex);
         assert_eq!(picker_display, Display::None);
 
-        // Switching to Teams mode hides the thumbnail and shows the team picker.
+        let cards_state: Vec<_> = app
+            .world_mut()
+            .query_filtered::<(Entity, Has<TabIndex>, Has<InteractionDisabled>), With<TeamPickCard>>(
+            )
+            .iter(app.world())
+            .collect();
+        assert_eq!(cards_state.len(), TeamPick::ALL.len());
+        let card_entities: Vec<_> = cards_state.iter().map(|(e, ..)| *e).collect();
+        for &(_, has_tab, disabled) in &cards_state {
+            assert!(!has_tab, "hidden Shootout team card must not have TabIndex");
+            assert!(
+                disabled,
+                "hidden Shootout team card must be InteractionDisabled"
+            );
+        }
+        let reachable = tab_cycle(&mut app);
+        assert!(
+            card_entities.iter().all(|e| !reachable.contains(e)),
+            "Tab must skip hidden Shootout team cards"
+        );
+
+        // Switching to Teams mode hides the thumbnail, shows the team picker, and enables Tab.
         let mut picks = SettingValues::default();
         picks.set(MODE_SETTING, ShootoutMode::Teams as u32);
         app.world_mut()
@@ -744,6 +800,24 @@ mod tests {
             .display;
         assert_eq!(thumb_display, Display::None);
         assert_eq!(picker_display, Display::Flex);
+
+        for (_, has_tab, disabled) in app
+            .world_mut()
+            .query_filtered::<(Entity, Has<TabIndex>, Has<InteractionDisabled>), With<TeamPickCard>>(
+            )
+            .iter(app.world())
+        {
+            assert!(has_tab, "visible Shootout team card must have TabIndex");
+            assert!(
+                !disabled,
+                "visible Shootout team card must not be InteractionDisabled"
+            );
+        }
+        let reachable = tab_cycle(&mut app);
+        assert!(
+            card_entities.iter().all(|e| reachable.contains(e)),
+            "Tab must reach visible Shootout team cards"
+        );
 
         let card_positions = |world: &mut World| {
             let mut positions: Vec<(String, Vec2)> = world
@@ -769,11 +843,67 @@ mod tests {
                 "team pick {pick:?}"
             );
         }
+
+        // Switching back to FFA while a team card is focused clears InputFocus and disables cards.
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(card_entities[0], FocusCause::Navigated);
+        app.world_mut()
+            .entity_mut(published)
+            .insert(PublishedSettings(SettingValues::default()));
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
+        for (entity, has_tab, disabled) in app
+            .world_mut()
+            .query_filtered::<(Entity, Has<TabIndex>, Has<InteractionDisabled>), With<TeamPickCard>>(
+            )
+            .iter(app.world())
+        {
+            assert!(!has_tab, "re-hidden card {entity:?} must lose TabIndex");
+            assert!(
+                disabled,
+                "re-hidden card {entity:?} must regain InteractionDisabled"
+            );
+        }
     }
 
     #[test]
     fn melee_setup_shows_loadout_cards_and_toggles_team_picker() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::input_focus::tab_navigation::{NavAction, TabIndex, TabNavigation};
+        use bevy::input_focus::{FocusCause, InputFocus};
+        use bevy::ui::InteractionDisabled;
+
+        let tab_cycle = |app: &mut App| -> Vec<Entity> {
+            // `text_layout_app` omits `VisibilityPlugin`, so mark nodes visible for `TabNavigation`.
+            for mut inherited in app
+                .world_mut()
+                .query_filtered::<&mut InheritedVisibility, With<Visibility>>()
+                .iter_mut(app.world_mut())
+            {
+                *inherited = InheritedVisibility::VISIBLE;
+            }
+            app.world_mut()
+                .run_system_once(|nav: TabNavigation| {
+                    let mut visited = Vec::new();
+                    let mut focus = InputFocus::default();
+                    for _ in 0..32 {
+                        let Ok(next) = nav.navigate(&focus, NavAction::Next) else {
+                            break;
+                        };
+                        if visited.contains(&next) {
+                            break;
+                        }
+                        visited.push(next);
+                        focus.set(next, FocusCause::Navigated);
+                    }
+                    visited
+                })
+                .unwrap()
+        };
+
         let mut app = text_layout_app(1280, 720);
+        app.init_resource::<InputFocus>();
         app.insert_resource(State::new(SessionPhase::Setup(Minigame::Melee)));
         app.add_systems(Update, update_melee_setup_cards);
 
@@ -811,6 +941,26 @@ mod tests {
             .display;
         assert_eq!(ffa_display, Display::None);
 
+        let team_cards: Vec<_> = app
+            .world_mut()
+            .query_filtered::<(Entity, Has<TabIndex>, Has<InteractionDisabled>), With<MeleeTeamPickCard>>()
+            .iter(app.world())
+            .collect();
+        assert_eq!(team_cards.len(), TeamPick::ALL.len());
+        let card_entities: Vec<_> = team_cards.iter().map(|(e, ..)| *e).collect();
+        for &(_, has_tab, disabled) in &team_cards {
+            assert!(!has_tab, "hidden Melee team card must not have TabIndex");
+            assert!(
+                disabled,
+                "hidden Melee team card must be InteractionDisabled"
+            );
+        }
+        let reachable = tab_cycle(&mut app);
+        assert!(
+            card_entities.iter().all(|e| !reachable.contains(e)),
+            "Tab must skip hidden Melee team cards"
+        );
+
         let mut team_settings = SettingValues::default();
         team_settings.set(MELEE_MODE_SETTING, MeleeMode::Teams as u32);
         app.world_mut()
@@ -824,5 +974,44 @@ mod tests {
             .unwrap()
             .display;
         assert_eq!(teams_display, Display::Flex);
+        for (_, has_tab, disabled) in app
+            .world_mut()
+            .query_filtered::<(Entity, Has<TabIndex>, Has<InteractionDisabled>), With<MeleeTeamPickCard>>()
+            .iter(app.world())
+        {
+            assert!(has_tab, "visible Melee team card must have TabIndex");
+            assert!(
+                !disabled,
+                "visible Melee team card must not be InteractionDisabled"
+            );
+        }
+        let reachable = tab_cycle(&mut app);
+        assert!(
+            card_entities.iter().all(|e| reachable.contains(e)),
+            "Tab must reach visible Melee team cards"
+        );
+
+        // Switching back to FFA while a team card holds focus clears InputFocus and disables cards.
+        app.world_mut()
+            .resource_mut::<InputFocus>()
+            .set(card_entities[0], FocusCause::Navigated);
+        let mut ffa_settings = SettingValues::default();
+        ffa_settings.set(MELEE_MODE_SETTING, MeleeMode::FreeForAll as u32);
+        app.world_mut()
+            .entity_mut(settings_entity)
+            .insert(PublishedSettings(ffa_settings));
+        app.update();
+        assert_eq!(app.world().resource::<InputFocus>().get(), None);
+        for (entity, has_tab, disabled) in app
+            .world_mut()
+            .query_filtered::<(Entity, Has<TabIndex>, Has<InteractionDisabled>), With<MeleeTeamPickCard>>()
+            .iter(app.world())
+        {
+            assert!(!has_tab, "re-hidden card {entity:?} must lose TabIndex");
+            assert!(
+                disabled,
+                "re-hidden card {entity:?} must regain InteractionDisabled"
+            );
+        }
     }
 }

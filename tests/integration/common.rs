@@ -4,6 +4,7 @@ use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+use lightyear::prelude::client::RemoteTimeline;
 use lightyear::prelude::server::ServerUdpIo;
 use lightyear::prelude::*;
 use smocka::SmockaPlugin;
@@ -136,6 +137,17 @@ impl TestApp {
             .iter(self.0.world())
             .next()
             .map(|link| link.stats.rtt)
+    }
+
+    /// Whether Lightyear's estimate of the host's timeline has finished its initial ping
+    /// handshake and recorded at least one host tick.
+    pub fn remote_timeline_ready(&mut self) -> bool {
+        self.0
+            .world_mut()
+            .query_filtered::<&RemoteTimeline, (With<Client>, With<Connected>)>()
+            .iter(self.0.world())
+            .next()
+            .is_some_and(|timeline| timeline.last_received_tick().is_some())
     }
 
     /// Leave the session the way the menu does, with [`LeaveSession`].

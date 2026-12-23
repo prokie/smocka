@@ -12,6 +12,7 @@ on:
       - "Cargo.toml"
       - "Cargo.lock"
       - "assets/fonts/**"
+      - "assets/minigames/**"
       - ".github/workflows/ci.yml"
   pull_request:
     paths: *rust-paths

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use avian3d::prelude::Position;
 use bevy::prelude::*;
-use lightyear::prelude::{LocalTimeline, PeerId, Predicted};
+use lightyear::prelude::{Interpolated, LocalTimeline, PeerId, Predicted};
 use smocka::minigames::Minigame;
 use smocka::minigames::melee::arena::ArenaCollider;
 use smocka::minigames::melee::body::{
@@ -447,4 +447,77 @@ fn melee_eliminated_fighter_spectates_a_survivor_and_parties_include_melee() {
     update_until(&mut [&mut host, &mut client], |apps| {
         apps[1].0.world().resource::<Watched>().0 == Some(host_id)
     });
+}
+
+#[test]
+fn melee_joiner_walks_and_turns() {
+    let (mut host, mut client) = melee_pair(MeleeMode::FreeForAll, 1);
+
+    // Host must never mark any fighter Interpolated, otherwise move_fighters skips it.
+    let interpolated_on_host = host
+        .0
+        .world_mut()
+        .query_filtered::<(), (With<Fighter>, With<Interpolated>)>()
+        .iter(host.0.world())
+        .count();
+    assert_eq!(interpolated_on_host, 0);
+
+    let start_feet = Vec3::new(0.0, 0.0, -7.2);
+    {
+        let world = host.0.world_mut();
+        for (fighter, mut pos, mut state) in world
+            .query::<(&Fighter, &mut Position, &mut FighterState)>()
+            .iter_mut(world)
+        {
+            if joiners(fighter.owner) {
+                pos.0 = body_center_from_feet(start_feet);
+                state.yaw = 0.0;
+                state.pitch = 0.0;
+            }
+        }
+    }
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(80));
+
+    let start_pos = host
+        .0
+        .world_mut()
+        .query::<(&Fighter, &Position)>()
+        .iter(host.0.world())
+        .find(|(f, _)| joiners(f.owner))
+        .unwrap()
+        .1
+        .0;
+
+    let target_yaw = 0.75;
+    client
+        .0
+        .world_mut()
+        .resource_mut::<smocka::minigames::melee::LookAngles>()
+        .set(target_yaw, 0.0);
+    hold(&mut client, KeyCode::KeyW);
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(450));
+    release(&mut client, KeyCode::KeyW);
+
+    let joiner_pose = |app: &mut TestApp| -> (Vec3, f32) {
+        app.0
+            .world_mut()
+            .query::<(&Fighter, &Position, &FighterState)>()
+            .iter(app.0.world())
+            .find(|(f, _, _)| joiners(f.owner))
+            .map(|(_, pos, state)| (pos.0, state.yaw))
+            .unwrap()
+    };
+
+    for (label, app) in [("host", &mut host), ("client", &mut client)] {
+        let (pos, yaw) = joiner_pose(app);
+        let moved = Vec2::new(pos.x - start_pos.x, pos.z - start_pos.z).length();
+        assert!(
+            moved > 1.0,
+            "expected joiner to walk >1.0 m on {label}, moved {moved:.2} m (start={start_pos:?}, end={pos:?})"
+        );
+        assert!(
+            (yaw - target_yaw).abs() < 0.15,
+            "expected joiner yaw near {target_yaw} on {label}, got {yaw}"
+        );
+    }
 }

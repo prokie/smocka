@@ -578,10 +578,20 @@ fn the_host_picks_how_many_hits_knock_a_gunner_out_and_joiners_see_it() {
 fn a_shootout_holds_up_over_an_average_connection_and_catches_up_incoming_shots() {
     let (mut host, mut client) = lagged_pair(LagPreset::Average);
     host.set_setting(HITS_TO_KNOCK_OUT_SETTING, 2);
+    // Wait for Lightyear's 3-ping `RemoteTimeline` handshake and a realistic RTT sample before
+    // firing: `receive_shots` needs `last_received_tick` to catch up incoming shots (real matches
+    // always spend time in the lobby, setup and countdown first).
     update_until_within(
         &mut [&mut host, &mut client],
         Duration::from_secs(10),
-        |apps| apps[0].players() == 2 && hits_to_knock_out(apps[1]) == Some(2),
+        |apps| {
+            apps[0].players() == 2
+                && hits_to_knock_out(apps[1]) == Some(2)
+                && apps[1].remote_timeline_ready()
+                && apps[1]
+                    .round_trip()
+                    .is_some_and(|rtt| rtt >= Duration::from_millis(70))
+        },
     );
     skip_countdown(&mut host);
     host.start_minigame(Minigame::Shootout);

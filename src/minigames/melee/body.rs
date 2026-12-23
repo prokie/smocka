@@ -22,7 +22,7 @@ use crate::minigames::outcome::Participants;
 use crate::minigames::settings::MinigameSettings;
 use crate::network::is_host;
 use crate::party::Party;
-use crate::players::Player;
+use crate::players::{Player, local_peer_id};
 
 /// Who plays this fighter. Set once at spawn so identity persists even if they disconnect.
 #[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -340,14 +340,50 @@ type PlayerRow<'w> = (
     &'w ControlledBy,
 );
 
+const BLUE_SPAWN_ORDER: [usize; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+const RED_SPAWN_ORDER: [usize; 8] = [4, 5, 6, 7, 0, 1, 2, 3];
+
+fn choose_spawns(teams: &[Option<Team>], spawns: &[Vec3; 8]) -> Vec<Vec3> {
+    let mut used = [false; 8];
+    teams
+        .iter()
+        .enumerate()
+        .map(|(index, team)| {
+            let slot = match team {
+                Some(Team::Blue) => BLUE_SPAWN_ORDER
+                    .iter()
+                    .copied()
+                    .find(|&s| !used[s])
+                    .unwrap_or(BLUE_SPAWN_ORDER[index % BLUE_SPAWN_ORDER.len()]),
+                Some(Team::Red) => RED_SPAWN_ORDER
+                    .iter()
+                    .copied()
+                    .find(|&s| !used[s])
+                    .unwrap_or(RED_SPAWN_ORDER[index % RED_SPAWN_ORDER.len()]),
+                None => index % spawns.len(),
+            };
+            used[slot] = true;
+            spawns[slot]
+        })
+        .collect()
+}
+
+/// Host only: spawn one fighter per participant still here, assigning teams and non-overlapping
+/// spawn slots.
+///
+/// The host's own peer is excluded from [`InterpolationTarget`]: otherwise the host marks
+/// joiners' fighters [`Interpolated`] for itself even though it never interpolates them, and
+/// `move_fighters` skips interpolated fighters on the host too.
 fn spawn_fighters(
     arena: Single<&ArenaId>,
     participants: Single<&Participants>,
     settings: Res<MinigameSettings>,
     party: Option<Single<&Party>>,
     players: Query<PlayerRow>,
+    host: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut commands: Commands,
 ) {
+    let host = local_peer_id(&host);
     let mode = MeleeMode::from_setting(settings.get(MODE_SETTING));
     let max_hp = health_from_setting(settings.get(HEALTH_SETTING));
     let in_party = party.is_some();
@@ -379,25 +415,11 @@ fn spawn_fighters(
     };
 
     let layout = arena.layout();
-    let mut blue_slot = 0usize;
-    let mut red_slot = 4usize;
+    let spawns = choose_spawns(&teams, layout.spawns);
 
-    for (index, ((player, loadout, _, controlled_by), team)) in
-        ordered.into_iter().zip(teams).enumerate()
+    for (((player, loadout, _, controlled_by), team), spawn) in
+        ordered.into_iter().zip(teams).zip(spawns)
     {
-        let spawn = match team {
-            Some(Team::Blue) => {
-                let s = layout.spawns[blue_slot % 4];
-                blue_slot += 1;
-                s
-            }
-            Some(Team::Red) => {
-                let s = layout.spawns[4 + (red_slot % 4)];
-                red_slot += 1;
-                s
-            }
-            None => layout.spawns[index % layout.spawns.len()],
-        };
         let loadout = loadout.map_or(Loadout::Knight, |l| l.0);
         let color = team.map_or(player.color, Team::color_index);
         let state = FighterState::facing_center(spawn);
@@ -439,7 +461,9 @@ fn spawn_fighters(
                 DespawnOnExit(PHASE),
                 Replicate::to_clients(NetworkTarget::All),
                 PredictionTarget::to_clients(NetworkTarget::Single(player.id)),
-                InterpolationTarget::to_clients(NetworkTarget::AllExceptSingle(player.id)),
+                InterpolationTarget::to_clients(NetworkTarget::from_exclude(
+                    [Some(player.id), host].into_iter().flatten(),
+                )),
                 ControlledBy {
                     owner: controlled_by.owner,
                     lifetime: Lifetime::SessionBased,
@@ -477,5 +501,84 @@ fn rescue_fallen_fighters(arena: Single<&ArenaId>, mut fighters: Query<FallenFig
         rot.0 = Quat::from_rotation_y(fresh.yaw);
         vel.0 = Vec3::ZERO;
         *state = fresh;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::super::arena::{CASTLE_YARD, COLOSSEUM};
+    use super::choose_spawns;
+    use crate::minigames::teams::Team;
+
+    #[test]
+    fn team_spawns_do_not_overlap_with_five_on_one_team() {
+        let cases = [
+            (
+                "5 Blue vs 1 Red",
+                vec![
+                    Some(Team::Blue),
+                    Some(Team::Blue),
+                    Some(Team::Blue),
+                    Some(Team::Blue),
+                    Some(Team::Blue),
+                    Some(Team::Red),
+                ],
+                Team::Blue,
+            ),
+            (
+                "1 Blue vs 5 Red",
+                vec![
+                    Some(Team::Blue),
+                    Some(Team::Red),
+                    Some(Team::Red),
+                    Some(Team::Red),
+                    Some(Team::Red),
+                    Some(Team::Red),
+                ],
+                Team::Red,
+            ),
+        ];
+
+        for (label, teams, majority) in cases {
+            for (arena_name, spawns) in [
+                ("CastleYard", CASTLE_YARD.spawns),
+                ("Colosseum", COLOSSEUM.spawns),
+            ] {
+                let chosen = choose_spawns(&teams, spawns);
+                assert_eq!(chosen.len(), teams.len());
+
+                let unique: HashSet<[u32; 3]> = chosen
+                    .iter()
+                    .map(|p| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()])
+                    .collect();
+                assert_eq!(
+                    unique.len(),
+                    chosen.len(),
+                    "{label} on {arena_name} had overlapping spawns: {chosen:?}"
+                );
+
+                let majority_spawns: Vec<_> = teams
+                    .iter()
+                    .zip(&chosen)
+                    .filter(|(t, _)| **t == Some(majority))
+                    .map(|(_, s)| *s)
+                    .collect();
+                for spawn in &majority_spawns[..4] {
+                    if majority == Team::Blue {
+                        assert!(
+                            spawn.z < 0.0,
+                            "{label} on {arena_name}: first 4 Blue spawns should be on -Z, got {spawn:?}"
+                        );
+                    } else {
+                        assert!(
+                            spawn.z > 0.0,
+                            "{label} on {arena_name}: first 4 Red spawns should be on +Z, got {spawn:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
