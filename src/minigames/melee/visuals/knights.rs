@@ -6,7 +6,10 @@ use lightyear::prelude::LocalTimeline;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId};
 
-use super::weapons::{shield_model, weapon_model};
+use super::weapons::{
+    KNIGHT_GLB_PATH, shield_glb_path, shield_model, weapon_glb_path, weapon_model,
+};
+use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh, clear_model};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::melee::body::{CombatState, Fighter, Gear, Health};
 use crate::minigames::melee::config::PLAYER_HEIGHT;
@@ -93,6 +96,7 @@ fn knight_torso_model(color: Color) -> Model {
 }
 
 fn spawn_missing_knights(
+    assets: Res<AssetServer>,
     fighters: Query<(Entity, &Fighter, &Gear)>,
     existing: Query<&KnightBody>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -110,24 +114,50 @@ fn spawn_missing_knights(
             continue;
         }
         let color = player_color(fighter.color);
-        let body_mesh = meshes.add(knight_torso_model(color).build());
-        let weapon_mesh = meshes.add(weapon_model(gear.weapon).build());
+        let tint = TeamColorTint {
+            color,
+            no_shadow: false,
+        };
+
+        // Dedicated child holds the torso mesh or .glb scene so swapping never touches arm children.
+        let torso = commands.spawn(Transform::IDENTITY).id();
+        attach_glb_or_mesh(
+            &mut commands,
+            &assets,
+            torso,
+            KNIGHT_GLB_PATH,
+            tint,
+            || meshes.add(knight_torso_model(color).build()),
+            mat.clone(),
+        );
 
         let weapon_arm = commands
-            .spawn((
-                Mesh3d(weapon_mesh),
-                MeshMaterial3d(mat.clone()),
+            .spawn(
                 Transform::from_xyz(0.42, 0.15, -0.25).with_rotation(Quat::from_rotation_x(-0.65)),
-            ))
+            )
             .id();
-        let mut shield_cmd = commands.spawn(Transform::from_xyz(-0.42, 0.10, -0.22));
+        attach_glb_or_mesh(
+            &mut commands,
+            &assets,
+            weapon_arm,
+            weapon_glb_path(gear.weapon),
+            tint,
+            || meshes.add(weapon_model(gear.weapon).build()),
+            mat.clone(),
+        );
+
+        let shield_arm = commands.spawn(Transform::from_xyz(-0.42, 0.10, -0.22)).id();
         if let Some(shield) = gear.shield {
-            shield_cmd.insert((
-                Mesh3d(meshes.add(shield_model(shield, color).build())),
-                MeshMaterial3d(mat.clone()),
-            ));
+            attach_glb_or_mesh(
+                &mut commands,
+                &assets,
+                shield_arm,
+                shield_glb_path(shield),
+                tint,
+                || meshes.add(shield_model(shield, color).build()),
+                mat.clone(),
+            );
         }
-        let shield_arm = shield_cmd.id();
 
         let body = commands
             .spawn((
@@ -138,15 +168,14 @@ fn spawn_missing_knights(
                     shown_weapon: gear.weapon,
                     shown_shield: gear.shield,
                 },
-                Mesh3d(body_mesh),
-                MeshMaterial3d(mat.clone()),
                 Transform::default(),
+                Visibility::default(),
                 DespawnOnExit(PHASE),
             ))
             .id();
         commands
             .entity(body)
-            .add_children(&[weapon_arm, shield_arm]);
+            .add_children(&[torso, weapon_arm, shield_arm]);
 
         commands.spawn((
             KnightNameTag(fighter_entity),
@@ -174,6 +203,7 @@ type KnightFighterRow<'w> = (
 
 #[allow(clippy::too_many_arguments)]
 fn sync_knights(
+    assets: Res<AssetServer>,
     fixed: Res<Time<Fixed>>,
     timeline: Res<LocalTimeline>,
     watched: Res<Watched>,
@@ -221,24 +251,36 @@ fn sync_knights(
         tf.translation = f_tf.translation;
         tf.rotation = f_tf.rotation;
 
+        let tint = TeamColorTint {
+            color: player_color(fighter.color),
+            no_shadow: false,
+        };
         if body.shown_weapon != gear.weapon {
             body.shown_weapon = gear.weapon;
-            commands.entity(body.weapon_arm).insert((
-                Mesh3d(meshes.add(weapon_model(gear.weapon).build())),
-                MeshMaterial3d(mat.clone()),
-            ));
+            attach_glb_or_mesh(
+                &mut commands,
+                &assets,
+                body.weapon_arm,
+                weapon_glb_path(gear.weapon),
+                tint,
+                || meshes.add(weapon_model(gear.weapon).build()),
+                mat.clone(),
+            );
         }
         if body.shown_shield != gear.shield {
             body.shown_shield = gear.shield;
             if let Some(shield) = gear.shield {
-                commands.entity(body.shield_arm).insert((
-                    Mesh3d(meshes.add(shield_model(shield, player_color(fighter.color)).build())),
-                    MeshMaterial3d(mat.clone()),
-                ));
+                attach_glb_or_mesh(
+                    &mut commands,
+                    &assets,
+                    body.shield_arm,
+                    shield_glb_path(shield),
+                    tint,
+                    || meshes.add(shield_model(shield, tint.color).build()),
+                    mat.clone(),
+                );
             } else {
-                commands
-                    .entity(body.shield_arm)
-                    .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+                clear_model(&mut commands, body.shield_arm);
             }
         }
 

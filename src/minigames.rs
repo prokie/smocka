@@ -7,6 +7,7 @@ pub mod countdown;
 pub mod curvefever;
 pub mod dodge;
 mod effect_materials;
+mod gltf_models;
 pub mod impact;
 mod lighting;
 pub mod melee;
@@ -198,6 +199,7 @@ impl Plugin for MinigameVisualsPlugin {
             sounds::MinigameSoundsPlugin,
             impact::ImpactPlugin,
             lighting::LightingPlugin,
+            gltf_models::GltfModelsPlugin,
             tabletop::TabletopPlugin,
             bursts::BurstsPlugin,
             paddle_model::PaddleModelPlugin,

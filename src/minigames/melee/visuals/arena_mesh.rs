@@ -3,7 +3,8 @@
 
 use bevy::prelude::*;
 
-use super::weapons::{shield_model, weapon_model};
+use super::weapons::{shield_glb_path, shield_model, weapon_glb_path, weapon_model};
+use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh};
 use crate::minigames::lighting::brighter;
 use crate::minigames::melee::PHASE;
 use crate::minigames::melee::arena::{ArenaId, BlockKind, PickupOffer, Ramp, RampDirection};
@@ -305,7 +306,9 @@ fn flicker_braziers(time: Res<Time>, mut flames: Query<(&BrazierFlame, &mut Tran
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_weapon_racks(
+    assets: Res<AssetServer>,
     time: Res<Time>,
     racks: Query<&WeaponRack>,
     mut displays: Query<(Entity, &mut RackDisplay)>,
@@ -325,11 +328,9 @@ fn sync_weapon_racks(
             }
             display.shown = rack.item;
             if let Some(offer) = rack.item {
-                let model = match offer {
-                    PickupOffer::Weapon(w) => weapon_model(w).build(),
-                    PickupOffer::Shield(s) => {
-                        shield_model(s, Color::srgb(0.75, 0.25, 0.20)).build()
-                    }
+                let (glb_path, tint_color) = match offer {
+                    PickupOffer::Weapon(w) => (weapon_glb_path(w), Color::WHITE),
+                    PickupOffer::Shield(s) => (shield_glb_path(s), Color::srgb(0.75, 0.25, 0.20)),
                 };
                 let mat = materials.add(StandardMaterial {
                     base_color: Color::WHITE,
@@ -339,12 +340,26 @@ fn sync_weapon_racks(
                 });
                 let item_e = commands
                     .spawn((
-                        Mesh3d(meshes.add(model)),
-                        MeshMaterial3d(mat),
                         Transform::from_xyz(0.0, 0.72, 0.0),
+                        Visibility::default(),
                         DespawnOnExit(PHASE),
                     ))
                     .id();
+                attach_glb_or_mesh(
+                    &mut commands,
+                    &assets,
+                    item_e,
+                    glb_path,
+                    TeamColorTint {
+                        color: tint_color,
+                        no_shadow: false,
+                    },
+                    || match offer {
+                        PickupOffer::Weapon(w) => meshes.add(weapon_model(w).build()),
+                        PickupOffer::Shield(s) => meshes.add(shield_model(s, tint_color).build()),
+                    },
+                    mat,
+                );
                 commands.entity(display_entity).add_child(item_e);
                 display.item_entity = Some(item_e);
             }

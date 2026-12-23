@@ -7,7 +7,8 @@ use bevy::prelude::*;
 use lightyear::prelude::LocalTimeline;
 use lightyear::prelude::input::native::InputMarker;
 
-use super::weapons::{shield_model, weapon_model};
+use super::weapons::{shield_glb_path, shield_model, weapon_glb_path, weapon_model};
+use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh, clear_model};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::melee::body::{CombatState, Fighter, Gear, Health};
 use crate::minigames::melee::config::WALK_SPEED;
@@ -67,6 +68,7 @@ pub(super) fn spawn_view_rig(commands: &mut Commands, camera: Entity) {
 
 #[allow(clippy::too_many_arguments)]
 fn sync_view_gear(
+    assets: Res<AssetServer>,
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<(&Fighter, &Gear, &Health, Has<InputMarker<MeleeInput>>)>,
@@ -102,10 +104,18 @@ fn sync_view_gear(
         let key = (gear.weapon, fighter.color);
         if vw.shown != Some(key) {
             vw.shown = Some(key);
-            let mesh = meshes.add(weapon_model(gear.weapon).build());
-            commands
-                .entity(entity)
-                .insert((Mesh3d(mesh), MeshMaterial3d(mat.clone())));
+            attach_glb_or_mesh(
+                &mut commands,
+                &assets,
+                entity,
+                weapon_glb_path(gear.weapon),
+                TeamColorTint {
+                    color: player_color(fighter.color),
+                    no_shadow: true,
+                },
+                || meshes.add(weapon_model(gear.weapon).build()),
+                mat.clone(),
+            );
         }
     }
 
@@ -118,14 +128,21 @@ fn sync_view_gear(
         if vs.shown != Some(key) {
             vs.shown = Some(key);
             if let Some(shield) = gear.shield {
-                let mesh = meshes.add(shield_model(shield, player_color(fighter.color)).build());
-                commands
-                    .entity(entity)
-                    .insert((Mesh3d(mesh), MeshMaterial3d(mat.clone())));
+                let color = player_color(fighter.color);
+                attach_glb_or_mesh(
+                    &mut commands,
+                    &assets,
+                    entity,
+                    shield_glb_path(shield),
+                    TeamColorTint {
+                        color,
+                        no_shadow: true,
+                    },
+                    || meshes.add(shield_model(shield, color).build()),
+                    mat.clone(),
+                );
             } else {
-                commands
-                    .entity(entity)
-                    .remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+                clear_model(&mut commands, entity);
             }
         }
         *vis = if gear.shield.is_some() {

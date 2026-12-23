@@ -1,5 +1,24 @@
 //! Procedural 3D medieval weapon and shield [`Model`] builders shared by first-person viewmodels,
-//! third-person knights, and arena weapon racks.
+//! third-person knights, and arena weapon racks, plus optional Blender `.glb` asset paths.
+//!
+//! Dropping a `.glb` at any of the paths below automatically overrides the procedural fallback
+//! (hot-reloaded in dev builds, embedded in release builds by `build.rs`):
+//! - Weapons (`+Y` up, handle origin at `(0, 0, 0)`, blade/head pointing `+Y`):
+//!   - `assets/minigames/melee/longsword.glb`
+//!   - `assets/minigames/melee/battle_axe.glb`
+//!   - `assets/minigames/melee/spear.glb`
+//!   - `assets/minigames/melee/mace.glb`
+//!   - `assets/minigames/melee/greatsword.glb`
+//!   - `assets/minigames/melee/halberd.glb`
+//! - Shields (`+Y` up, centre origin, front facing `-Z`):
+//!   - `assets/minigames/melee/buckler.glb`
+//!   - `assets/minigames/melee/heater_shield.glb`
+//!   - `assets/minigames/melee/tower_shield.glb`
+//! - Knight torso/helm (`+Y` up, capsule centre at `(0, 0, 0)`, front facing `-Z`):
+//!   - `assets/minigames/melee/knight.glb`
+//!
+//! Name any tintable material `TeamColor` (or `TeamColor.001`) in Blender to have it tinted with
+//! the owning player's or team's colour on spawn.
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -7,6 +26,30 @@ use bevy::prelude::*;
 
 use crate::minigames::melee::loadout::{ShieldKind, WeaponKind};
 use crate::minigames::model::{Model, Rounded};
+
+/// Optional `.glb` override for third-person knight bodies.
+pub(super) const KNIGHT_GLB_PATH: &str = "minigames/melee/knight.glb";
+
+/// Optional `.glb` override path under `assets/` for `weapon`.
+pub(super) const fn weapon_glb_path(weapon: WeaponKind) -> &'static str {
+    match weapon {
+        WeaponKind::Longsword => "minigames/melee/longsword.glb",
+        WeaponKind::BattleAxe => "minigames/melee/battle_axe.glb",
+        WeaponKind::Spear => "minigames/melee/spear.glb",
+        WeaponKind::Mace => "minigames/melee/mace.glb",
+        WeaponKind::Greatsword => "minigames/melee/greatsword.glb",
+        WeaponKind::Halberd => "minigames/melee/halberd.glb",
+    }
+}
+
+/// Optional `.glb` override path under `assets/` for `shield`.
+pub(super) const fn shield_glb_path(shield: ShieldKind) -> &'static str {
+    match shield {
+        ShieldKind::Buckler => "minigames/melee/buckler.glb",
+        ShieldKind::Heater => "minigames/melee/heater_shield.glb",
+        ShieldKind::Tower => "minigames/melee/tower_shield.glb",
+    }
+}
 
 const STEEL: Color = Color::srgb(0.70, 0.74, 0.80);
 const DARK_STEEL: Color = Color::srgb(0.28, 0.30, 0.35);

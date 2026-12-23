@@ -1,0 +1,265 @@
+//! Optional Blender `.glb` model loading with seamless fallback to procedural [`Model`](super::model::Model)
+//! meshes and automatic `TeamColor` material tinting.
+//!
+//! Any `.glb` placed under `assets/` is loaded from disk in dev builds (with hot-reload via
+//! `bevy/file_watcher`) and automatically embedded into single-file release builds by `build.rs`.
+//! If a `.glb` file isn't present yet, callers fall back to their procedural mesh so the game
+//! always runs cleanly.
+//!
+//! # Blender export conventions
+//! - Export format: **glTF Binary (`.glb`)**, `+Y Up`.
+//! - Any material named `TeamColor` (or `TeamColor.001`, etc., case-insensitive) has its
+//!   `base_color` replaced with the owning fighter's player or team colour when the scene spawns.
+
+use std::path::PathBuf;
+
+use bevy::gltf::GltfMaterialName;
+use bevy::light::NotShadowCaster;
+use bevy::prelude::*;
+use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
+
+/// Marker placed alongside [`WorldAssetRoot`] so [`GltfModelsPlugin`] tints any `TeamColor`
+/// materials and optionally disables shadow casting once the `.glb` finishes spawning.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct TeamColorTint {
+    pub color: Color,
+    pub no_shadow: bool,
+}
+
+/// Installs the [`WorldInstanceReady`] observer that applies [`TeamColorTint`] to spawned `.glb`
+/// scenes.
+pub struct GltfModelsPlugin;
+
+impl Plugin for GltfModelsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_observer(apply_team_color_on_ready);
+    }
+}
+
+/// Whether `relative_path` (forward-slash path under `assets/`) exists either in the embedded
+/// release asset table or on disk under `BEVY_ASSET_ROOT` (defaulting to `assets/`).
+pub fn asset_exists(relative_path: &str) -> bool {
+    #[cfg(not(feature = "dev"))]
+    if crate::embedded_assets::get(relative_path).is_some() {
+        return true;
+    }
+    let root = std::env::var_os("BEVY_ASSET_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("assets"));
+    root.join(relative_path).is_file()
+}
+
+/// Load scene 0 of a `.glb` at `relative_path` under `assets/`, returning `None` if the file
+/// does not exist so callers can fall back to procedural meshes.
+pub fn load_glb_scene(assets: &AssetServer, relative_path: &str) -> Option<Handle<WorldAsset>> {
+    if !asset_exists(relative_path) {
+        return None;
+    }
+    Some(assets.load(GltfAssetLabel::Scene(0).from_asset(relative_path.to_owned())))
+}
+
+/// Whether a glTF material name should be tinted with the owning player or team colour.
+pub fn is_team_color_material(name: &str) -> bool {
+    name.eq_ignore_ascii_case("TeamColor")
+        || name
+            .get(..10)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("teamcolor."))
+}
+
+/// Swap `entity` to a `.glb` scene if one exists at `glb_path`, or fall back to `fallback_mesh`
+/// with `fallback_material`. Clears stale components and scene children from the opposite mode.
+#[allow(clippy::too_many_arguments)]
+pub fn attach_glb_or_mesh(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    entity: Entity,
+    glb_path: &str,
+    tint: TeamColorTint,
+    fallback_mesh: impl FnOnce() -> Handle<Mesh>,
+    fallback_material: Handle<StandardMaterial>,
+) {
+    let mut cmd = commands.entity(entity);
+    cmd.despawn_children();
+    if let Some(scene) = load_glb_scene(assets, glb_path) {
+        cmd.remove::<(Mesh3d, MeshMaterial3d<StandardMaterial>)>();
+        cmd.insert((WorldAssetRoot(scene), tint));
+    } else {
+        cmd.remove::<(WorldAssetRoot, TeamColorTint)>();
+        cmd.insert((Mesh3d(fallback_mesh()), MeshMaterial3d(fallback_material)));
+    }
+}
+
+/// Remove any `.glb` scene or procedural mesh attached to `entity` (and despawn scene children).
+pub fn clear_model(commands: &mut Commands, entity: Entity) {
+    let mut cmd = commands.entity(entity);
+    cmd.despawn_children();
+    cmd.remove::<(
+        WorldAssetRoot,
+        TeamColorTint,
+        Mesh3d,
+        MeshMaterial3d<StandardMaterial>,
+    )>();
+}
+
+type TintMeshQuery<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Option<&'static GltfMaterialName>,
+        Option<&'static MeshMaterial3d<StandardMaterial>>,
+    ),
+    With<Mesh3d>,
+>;
+
+fn apply_team_color_on_ready(
+    trigger: On<WorldInstanceReady>,
+    tints: Query<&TeamColorTint>,
+    children: Query<&Children>,
+    mesh_entities: TintMeshQuery,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    let Ok(&tint) = tints.get(trigger.entity) else {
+        return;
+    };
+    apply_team_color(
+        trigger.entity,
+        tint,
+        &children,
+        &mesh_entities,
+        &mut materials,
+        &mut commands,
+    );
+}
+
+fn apply_team_color(
+    root: Entity,
+    tint: TeamColorTint,
+    children: &Query<&Children>,
+    mesh_entities: &TintMeshQuery,
+    materials: &mut Assets<StandardMaterial>,
+    commands: &mut Commands,
+) {
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        if let Ok((mat_name, mat_handle)) = mesh_entities.get(entity) {
+            if tint.no_shadow {
+                commands.entity(entity).insert(NotShadowCaster);
+            }
+            if let Some(name) = mat_name
+                && is_team_color_material(&name.0)
+                && mat_handle.is_some()
+            {
+                let mut mat = mat_handle
+                    .and_then(|h| materials.get(&h.0))
+                    .cloned()
+                    .unwrap_or_default();
+                mat.base_color = tint.color;
+                let tinted = materials.add(mat);
+                commands.entity(entity).insert(MeshMaterial3d(tinted));
+            }
+        }
+        if let Ok(kids) = children.get(entity) {
+            stack.extend(kids.iter());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::gltf::GltfMaterialName;
+    use bevy::light::NotShadowCaster;
+    use bevy::prelude::*;
+
+    use super::{
+        TeamColorTint, TintMeshQuery, apply_team_color, asset_exists, is_team_color_material,
+    };
+
+    #[test]
+    fn asset_exists_finds_real_assets_and_rejects_missing_glbs() {
+        assert!(asset_exists("menu/background.png"));
+        assert!(!asset_exists("minigames/melee/does_not_exist.glb"));
+    }
+
+    #[test]
+    fn is_team_color_material_matches_base_and_blender_suffixes() {
+        assert!(is_team_color_material("TeamColor"));
+        assert!(is_team_color_material("teamcolor"));
+        assert!(is_team_color_material("TeamColor.001"));
+        assert!(is_team_color_material("teamcolor.cloth"));
+        assert!(!is_team_color_material("Steel"));
+        assert!(!is_team_color_material("TeamColorTrim"));
+    }
+
+    #[test]
+    fn apply_team_color_tints_only_team_color_meshes_and_sets_no_shadow() {
+        let mut world = World::new();
+        let mut materials = Assets::<StandardMaterial>::default();
+        let team_mat = materials.add(StandardMaterial::from_color(Color::WHITE));
+        let steel_mat = materials.add(StandardMaterial::from_color(Color::srgb(0.7, 0.7, 0.75)));
+        world.insert_resource(materials);
+
+        let team_color = Color::srgb(0.2, 0.5, 1.0);
+        let root = world
+            .spawn(TeamColorTint {
+                color: team_color,
+                no_shadow: true,
+            })
+            .id();
+        let team_child = world
+            .spawn((
+                Mesh3d::default(),
+                GltfMaterialName("TeamColor".into()),
+                MeshMaterial3d(team_mat.clone()),
+            ))
+            .id();
+        let steel_child = world
+            .spawn((
+                Mesh3d::default(),
+                GltfMaterialName("Steel".into()),
+                MeshMaterial3d(steel_mat.clone()),
+            ))
+            .id();
+        world
+            .entity_mut(root)
+            .add_children(&[team_child, steel_child]);
+
+        let tint = *world.get::<TeamColorTint>(root).unwrap();
+        world
+            .run_system_once(
+                move |children: Query<&Children>,
+                      mesh_entities: TintMeshQuery,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      mut commands: Commands| {
+                    apply_team_color(
+                        root,
+                        tint,
+                        &children,
+                        &mesh_entities,
+                        &mut materials,
+                        &mut commands,
+                    );
+                },
+            )
+            .unwrap();
+
+        assert!(world.get::<NotShadowCaster>(team_child).is_some());
+        assert!(world.get::<NotShadowCaster>(steel_child).is_some());
+
+        let new_team_handle = &world
+            .get::<MeshMaterial3d<StandardMaterial>>(team_child)
+            .unwrap()
+            .0;
+        let mats = world.resource::<Assets<StandardMaterial>>();
+        assert_eq!(mats.get(new_team_handle).unwrap().base_color, team_color);
+        assert_ne!(new_team_handle, &team_mat);
+
+        // Steel child keeps its original material untouched.
+        let steel_handle = &world
+            .get::<MeshMaterial3d<StandardMaterial>>(steel_child)
+            .unwrap()
+            .0;
+        assert_eq!(steel_handle, &steel_mat);
+    }
+}
