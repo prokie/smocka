@@ -7,6 +7,7 @@ mod curvefever;
 mod dodge;
 mod emotes;
 mod lobby;
+mod melee;
 mod mimic;
 mod network;
 mod party;

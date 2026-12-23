@@ -241,7 +241,7 @@ impl Command for OpenControls {
                                 }
                             });
                         }
-                        if game == Minigame::Shooter3d {
+                        if matches!(game, Minigame::Shooter3d | Minigame::Melee) {
                             spawn_aim_rows(list);
                         }
                     }
@@ -321,7 +321,8 @@ impl Command for ResetControls {
         if controls_changed {
             *world.resource_mut::<Controls>() = reset;
         }
-        let reset_aim = only.is_none() || only == Some(Minigame::Shooter3d);
+        let reset_aim =
+            only.is_none() || matches!(only, Some(Minigame::Shooter3d | Minigame::Melee));
         let aim_changed = if reset_aim
             && let Some(mut aim) = world.get_resource_mut::<AimSettings>()
             && *aim != AimSettings::default()

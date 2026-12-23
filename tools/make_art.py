@@ -2918,6 +2918,51 @@ def draw_skiing_thumbnail() -> None:
     save_thumbnail(canvas.image, folder / "thumbnail.png")
 
 
+def draw_melee_thumbnails() -> None:
+    folder = ASSETS / "melee"
+    folder.mkdir(parents=True, exist_ok=True)
+    hw, hh = VIEW_W / 2, VIEW_H / 2
+    for name, floor, accent, sky in (
+        ("castle_yard_thumbnail.png", (118, 112, 108, 255), (56, 108, 198, 255), (96, 84, 82, 255)),
+        ("colosseum_thumbnail.png", (190, 158, 108, 255), (198, 66, 62, 255), (140, 110, 86, 255)),
+    ):
+        canvas = Canvas(VIEW_W, VIEW_H, sky)
+        # Ground plane.
+        canvas.rect(-hw, -hh, hw, 8, floor)
+        # Outer battlement wall & merlons.
+        wall = (78, 72, 68, 255)
+        canvas.rect(-hw, 0, hw, 74, wall, outline=OUTLINE, width=2.0)
+        for x in range(-int(hw), int(hw), 52):
+            canvas.rect(x, 68, x + 28, 96, wall, outline=OUTLINE, width=1.8)
+        # Glowing braziers left & right.
+        for bx in (-220, 220):
+            canvas.rect(bx - 10, -48, bx + 10, 22, (58, 54, 52, 255), outline=OUTLINE, width=1.5)
+            canvas.ellipse(bx - 22, 16, bx + 22, 34, (72, 68, 64, 255), OUTLINE, 1.5)
+            canvas.ellipse(bx - 16, 28, bx + 16, 70, (255, 156, 42, 255), (255, 110, 20, 255), 1.0)
+            canvas.ellipse(bx - 8, 34, bx + 8, 58, (255, 236, 138, 255), (255, 236, 138, 255), 0.5)
+        # Central raised dais.
+        canvas.rect(-135, -108, 135, -62, (148, 138, 128, 255), radius=6.0, outline=OUTLINE, width=2.5)
+        # Crossed steel swords behind central heater shield.
+        steel = (196, 204, 214, 255)
+        gold = (224, 176, 64, 255)
+        canvas.line(-118, -96, 118, 96, OUTLINE, 22.0)
+        canvas.line(-118, -96, 118, 96, steel, 14.0)
+        canvas.line(118, -96, -118, 96, OUTLINE, 22.0)
+        canvas.line(118, -96, -118, 96, steel, 14.0)
+        canvas.line(-92, -46, -46, -92, gold, 10.0)
+        canvas.line(92, -46, 46, -92, gold, 10.0)
+        # Heraldic heater shield (y-up!).
+        canvas.polygon(
+            [(-58, 60), (58, 60), (52, -16), (0, -76), (-52, -16)],
+            accent,
+            outline=OUTLINE,
+            width=4.0,
+        )
+        canvas.rect(-8, -56, 8, 48, gold)
+        canvas.rect(-42, -4, 42, 12, gold)
+        save_thumbnail(canvas.image, folder / name)
+
+
 def main() -> None:
     for track in TRACKS:
         draw_track(track)
@@ -2955,6 +3000,7 @@ def main() -> None:
     draw_shooter3d_thumbnails()
     draw_dodge_thumbnail()
     draw_skiing_thumbnail()
+    draw_melee_thumbnails()
     draw_gear()
     draw_leaf()
     draw_frond()

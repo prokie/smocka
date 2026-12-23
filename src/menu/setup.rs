@@ -22,6 +22,8 @@ use super::widgets::{
     text_slot_width, wide_menu_button,
 };
 use crate::minigames::Minigame;
+use crate::minigames::melee::MODE_SETTING as MELEE_MODE_SETTING;
+use crate::minigames::melee::loadout::{Loadout, MeleeMode, PlayerMeleeLoadout, PlayerMeleeTeam};
 use crate::minigames::paddle_skin::{PaddleSkin, PlayerPaddleSkin};
 use crate::minigames::pong_paddle::{
     PADDLE_SPRITE_HEIGHT, PADDLE_SPRITE_WIDTH, PaddleShape, PlayerPaddleShape,
@@ -50,6 +52,7 @@ impl Plugin for SetupMenuPlugin {
                 update_setup_players,
                 update_paddle_cards,
                 update_shootout_team_cards,
+                update_melee_setup_cards,
                 update_setup_hint,
                 super::lobby::update_thumbnails,
             )
@@ -110,6 +113,18 @@ pub(super) struct ShootoutTeamPicker;
 #[derive(Component, Debug, Clone, Copy)]
 pub(super) struct TeamPickCard(pub TeamPick);
 
+/// A clickable card picking a [`Loadout`] on Medieval Melee's setup screen.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct MeleeLoadoutCard(pub Loadout);
+
+/// Wrapper holding Medieval Melee's team picker (shown when `Mode == Teams`).
+#[derive(Component, Debug)]
+pub(super) struct MeleeTeamPicker;
+
+/// A clickable card picking a [`TeamPick`] on Medieval Melee's setup screen.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct MeleeTeamPickCard(pub TeamPick);
+
 /// Status line below the setup screen's action buttons.
 #[derive(Component)]
 pub(super) struct SetupHint;
@@ -129,10 +144,22 @@ pub fn has_team_pick(game: Minigame) -> bool {
     matches!(game, Minigame::Shootout)
 }
 
+/// Whether `game` lets every player pick a Medieval Melee [`Loadout`] on the setup screen.
+pub fn has_melee_loadout_pick(game: Minigame) -> bool {
+    matches!(game, Minigame::Melee)
+}
+
 /// Whether Shootout's team mode is currently selected in `settings`.
 fn shootout_teams_enabled(settings: Option<&PublishedSettings>) -> bool {
     settings.is_some_and(|settings| {
         ShootoutMode::from_setting(settings.get(MODE_SETTING)) == ShootoutMode::Teams
+    })
+}
+
+/// Whether Medieval Melee's team mode is currently selected in `settings`.
+fn melee_teams_enabled(settings: Option<&PublishedSettings>) -> bool {
+    settings.is_some_and(|settings| {
+        MeleeMode::from_setting(settings.get(MELEE_MODE_SETTING)) == MeleeMode::Teams
     })
 }
 
@@ -179,6 +206,10 @@ fn team_pick_slot_width() -> f32 {
 enum SetupRowEnding {
     PaddleShape(&'static str),
     ShootoutTeam(TeamPick),
+    MeleeLoadout {
+        loadout: &'static str,
+        team: Option<TeamPick>,
+    },
 }
 
 /// One entry rendered in [`SetupPlayerList`].
@@ -368,6 +399,75 @@ fn spawn_setup_screen_for(
         commands
             .entity(right)
             .add_children(&[thumb_slot, team_picker]);
+    } else if has_melee_loadout_pick(game) {
+        commands
+            .entity(right)
+            .with_child(label("Your loadout", 20.0, HINT_COLOR));
+        let grid = commands
+            .spawn(Node {
+                display: Display::Grid,
+                grid_template_columns: RepeatedGridTrack::px(2, SHAPE_CARD_WIDTH),
+                column_gap: px(12),
+                row_gap: px(12),
+                ..default()
+            })
+            .id();
+        for loadout in Loadout::ALL {
+            let card = commands
+                .spawn((
+                    MeleeLoadoutCard(loadout),
+                    MenuButton::PickMeleeLoadout(loadout),
+                    Button,
+                    Hovered::default(),
+                    TabIndex(0),
+                    Node {
+                        width: px(SHAPE_CARD_WIDTH),
+                        height: px(76),
+                        padding: UiRect::horizontal(px(14)),
+                        flex_direction: FlexDirection::Column,
+                        justify_content: JustifyContent::Center,
+                        row_gap: px(4),
+                        border: px(2).all(),
+                        border_radius: BorderRadius::all(px(8)),
+                        ..default()
+                    },
+                    BackgroundColor(BUTTON_COLOR),
+                    BorderColor::all(Color::NONE),
+                    children![
+                        label(loadout.name(), 20.0, Color::WHITE),
+                        label(loadout.summary(), 13.0, HINT_COLOR),
+                    ],
+                ))
+                .id();
+            commands.entity(grid).add_child(card);
+        }
+        commands.entity(right).add_child(grid);
+
+        let team_picker = commands
+            .spawn((
+                MeleeTeamPicker,
+                Node {
+                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::FlexStart,
+                    row_gap: px(10),
+                    margin: UiRect::top(px(8)),
+                    width: px(SETUP_THUMBNAIL_WIDTH),
+                    ..default()
+                },
+                children![label("Your team", 20.0, HINT_COLOR)],
+            ))
+            .id();
+        for pick in TeamPick::ALL {
+            let card = spawn_team_card_with(
+                MeleeTeamPickCard(pick),
+                MenuButton::PickMeleeTeam(pick),
+                pick,
+                commands,
+            );
+            commands.entity(team_picker).add_child(card);
+        }
+        commands.entity(right).add_child(team_picker);
     } else {
         commands.entity(right).with_child((
             Thumbnail {
@@ -498,10 +598,24 @@ fn spawn_paddle_card(
 }
 
 fn spawn_team_card(pick: TeamPick, commands: &mut Commands) -> Entity {
+    spawn_team_card_with(
+        TeamPickCard(pick),
+        MenuButton::PickShootoutTeam(pick),
+        pick,
+        commands,
+    )
+}
+
+fn spawn_team_card_with(
+    marker: impl Bundle,
+    button: MenuButton,
+    pick: TeamPick,
+    commands: &mut Commands,
+) -> Entity {
     let card = commands
         .spawn((
-            TeamPickCard(pick),
-            MenuButton::PickShootoutTeam(pick),
+            marker,
+            button,
             Button,
             Hovered::default(),
             TabIndex(0),
@@ -607,15 +721,19 @@ pub(super) fn update_setup_settings(
 
 /// Rebuild the player roster on the setup screen whenever players, paddle picks, or Shootout
 /// team picks change.
+type SetupPlayerRow<'w> = (
+    &'w Player,
+    Option<&'w PlayerPaddleShape>,
+    Option<&'w PlayerShootoutTeam>,
+    Option<&'w PlayerMeleeLoadout>,
+    Option<&'w PlayerMeleeTeam>,
+);
+
 pub(super) fn update_setup_players(
     phase: Res<State<SessionPhase>>,
     settings: Option<Single<&PublishedSettings>>,
     list: Single<Entity, With<SetupPlayerList>>,
-    players: Query<(
-        &Player,
-        Option<&PlayerPaddleShape>,
-        Option<&PlayerShootoutTeam>,
-    )>,
+    players: Query<SetupPlayerRow>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut shown: Local<ShownRows<SetupRow>>,
     mut commands: Commands,
@@ -623,20 +741,28 @@ pub(super) fn update_setup_players(
     let SessionPhase::Setup(game) = *phase.get() else {
         return;
     };
-    let show_teams = has_team_pick(game) && shootout_teams_enabled(settings.as_deref().copied());
+    let show_shootout_teams =
+        has_team_pick(game) && shootout_teams_enabled(settings.as_deref().copied());
+    let show_melee = has_melee_loadout_pick(game);
+    let show_melee_teams = show_melee && melee_teams_enabled(settings.as_deref().copied());
     let you = local_peer_id(&clients);
     let mut players: Vec<_> = players.iter().collect();
-    players.sort_by_key(|(player, _, _)| player.number);
+    players.sort_by_key(|(player, ..)| player.number);
     let rows: Vec<SetupRow> = players
         .into_iter()
-        .map(|(player, shape, team)| {
+        .map(|(player, shape, team, melee_loadout, melee_team)| {
             let (base, shape) = setup_player_row(game, player, you, shape.map(|s| s.0));
             let ending = if let Some(shape) = shape {
                 Some(SetupRowEnding::PaddleShape(shape))
-            } else if show_teams {
+            } else if show_shootout_teams {
                 Some(SetupRowEnding::ShootoutTeam(
                     team.map_or(TeamPick::Auto, |t| t.0),
                 ))
+            } else if show_melee {
+                Some(SetupRowEnding::MeleeLoadout {
+                    loadout: melee_loadout.map_or(Loadout::Knight, |l| l.0).name(),
+                    team: show_melee_teams.then(|| melee_team.map_or(TeamPick::Auto, |t| t.0)),
+                })
             } else {
                 None
             };
@@ -649,6 +775,15 @@ pub(super) fn update_setup_players(
         .collect();
     let shape_width = paddle_shape_slot_width();
     let team_width = team_pick_slot_width();
+    let loadout_width = text_slot_width(
+        Loadout::ALL
+            .iter()
+            .map(|l| l.name().chars().count())
+            .max()
+            .unwrap_or(0)
+            + 7,
+        ROW_FONT_SIZE,
+    );
     show_rows_with(
         *list,
         rows,
@@ -666,6 +801,22 @@ pub(super) fn update_setup_players(
                     pick.name(),
                     end_color,
                     team_width,
+                ));
+            }
+            Some(SetupRowEnding::MeleeLoadout { loadout, team }) => {
+                let (tag, color) = match team {
+                    Some(pick) => (
+                        format!("{loadout} · {}", pick.name()),
+                        pick.team().map_or(HINT_COLOR, Team::color),
+                    ),
+                    None => (loadout.to_string(), HINT_COLOR),
+                };
+                list.with_child(player_row_ending_colored(
+                    &row.base,
+                    row.color,
+                    &tag,
+                    color,
+                    loadout_width,
                 ));
             }
             None => {
@@ -790,12 +941,65 @@ pub(super) fn update_shootout_team_cards(
     }
 }
 
+/// Highlight the local player's picked Medieval Melee loadout and toggle its team picker when
+/// `Mode == Teams`.
+pub(super) fn update_melee_setup_cards(
+    settings: Option<Single<&PublishedSettings>>,
+    players: Query<(
+        &Player,
+        Option<&PlayerMeleeLoadout>,
+        Option<&PlayerMeleeTeam>,
+    )>,
+    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
+    mut pickers: Query<&mut Node, With<MeleeTeamPicker>>,
+    mut loadout_cards: Query<(&MeleeLoadoutCard, &mut BorderColor), Without<MeleeTeamPickCard>>,
+    mut team_cards: Query<(&MeleeTeamPickCard, &mut BorderColor), Without<MeleeLoadoutCard>>,
+) {
+    let teams_on = melee_teams_enabled(settings.as_deref().copied());
+    let display = if teams_on {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut pickers {
+        if node.display != display {
+            node.display = display;
+        }
+    }
+
+    let you = local_peer_id(&clients);
+    let me = you.and_then(|you| players.iter().find(|(p, ..)| p.id == you));
+    let picked_loadout = me.and_then(|(_, l, _)| l.map(|l| l.0)).unwrap_or_default();
+    let picked_team = me.and_then(|(_, _, t)| t.map(|t| t.0)).unwrap_or_default();
+
+    for (MeleeLoadoutCard(choice), mut border) in &mut loadout_cards {
+        let outline = if *choice == picked_loadout {
+            Color::WHITE
+        } else {
+            Color::NONE
+        };
+        border.set_if_neq(BorderColor::all(outline));
+    }
+    for (MeleeTeamPickCard(choice), mut border) in &mut team_cards {
+        let outline = if *choice == picked_team {
+            Color::WHITE
+        } else {
+            Color::NONE
+        };
+        border.set_if_neq(BorderColor::all(outline));
+    }
+}
+
 /// Keep the setup screen's Start button and hint in sync with the player count (and warn if every
 /// player explicitly picked the same team in Shootout team mode).
 pub(super) fn update_setup_hint(
     phase: Res<State<SessionPhase>>,
     settings: Option<Single<&PublishedSettings>>,
-    players: Query<(&Player, Option<&PlayerShootoutTeam>)>,
+    players: Query<(
+        &Player,
+        Option<&PlayerShootoutTeam>,
+        Option<&PlayerMeleeTeam>,
+    )>,
     hosting: Hosting,
     mut hint: Single<&mut Text, With<SetupHint>>,
     buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
@@ -805,16 +1009,28 @@ pub(super) fn update_setup_hint(
         return;
     };
     let startable = players.iter().len() >= game.info().min_players;
-    let same_team =
+    let shootout_same_team =
         (startable && has_team_pick(game) && shootout_teams_enabled(settings.as_deref().copied()))
             .then(|| {
                 all_picked_same_team(
                     players
                         .iter()
-                        .map(|(_, team)| team.map_or(TeamPick::Auto, |t| t.0)),
+                        .map(|(_, team, _)| team.map_or(TeamPick::Auto, |t| t.0)),
                 )
             })
             .flatten();
+    let melee_same_team = (startable
+        && has_melee_loadout_pick(game)
+        && melee_teams_enabled(settings.as_deref().copied()))
+    .then(|| {
+        all_picked_same_team(
+            players
+                .iter()
+                .map(|(_, _, team)| team.map_or(TeamPick::Auto, |t| t.0)),
+        )
+    })
+    .flatten();
+    let same_team = shootout_same_team.or(melee_same_team);
     let shown = match same_team {
         Some(team) => format!(
             "Everyone picked {} — teams will be split automatically.",
@@ -848,14 +1064,17 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        PaddleShapeCard, ShootoutTeamPicker, ShootoutThumbnailSlot, TeamPickCard, has_paddle_pick,
-        has_team_pick, setup_hint, setup_player_row, spawn_setup_screen_for, update_setup_players,
+        MeleeLoadoutCard, MeleeTeamPicker, PaddleShapeCard, ShootoutTeamPicker,
+        ShootoutThumbnailSlot, TeamPickCard, has_paddle_pick, has_team_pick, setup_hint,
+        setup_player_row, spawn_setup_screen_for, update_melee_setup_cards, update_setup_players,
         update_setup_settings, update_shootout_team_cards,
     };
     use crate::menu::MenuButton;
     use crate::menu::lobby::Thumbnail;
     use crate::menu::widgets::tests::{assert_text_measured, text_layout_app};
     use crate::minigames::Minigame;
+    use crate::minigames::melee::MODE_SETTING as MELEE_MODE_SETTING;
+    use crate::minigames::melee::loadout::{Loadout, MeleeMode, PlayerMeleeLoadout};
     use crate::minigames::pong_paddle::{PaddleShape, PlayerPaddleShape};
     use crate::minigames::racing::TRACK_SETTING;
     use crate::minigames::racing::track::TrackId;
@@ -1127,5 +1346,60 @@ mod tests {
                 "team pick {pick:?}"
             );
         }
+    }
+
+    #[test]
+    fn melee_setup_shows_loadout_cards_and_toggles_team_picker() {
+        let mut app = text_layout_app(1280, 720);
+        app.insert_resource(State::new(SessionPhase::Setup(Minigame::Melee)));
+        app.add_systems(Update, update_melee_setup_cards);
+
+        let mut settings = SettingValues::default();
+        settings.set(MELEE_MODE_SETTING, MeleeMode::FreeForAll as u32);
+        let settings_entity = app.world_mut().spawn(PublishedSettings(settings)).id();
+        app.world_mut().spawn((
+            Player {
+                id: PeerId::Local(1),
+                number: 1,
+                name: "Ada".into(),
+                color: 0,
+            },
+            PlayerMeleeLoadout(Loadout::Knight),
+        ));
+        spawn_setup_screen_for(
+            Minigame::Melee,
+            true,
+            &|_| Handle::default(),
+            &mut app.world_mut().commands(),
+        );
+        app.update();
+
+        let cards = app
+            .world_mut()
+            .query_filtered::<(), With<MeleeLoadoutCard>>()
+            .iter(app.world())
+            .count();
+        assert_eq!(cards, Loadout::ALL.len());
+        let ffa_display = app
+            .world_mut()
+            .query_filtered::<&Node, With<MeleeTeamPicker>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        assert_eq!(ffa_display, Display::None);
+
+        let mut team_settings = SettingValues::default();
+        team_settings.set(MELEE_MODE_SETTING, MeleeMode::Teams as u32);
+        app.world_mut()
+            .entity_mut(settings_entity)
+            .insert(PublishedSettings(team_settings));
+        app.update();
+        let teams_display = app
+            .world_mut()
+            .query_filtered::<&Node, With<MeleeTeamPicker>>()
+            .single(app.world())
+            .unwrap()
+            .display;
+        assert_eq!(teams_display, Display::Flex);
     }
 }

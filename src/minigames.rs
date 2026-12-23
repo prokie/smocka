@@ -9,6 +9,7 @@ pub mod dodge;
 mod effect_materials;
 pub mod impact;
 mod lighting;
+pub mod melee;
 pub mod mimic;
 mod mipmaps;
 mod model;
@@ -62,6 +63,8 @@ pub enum Minigame {
     Dodge,
     /// A 3D downhill race through a forest, ahead of an avalanche: first to the bottom wins.
     Skiing,
+    /// First-person 3D medieval fighting arena with swords, axes, spears and shields.
+    Melee,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's module has one,
@@ -91,7 +94,7 @@ pub struct MinigameInfo {
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 10] = [
+    pub const ALL: [Minigame; 11] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
@@ -102,6 +105,7 @@ impl Minigame {
         Minigame::Shooter3d,
         Minigame::Dodge,
         Minigame::Skiing,
+        Minigame::Melee,
     ];
 
     /// What the session and the menus need to know about this minigame.
@@ -117,6 +121,7 @@ impl Minigame {
             Minigame::Shooter3d => shooter3d::INFO,
             Minigame::Dodge => dodge::INFO,
             Minigame::Skiing => skiing::INFO,
+            Minigame::Melee => melee::INFO,
         }
     }
 
@@ -127,6 +132,7 @@ impl Minigame {
             Minigame::Racing => racing::thumbnail(settings),
             Minigame::Shootout => shootout::thumbnail(settings),
             Minigame::Shooter3d => shooter3d::thumbnail(settings),
+            Minigame::Melee => melee::thumbnail(settings),
             Minigame::TwoPlayerPong
             | Minigame::PongRoyale
             | Minigame::Sumo
@@ -176,6 +182,7 @@ impl Plugin for MinigamesPlugin {
             shooter3d::Shooter3dPlugin,
             dodge::DodgePlugin,
             skiing::SkiingPlugin,
+            melee::MeleePlugin,
         ));
     }
 }
@@ -207,6 +214,7 @@ impl Plugin for MinigameVisualsPlugin {
             shooter3d::Shooter3dVisualsPlugin,
             dodge::DodgeVisualsPlugin,
             skiing::SkiingVisualsPlugin,
+            melee::MeleeVisualsPlugin,
         ));
     }
 }
@@ -221,8 +229,8 @@ mod tests {
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;
     use super::{
-        Minigame, curvefever, dodge, mimic, pong_royale, racing, shooter3d, shootout, skiing, sumo,
-        two_player_pong,
+        Minigame, curvefever, dodge, melee, mimic, pong_royale, racing, shooter3d, shootout,
+        skiing, sumo, two_player_pong,
     };
     use crate::session::SessionPhase;
 
@@ -290,6 +298,22 @@ mod tests {
     }
 
     #[test]
+    fn melees_tile_shows_the_picked_arena() {
+        let mut settings = SettingValues::default();
+        assert_eq!(
+            Minigame::Melee.thumbnail(&settings),
+            Minigame::Melee.info().thumbnail
+        );
+        for arena in melee::arena::ArenaId::ALL {
+            settings.set(melee::ARENA_SETTING, arena as u32);
+            assert_eq!(
+                Minigame::Melee.thumbnail(&settings),
+                arena.layout().thumbnail
+            );
+        }
+    }
+
+    #[test]
     fn every_thumbnail_a_tile_can_show_exists() {
         let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
         let mut thumbnails: Vec<&str> = Minigame::ALL
@@ -299,6 +323,7 @@ mod tests {
         thumbnails.extend(TrackId::ALL.map(|track| track.layout().thumbnail));
         thumbnails.extend(ArenaId::ALL.map(|arena| arena.layout().thumbnail));
         thumbnails.extend(shooter3d::arena::ArenaId::ALL.map(|arena| arena.layout().thumbnail));
+        thumbnails.extend(melee::arena::ArenaId::ALL.map(|arena| arena.layout().thumbnail));
         for thumbnail in thumbnails {
             assert!(assets.join(thumbnail).is_file(), "{thumbnail} is missing");
         }
@@ -325,6 +350,7 @@ mod tests {
         assert_eq!(shooter3d::PHASE, SessionPhase::Playing(Minigame::Shooter3d));
         assert_eq!(dodge::PHASE, SessionPhase::Playing(Minigame::Dodge));
         assert_eq!(skiing::PHASE, SessionPhase::Playing(Minigame::Skiing));
+        assert_eq!(melee::PHASE, SessionPhase::Playing(Minigame::Melee));
     }
 
     #[test]

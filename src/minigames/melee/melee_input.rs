@@ -1,0 +1,213 @@
+//! Reading this player's Medieval Melee controls into a [`MeleeInput`] each tick, plus local mouse
+//! and right-stick look angles with pointer lock.
+
+use bevy::ecs::entity::{EntityMapper, MapEntities};
+use bevy::ecs::system::SystemParam;
+use bevy::input::mouse::AccumulatedMouseMotion;
+use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy_enhanced_input::prelude::{Action, TriggerState};
+use lightyear::input::client::InputSystems;
+use lightyear::input::server::InputValidationAppExt;
+use lightyear::prelude::input::native::{ActionState, InputMarker};
+use lightyear::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use super::PHASE;
+use super::body::{Fighter, FighterState, clamp_pitch, look_rotation, normalize_angle};
+use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
+use crate::controls::{AimSettings, actions, fired};
+use crate::menu::MenuOverlay;
+use crate::minigames::mark_controlled;
+
+/// One tick of a player's Medieval Melee controls.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]
+pub struct MeleeInput {
+    pub move_x: i8,
+    pub move_z: i8,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub jump: bool,
+    pub strike: bool,
+    pub block: bool,
+    pub interact: bool,
+}
+
+impl MapEntities for MeleeInput {
+    fn map_entities<M: EntityMapper>(&mut self, _entity_mapper: &mut M) {}
+}
+
+impl MeleeInput {
+    /// Validated horizontal yaw angle wrapped to `(-π, π]`.
+    pub fn yaw_angle(self) -> Option<f32> {
+        self.yaw.is_finite().then(|| normalize_angle(self.yaw))
+    }
+
+    /// Validated vertical pitch angle clamped to `[-MAX_PITCH, MAX_PITCH]`.
+    pub fn pitch_angle(self) -> Option<f32> {
+        self.pitch.is_finite().then(|| clamp_pitch(self.pitch))
+    }
+}
+
+/// Local only: instant camera look angles unaffected by Lightyear rollbacks.
+#[derive(Resource, Debug, Clone, Copy, Default, PartialEq)]
+pub struct LookAngles {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub initialized: bool,
+}
+
+impl LookAngles {
+    pub fn set(&mut self, yaw: f32, pitch: f32) {
+        self.yaw = normalize_angle(yaw);
+        self.pitch = clamp_pitch(pitch);
+        self.initialized = true;
+    }
+
+    pub fn apply_mouse_delta(&mut self, delta: Vec2, aim: AimSettings) {
+        let scale = MOUSE_SENSITIVITY * aim.mouse_scale();
+        let y_sign = if aim.invert_y { 1.0 } else { -1.0 };
+        self.yaw = normalize_angle(self.yaw - delta.x * scale);
+        self.pitch = clamp_pitch(self.pitch + y_sign * delta.y * scale);
+        self.initialized = true;
+    }
+
+    pub fn apply_stick(&mut self, stick: Vec2, dt: f32, aim: AimSettings) {
+        if stick.length() < STICK_LOOK_DEADZONE {
+            return;
+        }
+        let speed = STICK_LOOK_SPEED * aim.gamepad_scale();
+        let y_sign = if aim.invert_y { -1.0 } else { 1.0 };
+        self.yaw = normalize_angle(self.yaw - stick.x * speed * dt);
+        self.pitch = clamp_pitch(self.pitch + y_sign * stick.y * speed * dt);
+        self.initialized = true;
+    }
+
+    pub fn rotation(self) -> Quat {
+        look_rotation(self.yaw, self.pitch)
+    }
+}
+
+/// Buffers this player's input for the host and updates local look angles.
+pub struct MeleeInputPlugin;
+
+impl Plugin for MeleeInputPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<LookAngles>();
+        app.add_systems(OnExit(PHASE), reset_look_angles);
+        app.add_systems(
+            Update,
+            (seed_look_angles, update_look_angles)
+                .chain()
+                .run_if(in_state(PHASE)),
+        );
+        app.add_systems(
+            FixedPreUpdate,
+            buffer_melee_input
+                .in_set(InputSystems::WriteClientInputs)
+                .run_if(in_state(PHASE)),
+        );
+        app.add_plugins(input::native::InputPlugin::<MeleeInput>::default());
+        app.add_input_validator(
+            lightyear::prelude::server::input::authorize_controlled_targets::<
+                input::native::NativeStateSequence<MeleeInput>,
+            >,
+        );
+        app.add_observer(mark_controlled::<Fighter, MeleeInput>);
+    }
+}
+
+fn reset_look_angles(mut look: ResMut<LookAngles>) {
+    *look = LookAngles::default();
+}
+
+fn seed_look_angles(
+    own: Query<&FighterState, With<InputMarker<MeleeInput>>>,
+    mut look: ResMut<LookAngles>,
+) {
+    if !look.initialized
+        && let Some(state) = own.iter().next()
+    {
+        look.set(state.yaw, state.pitch);
+    }
+}
+
+fn update_look_angles(
+    time: Res<Time>,
+    aim: Option<Res<AimSettings>>,
+    motion: Res<AccumulatedMouseMotion>,
+    gamepads: Query<&Gamepad>,
+    cursor: Query<&CursorOptions, With<PrimaryWindow>>,
+    overlays: Query<(), MenuOverlay>,
+    mut look: ResMut<LookAngles>,
+) {
+    if !overlays.is_empty() {
+        return;
+    }
+    let aim = aim.as_deref().copied().unwrap_or_default();
+    let grabbed = cursor
+        .iter()
+        .next()
+        .is_some_and(|opts| opts.grab_mode != CursorGrabMode::None);
+    if grabbed && motion.delta != Vec2::ZERO {
+        look.apply_mouse_delta(motion.delta, aim);
+    }
+    for gamepad in &gamepads {
+        let stick = Vec2::new(
+            gamepad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
+            gamepad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
+        );
+        look.apply_stick(stick, time.delta_secs(), aim);
+    }
+}
+
+#[derive(SystemParam)]
+struct MeleeActions<'w, 's> {
+    up: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Up>>>>,
+    down: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Down>>>>,
+    left: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Left>>>>,
+    right: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Right>>>>,
+    jump: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Jump>>>>,
+    fire: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Fire>>>>,
+    block: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Block>>>>,
+    interact: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Interact>>>>,
+}
+
+fn buffer_melee_input(
+    actions: MeleeActions,
+    look: Res<LookAngles>,
+    overlays: Query<(), MenuOverlay>,
+    mut fighters: Query<
+        (&FighterState, &mut ActionState<MeleeInput>),
+        With<InputMarker<MeleeInput>>,
+    >,
+) {
+    let menu_open = !overlays.is_empty();
+    let held = |state: Option<&TriggerState>| !menu_open && state.is_some_and(fired);
+    let forward = held(actions.up.as_deref().copied());
+    let back = held(actions.down.as_deref().copied());
+    let left = held(actions.left.as_deref().copied());
+    let right = held(actions.right.as_deref().copied());
+    let jump = held(actions.jump.as_deref().copied());
+    let strike = held(actions.fire.as_deref().copied());
+    let block = held(actions.block.as_deref().copied());
+    let interact = held(actions.interact.as_deref().copied());
+
+    for (state, mut action_state) in &mut fighters {
+        let (yaw, pitch) = if look.initialized {
+            (look.yaw, look.pitch)
+        } else {
+            (state.yaw, state.pitch)
+        };
+        action_state.0 = MeleeInput {
+            move_x: i8::from(right) - i8::from(left),
+            move_z: i8::from(forward) - i8::from(back),
+            yaw,
+            pitch,
+            jump,
+            strike,
+            block,
+            interact,
+        };
+    }
+}

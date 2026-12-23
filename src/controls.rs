@@ -236,6 +236,10 @@ pub enum Verb {
     Dash,
     /// Jump.
     Jump,
+    /// Raise shield or weapon to block / parry.
+    Block,
+    /// Pick up a weapon or shield from an arena rack.
+    Interact,
 }
 
 impl Verb {
@@ -321,6 +325,15 @@ impl Verb {
                 }
             }
             Verb::Jump => const { &[key(KeyCode::Space), Control::Button(GamepadButton::South)] },
+            Verb::Block => {
+                const {
+                    &[
+                        Control::Mouse(MouseButton::Right),
+                        Control::Button(GamepadButton::LeftTrigger2),
+                    ]
+                }
+            }
+            Verb::Interact => const { &[key(KeyCode::KeyE), Control::Button(GamepadButton::West)] },
         }
     }
 }
@@ -730,6 +743,16 @@ pub mod actions {
     #[derive(InputAction)]
     #[action_output(bool)]
     pub struct Jump;
+
+    /// Action for [`Verb::Block`](super::Verb::Block).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Block;
+
+    /// Action for [`Verb::Interact`](super::Verb::Interact).
+    #[derive(InputAction)]
+    #[action_output(bool)]
+    pub struct Interact;
 }
 
 /// Local only: the active minigame's [`Controls`], read by that minigame's input buffer each tick.
@@ -848,6 +871,12 @@ fn spawn_verb_action(commands: &mut Commands, context: Entity, verb: Verb, contr
         Verb::Fire => spawn_action::<MinigameControls, actions::Fire>(commands, context, controls),
         Verb::Dash => spawn_action::<MinigameControls, actions::Dash>(commands, context, controls),
         Verb::Jump => spawn_action::<MinigameControls, actions::Jump>(commands, context, controls),
+        Verb::Block => {
+            spawn_action::<MinigameControls, actions::Block>(commands, context, controls);
+        }
+        Verb::Interact => {
+            spawn_action::<MinigameControls, actions::Interact>(commands, context, controls);
+        }
     }
 }
 

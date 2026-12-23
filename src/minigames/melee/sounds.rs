@@ -1,0 +1,73 @@
+//! Local sound effects for Medieval Melee: swings, hits, shield blocks, parries, shield breaks,
+//! pickups and knockouts.
+
+use bevy::prelude::*;
+
+use super::combat::{HitKind, MeleeCombatFeedback, SwingStarted};
+use super::pickups::LocalPickupTaken;
+use crate::sound::play_sound;
+
+#[derive(Resource)]
+struct MeleeSounds {
+    swing: Handle<AudioSource>,
+    hit: Handle<AudioSource>,
+    block: Handle<AudioSource>,
+    parry: Handle<AudioSource>,
+    shield_break: Handle<AudioSource>,
+    pickup: Handle<AudioSource>,
+    knockout: Handle<AudioSource>,
+}
+
+/// Loads Medieval Melee sound effects and plays them on combat and pickup events.
+pub struct MeleeSoundsPlugin;
+
+impl Plugin for MeleeSoundsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, load_sounds);
+        app.add_observer(on_swing);
+        app.add_observer(on_combat_feedback);
+        app.add_observer(on_pickup);
+    }
+}
+
+fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
+    commands.insert_resource(MeleeSounds {
+        swing: assets.load("minigames/melee/swing.wav"),
+        hit: assets.load("minigames/melee/hit.wav"),
+        block: assets.load("minigames/melee/block.wav"),
+        parry: assets.load("minigames/melee/parry.wav"),
+        shield_break: assets.load("minigames/melee/shield_break.wav"),
+        pickup: assets.load("minigames/melee/pickup.wav"),
+        knockout: assets.load("minigames/melee/knockout.wav"),
+    });
+}
+
+fn on_swing(_: On<SwingStarted>, sounds: Option<Res<MeleeSounds>>, mut commands: Commands) {
+    if let Some(sounds) = sounds {
+        play_sound(&mut commands, &sounds.swing, 0.35);
+    }
+}
+
+fn on_combat_feedback(
+    trigger: On<MeleeCombatFeedback>,
+    sounds: Option<Res<MeleeSounds>>,
+    mut commands: Commands,
+) {
+    let Some(sounds) = sounds else {
+        return;
+    };
+    let (handle, vol) = match trigger.event().0.kind {
+        HitKind::Clean => (&sounds.hit, 0.55),
+        HitKind::Blocked => (&sounds.block, 0.50),
+        HitKind::Parried => (&sounds.parry, 0.65),
+        HitKind::ShieldBroken => (&sounds.shield_break, 0.70),
+        HitKind::KnockedOut => (&sounds.knockout, 0.75),
+    };
+    play_sound(&mut commands, handle, vol);
+}
+
+fn on_pickup(_: On<LocalPickupTaken>, sounds: Option<Res<MeleeSounds>>, mut commands: Commands) {
+    if let Some(sounds) = sounds {
+        play_sound(&mut commands, &sounds.pickup, 0.45);
+    }
+}

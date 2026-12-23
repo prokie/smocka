@@ -1,0 +1,318 @@
+//! Walking, jumping, knockback, gravity, wall/ramp sliding via Avian3d's [`MoveAndSlide`], and
+//! fighter-to-fighter separation.
+
+use std::time::Duration;
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+use lightyear::prelude::input::native::ActionState;
+use lightyear::prelude::*;
+
+use super::arena::MeleeLayer;
+use super::body::{CombatState, Fighter, FighterState, Gear, Health};
+use super::config::{
+    GRAVITY, GROUND_PROBE_DISTANCE, JUMP_SPEED, KNOCKBACK_DECAY, MAX_SLOPE_ANGLE, PLAYER_HEIGHT,
+    PLAYER_RADIUS, RAMP_SNAP_DISTANCE, STAGGER_MOVE_SHARE, SWING_MOVE_SHARE, WALK_SPEED,
+};
+use super::melee_input::MeleeInput;
+use super::{MeleeSystems, PHASE};
+
+const SEPARATION_PASSES: usize = 3;
+const GROUND_PROBE_LIFT: f32 = 0.04;
+
+fn is_walkable(normal: Vec3) -> bool {
+    normal.y >= MAX_SLOPE_ANGLE.cos()
+}
+
+/// Walks, jumps, applies knockback and separates alive fighters each fixed tick.
+pub struct MovementPlugin;
+
+impl Plugin for MovementPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            FixedUpdate,
+            (move_fighters, separate_fighters)
+                .chain()
+                .in_set(MeleeSystems::Move)
+                .run_if(in_state(PHASE)),
+        );
+    }
+}
+
+/// Horizontal wish velocity on XZ for `input` relative to `yaw` and movement `speed_scale`.
+pub fn wish_velocity(input: MeleeInput, yaw: f32, speed_scale: f32) -> Vec3 {
+    let forward = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+    let right = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+    let dir = (right * f32::from(input.move_x.signum())
+        + forward * f32::from(input.move_z.signum()))
+    .normalize_or_zero();
+    dir * (WALK_SPEED * speed_scale)
+}
+
+fn speed_multiplier(gear: Gear, combat: CombatState, tick: Tick, dt: f32) -> f32 {
+    let mut mult = gear.speed_mult;
+    if combat.is_staggered(tick) {
+        mult *= STAGGER_MOVE_SHARE;
+    } else if combat.blocking {
+        mult *= gear.shield.map_or(0.80, |s| s.block_move_share());
+    } else if combat.is_swinging(tick, dt) {
+        mult *= SWING_MOVE_SHARE;
+    }
+    mult
+}
+
+#[allow(clippy::too_many_arguments)]
+fn step_fighter(
+    move_and_slide: &MoveAndSlide,
+    collider: &Collider,
+    position: Vec3,
+    velocity: Vec3,
+    state: FighterState,
+    input: MeleeInput,
+    speed_scale: f32,
+    delta: Duration,
+) -> (Vec3, Quat, Vec3, FighterState) {
+    let dt = delta.as_secs_f32();
+    let yaw = input.yaw_angle().unwrap_or(state.yaw);
+    let pitch = input.pitch_angle().unwrap_or(state.pitch);
+    let rotation = Quat::from_rotation_y(yaw);
+
+    let arena_filter = SpatialQueryFilter::from_mask(MeleeLayer::Arena);
+    let config = MoveAndSlideConfig::default();
+
+    let knockback = state.knockback * (-KNOCKBACK_DECAY * dt).exp();
+    let horiz = wish_velocity(input, yaw, speed_scale) + state.knockback.with_y(0.0);
+    let jumping = state.grounded && input.jump;
+
+    let mut pos = position;
+    let mut vertical_speed = if jumping {
+        JUMP_SPEED
+    } else if state.grounded {
+        0.0
+    } else {
+        velocity.y
+    };
+    let mut grounded = state.grounded && !jumping;
+
+    if grounded {
+        let mut climbed_slope = false;
+        if horiz != Vec3::ZERO {
+            let output = move_and_slide.move_and_slide(
+                collider,
+                pos,
+                Quat::IDENTITY,
+                horiz,
+                delta,
+                &config,
+                &arena_filter,
+                |hit| {
+                    if is_walkable(**hit.normal) {
+                        climbed_slope = true;
+                    }
+                    MoveAndSlideHitResponse::Accept
+                },
+            );
+            pos = output.position;
+        }
+        if climbed_slope && pos.y > position.y + 1e-4 {
+            vertical_speed = 0.0;
+            grounded = true;
+        } else {
+            let snap_dist = if horiz != Vec3::ZERO {
+                RAMP_SNAP_DISTANCE
+            } else {
+                GROUND_PROBE_DISTANCE
+            };
+            if let Some(hit) = probe_ground(
+                &move_and_slide.spatial_query,
+                collider,
+                pos,
+                snap_dist,
+                &arena_filter,
+            ) {
+                let drop = (hit.distance - GROUND_PROBE_LIFT - config.skin_width).max(0.0);
+                pos.y -= drop;
+                vertical_speed = 0.0;
+                grounded = true;
+            } else {
+                grounded = false;
+            }
+        }
+    } else {
+        vertical_speed -= GRAVITY * dt;
+        let vel = Vec3::new(horiz.x, vertical_speed, horiz.z);
+        let mut landed = false;
+        let output = move_and_slide.move_and_slide(
+            collider,
+            pos,
+            Quat::IDENTITY,
+            vel,
+            delta,
+            &config,
+            &arena_filter,
+            |hit| {
+                if is_walkable(**hit.normal) && vertical_speed <= 0.0 {
+                    landed = true;
+                }
+                MoveAndSlideHitResponse::Accept
+            },
+        );
+        pos = output.position;
+        vertical_speed = output.projected_velocity.y;
+        if landed {
+            vertical_speed = 0.0;
+            grounded = true;
+        }
+    }
+
+    let next_state = FighterState {
+        yaw,
+        pitch,
+        grounded,
+        knockback: if knockback.length_squared() < 1e-4 {
+            Vec3::ZERO
+        } else {
+            knockback
+        },
+        life: state.life,
+    };
+    (
+        pos,
+        rotation,
+        Vec3::new(horiz.x, vertical_speed, horiz.z),
+        next_state,
+    )
+}
+
+fn probe_ground(
+    spatial_query: &SpatialQuery,
+    collider: &Collider,
+    pos: Vec3,
+    distance: f32,
+    filter: &SpatialQueryFilter,
+) -> Option<ShapeHitData> {
+    spatial_query
+        .cast_shape(
+            collider,
+            pos + Vec3::Y * GROUND_PROBE_LIFT,
+            Quat::IDENTITY,
+            Dir3::NEG_Y,
+            &ShapeCastConfig::from_max_distance(distance + GROUND_PROBE_LIFT),
+            filter,
+        )
+        .filter(|hit| is_walkable(hit.normal1))
+}
+
+type ReadFighter<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Collider,
+        &'static Position,
+        &'static LinearVelocity,
+        &'static FighterState,
+        &'static Gear,
+        &'static CombatState,
+        &'static Health,
+        Option<&'static ActionState<MeleeInput>>,
+    ),
+    (With<Fighter>, Without<Interpolated>),
+>;
+
+type WriteFighter<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut Position,
+        &'static mut Rotation,
+        &'static mut LinearVelocity,
+        &'static mut FighterState,
+    ),
+    (With<Fighter>, Without<Interpolated>),
+>;
+
+/// Uses a [`ParamSet`] so Avian's [`MoveAndSlide`] (which reads `&Position` and `&Rotation`) does
+/// not conflict with writing `&mut Position` / `&mut Rotation`.
+fn move_fighters(
+    time: Res<Time<Fixed>>,
+    timeline: Res<LocalTimeline>,
+    mut params: ParamSet<((MoveAndSlide, ReadFighter), WriteFighter)>,
+) {
+    let delta = time.delta();
+    let dt = delta.as_secs_f32();
+    let tick = timeline.tick();
+
+    let updates: Vec<(Entity, Vec3, Quat, Vec3, FighterState)> = {
+        let (move_and_slide, fighters) = params.p0();
+        let mut results = Vec::new();
+        for (entity, collider, pos, vel, state, gear, combat, health, action) in &fighters {
+            if !health.is_alive() {
+                continue;
+            }
+            let input = action.map(|a| a.0).unwrap_or_default();
+            let scale = speed_multiplier(*gear, *combat, tick, dt);
+            let (next_pos, next_rot, next_vel, next_state) = step_fighter(
+                &move_and_slide,
+                collider,
+                pos.0,
+                vel.0,
+                *state,
+                input,
+                scale,
+                delta,
+            );
+            results.push((entity, next_pos, next_rot, next_vel, next_state));
+        }
+        results
+    };
+
+    let mut writers = params.p1();
+    for (entity, next_pos, next_rot, next_vel, next_state) in updates {
+        if let Ok((mut pos, mut rot, mut vel, mut state)) = writers.get_mut(entity) {
+            pos.set_if_neq(Position(next_pos));
+            rot.set_if_neq(Rotation(next_rot));
+            vel.set_if_neq(LinearVelocity(next_vel));
+            state.set_if_neq(next_state);
+        }
+    }
+}
+
+fn separate_fighters(mut fighters: Query<(&mut Position, &Health), With<Fighter>>) {
+    let min_dist = 2.0 * PLAYER_RADIUS;
+    let min_dist_sq = min_dist * min_dist;
+    let mut positions: Vec<Vec3> = fighters
+        .iter()
+        .filter(|(_, health)| health.is_alive())
+        .map(|(pos, _)| pos.0)
+        .collect();
+    if positions.len() < 2 {
+        return;
+    }
+    for _ in 0..SEPARATION_PASSES {
+        for i in 0..positions.len() {
+            for j in (i + 1)..positions.len() {
+                if (positions[i].y - positions[j].y).abs() >= PLAYER_HEIGHT {
+                    continue;
+                }
+                let diff = (positions[j] - positions[i]).with_y(0.0);
+                let dist_sq = diff.length_squared();
+                if dist_sq >= min_dist_sq {
+                    continue;
+                }
+                let dist = dist_sq.sqrt();
+                let dir = if dist > 1e-4 { diff / dist } else { Vec3::X };
+                let push = dir * ((min_dist - dist) * 0.5);
+                positions[i] -= push;
+                positions[j] += push;
+            }
+        }
+    }
+    let mut idx = 0;
+    for (mut pos, health) in &mut fighters {
+        if health.is_alive() {
+            pos.0 = positions[idx];
+            idx += 1;
+        }
+    }
+}

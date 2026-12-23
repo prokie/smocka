@@ -496,6 +496,49 @@ def skiing_sounds() -> dict[str, Signal]:
     }
 
 
+def melee_sounds() -> dict[str, Signal]:
+    return {
+        # Crisp air whoosh for weapon swing.
+        "swing": mix(
+            scaled(0.75, noise(0.20, 0.06, smoothing=0.62, seed=81)),
+            scaled(0.35, tone(240.0, 0.16, 0.05, SOFT, glide=0.55)),
+        ),
+        # Solid flesh/armour thud.
+        "hit": mix(
+            scaled(0.95, tone(140.0, 0.14, 0.04, SOFT, glide=0.45)),
+            scaled(0.70, noise(0.10, 0.03, smoothing=0.72, seed=82)),
+        ),
+        # Dull wood + iron shield block.
+        "block": mix(
+            scaled(0.85, tone(320.0, 0.18, 0.05, BRIGHT, glide=0.85, bright_decay=0.03)),
+            scaled(0.55, noise(0.08, 0.02, smoothing=0.55, seed=83)),
+        ),
+        # Ringing metallic clash for a timed parry.
+        "parry": mix(
+            scaled(0.85, tone(1180.0, 0.36, 0.14, BRIGHT, bright_decay=0.09)),
+            scaled(0.65, tone(1760.0, 0.28, 0.10, SOFT, bright_decay=0.07)),
+            scaled(0.45, noise(0.09, 0.02, smoothing=0.25, seed=84)),
+        ),
+        # Cracking timber + falling iron shards when a shield shatters.
+        "shield_break": mix(
+            scaled(0.95, noise(0.32, 0.10, smoothing=0.42, seed=85)),
+            scaled(0.80, tone(165.0, 0.22, 0.06, BRIGHT, glide=0.35, bright_decay=0.03)),
+            at(0.08, scaled(0.55, tone(620.0, 0.16, 0.05, BRIGHT, glide=0.65))),
+        ),
+        # Quick bright chime on equipping a weapon or shield.
+        "pickup": mix(
+            scaled(0.65, tone(E5, 0.12, 0.05, BRIGHT, bright_decay=0.03)),
+            at(0.06, scaled(0.70, tone(A5, 0.22, 0.09, BRIGHT, bright_decay=0.05))),
+        ),
+        # Heavy knockout bell/impact.
+        "knockout": mix(
+            scaled(0.95, tone(105.0, 0.42, 0.14, BRIGHT, glide=0.55, bright_decay=0.06)),
+            scaled(0.60, tone(440.0, 0.38, 0.16, SOFT, bright_decay=0.10)),
+            scaled(0.65, noise(0.24, 0.07, smoothing=0.65, seed=86)),
+        ),
+    }
+
+
 SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "two_player_pong": pong_sounds,
     ASSETS / "racing": racing_sounds,
@@ -504,6 +547,7 @@ SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "curvefever": curvefever_sounds,
     ASSETS / "dodge": dodge_sounds,
     ASSETS / "skiing": skiing_sounds,
+    ASSETS / "melee": melee_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

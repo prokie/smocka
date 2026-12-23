@@ -50,6 +50,7 @@ use crate::display::{
 };
 use crate::emotes::{Emote, SendEmote};
 use crate::minigames::Minigame;
+use crate::minigames::melee::loadout::{Loadout, PickMeleeLoadout, PickMeleeTeam};
 use crate::minigames::paddle_skin::{PaddleSkin, PickPaddleSkin};
 use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
 use crate::minigames::settings::{ChangeSetting, SettingId};
@@ -86,6 +87,10 @@ pub enum MenuButton {
     PickPaddleSkin(PaddleSkin),
     /// Pick this player's Shootout team on the setup screen.
     PickShootoutTeam(TeamPick),
+    /// Pick this player's Medieval Melee starting loadout on the setup screen.
+    PickMeleeLoadout(Loadout),
+    /// Pick this player's Medieval Melee team on the setup screen.
+    PickMeleeTeam(TeamPick),
     StartParty,
     /// Change how many rounds the next party has by this many.
     ChangeRounds(i32),
@@ -326,6 +331,8 @@ fn on_menu_button(
         MenuButton::PickPaddleShape(shape) => commands.queue(PickPaddleShape(*shape)),
         MenuButton::PickPaddleSkin(skin) => commands.queue(PickPaddleSkin(*skin)),
         MenuButton::PickShootoutTeam(pick) => commands.queue(PickShootoutTeam(*pick)),
+        MenuButton::PickMeleeLoadout(loadout) => commands.queue(PickMeleeLoadout(*loadout)),
+        MenuButton::PickMeleeTeam(pick) => commands.queue(PickMeleeTeam(*pick)),
         MenuButton::StartParty => commands.queue(StartParty),
         MenuButton::ChangeRounds(change) => commands.queue(ChangeRounds(*change)),
         MenuButton::Controls => commands.queue(controls::OpenControls),
