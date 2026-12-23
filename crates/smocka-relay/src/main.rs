@@ -93,6 +93,11 @@ fn main() {
         RelayEvent::ClientExpired { code, peer_slot } => {
             log(&format!("Room {code}: slot {peer_slot} expired"));
         }
+        RelayEvent::GuesserBlocked { ip } => {
+            log(&format!(
+                "{ip} sent too many wrong room codes: refusing its joins for now"
+            ));
+        }
     }) {
         eprintln!("Relay error: {err}");
         std::process::exit(1);

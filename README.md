@@ -280,9 +280,8 @@ one-line, imperative summaries a player can read. Preview notes locally with
 ## Relay server
 
 Online games use a small UDP relay (`crates/smocka-relay`) so players join with a 4-letter room
-code without forwarding ports. The default relay is `tallunden.duckdns.org:443`
-(`DEFAULT_RELAY_ADDR` in `src/config.rs`); override it with `--relay=host:port` or disable it with
-`--relay=off`.
+code without forwarding ports. The default relay is `DEFAULT_RELAY_ADDR` in `src/config.rs`;
+override it with `--relay=host:port` or disable it with `--relay=off`.
 
 To self-host the relay on Linux with systemd (here on UDP port 5001):
 

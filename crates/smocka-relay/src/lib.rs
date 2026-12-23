@@ -38,6 +38,19 @@ pub const DEFAULT_MAX_PEERS_PER_ROOM: usize = 8;
 /// Default maximum `CreateRoom` requests accepted per source IP per minute.
 pub const DEFAULT_CREATES_PER_MINUTE: usize = 12;
 
+/// Default maximum wrong room codes per source IP per minute, before its joins are refused for the
+/// rest of that minute. Plenty for typos, even from several players behind one router, but too few
+/// to find a room by trying codes.
+pub const DEFAULT_WRONG_CODES_PER_MINUTE: usize = 20;
+
+/// How many IPs' wrong codes a relay keeps count of at once. Senders can make up their address, so
+/// without a cap they could fill the relay's memory. IPs past it aren't limited, rather than kept
+/// from joining.
+const MAX_TRACKED_GUESSERS: usize = 10_000;
+
+/// The minute that per-IP limits count over.
+const RATE_WINDOW: Duration = Duration::from_secs(60);
+
 /// Default time without host traffic before a room expires.
 pub const DEFAULT_HOST_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -139,6 +152,9 @@ pub enum JoinRejectReason {
     Full = 2,
     /// The joiner's `PROTOCOL_ID` does not match the host's.
     VersionMismatch = 3,
+    /// Too many wrong codes came from the joiner's IP. Games up to 0.2.9 don't know this one, and
+    /// time out instead.
+    TooManyWrongCodes = 4,
 }
 
 impl JoinRejectReason {
@@ -147,6 +163,7 @@ impl JoinRejectReason {
             1 => Some(Self::NotFound),
             2 => Some(Self::Full),
             3 => Some(Self::VersionMismatch),
+            4 => Some(Self::TooManyWrongCodes),
             _ => None,
         }
     }
@@ -157,6 +174,7 @@ impl JoinRejectReason {
             Self::NotFound => "Room not found. Check the code and try again.",
             Self::Full => "That room is full.",
             Self::VersionMismatch => "The host is running a different version of Smocka.",
+            Self::TooManyWrongCodes => "Too many wrong codes. Wait a minute and try again.",
         }
     }
 }
@@ -416,7 +434,10 @@ pub struct RelayServerConfig {
     pub max_peers_per_room: usize,
     pub host_idle_timeout: Duration,
     pub client_idle_timeout: Duration,
+    /// 0 for no limit.
     pub max_creates_per_minute_per_ip: usize,
+    /// 0 for no limit.
+    pub max_wrong_codes_per_minute_per_ip: usize,
 }
 
 impl Default for RelayServerConfig {
@@ -427,6 +448,7 @@ impl Default for RelayServerConfig {
             host_idle_timeout: DEFAULT_HOST_IDLE_TIMEOUT,
             client_idle_timeout: DEFAULT_CLIENT_IDLE_TIMEOUT,
             max_creates_per_minute_per_ip: DEFAULT_CREATES_PER_MINUTE,
+            max_wrong_codes_per_minute_per_ip: DEFAULT_WRONG_CODES_PER_MINUTE,
         }
     }
 }
@@ -456,6 +478,13 @@ enum Route {
     Client { code: RoomCode, peer_slot: u16 },
 }
 
+/// The wrong room codes from one IP in the [`RATE_WINDOW`] that started with the first of them.
+#[derive(Debug, Clone, Copy)]
+struct WrongCodes {
+    since: Instant,
+    count: usize,
+}
+
 /// Event emitted by [`RelayServer`] for observability/logging.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelayEvent {
@@ -476,6 +505,10 @@ pub enum RelayEvent {
         code: RoomCode,
         peer_slot: u16,
     },
+    /// `ip` sent too many wrong codes, so its joins are refused until its minute is over.
+    GuesserBlocked {
+        ip: IpAddr,
+    },
 }
 
 /// In-memory UDP relay state machine. Purely synchronous and deterministic (aside from room-code /
@@ -485,6 +518,7 @@ pub struct RelayServer {
     rooms: HashMap<RoomCode, Room>,
     routes: HashMap<SocketAddr, Route>,
     create_history: HashMap<IpAddr, Vec<Instant>>,
+    wrong_codes: HashMap<IpAddr, WrongCodes>,
     events: Vec<RelayEvent>,
 }
 
@@ -495,6 +529,7 @@ impl RelayServer {
             rooms: HashMap::new(),
             routes: HashMap::new(),
             create_history: HashMap::new(),
+            wrong_codes: HashMap::new(),
             events: Vec::new(),
         }
     }
@@ -587,11 +622,12 @@ impl RelayServer {
         }
 
         // Trim old rate-limit timestamps so memory stays bounded.
-        let window = Duration::from_secs(60);
         self.create_history.retain(|_, times| {
-            times.retain(|&t| now.saturating_duration_since(t) < window);
+            times.retain(|&t| now.saturating_duration_since(t) < RATE_WINDOW);
             !times.is_empty()
         });
+        self.wrong_codes
+            .retain(|_, wrong| now.saturating_duration_since(wrong.since) < RATE_WINDOW);
         removed
     }
 
@@ -703,6 +739,19 @@ impl RelayServer {
             return;
         }
 
+        // Before looking the code up, so a blocked guesser can't tell a right one from a wrong one.
+        if self.is_blocked_guesser(src.ip(), now) {
+            out.push((
+                src,
+                RelayPacket::JoinRejected {
+                    reason: JoinRejectReason::TooManyWrongCodes,
+                    nonce,
+                }
+                .to_bytes(),
+            ));
+            return;
+        }
+
         // Detach any prior host or client route on this socket cleanly without orphaning a room.
         match self.routes.get(&src).copied() {
             Some(Route::Host { code: old_code }) => {
@@ -729,6 +778,7 @@ impl RelayServer {
                 }
                 .to_bytes(),
             ));
+            self.count_wrong_code(src.ip(), now);
             return;
         };
 
@@ -888,14 +938,42 @@ impl RelayServer {
         if limit == 0 {
             return true;
         }
-        let window = Duration::from_secs(60);
         let history = self.create_history.entry(ip).or_default();
-        history.retain(|&t| now.saturating_duration_since(t) < window);
+        history.retain(|&t| now.saturating_duration_since(t) < RATE_WINDOW);
         if history.len() >= limit {
             return false;
         }
         history.push(now);
         true
+    }
+
+    /// Whether `ip` has used up its wrong room codes for now.
+    fn is_blocked_guesser(&self, ip: IpAddr, now: Instant) -> bool {
+        let limit = self.config.max_wrong_codes_per_minute_per_ip;
+        limit != 0
+            && self.wrong_codes.get(&ip).is_some_and(|wrong| {
+                wrong.count >= limit && now.saturating_duration_since(wrong.since) < RATE_WINDOW
+            })
+    }
+
+    fn count_wrong_code(&mut self, ip: IpAddr, now: Instant) {
+        let limit = self.config.max_wrong_codes_per_minute_per_ip;
+        let full = self.wrong_codes.len() >= MAX_TRACKED_GUESSERS;
+        if limit == 0 || (full && !self.wrong_codes.contains_key(&ip)) {
+            return;
+        }
+        let fresh = WrongCodes {
+            since: now,
+            count: 0,
+        };
+        let wrong = self.wrong_codes.entry(ip).or_insert(fresh);
+        if now.saturating_duration_since(wrong.since) >= RATE_WINDOW {
+            *wrong = fresh;
+        }
+        wrong.count += 1;
+        if wrong.count == limit {
+            self.events.push(RelayEvent::GuesserBlocked { ip });
+        }
     }
 }
 
@@ -1219,6 +1297,100 @@ mod tests {
         // After host stops sending for 10s, the whole room expires.
         assert_eq!(server.prune_expired(t6 + Duration::from_secs(11)), 1);
         assert_eq!(server.room_count(), 0);
+    }
+
+    /// Have `src` try to join `code`, and return why it was refused, if it was.
+    fn try_join(
+        server: &mut RelayServer,
+        src: SocketAddr,
+        code: RoomCode,
+        nonce: u64,
+        now: Instant,
+    ) -> Option<JoinRejectReason> {
+        let join = RelayPacket::JoinRoom {
+            code,
+            protocol_id: 1,
+            nonce,
+        };
+        let replies = server.handle_datagram(src, &join.to_bytes(), now);
+        match RelayPacket::decode(&replies[0].1).unwrap() {
+            RelayPacket::JoinedRoom { .. } => None,
+            RelayPacket::JoinRejected { reason, .. } => Some(reason),
+            other => panic!("unexpected reply to a join: {other:?}"),
+        }
+    }
+
+    /// A server with one room, its code, and a code no room has.
+    fn server_with_room(now: Instant) -> (RelayServer, RoomCode, RoomCode) {
+        let mut server = RelayServer::new(RelayServerConfig {
+            host_idle_timeout: Duration::from_secs(600),
+            client_idle_timeout: Duration::from_secs(600),
+            ..RelayServerConfig::default()
+        });
+        let create = RelayPacket::CreateRoom {
+            protocol_id: 1,
+            nonce: 1,
+        };
+        server.handle_datagram(addr(30_000), &create.to_bytes(), now);
+        let right = *server.rooms.keys().next().unwrap();
+        let wrong = ["AAAA", "BBBB"]
+            .map(|code| RoomCode::parse(code).unwrap())
+            .into_iter()
+            .find(|&code| code != right)
+            .unwrap();
+        (server, right, wrong)
+    }
+
+    #[test]
+    fn too_many_wrong_codes_block_an_ip_from_joining_for_a_minute() {
+        let t0 = Instant::now();
+        let (mut server, right, wrong) = server_with_room(t0);
+        let from = |ip: u8, port: u16| SocketAddr::from(([10, 0, 0, ip], port));
+        // Someone behind the guesser's router, who's already playing.
+        assert_eq!(try_join(&mut server, from(1, 1), right, 7, t0), None);
+
+        for guess in 0..DEFAULT_WRONG_CODES_PER_MINUTE as u16 {
+            // From a new port each time, which doesn't get around it.
+            let refused = try_join(&mut server, from(1, 100 + guess), wrong, 1, t0);
+            assert_eq!(refused, Some(JoinRejectReason::NotFound));
+        }
+        let blocked = Some(JoinRejectReason::TooManyWrongCodes);
+        for code in [wrong, right] {
+            assert_eq!(try_join(&mut server, from(1, 2), code, 1, t0), blocked);
+        }
+        let ip = from(1, 0).ip();
+        let events: Vec<RelayEvent> = server.drain_events().collect();
+        let logged = events
+            .iter()
+            .filter(|event| **event == RelayEvent::GuesserBlocked { ip })
+            .count();
+        assert_eq!(logged, 1, "{events:?}");
+
+        // Nobody else is affected, nor whoever already joined.
+        assert_eq!(try_join(&mut server, from(2, 1), right, 1, t0), None);
+        assert_eq!(try_join(&mut server, from(1, 1), right, 7, t0), None);
+        let data = RelayPacket::DataFromClient { payload: b"hi" }.to_bytes();
+        assert_eq!(server.handle_datagram(from(1, 1), &data, t0).len(), 1);
+
+        // Over a minute after the first wrong code, with or without pruning.
+        let later = t0 + RATE_WINDOW;
+        assert_eq!(try_join(&mut server, from(1, 2), right, 1, later), None);
+        server.prune_expired(later);
+        assert!(server.wrong_codes.is_empty());
+    }
+
+    #[test]
+    fn wrong_codes_from_made_up_ips_dont_fill_the_memory() {
+        let now = Instant::now();
+        let (mut server, right, wrong) = server_with_room(now);
+        for i in 0..MAX_TRACKED_GUESSERS as u32 + 100 {
+            let src = SocketAddr::from((i.to_be_bytes(), 1));
+            try_join(&mut server, src, wrong, 1, now);
+        }
+        assert_eq!(server.wrong_codes.len(), MAX_TRACKED_GUESSERS);
+        // Players can still join.
+        let player = SocketAddr::from(([200, 0, 0, 1], 1));
+        assert_eq!(try_join(&mut server, player, right, 1, now), None);
     }
 
     #[test]
