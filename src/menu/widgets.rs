@@ -40,6 +40,12 @@ const MONO_CHAR_WIDTH: f32 = 0.6;
 /// Extra horizontal breathing room added to a reserved text slot so subpixel rounding never wraps
 /// or grows the slot past its fixed width.
 const TEXT_SLOT_PADDING: f32 = 8.0;
+/// The least room between a button's text and its left and right edges, in pixels.
+const BUTTON_PADDING: f32 = 4.0;
+/// Font size of a [`menu_button`]'s text, in pixels.
+const BUTTON_FONT_SIZE: f32 = 24.0;
+/// The room either side of a [`fitted_button`]'s widest text, in pixels.
+const FITTED_BUTTON_PADDING: f32 = 12.0;
 /// Font size of a [`status_line`], in pixels.
 const STATUS_FONT_SIZE: f32 = 20.0;
 /// Bevy's default line height, relative to the font size (`LineHeight::default()`).
@@ -100,12 +106,12 @@ pub fn label(text: impl Into<String>, size: f32, color: Color) -> impl Bundle {
 
 /// A button reading `text` that does `action` when activated.
 pub fn menu_button(action: MenuButton, text: &str) -> impl Bundle {
-    button(action, text, 200.0, 24.0)
+    button(action, text, 200.0, BUTTON_FONT_SIZE)
 }
 
 /// A wider [`menu_button`] for longer labels such as "Back to lobby".
 pub fn wide_menu_button(action: MenuButton, text: &str) -> impl Bundle {
-    button(action, text, 240.0, 24.0)
+    button(action, text, 240.0, BUTTON_FONT_SIZE)
 }
 
 /// A button sized for labels like `"Update to v0.2.0"` and `"Restarting..."`.
@@ -113,21 +119,15 @@ pub fn update_menu_button(action: MenuButton, text: &str) -> impl Bundle {
     button(action, text, 280.0, 22.0)
 }
 
-/// A subtle smaller button for secondary corner toggles, such as `"Update check: On"`.
-pub fn corner_button(action: MenuButton, text: &str, width: f32) -> impl Bundle {
+/// A subtle smaller button for secondary corner toggles, such as `"Update check: On"`, at least
+/// `min_width` wide.
+pub fn corner_button(action: MenuButton, text: &str, min_width: f32) -> impl Bundle {
     (
         action,
         Button,
         Hovered::default(),
         TabIndex(0),
-        Node {
-            width: px(width),
-            height: px(36),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            border_radius: BorderRadius::all(px(6)),
-            ..default()
-        },
+        button_node(min_width, 36.0),
         BackgroundColor(BUTTON_COLOR),
         children![label(text, 16.0, HINT_COLOR)],
     )
@@ -135,7 +135,19 @@ pub fn corner_button(action: MenuButton, text: &str, width: f32) -> impl Bundle 
 
 /// A square [`menu_button`] for a single character, such as "+".
 pub fn small_button(action: MenuButton, text: &str) -> impl Bundle {
-    button(action, text, 48.0, 24.0)
+    button(action, text, 48.0, BUTTON_FONT_SIZE)
+}
+
+/// A [`menu_button`] only as wide as `widest_text` needs, the longest text it ever shows, so
+/// switching between texts (such as "Copy" and "Copied!") never moves what's around it.
+pub fn fitted_button(action: MenuButton, text: &str, widest_text: &str) -> impl Bundle {
+    let text_width = text_slot_width(widest_text.chars().count(), BUTTON_FONT_SIZE);
+    button(
+        action,
+        text,
+        text_width + 2.0 * FITTED_BUTTON_PADDING,
+        BUTTON_FONT_SIZE,
+    )
 }
 
 /// A small square button showing `icon` (a white image, on the button's colour), that does
@@ -176,21 +188,28 @@ pub fn control_button(action: MenuButton) -> impl Bundle {
     button(action, "", 140.0, 18.0)
 }
 
-fn button(action: MenuButton, text: &str, width: f32, text_size: f32) -> impl Bundle {
+/// The size and shape of a button with text in it: `min_width` wide, or wider if its text needs it,
+/// so text never sticks out of its button.
+fn button_node(min_width: f32, height: f32) -> Node {
+    Node {
+        min_width: px(min_width),
+        height: px(height),
+        padding: UiRect::horizontal(px(BUTTON_PADDING)),
+        justify_content: JustifyContent::Center,
+        align_items: AlignItems::Center,
+        border_radius: BorderRadius::all(px(6)),
+        ..default()
+    }
+}
+
+fn button(action: MenuButton, text: &str, min_width: f32, text_size: f32) -> impl Bundle {
     (
         action,
         Button,
         Hovered::default(),
         // Reachable with `Tab`; `Enter` presses the focused button.
         TabIndex(0),
-        Node {
-            width: px(width),
-            height: px(48),
-            justify_content: JustifyContent::Center,
-            align_items: AlignItems::Center,
-            border_radius: BorderRadius::all(px(6)),
-            ..default()
-        },
+        button_node(min_width, 48.0),
         BackgroundColor(BUTTON_COLOR),
         children![label(text, text_size, Color::WHITE)],
     )
@@ -652,9 +671,11 @@ pub(super) mod tests {
     use bevy::ui_widgets::ScrollArea;
 
     use super::{
-        ColumnScrollbar, ShownRows, can_scroll, scroll_column, show_rows,
-        show_scrollbars_when_needed, skip_hint_label,
+        ColumnScrollbar, ShownRows, can_scroll, control_button, corner_button, fitted_button,
+        menu_button, scroll_column, show_rows, show_scrollbars_when_needed, skip_hint_label,
+        small_button, update_menu_button, wide_menu_button,
     };
+    use crate::menu::MenuButton;
 
     /// An app that lays out UI on a `width` × `height` pixel window, set up as Bevy's own layout
     /// tests do. It has no fonts, so these tests use boxes of a set size rather than text.
@@ -748,6 +769,65 @@ pub(super) mod tests {
             "font must measure text: {unmeasured:?}"
         );
     }
+
+    /// Panics unless every [`MenuButton`] is at least as wide as each text directly in it.
+    pub(in crate::menu) fn assert_texts_fit_their_buttons(world: &mut World) {
+        assert_text_measured(world);
+        let mut buttons = world.query_filtered::<(&ComputedNode, &Children), With<MenuButton>>();
+        let mut checked = 0;
+        for (button, children) in buttons.iter(world) {
+            for child in children.iter() {
+                let (Some(text), Some(node)) =
+                    (world.get::<Text>(child), world.get::<ComputedNode>(child))
+                else {
+                    continue;
+                };
+                let (text_width, button_width) = (node.size().x, button.size().x);
+                assert!(
+                    text_width <= button_width,
+                    "{:?} is {text_width} wide, in a button {button_width} wide",
+                    text.0
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no buttons with text to check");
+    }
+
+    #[test]
+    fn every_kind_of_button_grows_to_fit_long_text() {
+        const LONG: &str = "ALabelMuchLongerThanAnyButtonWasMadeFor";
+        let action = MenuButton::Quit;
+        let mut app = text_layout_app(1280, 720);
+        app.world_mut().spawn((
+            Node {
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            children![
+                menu_button(action, LONG),
+                wide_menu_button(action, LONG),
+                update_menu_button(action, LONG),
+                corner_button(action, LONG, 100.0),
+                small_button(action, LONG),
+                fitted_button(action, LONG, LONG),
+                (control_button(action), LongLabel),
+            ],
+        ));
+        let control = app
+            .world_mut()
+            .query_filtered::<&Children, With<LongLabel>>()
+            .single(app.world())
+            .unwrap()[0];
+        app.world_mut().get_mut::<Text>(control).unwrap().0 = LONG.into();
+        app.update();
+        assert_texts_fit_their_buttons(app.world_mut());
+    }
+
+    /// The [`control_button`] given its text after it's spawned, as the Controls screen does.
+    #[derive(Component)]
+    struct LongLabel;
 
     /// The button under a [`scroll_column`] that must stay in view.
     #[derive(Component)]

@@ -8,8 +8,8 @@ use lightyear::prelude::*;
 
 use super::MenuButton;
 use super::widgets::{
-    BUTTON_COLOR, HINT_COLOR, ShownRows, icon_button, icon_button_node, label, menu_button, screen,
-    show_rows, small_button, text_slot_width,
+    BUTTON_COLOR, HINT_COLOR, ShownRows, fitted_button, icon_button, icon_button_node, label,
+    menu_button, screen, show_rows, small_button, text_slot_width,
 };
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
 use crate::minigames::Minigame;
@@ -72,6 +72,9 @@ pub struct CopyRoomCodeButton {
 }
 
 const COPIED_FEEDBACK_SECONDS: f32 = 1.5;
+/// What a [`CopyRoomCodeButton`] reads, and what it reads just after it's pressed.
+const COPY_LABEL: &str = "Copy";
+const COPIED_LABEL: &str = "Copied!";
 
 /// A minigame's thumbnail on its tile in the lobby, and which picture it shows (see
 /// [`update_thumbnails`]).
@@ -134,7 +137,7 @@ pub(super) fn spawn_lobby_screen(
     let copy_button = commands
         .spawn((
             CopyRoomCodeButton { copied_timer },
-            small_button(MenuButton::CopyRoomCode, "Copy"),
+            fitted_button(MenuButton::CopyRoomCode, COPY_LABEL, COPIED_LABEL),
         ))
         .id();
     commands
@@ -650,9 +653,9 @@ pub(super) fn update_room_code_bar(
             button.copied_timer.tick(time.delta());
         }
         let caption = if button.copied_timer.is_finished() {
-            "Copy"
+            COPY_LABEL
         } else {
-            "Copied!"
+            COPIED_LABEL
         };
         for child in children.iter() {
             if let Ok(mut text) = texts.get_mut(child)
@@ -790,15 +793,19 @@ mod tests {
     use bevy::ui_widgets::ScrollArea;
 
     use super::{
-        GRID_COLUMNS, GRID_ROWS_SHOWN, Thumbnail, lobby_hint, player_label, spawn_games,
+        COPIED_LABEL, COPY_LABEL, CopyRoomCodeButton, GRID_COLUMNS, GRID_ROWS_SHOWN, Thumbnail,
+        lobby_hint, player_label, spawn_games, spawn_lobby_screen, update_room_code_bar,
         update_thumbnails,
     };
     use crate::menu::MenuButton;
-    use crate::menu::widgets::tests::layout_app;
+    use crate::menu::widgets::tests::{
+        assert_texts_fit_their_buttons, layout_app, text_layout_app,
+    };
     use crate::minigames::Minigame;
     use crate::minigames::racing::TRACK_SETTING;
     use crate::minigames::racing::track::TrackId;
     use crate::minigames::settings::{PublishedSettings, SettingValues};
+    use crate::network::{RelayRoomStatus, RoomCode};
     use crate::players::Player;
     use lightyear::prelude::PeerId;
 
@@ -938,6 +945,43 @@ mod tests {
             tile_picture(&mut app, Minigame::Racing),
             (figure_eight, figure_eight.into())
         );
+    }
+
+    /// The Copy button's text, and where it and its button are: `(text, centre, size)`.
+    fn copy_button(world: &mut World) -> (String, Vec2, Vec2) {
+        let (node, at, children) = world
+            .query_filtered::<(&ComputedNode, &UiGlobalTransform, &Children), With<CopyRoomCodeButton>>()
+            .single(world)
+            .unwrap();
+        let text = world.get::<Text>(children[0]).unwrap().0.clone();
+        (text, at.translation, node.size())
+    }
+
+    #[test]
+    fn the_copy_button_fits_its_text_and_stays_put_when_pressed() {
+        let mut app = text_layout_app(1280, 720);
+        let code = RoomCode::parse("AWK2").unwrap();
+        app.init_resource::<Time>()
+            .insert_resource(RelayRoomStatus::Ready(code))
+            .add_systems(Startup, spawn_lobby_screen)
+            .add_systems(Update, update_room_code_bar);
+        app.update();
+        let (text, at, size) = copy_button(app.world_mut());
+        assert_eq!(text, COPY_LABEL);
+        assert_texts_fit_their_buttons(app.world_mut());
+
+        app.world_mut()
+            .query::<&mut CopyRoomCodeButton>()
+            .single_mut(app.world_mut())
+            .unwrap()
+            .copied_timer
+            .reset();
+        app.update();
+        assert_eq!(
+            copy_button(app.world_mut()),
+            (COPIED_LABEL.into(), at, size)
+        );
+        assert_texts_fit_their_buttons(app.world_mut());
     }
 
     /// Where `entity` was laid out: its top and bottom edges, in pixels down from the window's top.
