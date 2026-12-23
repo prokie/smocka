@@ -1,5 +1,6 @@
 //! Generates the compile-time embedded asset table for single-file release builds
-//! (`--no-default-features`, where the `dev` feature is disabled).
+//! (`--no-default-features`, where the `dev` feature is disabled), and gives the Windows
+//! executable its icon.
 //!
 //! When the `dev` feature is enabled (local `cargo run` / `cargo test`), this script emits an
 //! empty stub so dev builds stay fast and read `assets/` live from disk with `file_watcher`.
@@ -11,7 +12,27 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo::rerun-if-changed=build.rs");
+    generate_asset_table();
+    // The system built for, not the one building: `cfg!(windows)` would be the latter.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_windows_icon();
+    }
+}
 
+/// Put the icon, and the name Windows shows for the game (in Task Manager, say), in `smocka.exe`.
+/// Linux and macOS executables can't hold an icon.
+fn embed_windows_icon() {
+    const ICON: &str = "icon/smocka.ico";
+    println!("cargo::rerun-if-changed={ICON}");
+    winresource::WindowsResource::new()
+        .set_icon(ICON)
+        .set("ProductName", "Smocka")
+        .set("FileDescription", "Smocka")
+        .compile_for("smocka")
+        .expect("failed to put the icon in the Windows executable");
+}
+
+fn generate_asset_table() {
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR not set"));
     let out_file = out_dir.join("embedded_assets.rs");
 

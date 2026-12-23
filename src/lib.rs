@@ -21,6 +21,7 @@ pub mod sound;
 pub mod standings;
 pub mod tournament;
 pub mod updater;
+pub mod window_icon;
 
 use bevy::prelude::*;
 

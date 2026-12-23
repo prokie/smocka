@@ -11,6 +11,8 @@ on:
       - "tests/**"
       - "Cargo.toml"
       - "Cargo.lock"
+      - "build.rs"
+      - "icon/**"
       - "assets/fonts/**"
       - "assets/minigames/**"
       - ".github/workflows/ci.yml"

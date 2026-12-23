@@ -1,5 +1,5 @@
 """Draw the placeholder art for every minigame, in the game's flat style, for a 1080p screen, plus
-each minigame's thumbnail for its tile in the lobby, and the menus' icons.
+each minigame's thumbnail for its tile in the lobby, the menus' icons, and the app's own icon.
 
 Everything is laid out in world units (the 640x360 virtual screen, y up, (0, 0) in the middle) and
 drawn at ART_SCALE texture pixels per unit. Shapes are drawn SUPERSAMPLE times bigger still and
@@ -2963,6 +2963,92 @@ def draw_melee_thumbnails() -> None:
         save_thumbnail(canvas.image, folder / name)
 
 
+# The app's icon
+
+
+ICON_FOLDER: Final[Path] = Path("icon")
+ICON_SIZE: Final[int] = 256
+# What Windows picks from, for everything from a title bar to large desktop icons.
+ICO_SIZES: Final[tuple[int, ...]] = (16, 24, 32, 48, 64, 128, 256)
+# The evening sky of assets/menu/background.png, from the top down.
+ICON_SKY: Final[tuple[RGBA, RGBA]] = ((24, 32, 72, 255), (214, 118, 96, 255))
+ICON_BURST: Final[RGBA] = (255, 214, 92, 255)
+ICON_BURST_CORE: Final[RGBA] = (255, 244, 200, 255)
+GLOVE: Final[RGBA] = (232, 62, 66, 255)
+GLOVE_SHADE: Final[RGBA] = (186, 38, 54, 255)
+GLOVE_SHINE: Final[RGBA] = (255, 146, 138, 255)
+ICON_LINE: Final[RGBA] = (30, 22, 44, 255)
+
+
+def burst(points: int, outer: float, inner: float) -> list[tuple[float, float]]:
+    """A comic book impact: a star with `points` spikes, every other one shorter."""
+    corners = []
+    for i in range(points * 2):
+        reach = inner if i % 2 else outer * (1.0 if i % 4 == 0 else 0.84)
+        angle = math.pi * i / points + 0.12
+        corners.append((reach * math.cos(angle), reach * math.sin(angle)))
+    return corners
+
+
+def boxing_glove(size: float) -> Image.Image:
+    """A boxing glove punching up, on nothing, in a `size` x `size` drawing."""
+    canvas = Canvas(size, size, supersample=8)
+    line = 2.6
+    # Each part twice: a bigger dark one for the outline, so the parts join without lines between.
+    for grow, main, thumb in ((line, ICON_LINE, ICON_LINE), (0.0, GLOVE, GLOVE)):
+        canvas.rect(-13.0 - grow, -14.0 - grow, 13.0 + grow, 4.0 + grow, main, radius=4.0 + grow)
+        canvas.rect(-17.0 - grow, -8.0 - grow, 17.0 + grow, 24.0 + grow, main, radius=14.0 + grow)
+        canvas.rect(-22.0 - grow, -7.0 - grow, -10.0 + grow, 13.0 + grow, thumb, radius=6.0 + grow)
+    # The fold between the thumb and the fist, and the shine on the knuckles.
+    canvas.rect(-11.4, -5.0, -9.4, 11.0, GLOVE_SHADE, radius=1.0)
+    canvas.rect(-11.0, 9.4, 4.0, 11.4, GLOVE_SHADE, radius=1.0)
+    canvas.rect(-7.0, 16.0, 7.0, 20.0, GLOVE_SHINE, radius=2.0)
+    # The cuff.
+    canvas.rect(-15.0 - line, -25.0 - line, 15.0 + line, -13.0 + line, ICON_LINE, radius=3.0 + line)
+    canvas.rect(-15.0, -25.0, 15.0, -13.0, WHITE, radius=3.0)
+    canvas.rect(-15.0, -20.6, 15.0, -17.4, GLOVE)
+    return canvas.image
+
+
+def draw_icon() -> None:
+    """The app's icon: a boxing glove landing a punch ("smocka" is Swedish slang for one). As a PNG
+    for the game's window, and as an .ico that build.rs puts in the Windows executable."""
+    size = 64.0
+    canvas = Canvas(size, size, supersample=8)
+    pixels = canvas.image.width
+    top, bottom = ICON_SKY
+    sky = Image.new("RGBA", (1, 64))
+    for y in range(64):
+        share = (y / 63) ** 1.4
+        sky.putpixel((0, y), tuple(round(a + (b - a) * share) for a, b in zip(top, bottom)))
+    canvas.image.paste(sky.resize((pixels, pixels), Image.Resampling.BICUBIC))
+
+    def placed(corners: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        return [(x + 5.0, y + 5.0) for x, y in corners]
+
+    canvas.polygon(placed(burst(10, 31.0, 18.5)), ICON_BURST, ICON_LINE, 1.6)
+    canvas.polygon(placed(burst(10, 22.0, 14.0)), ICON_BURST_CORE)
+    glove = boxing_glove(size).rotate(-38.0, Image.Resampling.BICUBIC)
+    offset = round(-3.0 * canvas.scale), round(3.0 * canvas.scale)
+    layer = Image.new("RGBA", canvas.image.size, (0, 0, 0, 0))
+    layer.paste(glove, offset)
+    canvas.image.alpha_composite(layer)
+
+    # Rounded corners, as app icons have.
+    corners = Canvas(size, size, supersample=8)
+    corners.rect(-size / 2, -size / 2, size / 2, size / 2, WHITE, radius=13.0)
+    canvas.image.putalpha(corners.image.getchannel("A"))
+
+    ICON_FOLDER.mkdir(exist_ok=True)
+    icon = canvas.image.resize((ICON_SIZE, ICON_SIZE), Image.Resampling.LANCZOS)
+    icon.save(ICON_FOLDER / "smocka.png")
+    print(f"Wrote {ICON_FOLDER / 'smocka.png'} ({ICON_SIZE}x{ICON_SIZE})")
+    # Uncompressed: not every tool that reads .ico files takes small sizes stored as PNGs.
+    sizes = [(side, side) for side in ICO_SIZES]
+    icon.save(ICON_FOLDER / "smocka.ico", sizes=sizes, bitmap_format="bmp")
+    print(f"Wrote {ICON_FOLDER / 'smocka.ico'} ({', '.join(map(str, ICO_SIZES))})")
+
+
 def main() -> None:
     for track in TRACKS:
         draw_track(track)
@@ -3005,6 +3091,7 @@ def main() -> None:
     draw_leaf()
     draw_frond()
     draw_emotes()
+    draw_icon()
 
 
 if __name__ == "__main__":

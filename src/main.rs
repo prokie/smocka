@@ -18,7 +18,7 @@ use smocka::network::{
     parse_join_target,
 };
 use smocka::profile::{LastAddress, LocalProfile, clean_name};
-use smocka::{SmockaPlugin, camera, display, minigames, sound};
+use smocka::{SmockaPlugin, camera, display, minigames, sound, window_icon};
 
 /// What to do at startup, from the command line.
 enum Launch {
@@ -128,6 +128,7 @@ fn main() {
                     ..default()
                 }),
             camera::CameraPlugin,
+            window_icon::WindowIconPlugin,
             art_studio::ArtStudioPlugin,
         ));
         if let Some(half) = half {
@@ -153,6 +154,7 @@ fn main() {
         MenuPlugin,
         sound::SoundPlugin,
         display::DisplayPlugin,
+        window_icon::WindowIconPlugin,
         SmockaPlugin,
     ));
 
