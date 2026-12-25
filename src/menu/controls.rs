@@ -257,7 +257,8 @@ impl Command for OpenControls {
                     })
                     .with_children(|buttons| {
                         for (column, (action, text)) in [
-                            (MenuButton::ResetControls, "Defaults"),
+                            (MenuButton::ResetGameControls, "Reset game"),
+                            (MenuButton::ResetAllControls, "Reset all"),
                             (MenuButton::CloseControls, "Back"),
                         ]
                         .into_iter()
@@ -549,47 +550,54 @@ impl Command for CloseControls {
     }
 }
 
-/// Command: put the controls the Controls screen shows back to their defaults (see
-/// [`ControlsScreen::game`]), or every minigame's if it's closed.
+/// Command: put the controls of the minigame the Controls screen shows (see
+/// [`ControlsScreen::game`]) back to their defaults. The aiming settings stay as they are, as
+/// other minigames use them too: only [`ResetAllControls`] resets those.
 #[derive(Debug, Clone, Copy)]
-pub struct ResetControls;
+pub struct ResetGameControls;
 
-impl Command for ResetControls {
+impl Command for ResetGameControls {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        world.remove_resource::<Rebinding>();
-        let only = world
-            .query::<&ControlsScreen>()
-            .iter(world)
-            .next()
-            .map(|screen| screen.game);
-        let which = only.map_or("every minigame", |game| game.info().name);
-        let mut reset = world.resource::<Controls>().clone();
-        match only {
-            Some(game) => reset.reset(game),
-            None => reset = Controls::default(),
-        }
-        let controls_changed = *world.resource::<Controls>() != reset;
-        if controls_changed {
-            *world.resource_mut::<Controls>() = reset;
-        }
-        let reset_aim =
-            only.is_none() || matches!(only, Some(Minigame::Shooter3d | Minigame::Melee));
-        let aim_changed = if reset_aim
-            && let Some(mut aim) = world.get_resource_mut::<AimSettings>()
-            && *aim != AimSettings::default()
-        {
-            *aim = AimSettings::default();
-            true
-        } else {
-            false
-        };
-        if !controls_changed && !aim_changed {
-            debug!("Not resetting the controls for {which}: they're already the defaults");
+        let screen = world.query::<&ControlsScreen>().iter(world).next();
+        let Some(game) = screen.map(|screen| screen.game) else {
+            debug!("Not resetting a minigame's controls: the controls screen is closed");
             return;
-        }
+        };
+        let mut reset = world.resource::<Controls>().clone();
+        reset.reset(game);
+        reset_controls(world, reset, None, game.info().name);
+    }
+}
+
+/// Command: put every minigame's controls, and the aiming settings, back to their defaults.
+#[derive(Debug, Clone, Copy)]
+pub struct ResetAllControls;
+
+impl Command for ResetAllControls {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let aim = Some(AimSettings::default());
+        reset_controls(world, Controls::default(), aim, "every minigame");
+    }
+}
+
+/// Replace the controls with `controls`, and the aiming settings with `aim` if given, only
+/// touching (and so saving) what differs. `which` says whose they are, for the log.
+fn reset_controls(world: &mut World, controls: Controls, aim: Option<AimSettings>, which: &str) {
+    world.remove_resource::<Rebinding>();
+    let mut changed = world.resource_mut::<Controls>().set_if_neq(controls);
+    if let Some(aim) = aim
+        && let Some(mut current) = world.get_resource_mut::<AimSettings>()
+    {
+        changed |= current.set_if_neq(aim);
+    }
+    if changed {
         info!("Controls for {which} reset to the defaults");
+    } else {
+        debug!("Not resetting the controls for {which}: they're already the defaults");
     }
 }
 
@@ -919,13 +927,14 @@ mod tests {
 
     use super::{
         BUTTONS_ROW, Captured, CloseControls, ControlsNav, ControlsScreen, ControlsStep,
-        OpenControls, Rebinding, ResetControls, ShowControlsFor, Spot, StartRebinding,
-        binding_label, capture_control, captured_input, listed_games, update_aim_controls,
-        update_control_labels,
+        OpenControls, Rebinding, ResetAllControls, ResetGameControls, ShowControlsFor, Spot,
+        StartRebinding, binding_label, capture_control, captured_input, listed_games,
+        update_aim_controls, update_control_labels,
     };
     use crate::app_state::AppState;
     use crate::controls::{
-        BindingColumn, Control, ControlAction, Controls, ControlsPlugin, Verb, actions, fired,
+        AimSettings, BindingColumn, Control, ControlAction, Controls, ControlsPlugin, Verb,
+        actions, fired,
     };
     use crate::minigames::Minigame;
     use crate::session::SessionPhase;
@@ -1093,17 +1102,6 @@ mod tests {
             binding_label(controls, THROTTLE, BindingColumn::Gamepad),
             "Pad RT"
         );
-    }
-
-    #[test]
-    fn defaults_undo_every_change() {
-        let mut world = World::new();
-        let mut controls = Controls::default();
-        controls.bind(BRAKE, BindingColumn::Alt, Control::Key(KeyCode::Space));
-        world.insert_resource(controls);
-        world.commands().queue(ResetControls);
-        world.flush();
-        assert_eq!(*world.resource::<Controls>(), Controls::default());
     }
 
     /// The text on `action`'s binding in `column`.
@@ -1363,7 +1361,8 @@ mod tests {
                 matches!(
                     button,
                     MenuButton::ShowControls(_)
-                        | MenuButton::ResetControls
+                        | MenuButton::ResetGameControls
+                        | MenuButton::ResetAllControls
                         | MenuButton::CloseControls
                 )
             })
@@ -1534,20 +1533,50 @@ mod tests {
         assert!(shown.iter().all(|action| action.game == Minigame::Racing));
     }
 
-    #[test]
-    fn defaults_on_a_minigames_screen_reset_only_that_minigame() {
+    /// Pong's Up.
+    const PONG_UP: ControlAction = ControlAction::new(Minigame::TwoPlayerPong, Verb::Up);
+
+    /// The Controls screen opened while racing, with changed racing, Pong and aiming controls.
+    fn changed_controls() -> World {
         let mut world = controls_opened_while_racing();
-        let pong_up = ControlAction::new(Minigame::TwoPlayerPong, Verb::Up);
         let mut controls = Controls::default();
         controls.bind(BRAKE, BindingColumn::Alt, Control::Key(KeyCode::Space));
-        controls.bind(pong_up, BindingColumn::Primary, Control::Key(KeyCode::KeyI));
+        controls.bind(PONG_UP, BindingColumn::Primary, Control::Key(KeyCode::KeyI));
         world.insert_resource(controls);
+        world.insert_resource(AimSettings {
+            mouse_sensitivity: 180,
+            ..default()
+        });
+        world
+    }
 
-        world.commands().queue(ResetControls);
+    #[test]
+    fn reset_game_resets_only_the_picked_minigames_bindings() {
+        let mut world = changed_controls();
+        let changed = world.resource::<Controls>().clone();
+        world.commands().queue(ResetGameControls);
         world.flush();
         let controls = world.resource::<Controls>();
         assert_eq!(controls.get(BRAKE), Controls::default().get(BRAKE));
-        assert_eq!(controls.get(pong_up)[0], Control::Key(KeyCode::KeyI));
+        assert_eq!(controls.get(PONG_UP), changed.get(PONG_UP));
+
+        // It follows the sidebar, and keeps the aiming settings, which another minigame shares.
+        for game in [Minigame::Shooter3d, Minigame::TwoPlayerPong] {
+            world.commands().queue(ShowControlsFor(game));
+            world.commands().queue(ResetGameControls);
+            world.flush();
+        }
+        assert_eq!(*world.resource::<Controls>(), Controls::default());
+        assert_eq!(world.resource::<AimSettings>().mouse_sensitivity, 180);
+    }
+
+    #[test]
+    fn reset_all_resets_every_minigame_and_the_aiming_settings() {
+        let mut world = changed_controls();
+        world.commands().queue(ResetAllControls);
+        world.flush();
+        assert_eq!(*world.resource::<Controls>(), Controls::default());
+        assert_eq!(*world.resource::<AimSettings>(), AimSettings::default());
     }
 
     #[test]
@@ -1585,9 +1614,9 @@ mod tests {
     }
 
     #[test]
-    fn shooter3d_controls_show_and_reset_aim_settings() {
+    fn shooter3d_controls_show_the_aiming_settings() {
         use super::{AimValueText, InvertYButton};
-        use crate::controls::{AimControl, AimSettings};
+        use crate::controls::AimControl;
         use crate::session::SessionPhase;
 
         let mut world = World::new();
@@ -1620,11 +1649,6 @@ mod tests {
             .single(&world)
             .unwrap()[0];
         assert_eq!(world.get::<Text>(invert_child).unwrap().0, "On");
-
-        // Resetting while viewing 3D Shooter resets aim settings too.
-        world.commands().queue(ResetControls);
-        world.flush();
-        assert_eq!(*world.resource::<AimSettings>(), AimSettings::default());
     }
 
     #[test]

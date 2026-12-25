@@ -118,8 +118,10 @@ pub enum MenuButton {
     CloseControls,
     /// Show this minigame's controls on the Controls screen.
     ShowControls(Minigame),
-    /// Put the controls the Controls screen shows back to their defaults.
-    ResetControls,
+    /// Put the controls of the minigame the Controls screen shows back to their defaults.
+    ResetGameControls,
+    /// Put every minigame's controls, and the aiming settings, back to their defaults.
+    ResetAllControls,
     /// Bind the next key, gamepad button or stick push to this action, for this column.
     Rebind(ControlAction, BindingColumn),
     /// Change mouse or gamepad look sensitivity by this many steps.
@@ -389,7 +391,8 @@ fn on_menu_button(
         MenuButton::Controls => commands.queue(controls::OpenControls),
         MenuButton::CloseControls => commands.queue(controls::CloseControls),
         MenuButton::ShowControls(game) => commands.queue(controls::ShowControlsFor(*game)),
-        MenuButton::ResetControls => commands.queue(controls::ResetControls),
+        MenuButton::ResetGameControls => commands.queue(controls::ResetGameControls),
+        MenuButton::ResetAllControls => commands.queue(controls::ResetAllControls),
         MenuButton::Rebind(action, column) => commands.queue(controls::StartRebinding {
             action: *action,
             column: *column,
