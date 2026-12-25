@@ -257,8 +257,8 @@ mod tests {
         /// What a careful player does: whatever is safe longest, and nothing if that will do.
         fn dodge(&self, tick: Tick, state: DodgerState) -> DodgeInput {
             let inputs = (0..18).map(|choice: i8| DodgeInput {
-                run_x: choice % 3 - 1,
-                run_y: choice / 3 % 3 - 1,
+                run_x: crate::controls::AnalogAxis::from_f32(f32::from(choice % 3 - 1)),
+                run_y: crate::controls::AnalogAxis::from_f32(f32::from(choice / 3 % 3 - 1)),
                 jump: choice >= 9 && state.on_ground(),
             });
             let rank = |input: &DodgeInput| {

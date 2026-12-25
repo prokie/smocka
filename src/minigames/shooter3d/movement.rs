@@ -43,14 +43,12 @@ impl Plugin for MovementPlugin {
 }
 
 /// Horizontal wish velocity on the XZ plane for `input` relative to `yaw` (CCW around +Y from
-/// `-Z`). Diagonals are normalized so they are no faster than straight movement.
+/// `-Z`). Preserves partial stick deflection while keeping diagonals capped at `WALK_SPEED`.
 pub fn wish_velocity(input: ShooterInput, yaw: f32) -> Vec3 {
     let forward = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
     let right = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
-    let dir = (right * f32::from(input.move_x.signum())
-        + forward * f32::from(input.move_z.signum()))
-    .normalize_or_zero();
-    dir * WALK_SPEED
+    let wish = crate::controls::analog_vec2(input.move_x, input.move_z);
+    (right * wish.x + forward * wish.y) * WALK_SPEED
 }
 
 /// One tick of kinematic movement for a single player against static arena colliders.

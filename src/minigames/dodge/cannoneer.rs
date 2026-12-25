@@ -256,13 +256,13 @@ mod tests {
 
     const DT: f32 = 1.0 / 128.0;
     const RIGHT: DodgeInput = DodgeInput {
-        run_x: 1,
-        run_y: 0,
+        run_x: crate::controls::AnalogAxis::FULL,
+        run_y: crate::controls::AnalogAxis::ZERO,
         jump: false,
     };
     const FIRE: DodgeInput = DodgeInput {
-        run_x: 0,
-        run_y: 0,
+        run_x: crate::controls::AnalogAxis::ZERO,
+        run_y: crate::controls::AnalogAxis::ZERO,
         jump: true,
     };
 

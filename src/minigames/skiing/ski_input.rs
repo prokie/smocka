@@ -12,15 +12,14 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::skier::Skier;
-use crate::controls::{actions, fired};
+use crate::controls::{AnalogAxis, actions, fired, strength};
 use crate::minigames::mark_controlled;
 
 /// What a player is doing with their skier this tick.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub struct SkiInput {
-    /// `1` turns right as seen going down the slope, `-1` left, `0` neither. Anything else counts
-    /// as the nearest of those.
-    pub steer: i8,
+    /// Analog steering: `+1.0` turns right going down the slope, `-1.0` left, `0.0` neither.
+    pub steer: AnalogAxis,
     /// Crouch: faster, but turns less.
     pub tuck: bool,
     pub brake: bool,
@@ -36,7 +35,17 @@ impl SkiInput {
     /// and braking wins over tucking.
     pub fn from_actions(left: bool, right: bool, tuck: bool, brake: bool, jump: bool) -> Self {
         Self {
-            steer: i8::from(right) - i8::from(left),
+            steer: AnalogAxis::from_actions(right, left),
+            tuck: tuck && !brake,
+            brake,
+            jump,
+        }
+    }
+
+    /// Build an input from analog left/right strengths in `[0.0, 1.0]` and boolean actions.
+    pub fn from_analog(left: f32, right: f32, tuck: bool, brake: bool, jump: bool) -> Self {
+        Self {
+            steer: AnalogAxis::from_strengths(right, left),
             tuck: tuck && !brake,
             brake,
             jump,
@@ -73,16 +82,16 @@ impl Plugin for SkiInputPlugin {
 
 /// Only this player's own skier has an [`InputMarker`]; without one this system is skipped.
 fn buffer_ski_input(
-    left: Single<&TriggerState, With<Action<actions::Left>>>,
-    right: Single<&TriggerState, With<Action<actions::Right>>>,
+    left: Single<(&Action<actions::Left>, &TriggerState)>,
+    right: Single<(&Action<actions::Right>, &TriggerState)>,
     tuck: Single<&TriggerState, With<Action<actions::Throttle>>>,
     brake: Single<&TriggerState, With<Action<actions::Brake>>>,
     jump: Single<&TriggerState, With<Action<actions::Jump>>>,
     mut skier: Single<&mut ActionState<SkiInput>, With<InputMarker<SkiInput>>>,
 ) {
-    skier.0 = SkiInput::from_actions(
-        fired(&left),
-        fired(&right),
+    skier.0 = SkiInput::from_analog(
+        strength(left.0, left.1),
+        strength(right.0, right.1),
         fired(&tuck),
         fired(&brake),
         fired(&jump),
@@ -92,6 +101,7 @@ fn buffer_ski_input(
 #[cfg(test)]
 mod tests {
     use super::SkiInput;
+    use crate::controls::AnalogAxis;
 
     #[test]
     fn steering_both_ways_goes_straight_and_braking_beats_tucking() {
@@ -105,7 +115,7 @@ mod tests {
         );
         assert_eq!(
             SkiInput::from_actions(true, false, false, false, false).steer,
-            -1
+            AnalogAxis::NEG_FULL
         );
     }
 }

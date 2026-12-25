@@ -139,8 +139,8 @@ mod tests {
 
     fn rolling(walk_x: i8, walk_y: i8) -> ShootoutInput {
         ShootoutInput {
-            walk_x,
-            walk_y,
+            walk_x: crate::controls::AnalogAxis::from_f32(f32::from(walk_x)),
+            walk_y: crate::controls::AnalogAxis::from_f32(f32::from(walk_y)),
             roll: true,
             ..ShootoutInput::default()
         }

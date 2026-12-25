@@ -43,10 +43,8 @@ impl Plugin for MovementPlugin {
 pub fn wish_velocity(input: MeleeInput, yaw: f32, speed_scale: f32) -> Vec3 {
     let forward = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
     let right = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
-    let dir = (right * f32::from(input.move_x.signum())
-        + forward * f32::from(input.move_z.signum()))
-    .normalize_or_zero();
-    dir * (WALK_SPEED * speed_scale)
+    let wish = crate::controls::analog_vec2(input.move_x, input.move_z);
+    (right * wish.x + forward * wish.y) * (WALK_SPEED * speed_scale)
 }
 
 fn speed_multiplier(gear: Gear, combat: CombatState, tick: Tick, dt: f32) -> f32 {

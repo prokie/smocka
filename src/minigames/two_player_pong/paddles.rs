@@ -206,11 +206,7 @@ fn move_paddles(
 }
 
 fn step_with_shape(y: f32, shape: PaddleShape, input: PongInput, dt: f32) -> f32 {
-    let direction = match input {
-        PongInput::Up => 1.0,
-        PongInput::Down => -1.0,
-        PongInput::Idle => 0.0,
-    };
+    let direction = input.direction();
     let max_y = VIEW_HEIGHT / 2.0 - WALL_THICKNESS - shape.half_length(PADDLE_HEIGHT);
     (y + direction * PADDLE_SPEED * dt).clamp(-max_y, max_y)
 }
@@ -235,14 +231,16 @@ mod tests {
 
     #[test]
     fn step_moves_in_the_input_direction() {
-        assert_eq!(step(0.0, PongInput::Up, 0.5), PADDLE_SPEED * 0.5);
-        assert_eq!(step(0.0, PongInput::Down, 0.5), -PADDLE_SPEED * 0.5);
-        assert_eq!(step(10.0, PongInput::Idle, 0.5), 10.0);
+        assert_eq!(step(0.0, PongInput::UP, 0.5), PADDLE_SPEED * 0.5);
+        assert_eq!(step(0.0, PongInput::DOWN, 0.5), -PADDLE_SPEED * 0.5);
+        assert_eq!(step(10.0, PongInput::IDLE, 0.5), 10.0);
+        let half = step(0.0, PongInput::from_analog(0.5, 0.0), 0.5);
+        assert!((half - PADDLE_SPEED * 0.25).abs() < 2.0);
     }
 
     #[test]
     fn step_stays_inside_the_arena() {
-        assert_eq!(step(PADDLE_MAX_Y, PongInput::Up, 1.0), PADDLE_MAX_Y);
-        assert_eq!(step(-PADDLE_MAX_Y, PongInput::Down, 1.0), -PADDLE_MAX_Y);
+        assert_eq!(step(PADDLE_MAX_Y, PongInput::UP, 1.0), PADDLE_MAX_Y);
+        assert_eq!(step(-PADDLE_MAX_Y, PongInput::DOWN, 1.0), -PADDLE_MAX_Y);
     }
 }

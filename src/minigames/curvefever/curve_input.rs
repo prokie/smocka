@@ -11,15 +11,15 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::curve::CurveHead;
-use crate::controls::{actions, fired};
+use crate::controls::{AnalogAxis, actions, strength};
 use crate::minigames::mark_controlled;
 
-/// What a player is doing with their curve this tick: turn left (`1`), turn right (`-1`), or go
-/// straight (`0`).
+/// What a player is doing with their curve this tick: analog steering from `-1.0` (right) to
+/// `+1.0` (left).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub struct CurveInput {
-    /// `1` turns left (anticlockwise), `-1` turns right (clockwise), `0` goes straight.
-    pub steer: i8,
+    /// `+1.0` turns left (anticlockwise), `-1.0` turns right (clockwise), `0.0` goes straight.
+    pub steer: AnalogAxis,
 }
 
 impl MapEntities for CurveInput {
@@ -30,7 +30,14 @@ impl CurveInput {
     /// Steering input for holding `left` and/or `right`. Holding both goes straight.
     pub fn from_actions(left: bool, right: bool) -> Self {
         Self {
-            steer: i8::from(left) - i8::from(right),
+            steer: AnalogAxis::from_actions(left, right),
+        }
+    }
+
+    /// Steering input from analog left/right strengths in `[0.0, 1.0]`.
+    pub fn from_analog(left: f32, right: f32) -> Self {
+        Self {
+            steer: AnalogAxis::from_strengths(left, right),
         }
     }
 }
@@ -58,22 +65,32 @@ impl Plugin for CurveInputPlugin {
 }
 
 fn buffer_curve_input(
-    left: Single<&TriggerState, With<Action<actions::Left>>>,
-    right: Single<&TriggerState, With<Action<actions::Right>>>,
+    left: Single<(&Action<actions::Left>, &TriggerState)>,
+    right: Single<(&Action<actions::Right>, &TriggerState)>,
     mut curve: Single<&mut ActionState<CurveInput>, With<InputMarker<CurveInput>>>,
 ) {
-    curve.0 = CurveInput::from_actions(fired(&left), fired(&right));
+    curve.0 = CurveInput::from_analog(strength(left.0, left.1), strength(right.0, right.1));
 }
 
 #[cfg(test)]
 mod tests {
     use super::CurveInput;
+    use crate::controls::AnalogAxis;
 
     #[test]
     fn steering_combines_left_and_right_cleanly() {
-        assert_eq!(CurveInput::from_actions(true, false).steer, 1);
-        assert_eq!(CurveInput::from_actions(false, true).steer, -1);
-        assert_eq!(CurveInput::from_actions(false, false).steer, 0);
-        assert_eq!(CurveInput::from_actions(true, true).steer, 0);
+        assert_eq!(
+            CurveInput::from_actions(true, false).steer,
+            AnalogAxis::FULL
+        );
+        assert_eq!(
+            CurveInput::from_actions(false, true).steer,
+            AnalogAxis::NEG_FULL
+        );
+        assert_eq!(
+            CurveInput::from_actions(false, false).steer,
+            AnalogAxis::ZERO
+        );
+        assert_eq!(CurveInput::from_actions(true, true).steer, AnalogAxis::ZERO);
     }
 }

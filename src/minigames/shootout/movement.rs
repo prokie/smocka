@@ -145,7 +145,7 @@ pub fn push_out_of_gunner(position: Vec2, other: Vec2, cover: &[Rect]) -> Vec2 {
 /// How fast and which way `input` walks a gunner that isn't rolling. Diagonals are no faster than
 /// straight lines.
 pub fn walking_velocity(input: ShootoutInput) -> Vec2 {
-    input.walk().normalize_or_zero() * GUNNER_SPEED
+    input.walk() * GUNNER_SPEED
 }
 
 /// The gunner's state after moving at `velocity` and aiming with `input` for `dt` seconds. A pure
@@ -244,8 +244,8 @@ mod tests {
 
     fn input(walk_x: i8, walk_y: i8) -> ShootoutInput {
         ShootoutInput {
-            walk_x,
-            walk_y,
+            walk_x: crate::controls::AnalogAxis::from_f32(f32::from(walk_x)),
+            walk_y: crate::controls::AnalogAxis::from_f32(f32::from(walk_y)),
             ..ShootoutInput::default()
         }
     }

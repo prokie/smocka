@@ -320,7 +320,7 @@ pub fn drive(
         speed = (speed.abs() - GRASS_DECELERATION * dt).max(limit) * speed.signum();
     }
 
-    let steer = f32::from(input.steer.clamp(-1, 1));
+    let steer = input.steer.as_f32();
     let grip = (speed.abs() / FULL_STEER_SPEED).min(1.0);
     let turn = steer * TURN_RATE * grip * dt;
     let heading = wrap_angle(if speed < 0.0 {
@@ -411,17 +411,17 @@ mod tests {
     const THROTTLE: RacingInput = RacingInput {
         throttle: true,
         brake: false,
-        steer: 0,
+        steer: crate::controls::AnalogAxis::ZERO,
     };
     const BRAKE: RacingInput = RacingInput {
         throttle: false,
         brake: true,
-        steer: 0,
+        steer: crate::controls::AnalogAxis::ZERO,
     };
     const COAST: RacingInput = RacingInput {
         throttle: false,
         brake: false,
-        steer: 0,
+        steer: crate::controls::AnalogAxis::ZERO,
     };
 
     fn moving(speed: f32) -> CarState {
@@ -477,15 +477,39 @@ mod tests {
 
     #[test]
     fn a_car_standing_still_cannot_turn() {
-        let input = RacingInput { steer: 1, ..COAST };
+        let input = RacingInput {
+            steer: crate::controls::AnalogAxis::FULL,
+            ..COAST
+        };
         assert_eq!(drive(moving(0.0), input, Surface::Road, DT).heading, 0.0);
     }
 
     #[test]
     fn steering_left_turns_anticlockwise_forwards_and_clockwise_in_reverse() {
-        let input = RacingInput { steer: 1, ..COAST };
+        let input = RacingInput {
+            steer: crate::controls::AnalogAxis::FULL,
+            ..COAST
+        };
         assert!(drive(moving(100.0), input, Surface::Road, DT).heading > 0.0);
         assert!(drive(moving(-50.0), input, Surface::Road, DT).heading < 0.0);
+    }
+
+    #[test]
+    fn partial_steer_turns_proportionally_less_than_full_steer() {
+        let full = RacingInput {
+            steer: crate::controls::AnalogAxis::FULL,
+            ..COAST
+        };
+        let half = RacingInput {
+            steer: crate::controls::AnalogAxis::from_f32(0.5),
+            ..COAST
+        };
+        let full_turn = drive(moving(100.0), full, Surface::Road, DT).heading;
+        let half_turn = drive(moving(100.0), half, Surface::Road, DT).heading;
+        assert!(
+            (half_turn - full_turn * 0.5).abs() < 1e-3,
+            "full={full_turn}, half={half_turn}"
+        );
     }
 
     #[test]

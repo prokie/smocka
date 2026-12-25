@@ -8,17 +8,14 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
-use crate::controls::{actions, fired};
+use crate::controls::{AnalogAxis, actions, strength};
 use crate::minigames::mark_controlled;
 use crate::minigames::two_player_pong::paddles::Paddle;
 
-/// The input a player sends each tick to control their paddle.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]
-pub enum PongInput {
-    Up,
-    Down,
-    #[default]
-    Idle,
+/// The input a player sends each tick to control their paddle (`+1.0` up, `-1.0` down).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
+pub struct PongInput {
+    pub y: AnalogAxis,
 }
 
 impl MapEntities for PongInput {
@@ -26,13 +23,33 @@ impl MapEntities for PongInput {
 }
 
 impl PongInput {
+    pub const UP: Self = Self {
+        y: AnalogAxis::FULL,
+    };
+    pub const DOWN: Self = Self {
+        y: AnalogAxis::NEG_FULL,
+    };
+    pub const IDLE: Self = Self {
+        y: AnalogAxis::ZERO,
+    };
+
     /// The input for a player moving up, down, both or neither. Both at once stays still.
     pub fn from_actions(up: bool, down: bool) -> Self {
-        match (up, down) {
-            (true, false) => PongInput::Up,
-            (false, true) => PongInput::Down,
-            _ => PongInput::Idle,
+        Self {
+            y: AnalogAxis::from_actions(up, down),
         }
+    }
+
+    /// Build an input from analog up/down strengths in `[0.0, 1.0]`.
+    pub fn from_analog(up: f32, down: f32) -> Self {
+        Self {
+            y: AnalogAxis::from_strengths(up, down),
+        }
+    }
+
+    /// Vertical movement factor in `[-1.0, 1.0]`.
+    pub fn direction(self) -> f32 {
+        self.y.as_f32()
     }
 }
 
@@ -59,9 +76,9 @@ impl Plugin for PongInputPlugin {
 
 /// Only the locally controlled paddle has an [`InputMarker`]; spectators skip this system.
 fn buffer_pong_input(
-    up: Single<&TriggerState, With<Action<actions::Up>>>,
-    down: Single<&TriggerState, With<Action<actions::Down>>>,
+    up: Single<(&Action<actions::Up>, &TriggerState)>,
+    down: Single<(&Action<actions::Down>, &TriggerState)>,
     mut paddle: Single<&mut ActionState<PongInput>, With<InputMarker<PongInput>>>,
 ) {
-    paddle.0 = PongInput::from_actions(fired(&up), fired(&down));
+    paddle.0 = PongInput::from_analog(strength(up.0, up.1), strength(down.0, down.1));
 }

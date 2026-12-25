@@ -8,8 +8,13 @@
 //! A camera that sees through a player's eyes turns instead of moving
 //! ([`ShakyCamera::turning`]), as moving could take it into a wall.
 
+use std::time::Duration;
+
+use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
 use bevy::prelude::*;
 use bevy::time::TimeSystems;
+
+use crate::controls::InputDevice;
 
 /// How long a knockout holds the picture, in seconds: 3 frames at 60 Hz.
 const FREEZE_SECONDS: f32 = 0.05;
@@ -24,6 +29,15 @@ const FAST_HIT_FROM: f32 = 0.6;
 /// How much the slowest and fastest of the hits that do shake it, do.
 const FAST_HIT_SHAKE: (f32, f32) = (0.3, 0.6);
 
+/// Minimum shake intensity that triggers a controller rumble pulse.
+const RUMBLE_MIN_SHAKE: f32 = 0.15;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RumblePulse {
+    strength: f32,
+    knockout: bool,
+}
+
 /// What this peer's screen is feeling right now.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
 pub struct Impact {
@@ -31,18 +45,43 @@ pub struct Impact {
     shake: f32,
     /// How long the picture still stands still, in seconds.
     freeze: f32,
+    /// Pending controller rumble pulse for the current frame.
+    rumble: Option<RumblePulse>,
 }
 
 impl Impact {
     /// Shake the camera at least this much, from 0 to 1.
     pub fn shake(&mut self, amount: f32) {
-        self.shake = self.shake.max(amount.clamp(0.0, 1.0));
+        let clamped = amount.clamp(0.0, 1.0);
+        self.shake = self.shake.max(clamped);
+        if clamped >= RUMBLE_MIN_SHAKE {
+            self.rumble = Some(match self.rumble {
+                Some(prev) => RumblePulse {
+                    strength: prev.strength.max(clamped),
+                    knockout: prev.knockout,
+                },
+                None => RumblePulse {
+                    strength: clamped,
+                    knockout: false,
+                },
+            });
+        }
     }
 
     /// Someone was knocked out: hold the picture for a moment, then shake at least this much.
     pub fn knockout(&mut self, shake: f32) {
         self.freeze = FREEZE_SECONDS;
         self.shake(shake);
+        let strength = self
+            .rumble
+            .map_or(shake.clamp(0.0, 1.0), |prev| {
+                prev.strength.max(shake.clamp(0.0, 1.0))
+            })
+            .max(0.75);
+        self.rumble = Some(RumblePulse {
+            strength,
+            knockout: true,
+        });
     }
 
     /// Whether the picture is standing still.
@@ -152,19 +191,67 @@ pub fn shake_margin(image: Handle<Image>, arena_size: Vec2) -> impl Bundle {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ShakeCameras;
 
+/// Convert an impact pulse into a controller rumble duration and motor intensity.
+pub fn impact_rumble(strength: f32, knockout: bool) -> (Duration, GamepadRumbleIntensity) {
+    let s = strength.clamp(0.0, 1.0);
+    if knockout {
+        (
+            Duration::from_millis(240),
+            GamepadRumbleIntensity {
+                strong_motor: (s * 0.95).clamp(0.4, 1.0),
+                weak_motor: (s * 0.75).clamp(0.3, 1.0),
+            },
+        )
+    } else {
+        (
+            Duration::from_millis(80 + (s * 100.0) as u64),
+            GamepadRumbleIntensity {
+                strong_motor: (s * 0.65).clamp(0.0, 1.0),
+                weak_motor: (s * 0.90).clamp(0.0, 1.0),
+            },
+        )
+    }
+}
+
 /// Shakes the cameras and fades each [`Impact`]. For peers that draw the minigames.
 pub struct ImpactPlugin;
 
 impl Plugin for ImpactPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Impact>();
+        app.add_message::<GamepadRumbleRequest>();
         app.add_systems(First, (steady_cameras, fade_impact.after(TimeSystems)));
         app.add_systems(
             PostUpdate,
-            shake_cameras
-                .in_set(ShakeCameras)
-                .before(TransformSystems::Propagate),
+            (
+                shake_cameras
+                    .in_set(ShakeCameras)
+                    .before(TransformSystems::Propagate),
+                send_impact_rumble,
+            ),
         );
+    }
+}
+
+fn send_impact_rumble(
+    mut impact: ResMut<Impact>,
+    device: Option<Res<InputDevice>>,
+    gamepads: Query<Entity, With<Gamepad>>,
+    mut rumble: MessageWriter<GamepadRumbleRequest>,
+) {
+    let Some(pulse) = impact.rumble.take() else {
+        return;
+    };
+    if !device.is_some_and(|device| *device == InputDevice::Gamepad) {
+        return;
+    }
+    let (duration, intensity) = impact_rumble(pulse.strength, pulse.knockout);
+    for gamepad in &gamepads {
+        rumble.write(GamepadRumbleRequest::Add {
+            gamepad,
+            duration,
+            intensity,
+        });
     }
 }
 
@@ -213,6 +300,7 @@ mod tests {
     use bevy::time::TimeUpdateStrategy;
 
     use super::{FREEZE_SECONDS, Impact, ImpactPlugin, ShakyCamera, fast_hit_shake, unfrozen};
+    use crate::controls::InputDevice;
 
     const FRAME: Duration = Duration::from_millis(16);
     const PLACE: Vec3 = Vec3::new(3.0, -2.0, 10.0);
@@ -325,13 +413,44 @@ mod tests {
         let mut impact = Impact::default();
         impact.shake(0.7);
         impact.shake(0.2);
+        assert!((impact.shake - 0.7).abs() < 1e-5);
+        assert!((impact.freeze - 0.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn impact_sends_rumble_when_using_gamepad_and_stays_silent_on_keyboard() {
+        use bevy::input::gamepad::GamepadRumbleRequest;
+
+        let (mut app, _) = app_with_camera();
+        app.world_mut().spawn(Gamepad::default());
+        app.insert_resource(InputDevice::KeyboardMouse);
+
+        app.world_mut().resource_mut::<Impact>().shake(0.6);
+        app.update();
         assert_eq!(
-            impact,
-            Impact {
-                shake: 0.7,
-                freeze: 0.0
-            }
+            app.world()
+                .resource::<Messages<GamepadRumbleRequest>>()
+                .len(),
+            0
         );
+
+        app.insert_resource(InputDevice::Gamepad);
+        app.world_mut().resource_mut::<Impact>().shake(0.6);
+        app.update();
+        assert_eq!(
+            app.world()
+                .resource::<Messages<GamepadRumbleRequest>>()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn knockout_produces_stronger_longer_rumble_than_normal_shake() {
+        let (normal_dur, normal_int) = super::impact_rumble(0.5, false);
+        let (ko_dur, ko_int) = super::impact_rumble(0.75, true);
+        assert!(ko_dur > normal_dur);
+        assert!(ko_int.strong_motor > normal_int.strong_motor);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::car::Car;
-use crate::controls::{actions, fired};
+use crate::controls::{AnalogAxis, actions, fired, strength};
 use crate::minigames::mark_controlled;
 
 /// What a player is doing with their car this tick.
@@ -19,9 +19,8 @@ pub struct RacingInput {
     pub throttle: bool,
     /// Slows down, then reverses once stopped.
     pub brake: bool,
-    /// `1` steers left (anticlockwise), `-1` right, `0` straight. Anything else counts as the
-    /// nearest of those.
-    pub steer: i8,
+    /// Analog steering: `+1.0` full left (anticlockwise), `-1.0` full right, `0.0` straight.
+    pub steer: AnalogAxis,
 }
 
 impl MapEntities for RacingInput {
@@ -34,7 +33,16 @@ impl RacingInput {
         Self {
             throttle,
             brake,
-            steer: i8::from(left) - i8::from(right),
+            steer: AnalogAxis::from_actions(left, right),
+        }
+    }
+
+    /// Build an input from digital throttle/brake and analog left/right strengths in `[0.0, 1.0]`.
+    pub fn from_analog(throttle: bool, brake: bool, left: f32, right: f32) -> Self {
+        Self {
+            throttle,
+            brake,
+            steer: AnalogAxis::from_strengths(left, right),
         }
     }
 }
@@ -70,9 +78,14 @@ impl Plugin for RacingInputPlugin {
 fn buffer_racing_input(
     throttle: Single<&TriggerState, With<Action<actions::Throttle>>>,
     brake: Single<&TriggerState, With<Action<actions::Brake>>>,
-    left: Single<&TriggerState, With<Action<actions::Left>>>,
-    right: Single<&TriggerState, With<Action<actions::Right>>>,
+    left: Single<(&Action<actions::Left>, &TriggerState)>,
+    right: Single<(&Action<actions::Right>, &TriggerState)>,
     mut car: Single<&mut ActionState<RacingInput>, With<InputMarker<RacingInput>>>,
 ) {
-    car.0 = RacingInput::from_actions(fired(&throttle), fired(&brake), fired(&left), fired(&right));
+    car.0 = RacingInput::from_analog(
+        fired(&throttle),
+        fired(&brake),
+        strength(left.0, left.1),
+        strength(right.0, right.1),
+    );
 }

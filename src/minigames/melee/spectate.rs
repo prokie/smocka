@@ -1,5 +1,5 @@
 //! Watching a Medieval Melee round: late joiners and eliminated fighters see through an alive
-//! fighter's eyes and can switch targets with Left, Right or Strike.
+//! fighter's eyes and can switch targets with Left, Right, Strike, or gamepad `LB` / `RB`.
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -45,15 +45,24 @@ struct SwitchActions<'w, 's> {
     left: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Left>>>>,
     right: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Right>>>>,
     fire: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Fire>>>>,
+    gamepads: Query<'w, 's, &'static Gamepad>,
 }
 
 impl SwitchActions<'_, '_> {
     fn step(&self) -> isize {
         let pressed =
             |events: Option<&ActionEvents>| events.is_some_and(|e| e.contains(ActionEvents::START));
-        let next =
-            pressed(self.right.as_deref().copied()) || pressed(self.fire.as_deref().copied());
-        let back = pressed(self.left.as_deref().copied());
+        let next = pressed(self.right.as_deref().copied())
+            || pressed(self.fire.as_deref().copied())
+            || self
+                .gamepads
+                .iter()
+                .any(|g| g.just_pressed(GamepadButton::RightTrigger));
+        let back = pressed(self.left.as_deref().copied())
+            || self
+                .gamepads
+                .iter()
+                .any(|g| g.just_pressed(GamepadButton::LeftTrigger));
         isize::from(next) - isize::from(back)
     }
 }
@@ -97,5 +106,91 @@ fn choose_watched(
     };
     if watched.0 != next {
         watched.0 = next;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    use lightyear::prelude::{Client, Connected, LocalId, PeerId, RemoteId};
+
+    use super::{Watched, choose_watched};
+    use crate::menu::SessionMenuScreen;
+    use crate::minigames::melee::body::{Fighter, Health};
+
+    const SPECTATOR: PeerId = PeerId::Netcode(1);
+    const ALICE: PeerId = PeerId::Netcode(2);
+    const BOB: PeerId = PeerId::Netcode(3);
+
+    fn fighter(owner: PeerId) -> (Fighter, Health) {
+        (
+            Fighter {
+                owner,
+                name: String::new(),
+                color: 0,
+                team: None,
+            },
+            Health {
+                remaining: 100,
+                max: 100,
+            },
+        )
+    }
+
+    #[test]
+    fn bumpers_cycle_watched_fighters_unless_menu_open() {
+        let mut world = World::new();
+        world.init_resource::<Watched>();
+        world.spawn((
+            LocalId(SPECTATOR),
+            RemoteId(PeerId::Server),
+            Client,
+            Connected,
+        ));
+        world.spawn(fighter(ALICE));
+        world.spawn(fighter(BOB));
+        let pad = world.spawn(Gamepad::default()).id();
+
+        world.run_system_once(choose_watched).unwrap();
+        assert_eq!(world.resource::<Watched>().0, Some(ALICE));
+
+        // RB switches forward.
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::RightTrigger);
+        world.run_system_once(choose_watched).unwrap();
+        assert_eq!(world.resource::<Watched>().0, Some(BOB));
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .reset_all();
+
+        // LB switches back.
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::LeftTrigger);
+        world.run_system_once(choose_watched).unwrap();
+        assert_eq!(world.resource::<Watched>().0, Some(ALICE));
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .reset_all();
+
+        // Ignored while a menu overlay is open.
+        world.spawn(SessionMenuScreen);
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::RightTrigger);
+        world.run_system_once(choose_watched).unwrap();
+        assert_eq!(world.resource::<Watched>().0, Some(ALICE));
     }
 }

@@ -18,10 +18,12 @@
 use std::collections::BTreeMap;
 
 use bevy::input::gamepad::{GamepadConnection, GamepadConnectionEvent};
+use bevy::input::mouse::MouseMotion;
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::{
-    Action, ActionOf, Binding, BindingOf, Clamp, ContextActivity, Down, EnhancedInputPlugin,
-    InputAction, InputContextAppExt, TriggerState,
+    Accumulation, Action, ActionOf, ActionSettings, Binding, BindingOf, Clamp, ContextActivity,
+    DeadZone, DeadZoneKind, Down, EnhancedInputPlugin, InputAction, InputContextAppExt, Negate,
+    TriggerState,
 };
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -33,6 +35,71 @@ use crate::session::SessionPhase;
 /// How far a gamepad trigger must be pressed, or a stick pushed, to count. Keys are either fully
 /// pressed or not.
 pub const ACTUATION: f32 = 0.5;
+/// Deadzone applied to analog stick movement and steering bindings, remapped smoothly from
+/// `[STICK_DEADZONE, 1.0]` to `[0.0, 1.0]`.
+pub const STICK_DEADZONE: f32 = 0.15;
+
+/// One quantized analog movement/steering axis in `[-1.0, 1.0]`, packed into a single `i8`
+/// (`-127..=127`) for compact, deterministic, `NaN`-free network replication.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
+#[serde(transparent)]
+pub struct AnalogAxis(i8);
+
+impl AnalogAxis {
+    pub const ZERO: Self = Self(0);
+    pub const FULL: Self = Self(127);
+    pub const NEG_FULL: Self = Self(-127);
+
+    /// Quantize a float in `[-1.0, 1.0]`; non-finite values become [`Self::ZERO`].
+    pub fn from_f32(value: f32) -> Self {
+        if !value.is_finite() {
+            return Self::ZERO;
+        }
+        Self((value.clamp(-1.0, 1.0) * 127.0).round() as i8)
+    }
+
+    /// Quantize opposite digital buttons into `-1.0`, `0.0`, or `1.0`.
+    pub fn from_actions(positive: bool, negative: bool) -> Self {
+        Self((i8::from(positive) - i8::from(negative)) * 127)
+    }
+
+    /// Combine opposite analog strengths in `[0.0, 1.0]` into one signed axis.
+    pub fn from_strengths(positive: f32, negative: f32) -> Self {
+        Self::from_f32(positive.clamp(0.0, 1.0) - negative.clamp(0.0, 1.0))
+    }
+
+    /// Unpack to `[-1.0, 1.0]`, clamping `-128` to `-1.0`.
+    pub fn as_f32(self) -> f32 {
+        f32::from(self.0.clamp(-127, 127)) / 127.0
+    }
+
+    /// Whether the quantized axis is exactly zero.
+    pub fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// Combine two [`AnalogAxis`] values into a movement vector clamped to length `<= 1.0`.
+/// Preserves partial stick deflection and full 360° angles while keeping keyboard diagonals unit
+/// length.
+pub fn analog_vec2(x: AnalogAxis, y: AnalogAxis) -> Vec2 {
+    Vec2::new(x.as_f32(), y.as_f32()).clamp_length_max(1.0)
+}
+/// Stick deflection needed to switch [`InputDevice`] to [`InputDevice::Gamepad`] (above typical
+/// drift).
+const DEVICE_STICK_THRESHOLD: f32 = 0.35;
+/// Squared mouse motion delta (in logical pixels) needed to switch [`InputDevice`] back to
+/// [`InputDevice::KeyboardMouse`].
+const DEVICE_MOUSE_MOTION_SQ: f32 = 4.0;
+
+/// Whether the player most recently used keyboard/mouse or a gamepad, used for context-sensitive
+/// HUD hints and gating controller rumble.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum InputDevice {
+    #[default]
+    KeyboardMouse,
+    Gamepad,
+}
 
 /// How many controls each action can have.
 pub const SLOTS: usize = 3;
@@ -701,22 +768,22 @@ pub mod actions {
 
     /// Action for [`Verb::Up`](super::Verb::Up).
     #[derive(InputAction)]
-    #[action_output(bool)]
+    #[action_output(f32)]
     pub struct Up;
 
     /// Action for [`Verb::Down`](super::Verb::Down).
     #[derive(InputAction)]
-    #[action_output(bool)]
+    #[action_output(f32)]
     pub struct Down;
 
     /// Action for [`Verb::Left`](super::Verb::Left).
     #[derive(InputAction)]
-    #[action_output(bool)]
+    #[action_output(f32)]
     pub struct Left;
 
     /// Action for [`Verb::Right`](super::Verb::Right).
     #[derive(InputAction)]
-    #[action_output(bool)]
+    #[action_output(f32)]
     pub struct Right;
 
     /// Action for [`Verb::Throttle`](super::Verb::Throttle).
@@ -787,12 +854,54 @@ impl Plugin for ControlsPlugin {
                     .and_then(not(resource_added::<Controls>)),
             ),
         );
+        app.init_resource::<InputDevice>();
         // After the menus and rebuilt controls of this frame, before the next one reads any input.
         app.add_systems(PostUpdate, pause_controls_in_menus);
         app.add_systems(
             PreUpdate,
             log_gamepad_connections.run_if(on_message::<GamepadConnectionEvent>),
         );
+        app.add_systems(Update, track_input_device);
+    }
+}
+
+/// Switches [`InputDevice`] based on the most recent keyboard, mouse, or gamepad activity.
+fn track_input_device(
+    keys: Option<Res<ButtonInput<KeyCode>>>,
+    mouse_buttons: Option<Res<ButtonInput<MouseButton>>>,
+    mouse_motion: Option<MessageReader<MouseMotion>>,
+    gamepads: Query<&Gamepad>,
+    mut device: ResMut<InputDevice>,
+) {
+    let gamepad_active = gamepads.iter().any(|gamepad| {
+        gamepad.get_just_pressed().next().is_some()
+            || [
+                GamepadAxis::LeftStickX,
+                GamepadAxis::LeftStickY,
+                GamepadAxis::RightStickX,
+                GamepadAxis::RightStickY,
+            ]
+            .into_iter()
+            .any(|axis| {
+                gamepad
+                    .get(axis)
+                    .is_some_and(|value| value.abs() > DEVICE_STICK_THRESHOLD)
+            })
+    });
+    // Always drain MouseMotion so stale movement doesn't trigger a flip on a later frame.
+    let mouse_moved = mouse_motion.is_some_and(|mut reader| {
+        reader
+            .read()
+            .any(|m| m.delta.length_squared() > DEVICE_MOUSE_MOTION_SQ)
+    });
+    let kbm_active = keys.is_some_and(|keys| keys.get_just_pressed().next().is_some())
+        || mouse_buttons.is_some_and(|mouse| mouse.get_just_pressed().next().is_some())
+        || mouse_moved;
+
+    if gamepad_active {
+        device.set_if_neq(InputDevice::Gamepad);
+    } else if kbm_active {
+        device.set_if_neq(InputDevice::KeyboardMouse);
     }
 }
 
@@ -856,11 +965,17 @@ fn pause_controls_in_menus(
 
 fn spawn_verb_action(commands: &mut Commands, context: Entity, verb: Verb, controls: &[Control]) {
     match verb {
-        Verb::Up => spawn_action::<MinigameControls, actions::Up>(commands, context, controls),
-        Verb::Down => spawn_action::<MinigameControls, actions::Down>(commands, context, controls),
-        Verb::Left => spawn_action::<MinigameControls, actions::Left>(commands, context, controls),
+        Verb::Up => {
+            spawn_analog_action::<MinigameControls, actions::Up>(commands, context, controls);
+        }
+        Verb::Down => {
+            spawn_analog_action::<MinigameControls, actions::Down>(commands, context, controls);
+        }
+        Verb::Left => {
+            spawn_analog_action::<MinigameControls, actions::Left>(commands, context, controls);
+        }
         Verb::Right => {
-            spawn_action::<MinigameControls, actions::Right>(commands, context, controls);
+            spawn_analog_action::<MinigameControls, actions::Right>(commands, context, controls);
         }
         Verb::Throttle => {
             spawn_action::<MinigameControls, actions::Throttle>(commands, context, controls);
@@ -907,9 +1022,94 @@ fn spawn_action<C: Component, A: InputAction>(
     }
 }
 
+/// Spawn an analog `A` action for `context`: digital inputs yield `1.0` when held, and stick
+/// bindings pass through [`STICK_DEADZONE`] smoothly into `[0.0, 1.0]`. Uses
+/// [`Accumulation::MaxAbs`] so holding both a key and stick never sums past `1.0`.
+fn spawn_analog_action<C: Component, A: InputAction<Output = f32>>(
+    commands: &mut Commands,
+    context: Entity,
+    controls: &[Control],
+) {
+    let action = commands
+        .spawn((
+            ActionOf::<C>::new(context),
+            Action::<A>::new(),
+            ActionSettings {
+                accumulation: Accumulation::MaxAbs,
+                ..default()
+            },
+        ))
+        .id();
+    for &control in controls {
+        match control {
+            Control::Key(key) => {
+                commands.spawn((BindingOf(action), Down::new(ACTUATION), Binding::from(key)));
+            }
+            Control::Mouse(button) => {
+                commands.spawn((
+                    BindingOf(action),
+                    Down::new(ACTUATION),
+                    Binding::from(button),
+                ));
+            }
+            Control::Button(button) => {
+                commands.spawn((
+                    BindingOf(action),
+                    Down::new(ACTUATION),
+                    Binding::from(button),
+                ));
+            }
+            Control::Stick { axis, positive } => {
+                let dead_zone = DeadZone {
+                    kind: DeadZoneKind::Axial,
+                    lower_threshold: STICK_DEADZONE,
+                    upper_threshold: 1.0,
+                };
+                if positive {
+                    commands.spawn((
+                        BindingOf(action),
+                        Down::new(0.01),
+                        Binding::from(axis),
+                        Clamp::pos(),
+                        dead_zone,
+                    ));
+                } else {
+                    // Fixed modifier order is Clamp -> DeadZone -> Negate, so negative deflection
+                    // is kept, remapped with sign preserved, then flipped into `[0.0, 1.0]`.
+                    commands.spawn((
+                        BindingOf(action),
+                        Down::new(0.01),
+                        Binding::from(axis),
+                        Clamp::neg(),
+                        dead_zone,
+                        Negate::all(),
+                    ));
+                }
+            }
+        }
+    }
+}
+
 /// Whether an action is being done this frame.
 pub fn fired(state: &TriggerState) -> bool {
     *state == TriggerState::Fired
+}
+
+/// Current analog strength in `[0.0, 1.0]` for a directional action.
+pub fn strength<A: InputAction<Output = f32>>(action: &Action<A>, state: &TriggerState) -> f32 {
+    if fired(state) {
+        (**action).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Combine opposing analog directional actions into a single signed [`AnalogAxis`].
+pub fn axis_value<P: InputAction<Output = f32>, N: InputAction<Output = f32>>(
+    pos: (&Action<P>, &TriggerState),
+    neg: (&Action<N>, &TriggerState),
+) -> AnalogAxis {
+    AnalogAxis::from_strengths(strength(pos.0, pos.1), strength(neg.0, neg.1))
 }
 
 /// Gamepads come and go while the game runs, so say which and when.
@@ -931,8 +1131,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        Control, ControlAction, Controls, ControlsPlugin, MinigameControls, RESERVED_KEY, SLOTS,
-        Verb, actions, fired,
+        Control, ControlAction, Controls, ControlsPlugin, InputDevice, MinigameControls,
+        RESERVED_KEY, SLOTS, Verb, actions, fired,
     };
     use crate::app_state::AppState;
     use crate::minigames::Minigame;
@@ -1354,5 +1554,224 @@ mod tests {
             world.resource::<AimSettings>().mouse_sensitivity,
             MAX_SENSITIVITY_PERCENT
         );
+    }
+
+    #[test]
+    fn track_input_device_switches_between_keyboard_mouse_and_gamepad() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::input::mouse::MouseMotion;
+
+        let mut app = App::new();
+        app.init_resource::<InputDevice>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.add_message::<MouseMotion>();
+
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        assert_eq!(
+            *app.world().resource::<InputDevice>(),
+            InputDevice::KeyboardMouse
+        );
+
+        // Small stick drift does not switch to gamepad.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickX, 0.2);
+        app.world_mut()
+            .run_system_once(super::track_input_device)
+            .unwrap();
+        assert_eq!(
+            *app.world().resource::<InputDevice>(),
+            InputDevice::KeyboardMouse
+        );
+
+        // Strong stick deflection switches to gamepad.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickX, 0.8);
+        app.world_mut()
+            .run_system_once(super::track_input_device)
+            .unwrap();
+        assert_eq!(*app.world().resource::<InputDevice>(), InputDevice::Gamepad);
+
+        // Center stick and press a key -> switches back to keyboard/mouse.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickX, 0.0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.world_mut()
+            .run_system_once(super::track_input_device)
+            .unwrap();
+        assert_eq!(
+            *app.world().resource::<InputDevice>(),
+            InputDevice::KeyboardMouse
+        );
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .reset_all();
+
+        // Gamepad button press switches to gamepad.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::South);
+        app.world_mut()
+            .run_system_once(super::track_input_device)
+            .unwrap();
+        assert_eq!(*app.world().resource::<InputDevice>(), InputDevice::Gamepad);
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .reset_all();
+
+        // Mouse motion switches back to keyboard/mouse.
+        app.world_mut()
+            .resource_mut::<Messages<MouseMotion>>()
+            .write(MouseMotion {
+                delta: Vec2::new(5.0, 0.0),
+            });
+        app.world_mut()
+            .run_system_once(super::track_input_device)
+            .unwrap();
+        assert_eq!(
+            *app.world().resource::<InputDevice>(),
+            InputDevice::KeyboardMouse
+        );
+    }
+
+    #[test]
+    fn analog_axis_quantizes_clamps_and_preserves_partial_vectors() {
+        use super::{AnalogAxis, analog_vec2};
+
+        assert_eq!(AnalogAxis::from_f32(0.0), AnalogAxis::ZERO);
+        assert_eq!(AnalogAxis::from_f32(1.0), AnalogAxis::FULL);
+        assert_eq!(AnalogAxis::from_f32(-1.0), AnalogAxis::NEG_FULL);
+        assert_eq!(AnalogAxis::from_f32(f32::NAN), AnalogAxis::ZERO);
+        assert_eq!(AnalogAxis::from_f32(2.5), AnalogAxis::FULL);
+        assert_eq!(AnalogAxis::from_f32(-2.5), AnalogAxis::NEG_FULL);
+        assert_eq!(AnalogAxis::from_actions(true, true), AnalogAxis::ZERO);
+        assert_eq!(AnalogAxis::from_actions(true, false), AnalogAxis::FULL);
+        assert_eq!(AnalogAxis::from_actions(false, true), AnalogAxis::NEG_FULL);
+
+        // Full diagonal is clamped to unit length; partial stick preserves magnitude.
+        let diag = analog_vec2(AnalogAxis::FULL, AnalogAxis::FULL);
+        assert!((diag.length() - 1.0).abs() < 1e-4);
+        let half = analog_vec2(AnalogAxis::from_f32(0.5), AnalogAxis::ZERO);
+        assert!((half.x - 0.5).abs() < 0.01);
+        assert!(half.y.abs() < 1e-4);
+
+        // Deserializing out-of-range -128 clamps cleanly to -1.0.
+        let neg_min: AnalogAxis = serde_json::from_str("-128").unwrap();
+        assert!((neg_min.as_f32() + 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn stick_bindings_produce_proportional_strength_for_both_directions() {
+        use bevy_enhanced_input::prelude::{Action, TriggerState};
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::input::InputPlugin,
+            bevy::state::app::StatesPlugin,
+            ControlsPlugin,
+        ));
+        app.init_state::<AppState>();
+        app.add_sub_state::<SessionPhase>();
+        app.finish();
+        app.cleanup();
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        app.update();
+        app.world_mut()
+            .resource_mut::<NextState<AppState>>()
+            .set(AppState::InSession);
+        app.update();
+        app.world_mut()
+            .resource_mut::<NextState<SessionPhase>>()
+            .set(SessionPhase::Playing(Minigame::Sumo));
+        app.update();
+
+        let read_up = |app: &mut App| {
+            let (action, state) = app
+                .world_mut()
+                .query::<(&Action<actions::Up>, &TriggerState)>()
+                .single(app.world())
+                .unwrap();
+            super::strength(action, state)
+        };
+        let read_down = |app: &mut App| {
+            let (action, state) = app
+                .world_mut()
+                .query::<(&Action<actions::Down>, &TriggerState)>()
+                .single(app.world())
+                .unwrap();
+            super::strength(action, state)
+        };
+
+        // Inside deadzone -> 0.0.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickY, 0.10);
+        app.update();
+        assert!(read_up(&mut app).abs() < 1e-5);
+        assert!(read_down(&mut app).abs() < 1e-5);
+
+        // Positive half deflection -> proportional Up strength, zero Down.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickY, 0.575);
+        app.update();
+        let up_half = read_up(&mut app);
+        assert!((up_half - 0.5).abs() < 0.02, "expected ~0.5, got {up_half}");
+        assert!(read_down(&mut app).abs() < 1e-5);
+
+        // Negative half deflection -> proportional Down strength, zero Up.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickY, -0.575);
+        app.update();
+        let down_half = read_down(&mut app);
+        assert!(
+            (down_half - 0.5).abs() < 0.02,
+            "expected ~0.5, got {down_half}"
+        );
+        assert!(read_up(&mut app).abs() < 1e-5);
+
+        // Full negative -> 1.0 Down.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickY, -1.0);
+        app.update();
+        assert!((read_down(&mut app) - 1.0).abs() < 1e-4);
+
+        // Keyboard W produces 1.0 Up.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .analog_mut()
+            .set(GamepadAxis::LeftStickY, 0.0);
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        app.update();
+        assert!((read_up(&mut app) - 1.0).abs() < 1e-4);
     }
 }

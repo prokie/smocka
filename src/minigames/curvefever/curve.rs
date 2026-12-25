@@ -447,7 +447,7 @@ pub fn step_curve(
     tick: Tick,
     dt: f32,
 ) -> (CurveState, bool) {
-    let raw_steer = f32::from(input.steer.clamp(-1, 1));
+    let raw_steer = input.steer.as_f32();
     let steer = if effects.is_inverted(tick) {
         -raw_steer
     } else {
@@ -566,10 +566,18 @@ mod tests {
     #[test]
     fn steering_turns_and_invert_reverses_direction() {
         let state = CurveState::spawned(Vec2::ZERO, 0.0, 42);
-        let left = CurveInput { steer: 1 };
+        let left = CurveInput {
+            steer: crate::controls::AnalogAxis::FULL,
+        };
         let (normal, _) = step_curve(state, left, CurveEffects::default(), 1.0, Tick(10), 0.1);
         assert!(normal.heading > 0.0);
         assert!(normal.position.x > 0.0);
+
+        let half = CurveInput {
+            steer: crate::controls::AnalogAxis::from_f32(0.5),
+        };
+        let (gentle, _) = step_curve(state, half, CurveEffects::default(), 1.0, Tick(10), 0.1);
+        assert!(gentle.heading > 0.0 && (gentle.heading - normal.heading * 0.5).abs() < 1e-2);
 
         let mut inverted = CurveEffects::default();
         inverted.grant_invert(Tick(10));

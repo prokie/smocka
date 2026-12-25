@@ -1,6 +1,6 @@
 //! Watching a round: a peer that isn't one of its [`Participants`] (it joined mid-round, or there
 //! were more players than spawn points) sees it through a player's eyes, and switches between
-//! players with the Strafe and Fire controls.
+//! players with the Strafe and Fire controls or gamepad `LB` / `RB`.
 //!
 //! Local only: the host never knows who anyone is watching. Knocked-out players don't watch
 //! others; their view stays where they went down until they respawn.
@@ -63,17 +63,27 @@ struct SwitchActions<'w, 's> {
     left: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Left>>>>,
     right: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Right>>>>,
     fire: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Fire>>>>,
+    gamepads: Query<'w, 's, &'static Gamepad>,
 }
 
 impl SwitchActions<'_, '_> {
-    /// How many players to move on by: `1` for Strafe right or Fire, `-1` for Strafe left.
+    /// How many players to move on by: `1` for Strafe right, Fire or `RB`, `-1` for Strafe left
+    /// or `LB`.
     fn step(&self) -> isize {
         let pressed = |events: Option<&ActionEvents>| {
             events.is_some_and(|events| events.contains(ActionEvents::START))
         };
-        let next =
-            pressed(self.right.as_deref().copied()) || pressed(self.fire.as_deref().copied());
-        let back = pressed(self.left.as_deref().copied());
+        let next = pressed(self.right.as_deref().copied())
+            || pressed(self.fire.as_deref().copied())
+            || self
+                .gamepads
+                .iter()
+                .any(|g| g.just_pressed(GamepadButton::RightTrigger));
+        let back = pressed(self.left.as_deref().copied())
+            || self
+                .gamepads
+                .iter()
+                .any(|g| g.just_pressed(GamepadButton::LeftTrigger));
         isize::from(next) - isize::from(back)
     }
 }
@@ -129,13 +139,27 @@ pub fn next_watched(present: &[PeerId], current: Option<PeerId>, step: isize) ->
 
 #[cfg(test)]
 mod tests {
-    use lightyear::prelude::PeerId;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+    use lightyear::prelude::{Client, Connected, LocalId, PeerId, RemoteId};
 
-    use super::next_watched;
+    use super::{Watched, choose_watched, next_watched};
+    use crate::menu::SessionMenuScreen;
+    use crate::minigames::outcome::Participants;
+    use crate::minigames::shooter3d::body::Shooter;
 
     const ADA: PeerId = PeerId::Netcode(1);
     const BO: PeerId = PeerId::Netcode(2);
     const CY: PeerId = PeerId::Netcode(3);
+
+    fn shooter(owner: PeerId, name: &str) -> Shooter {
+        Shooter {
+            owner,
+            name: name.into(),
+            color: 0,
+            team: None,
+        }
+    }
 
     #[test]
     fn switching_goes_round_the_players_both_ways() {
@@ -151,5 +175,54 @@ mod tests {
         assert_eq!(next_watched(&[ADA, BO], None, 0), Some(ADA));
         assert_eq!(next_watched(&[ADA, CY], Some(BO), 0), Some(ADA));
         assert_eq!(next_watched(&[], Some(BO), 1), None);
+    }
+
+    #[test]
+    fn bumpers_cycle_watched_shooters_unless_menu_open() {
+        let mut world = World::new();
+        world.init_resource::<Watched>();
+        world.spawn((LocalId(ADA), RemoteId(PeerId::Server), Client, Connected));
+        world.spawn(Participants(vec![BO, CY]));
+        world.spawn(shooter(BO, "Bo"));
+        world.spawn(shooter(CY, "Cy"));
+        let pad = world.spawn(Gamepad::default()).id();
+
+        world.run_system_once(choose_watched).unwrap();
+        assert_eq!(world.resource::<Watched>().0, Some(BO));
+
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::RightTrigger);
+        world.run_system_once(choose_watched).unwrap();
+        assert_eq!(world.resource::<Watched>().0, Some(CY));
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .reset_all();
+
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::LeftTrigger);
+        world.run_system_once(choose_watched).unwrap();
+        assert_eq!(world.resource::<Watched>().0, Some(BO));
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .reset_all();
+
+        world.spawn(SessionMenuScreen);
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::RightTrigger);
+        world.run_system_once(choose_watched).unwrap();
+        assert_eq!(world.resource::<Watched>().0, Some(BO));
     }
 }

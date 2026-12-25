@@ -74,6 +74,16 @@ impl Emote {
             Emote::Salt => "4",
         }
     }
+
+    /// Gamepad D-pad label shown on the in-session emote bar when playing with a controller.
+    pub const fn gamepad_label(self) -> &'static str {
+        match self {
+            Emote::Haha => "↑",
+            Emote::Nice => "→",
+            Emote::Whoa => "↓",
+            Emote::Salt => "←",
+        }
+    }
 }
 
 /// The channel quick emotes travel on: reliable and unordered, since each emote is independent.

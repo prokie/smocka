@@ -15,6 +15,7 @@ use super::widgets::{
     text_slot_width,
 };
 use crate::config::session::NEXT_MATCH_DURATION;
+use crate::controls::InputDevice;
 use crate::players::{Player, local_peer_id, player_color};
 use crate::profile::MAX_NAME_CHARS;
 use crate::session::SessionPhase;
@@ -163,27 +164,33 @@ fn backers_label(names: &[&str]) -> String {
 
 /// What the line under the cards says to a player who's `playing` next, or who has bet on `pick`,
 /// or hasn't bet yet.
-fn bet_hint(playing: bool, pick: Option<&str>) -> String {
+fn bet_hint(playing: bool, pick: Option<&str>, device: InputDevice) -> String {
     let points = if BET_POINTS == 1 {
         "1 point".to_string()
     } else {
         format!("{BET_POINTS} points")
     };
+    let buttons = match device {
+        InputDevice::KeyboardMouse => "← / →",
+        InputDevice::Gamepad => "LB / RB",
+    };
     match (playing, pick) {
         (true, _) => "You're up!".into(),
         (false, Some(pick)) => format!("You bet on {pick}: {points} if they win"),
-        (false, None) => format!("Who wins? Bet with ← / → or LB / RB for {points}"),
+        (false, None) => format!("Who wins? Bet with {buttons} for {points}"),
     }
 }
 
 /// Show who plays next, who bets on whom, and what this player can do about it.
 pub(super) fn update_bets(
+    device: Option<Res<InputDevice>>,
     tournament: Option<Single<&Tournament>>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut cards: Query<(Entity, &BetCard, &mut BorderColor, Has<InteractionDisabled>)>,
     mut texts: Query<(&BetText, &mut Text, &mut TextColor)>,
     mut commands: Commands,
 ) {
+    let active_device = device.as_deref().copied().unwrap_or_default();
     let Some(tournament) = tournament else {
         return;
     };
@@ -228,7 +235,7 @@ pub(super) fn update_bets(
                     .collect();
                 backers_label(&names)
             }
-            BetText::Hint => bet_hint(playing, pick.map(name)),
+            BetText::Hint => bet_hint(playing, pick.map(name), active_device),
         };
         if text.0 != shown {
             text.0 = shown;
@@ -432,10 +439,12 @@ mod tests {
 
     #[test]
     fn the_hint_says_what_you_can_do_or_did() {
-        assert!(bet_hint(true, None).contains("You're up"));
-        assert!(bet_hint(false, None).contains("← / →"));
+        use crate::controls::InputDevice;
+
+        assert!(bet_hint(true, None, InputDevice::KeyboardMouse).contains("You're up"));
+        assert!(bet_hint(false, None, InputDevice::KeyboardMouse).contains("← / →"));
         assert_eq!(
-            bet_hint(false, Some("Ada")),
+            bet_hint(false, Some("Ada"), InputDevice::KeyboardMouse),
             "You bet on Ada: 1 point if they win"
         );
     }
@@ -475,6 +484,15 @@ mod tests {
             .collect();
         cards.sort_by_key(|(seat, ..)| *seat);
         cards.into_iter().map(|(_, at, open)| (at, open)).collect()
+    }
+
+    #[test]
+    fn bet_hint_adapts_to_active_input_device() {
+        use super::bet_hint;
+        use crate::controls::InputDevice;
+
+        assert!(bet_hint(false, None, InputDevice::KeyboardMouse).contains("← / →"));
+        assert!(bet_hint(false, None, InputDevice::Gamepad).contains("LB / RB"));
     }
 
     #[test]

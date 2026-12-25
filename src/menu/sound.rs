@@ -197,9 +197,17 @@ pub(super) fn update_volume_labels(
     }
 }
 
-/// `Esc` closes the screen.
-pub(super) fn close_sound_on_escape(keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
-    if keys.just_pressed(KeyCode::Escape) {
+/// `Esc` or gamepad `B` closes the screen.
+pub(super) fn close_sound_on_escape(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    mut commands: Commands,
+) {
+    let close = keys.just_pressed(KeyCode::Escape)
+        || gamepads
+            .iter()
+            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
+    if close {
         commands.queue(CloseSound);
     }
 }

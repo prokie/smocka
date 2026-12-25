@@ -39,7 +39,7 @@ use super::sounds::Shooter3dSoundsPlugin;
 use super::spectate::Watched;
 use super::team::{Shooter3dMode, Team};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
-use crate::controls::{ControlAction, Controls, Verb};
+use crate::controls::{ControlAction, Controls, InputDevice, Verb};
 use crate::display::DisplaySettings;
 use crate::menu::MenuOverlay;
 use crate::minigames::Minigame;
@@ -761,10 +761,15 @@ struct WatchedPanelUi<'w, 's> {
 fn update_watched_panel(
     watched: Res<Watched>,
     controls: Res<Controls>,
+    device: Option<Res<InputDevice>>,
     shooters: Query<&Shooter>,
     mut ui: WatchedPanelUi,
 ) {
-    if !watched.is_changed() && !controls.is_changed() {
+    let active_device = device.as_deref().copied().unwrap_or_default();
+    if !watched.is_changed()
+        && !controls.is_changed()
+        && !device.as_ref().is_some_and(Res::is_changed)
+    {
         return;
     }
     let Some(shooter) = shooters
@@ -777,7 +782,10 @@ fn update_watched_panel(
     ui.panel.set_if_neq(Visibility::Inherited);
     ui.name.0.0.clone_from(&shooter.name);
     ui.name.1.0 = player_color(shooter.color);
-    ui.hint.0 = switch_hint(&controls);
+    ui.hint.0 = match active_device {
+        InputDevice::Gamepad => "LB / RB: switch player".into(),
+        InputDevice::KeyboardMouse => switch_hint(&controls),
+    };
 }
 
 /// "A / D: switch player", with the first control bound to each of Strafe left and right. Just

@@ -194,7 +194,7 @@ pub fn step(
 /// Which way the skier points after `dt` seconds of steering. Left alone, they turn back straight
 /// down the slope.
 fn turned(state: SkierState, input: SkiInput, dt: f32) -> f32 {
-    if input.steer == 0 {
+    if input.steer.is_zero() {
         return if state.grounded {
             towards_zero(state.heading, STRAIGHTEN_RATE * dt)
         } else {
@@ -208,7 +208,7 @@ fn turned(state: SkierState, input: SkiInput, dt: f32) -> f32 {
     } else {
         1.0
     };
-    let turn = f32::from(input.steer.signum()) * TURN_RATE * share * dt;
+    let turn = input.steer.as_f32() * TURN_RATE * share * dt;
     (state.heading + turn).clamp(-MAX_HEADING, MAX_HEADING)
 }
 
@@ -317,7 +317,11 @@ pub(super) mod autopilot {
     /// anything.
     pub fn choose(state: SkierState, course: &Course) -> SkiInput {
         let mut best = (f32::NEG_INFINITY, SkiInput::default());
-        for steer in [0, -1, 1] {
+        for steer in [
+            crate::controls::AnalogAxis::ZERO,
+            crate::controls::AnalogAxis::NEG_FULL,
+            crate::controls::AnalogAxis::FULL,
+        ] {
             for (tuck, jump) in [(true, false), (false, false), (true, true)] {
                 let input = SkiInput {
                     steer,
@@ -332,7 +336,10 @@ pub(super) mod autopilot {
                     let held = if tick < 45 {
                         input
                     } else {
-                        SkiInput { steer: 0, ..input }
+                        SkiInput {
+                            steer: crate::controls::AnalogAxis::ZERO,
+                            ..input
+                        }
                     };
                     ahead = step(ahead, held, course, f32::NEG_INFINITY, DT);
                     if ahead.tumble > 0.0 {
@@ -401,7 +408,7 @@ mod tests {
         avalanche: true,
     };
     const NOTHING: SkiInput = SkiInput {
-        steer: 0,
+        steer: crate::controls::AnalogAxis::ZERO,
         tuck: false,
         brake: false,
         jump: false,
@@ -453,7 +460,7 @@ mod tests {
     fn steering_turns_and_letting_go_straightens_up() {
         let course = course();
         let right = SkiInput {
-            steer: 1,
+            steer: crate::controls::AnalogAxis::FULL,
             ..NOTHING
         };
         let turned = run(moving(&course, 0.0, 0.0, 15.0), right, &course, 0.4);
@@ -461,6 +468,12 @@ mod tests {
             turned.heading > 0.9 && turned.position.x > 1.0,
             "{turned:?}"
         );
+        let half = SkiInput {
+            steer: crate::controls::AnalogAxis::from_f32(0.5),
+            ..NOTHING
+        };
+        let gentler = run(moving(&course, 0.0, 0.0, 15.0), half, &course, 0.4);
+        assert!(gentler.heading > 0.3 && gentler.heading < turned.heading - 0.3);
         let tucked = SkiInput {
             tuck: true,
             ..right
@@ -500,7 +513,7 @@ mod tests {
             )
         };
         let right = SkiInput {
-            steer: 1,
+            steer: crate::controls::AnalogAxis::FULL,
             ..NOTHING
         };
         state = run(state, right, &course, 4.0);

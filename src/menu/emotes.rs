@@ -31,6 +31,7 @@ use super::sound::SoundScreen;
 use super::widgets::{BUTTON_COLOR, HINT_COLOR, label};
 use crate::app_state::AppState;
 use crate::camera::GameplayCamera;
+use crate::controls::InputDevice;
 use crate::emotes::{BUBBLE_IMAGE, EMOTE_SOUND, Emote, EmoteReceived, SendEmote};
 use crate::minigames::Minigame;
 use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
@@ -64,6 +65,7 @@ impl Plugin for EmotesMenuPlugin {
             (
                 send_emote_on_input,
                 sync_emote_bar_visibility,
+                update_emote_bar_hints,
                 sync_emote_feed_position,
                 expire_hud_emote_pills,
             )
@@ -199,6 +201,9 @@ pub(super) fn load_emote_assets(assets: Res<AssetServer>, mut commands: Commands
     });
 }
 
+#[derive(Component, Clone, Copy)]
+struct EmoteKeyHint(Emote);
+
 /// Spawn the in-session HUD emote feed and the compact bottom-right emote keybar.
 pub(super) fn spawn_emote_hud(assets: Option<Res<EmoteAssets>>, mut commands: Commands) {
     commands.spawn((
@@ -250,7 +255,10 @@ pub(super) fn spawn_emote_hud(assets: Option<Res<EmoteAssets>>, mut commands: Co
                     },
                     BackgroundColor(BUTTON_COLOR),
                     children![
-                        label(emote.key_label(), 13.0, HINT_COLOR),
+                        (
+                            EmoteKeyHint(emote),
+                            label(emote.key_label(), 13.0, HINT_COLOR)
+                        ),
                         (
                             Pickable::IGNORE,
                             ImageNode::new(assets.icon(emote)),
@@ -264,6 +272,22 @@ pub(super) fn spawn_emote_hud(assets: Option<Res<EmoteAssets>>, mut commands: Co
                 ));
             }
         });
+}
+
+fn update_emote_bar_hints(
+    device: Option<Res<InputDevice>>,
+    mut hints: Query<(&EmoteKeyHint, &mut Text)>,
+) {
+    let active = device.as_deref().copied().unwrap_or_default();
+    for (EmoteKeyHint(emote), mut text) in &mut hints {
+        let shown = match active {
+            InputDevice::KeyboardMouse => emote.key_label(),
+            InputDevice::Gamepad => emote.gamepad_label(),
+        };
+        if text.0 != shown {
+            text.0 = shown.into();
+        }
+    }
 }
 
 /// Show the bottom-right clickable emote bar on menu/waiting screens and hide it during active
@@ -302,8 +326,8 @@ fn sync_emote_feed_position(
     }
 }
 
-/// Maps keyboard `1`–`4` (and numpad `1`–`4`) or gamepad D-pad presses to an [`Emote`].
-pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> Option<Emote> {
+/// Maps keyboard `1`–`4` (and numpad `1`–`4`) presses to an [`Emote`].
+fn pressed_keyboard_emote(keys: &ButtonInput<KeyCode>) -> Option<Emote> {
     const KEY_MAP: [([KeyCode; 2], Emote); 4] = [
         ([KeyCode::Digit1, KeyCode::Numpad1], Emote::Haha),
         ([KeyCode::Digit2, KeyCode::Numpad2], Emote::Nice),
@@ -315,6 +339,11 @@ pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) ->
             return Some(emote);
         }
     }
+    None
+}
+
+/// Maps gamepad D-pad presses to an [`Emote`].
+fn pressed_gamepad_emote(gamepads: &Query<&Gamepad>) -> Option<Emote> {
     const PAD_MAP: [(GamepadButton, Emote); 4] = [
         (GamepadButton::DPadUp, Emote::Haha),
         (GamepadButton::DPadRight, Emote::Nice),
@@ -331,9 +360,16 @@ pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) ->
     None
 }
 
+/// Maps keyboard `1`–`4` (and numpad `1`–`4`) or gamepad D-pad presses to an [`Emote`].
+#[cfg(test)]
+pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> Option<Emote> {
+    pressed_keyboard_emote(keys).or_else(|| pressed_gamepad_emote(gamepads))
+}
+
 /// Modal overlays that suppress quick-emote hotkeys while open.
 #[derive(SystemParam)]
 pub(super) struct EmoteBlockers<'w, 's> {
+    phase: Option<Res<'w, State<SessionPhase>>>,
     session_menu: Query<'w, 's, (), With<SessionMenuScreen>>,
     controls: Query<'w, 's, (), With<ControlsScreen>>,
     display: Query<'w, 's, (), With<DisplayScreen>>,
@@ -356,9 +392,16 @@ impl EmoteBlockers<'_, '_> {
                 .and_then(|focus| focus.get())
                 .is_some_and(|entity| self.text_fields.contains(entity))
     }
+
+    fn dpad_navigates_menu(&self) -> bool {
+        self.phase
+            .as_deref()
+            .is_some_and(|p| matches!(p.get(), SessionPhase::Lobby | SessionPhase::Setup(_)))
+    }
 }
 
 /// Sends a quick emote whenever the player presses `1`–`4` or a D-pad direction during a session.
+/// On Lobby/Setup screens, the D-pad drives menu navigation instead, while `1`–`4` still emote.
 pub(super) fn send_emote_on_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
@@ -368,7 +411,12 @@ pub(super) fn send_emote_on_input(
     if blockers.blocked() {
         return;
     }
-    if let Some(emote) = pressed_emote(&keys, &gamepads) {
+    let emote = pressed_keyboard_emote(&keys).or_else(|| {
+        (!blockers.dpad_navigates_menu())
+            .then(|| pressed_gamepad_emote(&gamepads))
+            .flatten()
+    });
+    if let Some(emote) = emote {
         commands.queue(SendEmote(emote));
     }
 }
@@ -1142,5 +1190,32 @@ mod tests {
                 Some(expected)
             );
         }
+    }
+
+    #[test]
+    fn dpad_emotes_pause_on_lobby_and_setup() {
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.insert_resource(State::new(SessionPhase::Lobby));
+        assert!(
+            world
+                .run_system_once(|b: super::EmoteBlockers| b.dpad_navigates_menu())
+                .unwrap()
+        );
+        world.insert_resource(State::new(SessionPhase::Setup(
+            crate::minigames::Minigame::Racing,
+        )));
+        assert!(
+            world
+                .run_system_once(|b: super::EmoteBlockers| b.dpad_navigates_menu())
+                .unwrap()
+        );
+        world.insert_resource(State::new(two_player_pong::PHASE));
+        assert!(
+            !world
+                .run_system_once(|b: super::EmoteBlockers| b.dpad_navigates_menu())
+                .unwrap()
+        );
     }
 }

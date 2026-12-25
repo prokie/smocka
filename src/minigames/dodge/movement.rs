@@ -219,13 +219,13 @@ mod tests {
     }
 
     const RIGHT: DodgeInput = DodgeInput {
-        run_x: 1,
-        run_y: 0,
+        run_x: crate::controls::AnalogAxis::FULL,
+        run_y: crate::controls::AnalogAxis::ZERO,
         jump: false,
     };
     const JUMP: DodgeInput = DodgeInput {
-        run_x: 0,
-        run_y: 0,
+        run_x: crate::controls::AnalogAxis::ZERO,
+        run_y: crate::controls::AnalogAxis::ZERO,
         jump: true,
     };
 

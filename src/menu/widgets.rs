@@ -16,6 +16,7 @@ use bevy::ui_widgets::{
 use lightyear::prelude::*;
 
 use super::MenuButton;
+use crate::controls::InputDevice;
 use crate::players::{Player, local_peer_id, player_color};
 use crate::session::{SkipVotes, VoteSkip};
 
@@ -437,14 +438,28 @@ pub fn skip_hint() -> impl Bundle {
 
 /// What a [`SkipHint`] shows: whether this player already voted, and how many of `total` players
 /// have agreed so far.
-pub fn skip_hint_label(voted: bool, agreed: usize, total: usize) -> String {
+pub fn skip_hint_label_for(
+    voted: bool,
+    agreed: usize,
+    total: usize,
+    device: InputDevice,
+) -> String {
+    let button = match device {
+        InputDevice::KeyboardMouse => "Space",
+        InputDevice::Gamepad => "A",
+    };
     if voted {
         format!("Ready to skip ({agreed}/{total})")
     } else if agreed > 0 {
-        format!("Space / A to skip ({agreed}/{total})")
+        format!("{button} to skip ({agreed}/{total})")
     } else {
-        "Space / A to skip".into()
+        format!("{button} to skip")
     }
+}
+
+#[cfg(test)]
+pub fn skip_hint_label(voted: bool, agreed: usize, total: usize) -> String {
+    skip_hint_label_for(voted, agreed, total, InputDevice::KeyboardMouse)
 }
 
 /// Pressing `Space`, `Enter`, or gamepad `A` (`South`) on a waiting screen votes to skip it.
@@ -471,6 +486,7 @@ pub(super) fn vote_skip_on_input(
 
 /// Keep every [`SkipHint`] in sync with the host's [`SkipVotes`].
 pub(super) fn update_skip_hints(
+    device: Option<Res<InputDevice>>,
     votes: Option<Single<&SkipVotes>>,
     players: Query<&Player>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
@@ -489,7 +505,12 @@ pub(super) fn update_skip_hints(
         ),
         None => (false, 0),
     };
-    let shown = skip_hint_label(voted, agreed, total);
+    let shown = skip_hint_label_for(
+        voted,
+        agreed,
+        total,
+        device.as_deref().copied().unwrap_or_default(),
+    );
     let color = if voted { Color::WHITE } else { HINT_COLOR };
     for (mut text, mut text_color) in &mut hints {
         if text.0 != shown {
@@ -1036,9 +1057,20 @@ pub(super) mod tests {
 
     #[test]
     fn skip_hint_shows_prompt_then_vote_progress() {
-        assert_eq!(skip_hint_label(false, 0, 3), "Space / A to skip");
-        assert_eq!(skip_hint_label(false, 1, 3), "Space / A to skip (1/3)");
+        use super::skip_hint_label_for;
+        use crate::controls::InputDevice;
+
+        assert_eq!(skip_hint_label(false, 0, 3), "Space to skip");
+        assert_eq!(skip_hint_label(false, 1, 3), "Space to skip (1/3)");
         assert_eq!(skip_hint_label(true, 2, 3), "Ready to skip (2/3)");
+        assert_eq!(
+            skip_hint_label_for(false, 0, 3, InputDevice::Gamepad),
+            "A to skip"
+        );
+        assert_eq!(
+            skip_hint_label_for(false, 1, 3, InputDevice::Gamepad),
+            "A to skip (1/3)"
+        );
     }
 
     fn fill(world: &mut World, list: Entity, rows: &[&str], shown: &mut ShownRows) {

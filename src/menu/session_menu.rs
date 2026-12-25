@@ -15,10 +15,11 @@ use super::minigame_settings::MinigameSettingsScreen;
 use super::sound::SoundScreen;
 use super::widgets::{HINT_COLOR, label, wide_menu_button};
 use crate::app_state::AppState;
+use crate::controls::InputDevice;
 use crate::network::{Hosting, is_host};
 use crate::session::SessionPhase;
 
-/// In-session Escape overlay menu and its bottom-left `Esc: menu` hint.
+/// In-session Escape / Start overlay menu and its bottom-left hint.
 pub(super) struct SessionMenuPlugin;
 
 impl Plugin for SessionMenuPlugin {
@@ -34,9 +35,21 @@ impl Plugin for SessionMenuPlugin {
                         .and_then(not(any_with_component::<SoundScreen>))
                         .and_then(not(any_with_component::<MinigameSettingsScreen>)),
                 ),
+                update_menu_hint.run_if(in_state(AppState::InSession)),
                 update_back_to_lobby_button.run_if(any_with_component::<SessionMenuScreen>),
             ),
         );
+    }
+}
+
+#[derive(Component)]
+pub(super) struct MenuHintText;
+
+/// Text shown in the bottom-left corner to open the in-session menu.
+pub fn menu_hint_label(device: InputDevice) -> &'static str {
+    match device {
+        InputDevice::KeyboardMouse => "Esc: menu",
+        InputDevice::Gamepad => "Start: menu",
     }
 }
 
@@ -49,8 +62,23 @@ fn spawn_menu_hint(mut commands: Commands) {
             bottom: px(8),
             ..default()
         },
-        children![label("Esc: menu", 16.0, HINT_COLOR)],
+        children![(
+            MenuHintText,
+            label(menu_hint_label(InputDevice::default()), 16.0, HINT_COLOR)
+        )],
     ));
+}
+
+fn update_menu_hint(
+    device: Option<Res<InputDevice>>,
+    mut hints: Query<&mut Text, With<MenuHintText>>,
+) {
+    let shown = menu_hint_label(device.as_deref().copied().unwrap_or_default());
+    for mut text in &mut hints {
+        if text.0 != shown {
+            text.0 = shown.into();
+        }
+    }
 }
 
 /// Sits above the lobby, waiting screens, HUD and standings overlay, and below Controls/Sound.
@@ -166,19 +194,30 @@ impl Command for CloseSessionMenu {
     }
 }
 
-/// `Esc` opens the in-session menu, or closes it if already open.
+/// `Esc` or gamepad `Start` opens the in-session menu (or closes it if open); `B` also closes
+/// it when open.
 pub(super) fn toggle_on_escape(
     keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
     open: Query<(), With<SessionMenuScreen>>,
     mut commands: Commands,
 ) {
-    if !keys.just_pressed(KeyCode::Escape) {
-        return;
-    }
-    if open.is_empty() {
-        commands.queue(OpenSessionMenu);
-    } else {
+    let toggle = keys.just_pressed(KeyCode::Escape)
+        || gamepads
+            .iter()
+            .any(|gamepad| gamepad.just_pressed(GamepadButton::Start));
+    let close_with_b = !open.is_empty()
+        && gamepads
+            .iter()
+            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
+    if close_with_b {
         commands.queue(CloseSessionMenu);
+    } else if toggle {
+        if open.is_empty() {
+            commands.queue(OpenSessionMenu);
+        } else {
+            commands.queue(CloseSessionMenu);
+        }
     }
 }
 
@@ -305,5 +344,47 @@ mod tests {
         world.commands().queue(CloseSessionMenu);
         world.flush();
         assert_eq!(open_count(&mut world), 0);
+    }
+
+    #[test]
+    fn start_toggles_and_b_closes_session_menu() {
+        let mut world = World::new();
+        world.init_resource::<ButtonInput<KeyCode>>();
+        world.insert_resource(State::new(SessionPhase::Lobby));
+        let pad = world.spawn(Gamepad::default()).id();
+
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::Start);
+        world.run_system_once(toggle_on_escape).unwrap();
+        assert_eq!(open_count(&mut world), 1);
+
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .reset_all();
+        world
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::East);
+        world.run_system_once(toggle_on_escape).unwrap();
+        assert_eq!(open_count(&mut world), 0);
+
+        // B does not open the menu when closed.
+        world.run_system_once(toggle_on_escape).unwrap();
+        assert_eq!(open_count(&mut world), 0);
+    }
+
+    #[test]
+    fn menu_hint_switches_between_esc_and_start() {
+        use super::menu_hint_label;
+        use crate::controls::InputDevice;
+
+        assert_eq!(menu_hint_label(InputDevice::KeyboardMouse), "Esc: menu");
+        assert_eq!(menu_hint_label(InputDevice::Gamepad), "Start: menu");
     }
 }

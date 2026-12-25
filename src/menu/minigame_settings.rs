@@ -189,9 +189,17 @@ pub(super) fn update_setting_values(
     }
 }
 
-/// `Esc` closes the screen, instead of leaving the session.
-pub(super) fn close_on_escape(keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
-    if keys.just_pressed(KeyCode::Escape) {
+/// `Esc` or gamepad `B` closes the screen, instead of leaving the session.
+pub(super) fn close_on_escape(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    mut commands: Commands,
+) {
+    let close = keys.just_pressed(KeyCode::Escape)
+        || gamepads
+            .iter()
+            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
+    if close {
         commands.queue(CloseMinigameSettings);
     }
 }

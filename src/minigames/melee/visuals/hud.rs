@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::{Client, Connected, LocalId};
 
+use crate::controls::InputDevice;
 use crate::minigames::melee::PHASE;
 use crate::minigames::melee::body::{Fighter, FighterState, Gear, Health};
 use crate::minigames::melee::combat::{HitKind, MeleeCombatFeedback};
@@ -273,6 +274,7 @@ type PromptTextFilter = (
 #[allow(clippy::too_many_arguments)]
 fn update_hud(
     time: Res<Time>,
+    device: Option<Res<InputDevice>>,
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<(&Fighter, &FighterState, &Health, &Gear, &Transform)>,
@@ -358,7 +360,11 @@ fn update_hud(
         let status = if own_alive {
             format!("HP {}/{}", health.remaining, health.max)
         } else {
-            format!("Watching {} (A/D/Click to switch)", fighter.name)
+            let hint = match device.as_deref().copied().unwrap_or_default() {
+                InputDevice::KeyboardMouse => "A/D/Click to switch",
+                InputDevice::Gamepad => "LB / RB to switch",
+            };
+            format!("Watching {} ({hint})", fighter.name)
         };
         for mut text in &mut status_q {
             if text.0 != status {

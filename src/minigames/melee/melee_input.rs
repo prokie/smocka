@@ -16,15 +16,15 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::body::{Fighter, FighterState, clamp_pitch, look_rotation, normalize_angle};
 use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
-use crate::controls::{AimSettings, actions, fired};
+use crate::controls::{AimSettings, AnalogAxis, actions, fired, strength};
 use crate::menu::MenuOverlay;
 use crate::minigames::mark_controlled;
 
 /// One tick of a player's Medieval Melee controls.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]
 pub struct MeleeInput {
-    pub move_x: i8,
-    pub move_z: i8,
+    pub move_x: AnalogAxis,
+    pub move_z: AnalogAxis,
     pub yaw: f32,
     pub pitch: f32,
     pub jump: bool,
@@ -163,10 +163,10 @@ fn update_look_angles(
 
 #[derive(SystemParam)]
 struct MeleeActions<'w, 's> {
-    up: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Up>>>>,
-    down: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Down>>>>,
-    left: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Left>>>>,
-    right: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Right>>>>,
+    up: Option<Single<'w, 's, (&'static Action<actions::Up>, &'static TriggerState)>>,
+    down: Option<Single<'w, 's, (&'static Action<actions::Down>, &'static TriggerState)>>,
+    left: Option<Single<'w, 's, (&'static Action<actions::Left>, &'static TriggerState)>>,
+    right: Option<Single<'w, 's, (&'static Action<actions::Right>, &'static TriggerState)>>,
     jump: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Jump>>>>,
     fire: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Fire>>>>,
     block: Option<Single<'w, 's, &'static TriggerState, With<Action<actions::Block>>>>,
@@ -184,10 +184,37 @@ fn buffer_melee_input(
 ) {
     let menu_open = !overlays.is_empty();
     let held = |state: Option<&TriggerState>| !menu_open && state.is_some_and(fired);
-    let forward = held(actions.up.as_deref().copied());
-    let back = held(actions.down.as_deref().copied());
-    let left = held(actions.left.as_deref().copied());
-    let right = held(actions.right.as_deref().copied());
+    let axis = |pos: Option<(&Action<actions::Right>, &TriggerState)>,
+                neg: Option<(&Action<actions::Left>, &TriggerState)>| {
+        if menu_open {
+            AnalogAxis::ZERO
+        } else {
+            AnalogAxis::from_strengths(
+                pos.map_or(0.0, |(a, s)| strength(a, s)),
+                neg.map_or(0.0, |(a, s)| strength(a, s)),
+            )
+        }
+    };
+    let move_x = axis(
+        actions.right.as_deref().copied(),
+        actions.left.as_deref().copied(),
+    );
+    let move_z = if menu_open {
+        AnalogAxis::ZERO
+    } else {
+        AnalogAxis::from_strengths(
+            actions
+                .up
+                .as_deref()
+                .copied()
+                .map_or(0.0, |(a, s)| strength(a, s)),
+            actions
+                .down
+                .as_deref()
+                .copied()
+                .map_or(0.0, |(a, s)| strength(a, s)),
+        )
+    };
     let jump = held(actions.jump.as_deref().copied());
     let strike = held(actions.fire.as_deref().copied());
     let block = held(actions.block.as_deref().copied());
@@ -200,8 +227,8 @@ fn buffer_melee_input(
             (state.yaw, state.pitch)
         };
         action_state.0 = MeleeInput {
-            move_x: i8::from(right) - i8::from(left),
-            move_z: i8::from(forward) - i8::from(back),
+            move_x,
+            move_z,
             yaw,
             pitch,
             jump,

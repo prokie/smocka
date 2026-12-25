@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::gunner::{Gunner, GunnerState, normalize_angle};
 use crate::camera::GameplayCamera;
-use crate::controls::{actions, fired};
+use crate::controls::{AnalogAxis, actions, analog_vec2, fired, strength};
 use crate::minigames::impact::ShakyCamera;
 use crate::minigames::mark_controlled;
 
@@ -33,10 +33,10 @@ const MOUSE_MIN_DISTANCE: f32 = 0.5;
 /// What a player is doing with their gunner this tick.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]
 pub struct ShootoutInput {
-    /// Which way to walk: `1` right, `-1` left, `0` neither.
-    pub walk_x: i8,
-    /// `1` up the screen, `-1` down, `0` neither.
-    pub walk_y: i8,
+    /// Which way to walk: `+1.0` right, `-1.0` left, `0.0` neither.
+    pub walk_x: AnalogAxis,
+    /// `+1.0` up the screen, `-1.0` down, `0.0` neither.
+    pub walk_y: AnalogAxis,
     /// Which way to aim, in radians anticlockwise from facing right (+x), or `None` to keep the
     /// gunner's current aim.
     pub aim: Option<f32>,
@@ -55,19 +55,25 @@ impl ShootoutInput {
     /// at once cancel out.
     pub fn walking(up: bool, down: bool, left: bool, right: bool) -> Self {
         Self {
-            walk_x: i8::from(right) - i8::from(left),
-            walk_y: i8::from(up) - i8::from(down),
+            walk_x: AnalogAxis::from_actions(right, left),
+            walk_y: AnalogAxis::from_actions(up, down),
             ..Self::default()
         }
     }
 
-    /// Which way to walk, as a vector: each part `-1`, `0` or `1` (anything else counts as its
-    /// sign). Not normalized.
+    /// Build a walking input from analog strengths in `[0.0, 1.0]`.
+    pub fn walking_analog(up: f32, down: f32, left: f32, right: f32) -> Self {
+        Self {
+            walk_x: AnalogAxis::from_strengths(right, left),
+            walk_y: AnalogAxis::from_strengths(up, down),
+            ..Self::default()
+        }
+    }
+
+    /// Which way to walk, clamped to length `<= 1.0`. Preserves partial stick deflection and
+    /// arbitrary angles.
     pub fn walk(self) -> Vec2 {
-        Vec2::new(
-            f32::from(self.walk_x.signum()),
-            f32::from(self.walk_y.signum()),
-        )
+        analog_vec2(self.walk_x, self.walk_y)
     }
 
     /// The aim angle wrapped into `-π..π`, or `None` if absent or not finite.
@@ -184,10 +190,10 @@ fn spawn_aim_tracker(mut commands: Commands) {
 /// This player's bound shootout actions, read by [`buffer_shootout_input`].
 #[derive(SystemParam)]
 struct ShootoutActions<'w, 's> {
-    up: Single<'w, 's, &'static TriggerState, With<Action<actions::Up>>>,
-    down: Single<'w, 's, &'static TriggerState, With<Action<actions::Down>>>,
-    left: Single<'w, 's, &'static TriggerState, With<Action<actions::Left>>>,
-    right: Single<'w, 's, &'static TriggerState, With<Action<actions::Right>>>,
+    up: Single<'w, 's, (&'static Action<actions::Up>, &'static TriggerState)>,
+    down: Single<'w, 's, (&'static Action<actions::Down>, &'static TriggerState)>,
+    left: Single<'w, 's, (&'static Action<actions::Left>, &'static TriggerState)>,
+    right: Single<'w, 's, (&'static Action<actions::Right>, &'static TriggerState)>,
     fire: Single<'w, 's, &'static TriggerState, With<Action<actions::Fire>>>,
     dash: Single<'w, 's, &'static TriggerState, With<Action<actions::Dash>>>,
 }
@@ -259,11 +265,11 @@ fn buffer_shootout_input(
         aim,
         fire: fired(&actions.fire),
         roll: fired(&actions.dash),
-        ..ShootoutInput::walking(
-            fired(&actions.up),
-            fired(&actions.down),
-            fired(&actions.left),
-            fired(&actions.right),
+        ..ShootoutInput::walking_analog(
+            strength(actions.up.0, actions.up.1),
+            strength(actions.down.0, actions.down.1),
+            strength(actions.left.0, actions.left.1),
+            strength(actions.right.0, actions.right.1),
         )
     };
 }
@@ -289,9 +295,15 @@ mod tests {
     fn held_directions_walk_that_way_and_opposites_cancel_out() {
         let walk = |up, down, left, right| ShootoutInput::walking(up, down, left, right).walk();
         assert_eq!(walk(true, false, false, false), Vec2::new(0.0, 1.0));
-        assert_eq!(walk(false, true, true, false), Vec2::new(-1.0, -1.0));
+        let diag = walk(false, true, true, false);
+        assert!(diag.x < 0.0 && diag.y < 0.0);
+        assert!((diag.length() - 1.0).abs() < 1e-4);
         assert_eq!(walk(true, true, false, true), Vec2::new(1.0, 0.0));
         assert_eq!(walk(true, true, true, true), Vec2::ZERO);
+
+        let partial = ShootoutInput::walking_analog(0.0, 0.0, 0.0, 0.5).walk();
+        assert!((partial.x - 0.5).abs() < 0.01);
+        assert!(partial.y.abs() < 1e-4);
     }
 
     #[test]

@@ -12,16 +12,16 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::arena::Side;
 use super::paddles::Paddle;
-use crate::controls::{actions, fired};
+use crate::controls::{AnalogAxis, actions, strength};
 use crate::minigames::mark_controlled;
 
-/// Which way a player is pushing, each -1, 0 or 1: `x` right, `y` up. A paddle on the left or
-/// right moves with `y`, one on the bottom or top with `x`, so players use whichever keys go
-/// along their side.
+/// Which way a player is pushing, each in `[-1.0, 1.0]`: `x` right, `y` up. A paddle on the left
+/// or right moves with `y`, one on the bottom or top with `x`, so players use whichever keys or
+/// stick axis go along their side.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub struct RoyaleInput {
-    pub x: i8,
-    pub y: i8,
+    pub x: AnalogAxis,
+    pub y: AnalogAxis,
 }
 
 impl MapEntities for RoyaleInput {
@@ -32,20 +32,26 @@ impl RoyaleInput {
     /// The input for a player holding up, down, left and right (or not). Opposite ways at once
     /// cancel out.
     pub fn from_actions(up: bool, down: bool, left: bool, right: bool) -> Self {
-        let axis = |positive: bool, negative: bool| i8::from(positive) - i8::from(negative);
         Self {
-            x: axis(right, left),
-            y: axis(up, down),
+            x: AnalogAxis::from_actions(right, left),
+            y: AnalogAxis::from_actions(up, down),
         }
     }
 
-    /// Which way to move a paddle on `side`: along its [`tangent`](Side::tangent).
+    /// Build an input from analog directional strengths in `[0.0, 1.0]`.
+    pub fn from_analog(up: f32, down: f32, left: f32, right: f32) -> Self {
+        Self {
+            x: AnalogAxis::from_strengths(right, left),
+            y: AnalogAxis::from_strengths(up, down),
+        }
+    }
+
+    /// Which way and how fast to move a paddle on `side`: along its [`tangent`](Side::tangent).
     pub fn along(self, side: Side) -> f32 {
-        let along = match side {
-            Side::Left | Side::Right => self.y,
-            Side::Bottom | Side::Top => self.x,
-        };
-        f32::from(along.clamp(-1, 1))
+        match side {
+            Side::Left | Side::Right => self.y.as_f32(),
+            Side::Bottom | Side::Top => self.x.as_f32(),
+        }
     }
 }
 
@@ -72,25 +78,34 @@ impl Plugin for RoyaleInputPlugin {
 
 /// Only this player's own paddle has an [`InputMarker`]; spectators skip this system.
 fn buffer_royale_input(
-    up: Single<&TriggerState, With<Action<actions::Up>>>,
-    down: Single<&TriggerState, With<Action<actions::Down>>>,
-    left: Single<&TriggerState, With<Action<actions::Left>>>,
-    right: Single<&TriggerState, With<Action<actions::Right>>>,
+    up: Single<(&Action<actions::Up>, &TriggerState)>,
+    down: Single<(&Action<actions::Down>, &TriggerState)>,
+    left: Single<(&Action<actions::Left>, &TriggerState)>,
+    right: Single<(&Action<actions::Right>, &TriggerState)>,
     mut paddle: Single<&mut ActionState<RoyaleInput>, With<InputMarker<RoyaleInput>>>,
 ) {
-    paddle.0 = RoyaleInput::from_actions(fired(&up), fired(&down), fired(&left), fired(&right));
+    paddle.0 = RoyaleInput::from_analog(
+        strength(up.0, up.1),
+        strength(down.0, down.1),
+        strength(left.0, left.1),
+        strength(right.0, right.1),
+    );
 }
 
 #[cfg(test)]
 mod tests {
     use super::RoyaleInput;
+    use crate::controls::AnalogAxis;
     use crate::minigames::pong_royale::arena::Side;
 
     #[test]
     fn opposite_ways_at_once_cancel_out() {
         assert_eq!(
             RoyaleInput::from_actions(true, true, true, false),
-            RoyaleInput { x: -1, y: 0 }
+            RoyaleInput {
+                x: AnalogAxis::NEG_FULL,
+                y: AnalogAxis::ZERO,
+            }
         );
     }
 
@@ -105,5 +120,7 @@ mod tests {
             assert_eq!(up.along(side), 0.0);
             assert_eq!(up_right.along(side), 1.0);
         }
+        let half = RoyaleInput::from_analog(0.5, 0.0, 0.0, 0.0);
+        assert!((half.along(Side::Left) - 0.5).abs() < 0.02);
     }
 }

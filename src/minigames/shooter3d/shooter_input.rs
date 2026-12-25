@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::body::{Shooter, ShooterState, clamp_pitch, look_rotation, normalize_angle};
 use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
-use crate::controls::{AimSettings, actions, fired};
+use crate::controls::{AimSettings, AnalogAxis, actions, fired, strength};
 use crate::menu::MenuOverlay;
 use crate::minigames::mark_controlled;
 
@@ -26,10 +26,10 @@ use crate::minigames::mark_controlled;
 /// packet never accumulates drift and rollback replays identically.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]
 pub struct ShooterInput {
-    /// Strafe: `1` right, `-1` left, `0` neither.
-    pub move_x: i8,
-    /// Walk: `1` forward, `-1` back, `0` neither.
-    pub move_z: i8,
+    /// Strafe: `+1.0` right, `-1.0` left, `0.0` neither.
+    pub move_x: AnalogAxis,
+    /// Walk: `+1.0` forward, `-1.0` back, `0.0` neither.
+    pub move_z: AnalogAxis,
     /// Horizontal look angle in radians, CCW around +Y from `-Z`. Non-finite values keep the
     /// body's current yaw.
     pub yaw: f32,
@@ -61,8 +61,31 @@ impl ShooterInput {
         fire: bool,
     ) -> Self {
         Self {
-            move_x: i8::from(right) - i8::from(left),
-            move_z: i8::from(forward) - i8::from(back),
+            move_x: AnalogAxis::from_actions(right, left),
+            move_z: AnalogAxis::from_actions(forward, back),
+            yaw,
+            pitch,
+            jump,
+            fire,
+        }
+    }
+
+    /// Build an input from analog directional strengths in `[0.0, 1.0]`, look angles, jump and
+    /// fire.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_analog(
+        forward: f32,
+        back: f32,
+        left: f32,
+        right: f32,
+        yaw: f32,
+        pitch: f32,
+        jump: bool,
+        fire: bool,
+    ) -> Self {
+        Self {
+            move_x: AnalogAxis::from_strengths(right, left),
+            move_z: AnalogAxis::from_strengths(forward, back),
             yaw,
             pitch,
             jump,
@@ -217,10 +240,10 @@ fn strongest_right_stick<'a>(gamepads: impl IntoIterator<Item = &'a Gamepad>) ->
 
 #[derive(SystemParam)]
 struct ShooterActions<'w, 's> {
-    up: Single<'w, 's, &'static TriggerState, With<Action<actions::Up>>>,
-    down: Single<'w, 's, &'static TriggerState, With<Action<actions::Down>>>,
-    left: Single<'w, 's, &'static TriggerState, With<Action<actions::Left>>>,
-    right: Single<'w, 's, &'static TriggerState, With<Action<actions::Right>>>,
+    up: Single<'w, 's, (&'static Action<actions::Up>, &'static TriggerState)>,
+    down: Single<'w, 's, (&'static Action<actions::Down>, &'static TriggerState)>,
+    left: Single<'w, 's, (&'static Action<actions::Left>, &'static TriggerState)>,
+    right: Single<'w, 's, (&'static Action<actions::Right>, &'static TriggerState)>,
     jump: Single<'w, 's, &'static TriggerState, With<Action<actions::Jump>>>,
     fire: Single<'w, 's, &'static TriggerState, With<Action<actions::Fire>>>,
 }
@@ -238,11 +261,11 @@ fn buffer_shooter_input(
     if !look.initialized {
         look.set(state.yaw, state.pitch);
     }
-    input.0 = ShooterInput::from_actions(
-        fired(&actions.up),
-        fired(&actions.down),
-        fired(&actions.left),
-        fired(&actions.right),
+    input.0 = ShooterInput::from_analog(
+        strength(actions.up.0, actions.up.1),
+        strength(actions.down.0, actions.down.1),
+        strength(actions.left.0, actions.left.1),
+        strength(actions.right.0, actions.right.1),
         look.yaw,
         look.pitch,
         fired(&actions.jump),
@@ -264,8 +287,8 @@ mod tests {
     fn opposite_movement_keys_cancel_out_and_angles_sanitize() {
         let input =
             ShooterInput::from_actions(true, true, false, true, TAU + FRAC_PI_2, 5.0, true, false);
-        assert_eq!(input.move_z, 0);
-        assert_eq!(input.move_x, 1);
+        assert_eq!(input.move_z, crate::controls::AnalogAxis::ZERO);
+        assert_eq!(input.move_x, crate::controls::AnalogAxis::FULL);
         assert!((input.yaw_angle().unwrap() - FRAC_PI_2).abs() < 1e-5);
         assert!((input.pitch_angle().unwrap() - MAX_PITCH).abs() < 1e-5);
 

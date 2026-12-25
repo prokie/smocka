@@ -5,6 +5,7 @@ mod controls;
 mod display;
 mod emotes;
 mod fps;
+mod gamepad_nav;
 mod lobby;
 mod main_menu;
 mod minigame_settings;
@@ -20,6 +21,7 @@ mod watching;
 mod widgets;
 
 pub use main_menu::{AddressInput, MenuMessage, NameInput};
+pub use session_menu::SessionMenuScreen;
 
 /// Query filter matching any in-session overlay menu (Esc menu, Controls, Display, Sound,
 /// Settings), so minigames that grab the cursor know when to release it.
@@ -181,6 +183,7 @@ impl Plugin for MenuPlugin {
             fps::FpsOverlayPlugin,
             sound::SoundMenuPlugin,
             minigame_settings::MinigameSettingsMenuPlugin,
+            gamepad_nav::GamepadNavPlugin,
             emotes::EmotesMenuPlugin,
             lobby::LobbyMenuPlugin,
             setup::SetupMenuPlugin,
@@ -236,7 +239,10 @@ impl Plugin for MenuPlugin {
                         not(any_with_component::<session_menu::SessionMenuScreen>)
                             .and_then(not(any_with_component::<controls::ControlsScreen>))
                             .and_then(not(any_with_component::<display::DisplayScreen>))
-                            .and_then(not(any_with_component::<sound::SoundScreen>)),
+                            .and_then(not(any_with_component::<sound::SoundScreen>))
+                            .and_then(not(any_with_component::<
+                                minigame_settings::MinigameSettingsScreen,
+                            >)),
                     ),
                     widgets::update_skip_hints,
                 )
@@ -428,8 +434,16 @@ fn spawn_connecting_screen(mut commands: Commands) {
     ));
 }
 
-fn cancel_connecting_on_escape(keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
-    if keys.just_pressed(KeyCode::Escape) {
+fn cancel_connecting_on_escape(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    mut commands: Commands,
+) {
+    let cancel = keys.just_pressed(KeyCode::Escape)
+        || gamepads
+            .iter()
+            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
+    if cancel {
         commands.queue(LeaveSession);
     }
 }

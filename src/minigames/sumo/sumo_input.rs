@@ -2,6 +2,7 @@
 //! player's input from the host so everyone predicts belly clashes identically.
 
 use bevy::ecs::entity::{EntityMapper, MapEntities};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::{Action, TriggerState};
 use lightyear::input::client::InputSystems;
@@ -13,17 +14,16 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::wrestler::SumoWrestler;
-use crate::controls::{actions, fired};
+use crate::controls::{AnalogAxis, actions, analog_vec2, fired, strength};
 use crate::minigames::mark_controlled;
 
 /// What a player is doing with their Sumo wrestler this tick.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub struct SumoInput {
-    /// Horizontal movement: `1` right, `-1` left, `0` neither.
-    pub move_x: i8,
-    /// Vertical movement: `1` up (away from the camera), `-1` down (toward the camera), `0`
-    /// neither.
-    pub move_y: i8,
+    /// Horizontal movement: `+1.0` right, `-1.0` left, `0.0` neither.
+    pub move_x: AnalogAxis,
+    /// Vertical movement: `+1.0` up (away from the camera), `-1.0` down (toward the camera).
+    pub move_y: AnalogAxis,
     /// Triggers a forward Sumo Charge (*tachiai* / *tsuppari*) when off cooldown.
     pub dash: bool,
 }
@@ -36,20 +36,25 @@ impl SumoInput {
     /// The input for a player holding these controls. Opposite directions cancel out.
     pub fn from_actions(up: bool, down: bool, left: bool, right: bool, dash: bool) -> Self {
         Self {
-            move_x: i8::from(right) - i8::from(left),
-            move_y: i8::from(up) - i8::from(down),
+            move_x: AnalogAxis::from_actions(right, left),
+            move_y: AnalogAxis::from_actions(up, down),
             dash,
         }
     }
 
-    /// Desired movement direction in Sumo's 2D plane (`+y` is up/north on screen), length at most
-    /// `1.0`.
+    /// Build an input from analog directional strengths in `[0.0, 1.0]` and dash.
+    pub fn from_analog(up: f32, down: f32, left: f32, right: f32, dash: bool) -> Self {
+        Self {
+            move_x: AnalogAxis::from_strengths(right, left),
+            move_y: AnalogAxis::from_strengths(up, down),
+            dash,
+        }
+    }
+
+    /// Desired movement vector in Sumo's 2D plane (`+y` is up/north on screen), length at most
+    /// `1.0`. Preserves partial stick deflection and arbitrary angles.
     pub fn direction(self) -> Vec2 {
-        Vec2::new(
-            f32::from(self.move_x.signum()),
-            f32::from(self.move_y.signum()),
-        )
-        .normalize_or_zero()
+        analog_vec2(self.move_x, self.move_y)
     }
 }
 
@@ -80,20 +85,25 @@ impl Plugin for SumoInputPlugin {
     }
 }
 
+#[derive(SystemParam)]
+struct SumoActions<'w, 's> {
+    up: Single<'w, 's, (&'static Action<actions::Up>, &'static TriggerState)>,
+    down: Single<'w, 's, (&'static Action<actions::Down>, &'static TriggerState)>,
+    left: Single<'w, 's, (&'static Action<actions::Left>, &'static TriggerState)>,
+    right: Single<'w, 's, (&'static Action<actions::Right>, &'static TriggerState)>,
+    dash: Single<'w, 's, &'static TriggerState, With<Action<actions::Dash>>>,
+}
+
 fn buffer_sumo_input(
-    up: Single<&TriggerState, With<Action<actions::Up>>>,
-    down: Single<&TriggerState, With<Action<actions::Down>>>,
-    left: Single<&TriggerState, With<Action<actions::Left>>>,
-    right: Single<&TriggerState, With<Action<actions::Right>>>,
-    dash: Single<&TriggerState, With<Action<actions::Dash>>>,
+    actions: SumoActions,
     mut wrestler: Single<&mut ActionState<SumoInput>, With<InputMarker<SumoInput>>>,
 ) {
-    wrestler.0 = SumoInput::from_actions(
-        fired(&up),
-        fired(&down),
-        fired(&left),
-        fired(&right),
-        fired(&dash),
+    wrestler.0 = SumoInput::from_analog(
+        strength(actions.up.0, actions.up.1),
+        strength(actions.down.0, actions.down.1),
+        strength(actions.left.0, actions.left.1),
+        strength(actions.right.0, actions.right.1),
+        fired(&actions.dash),
     );
 }
 
@@ -102,6 +112,7 @@ mod tests {
     use bevy::math::Vec2;
 
     use super::SumoInput;
+    use crate::controls::AnalogAxis;
 
     #[test]
     fn up_is_positive_y_and_right_is_positive_x() {
@@ -118,10 +129,12 @@ mod tests {
         let diag = SumoInput::from_actions(true, false, false, true, false);
         assert!((diag.direction().length() - 1.0).abs() < 1e-5);
         let wild = SumoInput {
-            move_x: 120,
-            move_y: -120,
+            move_x: AnalogAxis::FULL,
+            move_y: AnalogAxis::NEG_FULL,
             dash: false,
         };
         assert!((wild.direction().length() - 1.0).abs() < 1e-5);
+        let partial = SumoInput::from_analog(0.3, 0.0, 0.0, 0.4, false);
+        assert!((partial.direction().length() - 0.5).abs() < 0.02);
     }
 }

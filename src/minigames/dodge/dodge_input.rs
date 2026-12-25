@@ -1,6 +1,7 @@
 //! Reading this player's Dodge controls into a [`DodgeInput`] each tick, for the host.
 
 use bevy::ecs::entity::{EntityMapper, MapEntities};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy_enhanced_input::prelude::{Action, TriggerState};
 use lightyear::input::client::InputSystems;
@@ -12,17 +13,17 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::cannoneer::Cannoneer;
 use super::dodger::Dodger;
-use crate::controls::{actions, fired};
+use crate::controls::{AnalogAxis, actions, analog_vec2, fired, strength};
 use crate::minigames::mark_controlled;
 
 /// What a player is doing with their dodger this tick, or with their cannon once they're out (see
 /// [`cannoneer`](super::cannoneer)).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub struct DodgeInput {
-    /// Which way to run: `1` right, `-1` left, `0` neither.
-    pub run_x: i8,
-    /// `1` up the screen (away from the camera), `-1` down, `0` neither.
-    pub run_y: i8,
+    /// Which way to run: `+1.0` right, `-1.0` left, `0.0` neither.
+    pub run_x: AnalogAxis,
+    /// `+1.0` up the screen (away from the camera), `-1.0` down, `0.0` neither.
+    pub run_y: AnalogAxis,
     /// Whether the Jump control is held. It fires cannons.
     pub jump: bool,
 }
@@ -35,19 +36,25 @@ impl DodgeInput {
     /// The input for a player holding these controls. Opposite directions at once cancel out.
     pub fn from_actions(up: bool, down: bool, left: bool, right: bool, jump: bool) -> Self {
         Self {
-            run_x: i8::from(right) - i8::from(left),
-            run_y: i8::from(up) - i8::from(down),
+            run_x: AnalogAxis::from_actions(right, left),
+            run_y: AnalogAxis::from_actions(up, down),
+            jump,
+        }
+    }
+
+    /// Build an input from analog directional strengths in `[0.0, 1.0]` and jump.
+    pub fn from_analog(up: f32, down: f32, left: f32, right: f32, jump: bool) -> Self {
+        Self {
+            run_x: AnalogAxis::from_strengths(right, left),
+            run_y: AnalogAxis::from_strengths(up, down),
             jump,
         }
     }
 
     /// Which way to run over the floor (x, z), no longer than 1. Up the screen is `-z`.
     pub fn direction(self) -> Vec2 {
-        Vec2::new(
-            f32::from(self.run_x.signum()),
-            -f32::from(self.run_y.signum()),
-        )
-        .normalize_or_zero()
+        let dir = analog_vec2(self.run_x, self.run_y);
+        Vec2::new(dir.x, -dir.y)
     }
 }
 
@@ -73,20 +80,25 @@ impl Plugin for DodgeInputPlugin {
     }
 }
 
+#[derive(SystemParam)]
+struct DodgeActions<'w, 's> {
+    up: Single<'w, 's, (&'static Action<actions::Up>, &'static TriggerState)>,
+    down: Single<'w, 's, (&'static Action<actions::Down>, &'static TriggerState)>,
+    left: Single<'w, 's, (&'static Action<actions::Left>, &'static TriggerState)>,
+    right: Single<'w, 's, (&'static Action<actions::Right>, &'static TriggerState)>,
+    jump: Single<'w, 's, &'static TriggerState, With<Action<actions::Jump>>>,
+}
+
 fn buffer_dodge_input(
-    up: Single<&TriggerState, With<Action<actions::Up>>>,
-    down: Single<&TriggerState, With<Action<actions::Down>>>,
-    left: Single<&TriggerState, With<Action<actions::Left>>>,
-    right: Single<&TriggerState, With<Action<actions::Right>>>,
-    jump: Single<&TriggerState, With<Action<actions::Jump>>>,
+    actions: DodgeActions,
     mut own: Query<&mut ActionState<DodgeInput>, With<InputMarker<DodgeInput>>>,
 ) {
-    let input = DodgeInput::from_actions(
-        fired(&up),
-        fired(&down),
-        fired(&left),
-        fired(&right),
-        fired(&jump),
+    let input = DodgeInput::from_analog(
+        strength(actions.up.0, actions.up.1),
+        strength(actions.down.0, actions.down.1),
+        strength(actions.left.0, actions.left.1),
+        strength(actions.right.0, actions.right.1),
+        fired(&actions.jump),
     );
     // A dodger or a cannon, and for a moment both as one makes way for the other.
     for mut state in &mut own {
@@ -99,6 +111,7 @@ mod tests {
     use bevy::math::Vec2;
 
     use super::DodgeInput;
+    use crate::controls::AnalogAxis;
 
     #[test]
     fn up_the_screen_is_away_from_the_camera() {
@@ -116,10 +129,12 @@ mod tests {
         assert!((diagonal.direction().length() - 1.0).abs() < 1e-5);
         // Whatever a modified client sends.
         let wild = DodgeInput {
-            run_x: 100,
-            run_y: -100,
+            run_x: AnalogAxis::FULL,
+            run_y: AnalogAxis::NEG_FULL,
             jump: false,
         };
         assert!((wild.direction().length() - 1.0).abs() < 1e-5);
+        let half = DodgeInput::from_analog(0.5, 0.0, 0.0, 0.0, false);
+        assert!((half.direction().y + 0.5).abs() < 0.02);
     }
 }

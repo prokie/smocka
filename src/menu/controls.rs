@@ -625,9 +625,18 @@ pub(super) fn update_aim_controls(
     }
 }
 
-/// `Esc` closes the screen, unless a binding is waiting: then it only cancels that.
-pub(super) fn close_controls_on_escape(keys: Res<ButtonInput<KeyCode>>, mut commands: Commands) {
-    if keys.just_pressed(RESERVED_KEY) {
+/// `Esc` or gamepad `B` closes the screen, unless a binding is waiting: then it only cancels or
+/// binds that.
+pub(super) fn close_controls_on_escape(
+    keys: Res<ButtonInput<KeyCode>>,
+    gamepads: Query<&Gamepad>,
+    mut commands: Commands,
+) {
+    let close = keys.just_pressed(RESERVED_KEY)
+        || gamepads
+            .iter()
+            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
+    if close {
         commands.queue(CloseControls);
     }
 }
@@ -1098,5 +1107,81 @@ mod tests {
             .count();
         assert_eq!(screens, 0);
         assert_eq!(world.resource::<InputFocus>().get(), Some(controls_button));
+    }
+
+    #[test]
+    fn gamepad_b_binds_when_rebinding_and_closes_controls_otherwise() {
+        use super::close_controls_on_escape;
+        use crate::controls::{Control, ControlAction, Verb};
+        use crate::minigames::Minigame;
+
+        let mut app = App::new();
+        app.init_resource::<Controls>();
+        app.init_resource::<InputFocus>();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        app.add_systems(
+            Update,
+            (
+                close_controls_on_escape.run_if(not(resource_exists::<Rebinding>)),
+                capture_control.run_if(resource_exists::<Rebinding>),
+            )
+                .chain(),
+        );
+        app.world_mut().commands().queue(OpenControls);
+        app.world_mut().flush();
+        let btn = app.world_mut().spawn_empty().id();
+        let action = ControlAction::new(Minigame::TwoPlayerPong, Verb::Up);
+        app.world_mut().commands().queue(StartRebinding {
+            action,
+            slot: 0,
+            button: btn,
+        });
+        app.world_mut().flush();
+        // Arm rebinding (first frame after StartRebinding ignores held input).
+        app.update();
+
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::East);
+        app.update();
+
+        assert_eq!(
+            app.world().resource::<Controls>().get(action)[0],
+            Control::Button(GamepadButton::East)
+        );
+        assert!(app.world().get_resource::<Rebinding>().is_none());
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<(), With<ControlsScreen>>()
+                .iter(app.world())
+                .count(),
+            1,
+            "B must bind instead of closing ControlsScreen"
+        );
+
+        // Next B press (now not rebinding) closes ControlsScreen.
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .reset_all();
+        app.update();
+        app.world_mut()
+            .get_mut::<Gamepad>(pad)
+            .unwrap()
+            .digital_mut()
+            .press(GamepadButton::East);
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .query_filtered::<(), With<ControlsScreen>>()
+                .iter(app.world())
+                .count(),
+            0
+        );
     }
 }
