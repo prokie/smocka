@@ -1,5 +1,8 @@
 //! Gamepad navigation for menus: D-pad and left stick move keyboard focus between buttons with
 //! hold-repeat, `A` (`South`) presses the focused button, and `B` (`East`) backs out of Setup.
+//!
+//! Down and right go to the next button and up and left to the previous one, except on the
+//! Controls screen, which has two columns to move between (see [`ControlsNav`]).
 
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::tab_navigation::{NavAction, TabNavigation};
@@ -9,7 +12,7 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
 use super::MenuOverlay;
-use super::controls::Rebinding;
+use super::controls::{ControlsNav, ControlsStep, Rebinding};
 use crate::app_state::AppState;
 use crate::session::{ReturnToLobby, SessionPhase};
 
@@ -52,17 +55,21 @@ pub(super) fn menu_nav_active(
     matches!(phase, Some(SessionPhase::Lobby | SessionPhase::Setup(_)))
 }
 
+/// A direction held on a gamepad's D-pad or left stick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NavDir {
-    Next,
-    Previous,
+pub(super) enum NavDir {
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 impl NavDir {
+    /// Where it goes in a menu that's one list of buttons.
     fn action(self) -> NavAction {
         match self {
-            NavDir::Next => NavAction::Next,
-            NavDir::Previous => NavAction::Previous,
+            NavDir::Down | NavDir::Right => NavAction::Next,
+            NavDir::Up | NavDir::Left => NavAction::Previous,
         }
     }
 }
@@ -79,7 +86,7 @@ impl NavRepeat {
         self.timer = 0.0;
     }
 
-    fn step(&mut self, dir: Option<NavDir>, dt: f32) -> Option<NavAction> {
+    fn step(&mut self, dir: Option<NavDir>, dt: f32) -> Option<NavDir> {
         let Some(dir) = dir else {
             self.reset();
             return None;
@@ -87,42 +94,41 @@ impl NavRepeat {
         if self.held != Some(dir) {
             self.held = Some(dir);
             self.timer = REPEAT_INITIAL_DELAY;
-            return Some(dir.action());
+            return Some(dir);
         }
         self.timer -= dt;
         if self.timer <= 0.0 {
             self.timer = REPEAT_INTERVAL;
-            return Some(dir.action());
+            return Some(dir);
         }
         None
     }
 }
 
+/// The direction held on the first gamepad holding one. A stick pushed diagonally counts as
+/// whichever way it's pushed furthest.
 fn held_nav_dir(gamepads: &Query<&Gamepad>) -> Option<NavDir> {
-    for gamepad in gamepads {
-        let down = gamepad.pressed(GamepadButton::DPadDown)
-            || gamepad.pressed(GamepadButton::DPadRight)
-            || gamepad
-                .get(GamepadAxis::LeftStickY)
-                .is_some_and(|v| v < -STICK_THRESHOLD)
-            || gamepad
-                .get(GamepadAxis::LeftStickX)
-                .is_some_and(|v| v > STICK_THRESHOLD);
-        let up = gamepad.pressed(GamepadButton::DPadUp)
-            || gamepad.pressed(GamepadButton::DPadLeft)
-            || gamepad
-                .get(GamepadAxis::LeftStickY)
-                .is_some_and(|v| v > STICK_THRESHOLD)
-            || gamepad
-                .get(GamepadAxis::LeftStickX)
-                .is_some_and(|v| v < -STICK_THRESHOLD);
-        match (down, up) {
-            (true, false) => return Some(NavDir::Next),
-            (false, true) => return Some(NavDir::Previous),
-            _ => {}
-        }
-    }
-    None
+    gamepads.iter().find_map(|gamepad| {
+        let axis = |positive, negative| {
+            f32::from(i8::from(gamepad.pressed(positive)) - i8::from(gamepad.pressed(negative)))
+        };
+        let dpad = Vec2::new(
+            axis(GamepadButton::DPadRight, GamepadButton::DPadLeft),
+            axis(GamepadButton::DPadUp, GamepadButton::DPadDown),
+        );
+        let push = if dpad == Vec2::ZERO {
+            gamepad.left_stick()
+        } else {
+            dpad
+        };
+        let sideways = push.x.abs() > push.y.abs();
+        let (amount, positive, negative) = if sideways {
+            (push.x, NavDir::Right, NavDir::Left)
+        } else {
+            (push.y, NavDir::Up, NavDir::Down)
+        };
+        (amount.abs() > STICK_THRESHOLD).then_some(if amount > 0.0 { positive } else { negative })
+    })
 }
 
 #[derive(SystemParam)]
@@ -132,6 +138,7 @@ struct NavContext<'w, 's> {
     phase: Option<Res<'w, State<SessionPhase>>>,
     overlays: Query<'w, 's, (), MenuOverlay>,
     buttons: Query<'w, 's, (), (With<Button>, Without<InteractionDisabled>)>,
+    controls: ControlsNav<'w, 's>,
 }
 
 impl NavContext<'_, '_> {
@@ -158,11 +165,25 @@ fn navigate_menus_with_gamepad(
         return;
     }
 
-    if let Some(action) = repeat.step(held_nav_dir(&gamepads), ctx.time.delta_secs())
-        && let Ok(next) = nav.navigate(&focus, action)
-    {
-        focus.set(next, FocusCause::Navigated);
-        focus_visible.0 = true;
+    if let Some(dir) = repeat.step(held_nav_dir(&gamepads), ctx.time.delta_secs()) {
+        let step = if ctx.controls.is_open() {
+            ctx.controls.step(focus.get(), dir)
+        } else {
+            nav.navigate(&focus, dir.action())
+                .ok()
+                .map(ControlsStep::Focus)
+        };
+        match step {
+            Some(ControlsStep::Focus(next)) => {
+                focus.set(next, FocusCause::Navigated);
+                focus_visible.0 = true;
+            }
+            Some(ControlsStep::Press(button)) => {
+                commands.trigger(Activate { entity: button });
+                focus_visible.0 = true;
+            }
+            None => {}
+        }
     }
 
     if gamepads
@@ -202,14 +223,15 @@ pub(super) fn setup_back_on_gamepad_b(
 mod tests {
     use std::time::Duration;
 
-    use bevy::input_focus::tab_navigation::{NavAction, TabGroup, TabIndex, TabNavigationPlugin};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::input_focus::tab_navigation::{TabGroup, TabIndex, TabNavigationPlugin};
     use bevy::input_focus::{InputFocus, InputFocusVisible};
     use bevy::prelude::*;
     use bevy::ui::InteractionDisabled;
     use bevy::ui_widgets::{Activate, Button};
 
     use super::{
-        NavDir, NavRepeat, REPEAT_INITIAL_DELAY, REPEAT_INTERVAL, menu_nav_active,
+        NavDir, NavRepeat, REPEAT_INITIAL_DELAY, REPEAT_INTERVAL, held_nav_dir, menu_nav_active,
         navigate_menus_with_gamepad,
     };
     use crate::app_state::AppState;
@@ -250,34 +272,57 @@ mod tests {
     #[test]
     fn nav_repeat_fires_immediately_then_waits_and_repeats() {
         let mut repeat = NavRepeat::default();
+        assert_eq!(repeat.step(Some(NavDir::Down), 0.016), Some(NavDir::Down));
         assert_eq!(
-            repeat.step(Some(NavDir::Next), 0.016),
-            Some(NavAction::Next)
-        );
-        assert_eq!(
-            repeat.step(Some(NavDir::Next), REPEAT_INITIAL_DELAY * 0.5),
+            repeat.step(Some(NavDir::Down), REPEAT_INITIAL_DELAY * 0.5),
             None
         );
         assert_eq!(
-            repeat.step(Some(NavDir::Next), REPEAT_INITIAL_DELAY * 0.6),
-            Some(NavAction::Next)
+            repeat.step(Some(NavDir::Down), REPEAT_INITIAL_DELAY * 0.6),
+            Some(NavDir::Down)
         );
-        assert_eq!(repeat.step(Some(NavDir::Next), REPEAT_INTERVAL * 0.5), None);
+        assert_eq!(repeat.step(Some(NavDir::Down), REPEAT_INTERVAL * 0.5), None);
         assert_eq!(
-            repeat.step(Some(NavDir::Next), REPEAT_INTERVAL * 0.6),
-            Some(NavAction::Next)
+            repeat.step(Some(NavDir::Down), REPEAT_INTERVAL * 0.6),
+            Some(NavDir::Down)
         );
         // Flip direction -> fires immediately.
-        assert_eq!(
-            repeat.step(Some(NavDir::Previous), 0.016),
-            Some(NavAction::Previous)
-        );
+        assert_eq!(repeat.step(Some(NavDir::Up), 0.016), Some(NavDir::Up));
         // Release -> resets.
         assert_eq!(repeat.step(None, 0.016), None);
-        assert_eq!(
-            repeat.step(Some(NavDir::Previous), 0.016),
-            Some(NavAction::Previous)
-        );
+        assert_eq!(repeat.step(Some(NavDir::Up), 0.016), Some(NavDir::Up));
+    }
+
+    #[test]
+    fn the_dpad_or_the_way_a_stick_is_pushed_furthest_decides_the_direction() {
+        fn held(gamepad: Gamepad) -> Option<NavDir> {
+            let mut world = World::new();
+            world.spawn(Gamepad::default());
+            world.spawn(gamepad);
+            world
+                .run_system_once(|gamepads: Query<&Gamepad>| held_nav_dir(&gamepads))
+                .unwrap()
+        }
+        let pushed = |x, y| {
+            let mut gamepad = Gamepad::default();
+            gamepad.analog_mut().set(GamepadAxis::LeftStickX, x);
+            gamepad.analog_mut().set(GamepadAxis::LeftStickY, y);
+            gamepad
+        };
+        assert_eq!(held(pushed(0.0, 0.0)), None);
+        assert_eq!(held(pushed(0.3, -0.3)), None);
+        assert_eq!(held(pushed(0.9, -0.6)), Some(NavDir::Right));
+        assert_eq!(held(pushed(-0.9, 0.6)), Some(NavDir::Left));
+        assert_eq!(held(pushed(0.6, -0.9)), Some(NavDir::Down));
+
+        let mut gamepad = pushed(0.9, 0.0);
+        gamepad.digital_mut().press(GamepadButton::DPadUp);
+        assert_eq!(held(gamepad), Some(NavDir::Up));
+        // Both ways at once is neither.
+        let mut gamepad = Gamepad::default();
+        gamepad.digital_mut().press(GamepadButton::DPadUp);
+        gamepad.digital_mut().press(GamepadButton::DPadDown);
+        assert_eq!(held(gamepad), None);
     }
 
     #[test]

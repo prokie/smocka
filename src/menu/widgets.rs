@@ -200,6 +200,26 @@ pub fn control_button(action: MenuButton) -> impl Bundle {
     button(action, "", 140.0, 18.0)
 }
 
+/// A button in a vertical list to pick one from, with its text on the left and room for text
+/// `text_width` pixels wide. It has a border to outline the picked one with, clear until then.
+pub fn list_button(action: MenuButton, text: &str, text_width: f32, text_size: f32) -> impl Bundle {
+    (
+        action,
+        Button,
+        Hovered::default(),
+        TabIndex(0),
+        Node {
+            border: px(2).all(),
+            padding: UiRect::horizontal(px(FITTED_BUTTON_PADDING)),
+            justify_content: JustifyContent::FlexStart,
+            ..button_node(text_width + 2.0 * FITTED_BUTTON_PADDING, 40.0)
+        },
+        BackgroundColor(BUTTON_COLOR),
+        BorderColor::all(Color::NONE),
+        children![(label(text, text_size, Color::WHITE), TextLayout::no_wrap())],
+    )
+}
+
 /// The size and shape of a button with text in it: `min_width` wide, or wider if its text needs it,
 /// so text never sticks out of its button.
 fn button_node(min_width: f32, height: f32) -> Node {

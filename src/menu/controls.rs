@@ -1,15 +1,20 @@
-//! The Controls screen, shown over the main menu or the in-session Escape menu: what each action
-//! in each minigame is bound to. Opened during a minigame (or its setup screen), it shows only
-//! that minigame's. Clicking a binding waits for the next key, gamepad button or stick push, and
-//! binds it there.
+//! The Controls screen, shown over the main menu or the in-session Escape menu: a sidebar of
+//! minigames, and what each action of the picked one is bound to. Opened during a minigame (or its
+//! setup screen), it starts on that minigame. Clicking a binding waits for the next key, gamepad
+//! button or stick push, and binds it there.
 
+use bevy::ecs::system::SystemParam;
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
 use bevy::prelude::*;
-use bevy::ui::InteractionDisabled;
+use bevy::ui::{InteractionDisabled, UiSystems};
 
 use super::MenuButton;
-use super::widgets::{HINT_COLOR, control_button, label, menu_button, scroll_column, small_button};
+use super::gamepad_nav::NavDir;
+use super::widgets::{
+    HINT_COLOR, control_button, label, list_button, menu_button, scroll_column, small_button,
+    text_slot_width,
+};
 use crate::app_state::AppState;
 use crate::controls::{
     ACTUATION, AimControl, AimSettings, Control, ControlAction, Controls, MAX_SENSITIVITY_PERCENT,
@@ -32,6 +37,13 @@ const WAITING_LABEL: &str = "Press...";
 const EMPTY_LABEL: &str = "-";
 /// Space kept clear above and below everything, in pixels.
 const SCREEN_PADDING: f32 = 24.0;
+/// How tall the sidebar and the bindings are where the window has room, in pixels: enough for the
+/// minigame with the most controls. The same for every minigame, so picking another moves nothing.
+const BODY_HEIGHT: f32 = 700.0;
+/// Font size of the minigames in the sidebar, in pixels.
+const SIDEBAR_FONT_SIZE: f32 = 18.0;
+/// The row of the buttons under the bindings (see [`Spot::Bindings`]): below any binding.
+const BUTTONS_ROW: usize = usize::MAX;
 
 /// For what's above and below the bindings: keeps its size when the window is short, leaving the
 /// bindings to scroll.
@@ -56,14 +68,19 @@ pub(super) struct ControlsMenuPlugin;
 
 impl Plugin for ControlsMenuPlugin {
     fn build(&self, app: &mut App) {
+        // After everything that can show another minigame, so its bindings never appear empty.
+        app.add_systems(
+            PostUpdate,
+            (update_control_labels, update_aim_controls)
+                .before(UiSystems::Content)
+                .run_if(any_with_component::<ControlsScreen>),
+        );
         app.add_systems(
             Update,
             (
                 (
                     close_controls_on_escape.run_if(not(resource_exists::<Rebinding>)),
                     capture_control.run_if(resource_exists::<Rebinding>),
-                    update_control_labels,
-                    update_aim_controls,
                 )
                     .chain()
                     .run_if(any_with_component::<ControlsScreen>),
@@ -101,28 +118,24 @@ pub struct InvertYButton;
 /// The Controls screen.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ControlsScreen {
-    /// The only minigame it shows, when opened while that minigame is being set up or played;
-    /// `None` shows every minigame.
-    pub only: Option<Minigame>,
+    /// The minigame picked in the sidebar, whose controls it shows.
+    pub game: Minigame,
 }
 
-impl ControlsScreen {
-    /// The minigames this screen lists, in order. Minigames without controls (such as Mimic)
-    /// aren't listed.
-    pub fn games(self) -> Vec<Minigame> {
-        let games = self
-            .only
-            .map_or_else(|| Minigame::ALL.to_vec(), |game| vec![game]);
-        games
-            .into_iter()
-            .filter(|game| ControlAction::of(*game).next().is_some())
-            .collect()
-    }
+/// The right-hand side of the Controls screen: the picked minigame's bindings.
+#[derive(Component)]
+struct BindingsPane;
+
+/// The minigames in the sidebar, from the top. Minigames without controls (such as Mimic) aren't
+/// listed.
+pub fn listed_games() -> impl Iterator<Item = Minigame> {
+    Minigame::ALL
+        .into_iter()
+        .filter(|game| ControlAction::of(*game).next().is_some())
 }
 
-/// The minigame the session is setting up or playing in `phase`, whose controls are the only
-/// ones worth showing then. `None` outside a minigame, or in one without controls, which then
-/// shows every minigame's instead.
+/// The minigame the session is setting up or playing in `phase`, whose controls the screen starts
+/// on. `None` outside a minigame, or in one without controls.
 pub fn current_minigame(phase: Option<SessionPhase>) -> Option<Minigame> {
     match phase? {
         SessionPhase::Setup(game) | SessionPhase::Playing(game)
@@ -158,7 +171,7 @@ pub enum Captured {
 }
 
 /// Command: show the Controls screen over the current menu, unless it's already there. During a
-/// minigame or its setup screen, it lists only that minigame (see [`current_minigame`]).
+/// minigame or its setup screen, it starts on that minigame (see [`current_minigame`]).
 #[derive(Debug, Clone, Copy)]
 pub struct OpenControls;
 
@@ -177,22 +190,15 @@ impl Command for OpenControls {
         let phase = world
             .get_resource::<State<SessionPhase>>()
             .map(|phase| *phase.get());
-        let screen = ControlsScreen {
-            only: current_minigame(phase),
-        };
-        match screen.only {
-            Some(game) => debug!("Opening the controls screen for {}", game.info().name),
-            None => debug!("Opening the controls screen"),
-        }
-        let games = screen.games();
-        let first_action = games.iter().copied().flat_map(ControlAction::of).next();
+        let game = current_minigame(phase).unwrap_or(Minigame::ALL[0]);
+        debug!("Opening the controls screen");
         // Despawn when leaving whichever top-level state opened this screen (MainMenu or InSession).
         let state = world
             .get_resource::<State<AppState>>()
             .map_or(AppState::MainMenu, |state| *state.get());
         world
             .spawn((
-                screen,
+                ControlsScreen { game },
                 DespawnOnExit(state),
                 // `Tab` stays on this screen.
                 TabGroup::modal(),
@@ -213,39 +219,27 @@ impl Command for OpenControls {
             ))
             .with_children(|screen| {
                 screen.spawn((label("Controls", 48.0, Color::WHITE), keep_height()));
-                // The bindings: they scroll when the window is too short for them all, leaving
-                // the title above and the hint and buttons below in view.
-                screen.spawn(scroll_column(8.0, move |list| {
-                    for game in games {
-                        list.spawn(label(game.info().name, 24.0, HINT_COLOR));
-                        for action in ControlAction::of(game) {
-                            list.spawn(Node {
-                                column_gap: px(8),
+                // The sidebar and the bindings: each scrolls when the window is too short for it,
+                // leaving the title above and the hint and buttons below in view.
+                screen
+                    .spawn(Node {
+                        height: px(BODY_HEIGHT),
+                        min_height: px(0),
+                        ..default()
+                    })
+                    .with_children(|body| {
+                        body.spawn(scroll_column(4.0, spawn_sidebar));
+                        body.spawn((
+                            BindingsPane,
+                            Node {
+                                flex_direction: FlexDirection::Column,
                                 align_items: AlignItems::Center,
+                                row_gap: px(8),
+                                min_height: px(0),
                                 ..default()
-                            })
-                            .with_children(move |row| {
-                                row.spawn((
-                                    label(action.name(), 20.0, Color::WHITE),
-                                    Node {
-                                        width: px(ACTION_COLUMN_WIDTH),
-                                        ..default()
-                                    },
-                                ));
-                                for slot in 0..SLOTS {
-                                    let mut button =
-                                        row.spawn(control_button(MenuButton::Rebind(action, slot)));
-                                    if first_action == Some(action) && slot == 0 {
-                                        button.insert(AutoFocus);
-                                    }
-                                }
-                            });
-                        }
-                        if matches!(game, Minigame::Shooter3d | Minigame::Melee) {
-                            spawn_aim_rows(list);
-                        }
-                    }
-                }));
+                            },
+                        ));
+                    });
                 screen.spawn((
                     label(HINT, 16.0, HINT_COLOR),
                     TextLayout::justify(Justify::Center),
@@ -257,10 +251,234 @@ impl Command for OpenControls {
                         ..keep_height()
                     })
                     .with_children(|buttons| {
-                        buttons.spawn(menu_button(MenuButton::ResetControls, "Defaults"));
-                        buttons.spawn(menu_button(MenuButton::CloseControls, "Back"));
+                        for (column, (action, text)) in [
+                            (MenuButton::ResetControls, "Defaults"),
+                            (MenuButton::CloseControls, "Back"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            buttons.spawn((
+                                menu_button(action, text),
+                                Spot::Bindings {
+                                    row: BUTTONS_ROW,
+                                    column,
+                                },
+                            ));
+                        }
                     });
             });
+        ShowControlsFor(game).apply(world);
+    }
+}
+
+/// Spawn a button for each of the [`listed_games`].
+fn spawn_sidebar(list: &mut ChildSpawner) {
+    let longest_name = listed_games()
+        .map(|game| game.info().name.chars().count())
+        .max()
+        .unwrap_or_default();
+    let text_width = text_slot_width(longest_name, SIDEBAR_FONT_SIZE);
+    for (row, game) in listed_games().enumerate() {
+        list.spawn((
+            list_button(
+                MenuButton::ShowControls(game),
+                game.info().name,
+                text_width,
+                SIDEBAR_FONT_SIZE,
+            ),
+            Spot::Sidebar(row),
+        ));
+    }
+}
+
+/// Command: show this minigame's controls on the open Controls screen, and give its first binding
+/// keyboard focus, so choosing a minigame leads straight to its controls.
+#[derive(Debug, Clone, Copy)]
+pub struct ShowControlsFor(pub Minigame);
+
+impl Command for ShowControlsFor {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Self(game) = self;
+        let screen = world.query::<&mut ControlsScreen>().single_mut(world);
+        let Ok(mut screen) = screen else {
+            debug!(
+                "Not showing the controls for {}: the controls screen is closed",
+                game.info().name
+            );
+            return;
+        };
+        screen.game = game;
+        debug!("Showing the controls for {}", game.info().name);
+        for (button, mut border) in world
+            .query::<(&MenuButton, &mut BorderColor)>()
+            .iter_mut(world)
+        {
+            if let MenuButton::ShowControls(listed) = *button {
+                *border = BorderColor::all(if listed == game {
+                    Color::WHITE
+                } else {
+                    Color::NONE
+                });
+            }
+        }
+        let panes: Vec<Entity> = world
+            .query_filtered::<Entity, With<BindingsPane>>()
+            .iter(world)
+            .collect();
+        for pane in panes {
+            world
+                .entity_mut(pane)
+                .despawn_children()
+                .with_children(|pane| {
+                    pane.spawn((
+                        label(game.info().name, 24.0, HINT_COLOR),
+                        Node {
+                            width: px(ACTION_COLUMN_WIDTH + 8.0 + CONTROLS_COLUMNS_WIDTH),
+                            ..keep_height()
+                        },
+                    ));
+                    pane.spawn(scroll_column(8.0, move |list| spawn_bindings(list, game)));
+                });
+        }
+    }
+}
+
+/// Spawn a row for each of `game`'s actions, then the aiming rows if it has any.
+fn spawn_bindings(list: &mut ChildSpawner, game: Minigame) {
+    let mut rows = 0;
+    for action in ControlAction::of(game) {
+        list.spawn(Node {
+            column_gap: px(8),
+            align_items: AlignItems::Center,
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn((
+                label(action.name(), 20.0, Color::WHITE),
+                Node {
+                    width: px(ACTION_COLUMN_WIDTH),
+                    ..default()
+                },
+            ));
+            for slot in 0..SLOTS {
+                let mut button = row.spawn((
+                    control_button(MenuButton::Rebind(action, slot)),
+                    Spot::Bindings {
+                        row: rows,
+                        column: slot,
+                    },
+                ));
+                if rows == 0 && slot == 0 {
+                    button.insert(AutoFocus);
+                }
+            }
+        });
+        rows += 1;
+    }
+    if matches!(game, Minigame::Shooter3d | Minigame::Melee) {
+        spawn_aim_rows(list, rows);
+    }
+}
+
+/// Where a button is on the Controls screen, for moving between them with a gamepad (see
+/// [`ControlsNav`]).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Spot {
+    /// A minigame in the sidebar, counted from the top.
+    Sidebar(usize),
+    /// A binding or aiming setting on the right, or a button under them (on [`BUTTONS_ROW`]).
+    Bindings { row: usize, column: usize },
+}
+
+impl Spot {
+    /// The spot next to this one in `dir`, out of `spots`: up and down stay in the sidebar or the
+    /// bindings, and left from the leftmost binding goes to `picked`, the sidebar's picked
+    /// minigame. `None` at an edge.
+    fn next(self, dir: NavDir, picked: usize, spots: &[Spot]) -> Option<Spot> {
+        let (from_row, from_column) = match self {
+            Spot::Sidebar(row) => {
+                let next = match dir {
+                    NavDir::Up => row.checked_sub(1)?,
+                    NavDir::Down => row + 1,
+                    NavDir::Left | NavDir::Right => return None,
+                };
+                return Some(Spot::Sidebar(next)).filter(|next| spots.contains(next));
+            }
+            Spot::Bindings { row, column } => (row, column),
+        };
+        let bindings = spots.iter().filter_map(|spot| match *spot {
+            Spot::Bindings { row, column } => Some((row, column)),
+            Spot::Sidebar(_) => None,
+        });
+        let next = match dir {
+            NavDir::Left => bindings
+                .filter(|&(row, column)| row == from_row && column < from_column)
+                .max_by_key(|&(_, column)| column),
+            NavDir::Right => bindings
+                .filter(|&(row, column)| row == from_row && column > from_column)
+                .min_by_key(|&(_, column)| column),
+            // The closest row that has any, then the closest column on it.
+            NavDir::Up | NavDir::Down => bindings
+                .filter(|&(row, _)| match dir {
+                    NavDir::Up => row < from_row,
+                    _ => row > from_row,
+                })
+                .min_by_key(|&(row, column)| {
+                    (row.abs_diff(from_row), column.abs_diff(from_column))
+                }),
+        };
+        match next {
+            Some((row, column)) => Some(Spot::Bindings { row, column }),
+            None if dir == NavDir::Left => Some(Spot::Sidebar(picked)),
+            None => None,
+        }
+    }
+}
+
+/// What pushing a direction on a gamepad does on the Controls screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ControlsStep {
+    /// Give this button keyboard focus.
+    Focus(Entity),
+    /// Press this button: right from a minigame in the sidebar picks it, like `A`.
+    Press(Entity),
+}
+
+/// Gamepad movement on the Controls screen, which has two columns where other menus have one:
+/// left and right move between the sidebar and the bindings, up and down within each.
+#[derive(SystemParam)]
+pub(super) struct ControlsNav<'w, 's> {
+    screens: Query<'w, 's, &'static ControlsScreen>,
+    spots: Query<'w, 's, (Entity, &'static Spot)>,
+}
+
+impl ControlsNav<'_, '_> {
+    /// Whether the Controls screen is open, so this moves around it.
+    pub(super) fn is_open(&self) -> bool {
+        !self.screens.is_empty()
+    }
+
+    /// What `dir` does with keyboard focus on `focus`. `None` at an edge.
+    pub(super) fn step(&self, focus: Option<Entity>, dir: NavDir) -> Option<ControlsStep> {
+        let shown = self.screens.iter().next()?.game;
+        let next = match focus.and_then(|focus| self.spots.get(focus).ok()) {
+            Some((game, Spot::Sidebar(_))) if dir == NavDir::Right => {
+                return Some(ControlsStep::Press(game));
+            }
+            Some((_, from)) => {
+                let picked = listed_games().position(|game| game == shown)?;
+                let spots: Vec<Spot> = self.spots.iter().map(|(_, spot)| *spot).collect();
+                from.next(dir, picked, &spots)?
+            }
+            None => Spot::Bindings { row: 0, column: 0 },
+        };
+        self.spots
+            .iter()
+            .find(|(_, spot)| **spot == next)
+            .map(|(entity, _)| ControlsStep::Focus(entity))
     }
 }
 
@@ -296,8 +514,8 @@ impl Command for CloseControls {
     }
 }
 
-/// Command: put the controls the Controls screen shows back to their defaults: every minigame's,
-/// or only the one it was opened for (see [`ControlsScreen::only`]).
+/// Command: put the controls the Controls screen shows back to their defaults (see
+/// [`ControlsScreen::game`]), or every minigame's if it's closed.
 #[derive(Debug, Clone, Copy)]
 pub struct ResetControls;
 
@@ -310,7 +528,7 @@ impl Command for ResetControls {
             .query::<&ControlsScreen>()
             .iter(world)
             .next()
-            .and_then(|screen| screen.only);
+            .map(|screen| screen.game);
         let which = only.map_or("every minigame", |game| game.info().name);
         let mut reset = world.resource::<Controls>().clone();
         match only {
@@ -508,9 +726,13 @@ pub(super) fn update_control_labels(
 }
 
 /// Spawn the 3D Shooter aiming controls (mouse sensitivity, gamepad look speed, and Invert Y)
-/// aligned with the binding rows above them.
-fn spawn_aim_rows(list: &mut ChildSpawner) {
-    for control in AimControl::ALL {
+/// aligned with the binding rows above them. The first is on `first_row` (see [`Spot::Bindings`]).
+fn spawn_aim_rows(list: &mut ChildSpawner, first_row: usize) {
+    for (index, control) in AimControl::ALL.into_iter().enumerate() {
+        let spot = move |column| Spot::Bindings {
+            row: first_row + index,
+            column,
+        };
         list.spawn(Node {
             column_gap: px(8),
             align_items: AlignItems::Center,
@@ -531,9 +753,9 @@ fn spawn_aim_rows(list: &mut ChildSpawner) {
                 ..default()
             })
             .with_children(move |controls| {
-                controls.spawn(small_button(
-                    MenuButton::ChangeAimSensitivity(control, -1),
-                    "-",
+                controls.spawn((
+                    small_button(MenuButton::ChangeAimSensitivity(control, -1), "-"),
+                    spot(0),
                 ));
                 controls.spawn((
                     Node {
@@ -548,9 +770,9 @@ fn spawn_aim_rows(list: &mut ChildSpawner) {
                         TextLayout::no_wrap(),
                     )],
                 ));
-                controls.spawn(small_button(
-                    MenuButton::ChangeAimSensitivity(control, 1),
-                    "+",
+                controls.spawn((
+                    small_button(MenuButton::ChangeAimSensitivity(control, 1), "+"),
+                    spot(1),
                 ));
             });
         });
@@ -574,7 +796,14 @@ fn spawn_aim_rows(list: &mut ChildSpawner) {
             ..default()
         })
         .with_children(|controls| {
-            controls.spawn((InvertYButton, control_button(MenuButton::ToggleInvertY)));
+            controls.spawn((
+                InvertYButton,
+                control_button(MenuButton::ToggleInvertY),
+                Spot::Bindings {
+                    row: first_row + AimControl::ALL.len(),
+                    column: 0,
+                },
+            ));
         });
     });
 }
@@ -646,12 +875,15 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::input_focus::InputFocus;
     use bevy::prelude::*;
+    use bevy::ui::UiGlobalTransform;
     use bevy::ui_widgets::ScrollArea;
     use bevy_enhanced_input::prelude::{Action, TriggerState};
 
     use super::{
-        Captured, CloseControls, ControlsScreen, OpenControls, Rebinding, ResetControls,
-        StartRebinding, capture_control, captured_input, slot_label, update_control_labels,
+        BUTTONS_ROW, Captured, CloseControls, ControlsNav, ControlsScreen, ControlsStep,
+        OpenControls, Rebinding, ResetControls, ShowControlsFor, Spot, StartRebinding,
+        capture_control, captured_input, listed_games, slot_label, update_aim_controls,
+        update_control_labels,
     };
     use crate::app_state::AppState;
     use crate::controls::{
@@ -664,6 +896,8 @@ mod tests {
     const BRAKE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Brake);
     const STEER_LEFT: ControlAction = ControlAction::new(Minigame::Racing, Verb::Left);
     use crate::menu::MenuButton;
+    use crate::menu::gamepad_nav::NavDir;
+    use crate::menu::widgets::tests::{assert_texts_fit_their_buttons, text_layout_app};
 
     fn captured(
         keys: &[KeyCode],
@@ -908,12 +1142,42 @@ mod tests {
         }
     }
 
+    /// The bindings on the screen.
+    fn shown_bindings(world: &mut World) -> Vec<ControlAction> {
+        world
+            .query::<&MenuButton>()
+            .iter(world)
+            .filter_map(|button| match *button {
+                MenuButton::Rebind(action, _) => Some(action),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The minigames in the sidebar, from the top, and whether each is outlined as the picked one.
+    fn sidebar(world: &mut World) -> Vec<(Minigame, bool)> {
+        let mut games: Vec<(usize, Minigame, bool)> = world
+            .query::<(&Spot, &MenuButton, &BorderColor)>()
+            .iter(world)
+            .filter_map(|(spot, button, border)| match (*spot, *button) {
+                (Spot::Sidebar(row), MenuButton::ShowControls(game)) => {
+                    Some((row, game, *border != BorderColor::all(Color::NONE)))
+                }
+                _ => None,
+            })
+            .collect();
+        games.sort_by_key(|(row, ..)| *row);
+        games
+            .into_iter()
+            .map(|(_, game, picked)| (game, picked))
+            .collect()
+    }
+
     #[test]
-    fn the_screen_shows_every_binding_of_every_action() {
+    fn opening_the_screen_twice_doesnt_stack_another() {
         let mut world = World::new();
         world.init_resource::<Controls>();
         world.commands().queue(OpenControls);
-        // Opening it again doesn't stack another.
         world.commands().queue(OpenControls);
         world.flush();
         let screens = world
@@ -921,13 +1185,38 @@ mod tests {
             .iter(&world)
             .count();
         assert_eq!(screens, 1);
-        let bindings = world
-            .query::<&MenuButton>()
-            .iter(&world)
-            .filter(|button| matches!(button, MenuButton::Rebind(..)))
-            .count();
-        assert_eq!(bindings, ControlAction::all().count() * SLOTS);
+    }
 
+    #[test]
+    fn picking_a_minigame_shows_every_binding_of_its_actions_and_no_others() {
+        let mut world = World::new();
+        world.init_resource::<Controls>();
+        world.init_resource::<InputFocus>();
+        world.commands().queue(OpenControls);
+        world.flush();
+        assert!(listed_games().all(|game| game != Minigame::Mimic));
+        for picked in listed_games() {
+            world.commands().queue(ShowControlsFor(picked));
+            world.flush();
+            let shown = shown_bindings(&mut world);
+            assert_eq!(shown.len(), ControlAction::of(picked).count() * SLOTS);
+            assert!(shown.iter().all(|action| action.game == picked));
+            let expected: Vec<(Minigame, bool)> =
+                listed_games().map(|game| (game, game == picked)).collect();
+            assert_eq!(sidebar(&mut world), expected);
+            // Its first binding is ready to be changed.
+            let focused = world.resource::<InputFocus>().get().unwrap();
+            let first = ControlAction::of(picked).next().unwrap();
+            assert_eq!(
+                world.get::<MenuButton>(focused),
+                Some(&MenuButton::Rebind(first, 0))
+            );
+        }
+    }
+
+    #[test]
+    fn bindings_show_their_control_or_that_they_wait_for_one() {
+        let mut world = controls_opened_while_racing();
         world.run_system_once(update_control_labels).unwrap();
         assert_eq!(shown(&mut world, THROTTLE, 2), "Pad RT");
         assert_eq!(shown(&mut world, STEER_LEFT, 0), "A");
@@ -942,8 +1231,135 @@ mod tests {
         assert_eq!(shown(&mut world, THROTTLE, 2), "Press...");
     }
 
+    /// Where every button that stays on screen is: the sidebar's and the ones under the bindings.
+    fn fixed_buttons(app: &mut App) -> Vec<(MenuButton, Vec2)> {
+        let mut buttons: Vec<(MenuButton, Vec2)> = app
+            .world_mut()
+            .query::<(&MenuButton, &UiGlobalTransform)>()
+            .iter(app.world())
+            .filter(|(button, _)| {
+                matches!(
+                    button,
+                    MenuButton::ShowControls(_)
+                        | MenuButton::ResetControls
+                        | MenuButton::CloseControls
+                )
+            })
+            .map(|(button, at)| (*button, at.translation))
+            .collect();
+        // Queries don't keep an order.
+        buttons.sort_by_key(|(button, _)| format!("{button:?}"));
+        buttons
+    }
+
     #[test]
-    fn only_the_minigame_being_set_up_or_played_has_its_controls_shown_alone() {
+    fn picking_another_minigame_never_moves_the_sidebar_or_the_buttons() {
+        // Bevy's default window, a short one and a large one.
+        for (width, height) in [(1280, 720), (1000, 480), (1920, 1080)] {
+            let mut app = text_layout_app(width, height);
+            app.init_resource::<Controls>();
+            app.add_systems(Update, (update_control_labels, update_aim_controls));
+            app.world_mut().commands().queue(OpenControls);
+            app.update();
+            app.update();
+            let before = fixed_buttons(&mut app);
+            for game in listed_games() {
+                app.world_mut().commands().queue(ShowControlsFor(game));
+                app.update();
+                app.update();
+                assert_eq!(
+                    fixed_buttons(&mut app),
+                    before,
+                    "{game:?} at {width}x{height}"
+                );
+                assert_texts_fit_their_buttons(app.world_mut());
+                for (button, at) in &before {
+                    let below = matches!(button, MenuButton::CloseControls);
+                    assert!(!below || at.y + 24.0 <= height as f32, "{button:?} at {at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_gamepad_moves_between_the_sidebar_and_the_bindings() {
+        let at = |row, column| Spot::Bindings { row, column };
+        let spots = [
+            Spot::Sidebar(0),
+            Spot::Sidebar(1),
+            Spot::Sidebar(2),
+            at(0, 0),
+            at(0, 1),
+            at(0, 2),
+            // Aiming: "-" and "+", then one toggle.
+            at(1, 0),
+            at(1, 2),
+            at(2, 0),
+            at(BUTTONS_ROW, 0),
+            at(BUTTONS_ROW, 1),
+        ];
+        let next = |from: Spot, dir| from.next(dir, 1, &spots);
+
+        // Up and down stay in the sidebar.
+        assert_eq!(next(Spot::Sidebar(0), NavDir::Down), Some(Spot::Sidebar(1)));
+        assert_eq!(next(Spot::Sidebar(0), NavDir::Up), None);
+        assert_eq!(next(Spot::Sidebar(2), NavDir::Down), None);
+        // Left goes along the row, then to the picked minigame.
+        assert_eq!(next(at(0, 2), NavDir::Left), Some(at(0, 1)));
+        assert_eq!(next(at(0, 0), NavDir::Left), Some(Spot::Sidebar(1)));
+        assert_eq!(
+            next(at(BUTTONS_ROW, 0), NavDir::Left),
+            Some(Spot::Sidebar(1))
+        );
+        assert_eq!(next(at(0, 0), NavDir::Right), Some(at(0, 1)));
+        assert_eq!(next(at(0, 2), NavDir::Right), None);
+        // Up and down keep the column, or the closest there is.
+        assert_eq!(next(at(0, 2), NavDir::Down), Some(at(1, 2)));
+        assert_eq!(next(at(1, 2), NavDir::Down), Some(at(2, 0)));
+        assert_eq!(next(at(2, 0), NavDir::Down), Some(at(BUTTONS_ROW, 0)));
+        assert_eq!(next(at(BUTTONS_ROW, 1), NavDir::Up), Some(at(2, 0)));
+        assert_eq!(next(at(BUTTONS_ROW, 1), NavDir::Down), None);
+        assert_eq!(next(at(0, 1), NavDir::Up), None);
+    }
+
+    #[test]
+    fn right_from_a_minigame_in_the_sidebar_picks_it() {
+        let mut world = controls_opened_while_racing();
+        let spots: Vec<(Entity, Spot)> = world
+            .query::<(Entity, &Spot)>()
+            .iter(&world)
+            .map(|(entity, spot)| (entity, *spot))
+            .collect();
+        let button = |spot: Spot| {
+            spots
+                .iter()
+                .find(|(_, other)| *other == spot)
+                .map(|(entity, _)| *entity)
+                .unwrap()
+        };
+        let mut step = |focus: Option<Entity>, dir: NavDir| {
+            world
+                .run_system_once(move |nav: ControlsNav| nav.step(focus, dir))
+                .unwrap()
+        };
+        let first = button(Spot::Bindings { row: 0, column: 0 });
+        let racing = listed_games()
+            .position(|game| game == Minigame::Racing)
+            .unwrap();
+        assert_eq!(
+            step(Some(button(Spot::Sidebar(0))), NavDir::Right),
+            Some(ControlsStep::Press(button(Spot::Sidebar(0))))
+        );
+        assert_eq!(
+            step(Some(first), NavDir::Left),
+            Some(ControlsStep::Focus(button(Spot::Sidebar(racing))))
+        );
+        // Nothing focused (after a click elsewhere, say): start at the first binding.
+        assert_eq!(step(None, NavDir::Down), Some(ControlsStep::Focus(first)));
+    }
+
+    #[test]
+    fn the_screen_starts_on_the_minigame_being_set_up_or_played() {
         use super::current_minigame;
         use crate::session::SessionPhase;
 
@@ -982,16 +1398,13 @@ mod tests {
     }
 
     #[test]
-    fn opened_during_a_minigame_the_screen_shows_only_its_bindings() {
+    fn opened_during_a_minigame_the_screen_shows_its_bindings_and_lists_the_others() {
         let mut world = controls_opened_while_racing();
-        let shown: Vec<ControlAction> = world
-            .query::<&MenuButton>()
-            .iter(&world)
-            .filter_map(|button| match *button {
-                MenuButton::Rebind(action, _) => Some(action),
-                _ => None,
-            })
+        let expected: Vec<(Minigame, bool)> = listed_games()
+            .map(|game| (game, game == Minigame::Racing))
             .collect();
+        assert_eq!(sidebar(&mut world), expected);
+        let shown = shown_bindings(&mut world);
         assert_eq!(
             shown.len(),
             ControlAction::of(Minigame::Racing).count() * SLOTS
@@ -1016,10 +1429,11 @@ mod tests {
     }
 
     #[test]
-    fn the_bindings_scroll_but_the_buttons_under_them_dont() {
+    fn the_sidebar_and_bindings_scroll_but_the_buttons_under_them_dont() {
         let mut world = World::new();
         world.init_resource::<Controls>();
         world.commands().queue(OpenControls);
+        world.commands().queue(ShowControlsFor(Minigame::Melee));
         world.flush();
         let mut buttons = world.query::<(Entity, &MenuButton)>();
         let buttons: Vec<(Entity, MenuButton)> = buttons
@@ -1039,7 +1453,8 @@ mod tests {
         for (entity, button) in buttons {
             let should_scroll = matches!(
                 button,
-                MenuButton::Rebind(..)
+                MenuButton::ShowControls(_)
+                    | MenuButton::Rebind(..)
                     | MenuButton::ChangeAimSensitivity(..)
                     | MenuButton::ToggleInvertY
             );
@@ -1049,7 +1464,7 @@ mod tests {
 
     #[test]
     fn shooter3d_controls_show_and_reset_aim_settings() {
-        use super::{AimValueText, InvertYButton, update_aim_controls};
+        use super::{AimValueText, InvertYButton};
         use crate::controls::{AimControl, AimSettings};
         use crate::session::SessionPhase;
 

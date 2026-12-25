@@ -107,7 +107,9 @@ pub enum MenuButton {
     Controls,
     /// Close the Controls screen.
     CloseControls,
-    /// Put every control back to its default.
+    /// Show this minigame's controls on the Controls screen.
+    ShowControls(Minigame),
+    /// Put the controls the Controls screen shows back to their defaults.
     ResetControls,
     /// Bind the next key, gamepad button or stick push to this action's binding (from 0).
     Rebind(ControlAction, usize),
@@ -355,6 +357,7 @@ fn on_menu_button(
         MenuButton::ChangeRounds(change) => commands.queue(ChangeRounds(*change)),
         MenuButton::Controls => commands.queue(controls::OpenControls),
         MenuButton::CloseControls => commands.queue(controls::CloseControls),
+        MenuButton::ShowControls(game) => commands.queue(controls::ShowControlsFor(*game)),
         MenuButton::ResetControls => commands.queue(controls::ResetControls),
         MenuButton::Rebind(action, slot) => commands.queue(controls::StartRebinding {
             action: *action,
