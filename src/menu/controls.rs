@@ -12,8 +12,8 @@ use bevy::ui::{InteractionDisabled, UiSystems};
 use super::MenuButton;
 use super::gamepad_nav::NavDir;
 use super::widgets::{
-    CONTROL_BUTTON_WIDTH, HINT_COLOR, control_button, label, list_button, menu_button,
-    scroll_column, small_button, text_slot_width,
+    CONTROL_BUTTON_WIDTH, HINT_COLOR, button, control_button, label, list_button, menu_button,
+    scroll_column, text_slot_width,
 };
 use crate::app_state::AppState;
 use crate::controls::{
@@ -412,7 +412,8 @@ fn spawn_bindings(list: &mut ChildSpawner, game: Minigame) {
         });
         rows += 1;
     }
-    if matches!(game, Minigame::Shooter3d | Minigame::Melee) {
+    if AimSettings::GAMES.contains(&game) {
+        list.spawn(aim_header());
         spawn_aim_rows(list, rows);
     }
 }
@@ -763,90 +764,89 @@ pub(super) fn update_control_labels(
     }
 }
 
-/// Spawn the 3D Shooter aiming controls (mouse sensitivity, gamepad look speed, and Invert Y)
-/// aligned with the binding rows above them. The first is on `first_row` (see [`Spot::Bindings`]).
-fn spawn_aim_rows(list: &mut ChildSpawner, first_row: usize) {
-    for (index, control) in AimControl::ALL.into_iter().enumerate() {
-        let spot = move |column| Spot::Bindings {
-            row: first_row + index,
-            column,
-        };
-        list.spawn(Node {
-            column_gap: px(COLUMN_GAP),
+/// The line and header between the bindings and the aiming settings. It names the minigames that
+/// share them, as each has them on its own page.
+fn aim_header() -> impl Bundle {
+    let games = AimSettings::GAMES
+        .map(|game| game.info().name)
+        .join(" and ");
+    (
+        Node {
+            width: px(ACTION_COLUMN_WIDTH + COLUMN_GAP + CONTROLS_COLUMNS_WIDTH),
+            margin: UiRect::top(px(6)),
+            padding: UiRect::top(px(8)),
+            border: UiRect::top(px(1)),
+            justify_content: JustifyContent::SpaceBetween,
             align_items: AlignItems::Center,
             ..default()
-        })
-        .with_children(move |row| {
-            row.spawn((
-                label(control.name(), 20.0, Color::WHITE),
-                Node {
-                    width: px(ACTION_COLUMN_WIDTH),
-                    ..default()
-                },
-            ));
-            row.spawn(Node {
-                width: px(CONTROLS_COLUMNS_WIDTH),
-                column_gap: px(COLUMN_GAP),
-                align_items: AlignItems::Center,
-                ..default()
-            })
-            .with_children(move |controls| {
-                controls.spawn((
-                    small_button(MenuButton::ChangeAimSensitivity(control, -1), "-"),
-                    spot(0),
-                ));
-                controls.spawn((
-                    Node {
-                        min_width: px(80),
-                        justify_content: JustifyContent::Center,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    children![(
-                        AimValueText(control),
-                        label("", 20.0, Color::WHITE),
-                        TextLayout::no_wrap(),
-                    )],
-                ));
-                controls.spawn((
-                    small_button(MenuButton::ChangeAimSensitivity(control, 1), "+"),
-                    spot(1),
-                ));
-            });
-        });
-    }
-    list.spawn(Node {
+        },
+        BorderColor::all(HINT_COLOR.with_alpha(0.4)),
+        children![
+            label("Camera / Aim", 20.0, HINT_COLOR),
+            label(format!("Shared by {games}"), 16.0, HINT_COLOR),
+        ],
+    )
+}
+
+/// Spawn the aiming settings (mouse sensitivity, gamepad look speed, and Invert Y) in the same
+/// columns as the binding rows above them. The first is on `first_row` (see [`Spot::Bindings`]).
+fn spawn_aim_rows(list: &mut ChildSpawner, first_row: usize) {
+    let spot = |row, column| Spot::Bindings {
+        row: first_row + row,
+        column,
+    };
+    let row_node = || Node {
         column_gap: px(COLUMN_GAP),
         align_items: AlignItems::Center,
         ..default()
-    })
-    .with_children(|row| {
-        row.spawn((
-            label("Invert Y", 20.0, Color::WHITE),
+    };
+    let row_name = |name| {
+        (
+            label(name, 20.0, Color::WHITE),
             Node {
                 width: px(ACTION_COLUMN_WIDTH),
                 ..default()
             },
-        ));
-        row.spawn(Node {
-            width: px(CONTROLS_COLUMNS_WIDTH),
-            align_items: AlignItems::Center,
-            ..default()
-        })
-        .with_children(|controls| {
-            controls.spawn((
-                InvertYButton,
-                control_button(MenuButton::ToggleInvertY),
-                Spot::Bindings {
-                    row: first_row + AimControl::ALL.len(),
-                    column: 0,
+        )
+    };
+    for (index, control) in AimControl::ALL.into_iter().enumerate() {
+        let step = |steps, text| {
+            button(
+                MenuButton::ChangeAimSensitivity(control, steps),
+                text,
+                CONTROL_BUTTON_WIDTH,
+                24.0,
+            )
+        };
+        list.spawn(row_node()).with_children(|row| {
+            row.spawn(row_name(control.name()));
+            row.spawn((step(-1, "-"), spot(index, 0)));
+            row.spawn((
+                Node {
+                    width: px(CONTROL_BUTTON_WIDTH),
+                    justify_content: JustifyContent::Center,
+                    ..default()
                 },
+                children![(
+                    AimValueText(control),
+                    label("", 20.0, Color::WHITE),
+                    TextLayout::no_wrap(),
+                )],
             ));
+            row.spawn((step(1, "+"), spot(index, BindingColumn::ALL.len() - 1)));
         });
+    }
+    list.spawn(row_node()).with_children(|row| {
+        row.spawn(row_name("Invert Y"));
+        row.spawn((
+            InvertYButton,
+            button(MenuButton::ToggleInvertY, "", CONTROLS_COLUMNS_WIDTH, 18.0),
+            spot(AimControl::ALL.len(), 0),
+        ));
     });
 }
 
-/// Keep the 3D Shooter sensitivity percentages, limit states, and Invert Y toggle label in sync
+/// Keep the sensitivity percentages, limit states, and Invert Y toggle label in sync
 /// with [`AimSettings`].
 pub(super) fn update_aim_controls(
     aim: Option<Res<AimSettings>>,
@@ -1286,6 +1286,71 @@ mod tests {
             shown(&mut world, THROTTLE, BindingColumn::Gamepad),
             "Press..."
         );
+    }
+
+    #[test]
+    fn headers_and_aiming_settings_line_up_with_the_binding_columns() {
+        let mut app = text_layout_app(1920, 1080);
+        app.init_resource::<Controls>();
+        app.add_systems(Update, (update_control_labels, update_aim_controls));
+        app.world_mut().commands().queue(OpenControls);
+        app.world_mut()
+            .commands()
+            .queue(ShowControlsFor(Minigame::Melee));
+        app.update();
+        app.update();
+        assert_texts_fit_their_buttons(app.world_mut());
+
+        // The left and right edges of everything that shows `button`, and of every text `text`.
+        let edges = |node: &ComputedNode, at: &UiGlobalTransform| {
+            let half = node.size().x / 2.0;
+            (
+                (at.translation.x - half).round(),
+                (at.translation.x + half).round(),
+            )
+        };
+        let mut buttons = app
+            .world_mut()
+            .query::<(&MenuButton, &ComputedNode, &UiGlobalTransform)>();
+        let mut of_button = |wanted: &dyn Fn(MenuButton) -> bool| -> Vec<(f32, f32)> {
+            let mut found: Vec<(f32, f32)> = buttons
+                .iter(app.world())
+                .filter(|(button, ..)| wanted(**button))
+                .map(|(_, node, at)| edges(node, at))
+                .collect();
+            found.dedup();
+            found
+        };
+        let columns = BindingColumn::ALL.map(|column| {
+            let found = of_button(
+                &|button| matches!(button, MenuButton::Rebind(_, other) if other == column),
+            );
+            assert_eq!(found.len(), 1, "every row has {column:?} in the same place");
+            found[0]
+        });
+        let [primary, alt, gamepad] = columns;
+        assert!(primary.1 < alt.0 && alt.1 < gamepad.0);
+        for steps in [-1, 1] {
+            let expected = if steps < 0 { primary } else { gamepad };
+            let found = of_button(
+                &|button| matches!(button, MenuButton::ChangeAimSensitivity(_, by) if by == steps),
+            );
+            assert_eq!(found, [expected], "{steps}");
+        }
+        let invert = of_button(&|button| button == MenuButton::ToggleInvertY);
+        assert_eq!(invert, [(primary.0, gamepad.1)]);
+
+        let mut texts = app
+            .world_mut()
+            .query::<(&Text, &ComputedNode, &UiGlobalTransform)>();
+        for (column, at) in BindingColumn::ALL.into_iter().zip(columns) {
+            let header: Vec<(f32, f32)> = texts
+                .iter(app.world())
+                .filter(|(text, ..)| text.0 == column.name())
+                .map(|(_, node, at)| edges(node, at))
+                .collect();
+            assert_eq!(header, [at], "{column:?}");
+        }
     }
 
     /// Where every button that stays on screen is: the sidebar's and the ones under the bindings.

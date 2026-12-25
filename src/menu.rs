@@ -122,9 +122,9 @@ pub enum MenuButton {
     ResetControls,
     /// Bind the next key, gamepad button or stick push to this action, for this column.
     Rebind(ControlAction, BindingColumn),
-    /// Change 3D Shooter mouse or gamepad look sensitivity by this many steps.
+    /// Change mouse or gamepad look sensitivity by this many steps.
     ChangeAimSensitivity(AimControl, i32),
-    /// Toggle vertical look inversion in 3D Shooter.
+    /// Toggle vertical look inversion.
     ToggleInvertY,
     /// Open the Display screen.
     Display,

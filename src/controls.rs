@@ -146,9 +146,9 @@ pub const SENSITIVITY_STEP_PERCENT: i32 = 10;
 /// Which look sensitivity slider is being adjusted on the Controls screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AimControl {
-    /// Mouse look sensitivity in 3D Shooter.
+    /// Mouse look sensitivity.
     MouseSensitivity,
-    /// Gamepad right-stick look sensitivity in 3D Shooter.
+    /// Gamepad right-stick look sensitivity.
     GamepadSensitivity,
 }
 
@@ -164,7 +164,7 @@ impl AimControl {
     }
 }
 
-/// Local aiming preferences for 3D Shooter (mouse and gamepad look speed, plus vertical axis
+/// Local aiming preferences, shared by [`AimSettings::GAMES`] (mouse and gamepad look speed, plus vertical axis
 /// inversion). Saved between launches in `settings.toml`; headless tests keep defaults.
 #[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(default)]
@@ -189,6 +189,9 @@ impl Default for AimSettings {
 }
 
 impl AimSettings {
+    /// The minigames with a camera the player aims, which all use these settings.
+    pub const GAMES: [Minigame; 2] = [Minigame::Shooter3d, Minigame::Melee];
+
     /// Current percentage value of `control`.
     pub fn get(self, control: AimControl) -> u16 {
         match control {

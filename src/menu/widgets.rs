@@ -242,7 +242,9 @@ fn button_node(min_width: f32, height: f32) -> Node {
     }
 }
 
-fn button(action: MenuButton, text: &str, min_width: f32, text_size: f32) -> impl Bundle {
+/// A button at least `min_width` wide, with text `text_size` pixels high. Prefer one of the sizes
+/// above where one fits.
+pub fn button(action: MenuButton, text: &str, min_width: f32, text_size: f32) -> impl Bundle {
     (
         action,
         Button,
