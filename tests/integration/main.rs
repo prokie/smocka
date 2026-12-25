@@ -6,6 +6,7 @@ mod common;
 mod curvefever;
 mod dodge;
 mod emotes;
+mod leaks;
 mod lobby;
 mod melee;
 mod mimic;

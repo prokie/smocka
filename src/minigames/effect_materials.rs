@@ -13,7 +13,7 @@ use bevy::prelude::*;
 const FADE_STEPS: u8 = 8;
 
 /// The materials made so far. There are only as many as there are colours to show, times
-/// [`FADE_STEPS`] for those that fade, so they're kept for the next round.
+/// `FADE_STEPS` for those that fade, so they're kept for the next round.
 #[derive(Resource, Debug, Default)]
 pub struct EffectMaterials(HashMap<Look, Handle<StandardMaterial>>);
 
@@ -83,6 +83,16 @@ impl EffectMaterials {
             emissive: color.to_linear() * shine,
             ..default()
         })
+    }
+
+    /// Number of cached effect materials currently retained.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether no effect materials have been cached yet.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     fn get(

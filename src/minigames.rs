@@ -7,6 +7,7 @@ pub mod countdown;
 pub mod curvefever;
 pub mod dodge;
 mod effect_materials;
+pub use effect_materials::EffectMaterials;
 mod gltf_models;
 pub mod impact;
 mod lighting;
