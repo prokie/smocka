@@ -1,28 +1,33 @@
-//! Dodge's HUD: the clock and how many are left at the top, this player's hearts in the corner, and
-//! a name and hearts over every dodger.
+//! Dodge's HUD: the clock and how many are left at the top, this player's hearts in the corner (or
+//! how to fire their cannon), a name and hearts over every dodger, and a name over every crewed
+//! cannon.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
+use super::cannoneer_visuals::Rider;
 use super::{CAMERA_EYE, DodgerVisual};
 use crate::camera::GameplayCamera;
+use crate::controls::{ControlAction, Controls, Verb};
+use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::dodge::PHASE;
+use crate::minigames::dodge::cannoneer::Cannoneer;
 use crate::minigames::dodge::config::PLAYER_HEIGHT;
 use crate::minigames::dodge::dodge_input::DodgeInput;
 use crate::minigames::dodge::dodger::{Dodger, DodgerKnockedOut, Hearts};
 use crate::minigames::dodge::round::{EndTick, clock};
 use crate::players::{local_peer_id, player_color};
 
-const HEART_IMAGE: &str = "minigames/dodge/heart.png";
+pub(super) const HEART_IMAGE: &str = "minigames/dodge/heart.png";
 
 const HUD_BACKGROUND: Color = Color::srgba(0.06, 0.07, 0.13, 0.72);
 const TAG_BACKGROUND: Color = Color::srgba(0.06, 0.07, 0.13, 0.60);
 const LATE_COLOR: Color = Color::srgb(1.0, 0.42, 0.36);
 /// Tints for the hearts someone has, and for those they've lost.
-const HEART_COLOR: Color = Color::srgb(1.0, 0.30, 0.38);
+pub(super) const HEART_COLOR: Color = Color::srgb(1.0, 0.30, 0.38);
 const LOST_HEART_COLOR: Color = Color::srgba(0.55, 0.57, 0.68, 0.45);
 
 /// The clock turns red with this many seconds left.
@@ -42,13 +47,13 @@ struct StandingText;
 #[derive(Component)]
 struct OwnPanel;
 
-/// The name and hearts over `dodger`.
+/// The name, and hearts if there are any, over a dodger or a cannoneer.
 #[derive(Component)]
 struct Tag {
-    dodger: Entity,
+    over: Entity,
 }
 
-/// On a dodger that has its [`Tag`].
+/// On a dodger or a cannoneer that has its [`Tag`].
 #[derive(Component)]
 struct Tagged;
 
@@ -71,7 +76,9 @@ impl Plugin for HudPlugin {
             (
                 update_clock,
                 attach_tags,
+                attach_cannoneer_tags,
                 show_own_hearts,
+                show_own_cannon,
                 show_watching,
                 color_hearts,
             )
@@ -79,7 +86,7 @@ impl Plugin for HudPlugin {
         );
         app.add_systems(
             PostUpdate,
-            follow_dodgers
+            move_tags
                 .after(TransformSystems::Propagate)
                 .run_if(in_state(PHASE)),
         );
@@ -209,60 +216,85 @@ type NewDodgers<'w, 's> = Query<
 fn attach_tags(assets: Res<AssetServer>, dodgers: NewDodgers, mut commands: Commands) {
     for (entity, dodger, hearts) in &dodgers {
         let image = assets.load(HEART_IMAGE);
-        commands.entity(entity).insert(Tagged);
-        commands
-            .spawn((
-                Tag { dodger: entity },
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: px(TAG_WIDTH),
-                    justify_content: JustifyContent::Center,
-                    ..default()
-                },
-                Visibility::Hidden,
-                Pickable::IGNORE,
-                DespawnOnExit(PHASE),
-            ))
-            .with_children(|tag| {
-                tag.spawn((
+        let color = player_color(dodger.color);
+        spawn_tag(&mut commands, entity, &dodger.name, color, |label| {
+            label
+                .spawn((
                     Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: px(1),
-                        padding: UiRect::axes(px(7), px(3)),
-                        border_radius: BorderRadius::all(px(6)),
+                        column_gap: px(2),
                         ..default()
                     },
-                    BackgroundColor(TAG_BACKGROUND),
                     Pickable::IGNORE,
                 ))
-                .with_children(|label| {
-                    label.spawn((
-                        Text::new(dodger.name.clone()),
-                        TextFont::from_font_size(14.0),
-                        TextColor(player_color(dodger.color)),
-                        Pickable::IGNORE,
-                    ));
-                    label
-                        .spawn((
-                            Node {
-                                column_gap: px(2),
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ))
-                        .with_children(|row| {
-                            heart_icons(row, &image, entity, hearts.max, 12.0);
-                        });
+                .with_children(|row| {
+                    heart_icons(row, &image, entity, hearts.max, 12.0);
                 });
-            });
+        });
     }
 }
 
-/// Keep each tag over its dodger, and take it away with it.
-fn follow_dodgers(
+type NewRiders<'w, 's> =
+    Query<'w, 's, (Entity, &'static Cannoneer), (With<Rider>, Without<Tagged>)>;
+
+/// Put a name over every cannon someone takes over.
+fn attach_cannoneer_tags(riders: NewRiders, mut commands: Commands) {
+    for (entity, crew) in &riders {
+        let color = player_color(crew.color);
+        spawn_tag(&mut commands, entity, &crew.name, color, |_| {});
+    }
+}
+
+/// Put a tag over `over` with `name` in `color`, and `more` under it.
+fn spawn_tag(
+    commands: &mut Commands,
+    over: Entity,
+    name: &str,
+    color: Color,
+    more: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    commands.entity(over).insert(Tagged);
+    commands
+        .spawn((
+            Tag { over },
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(TAG_WIDTH),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            Visibility::Hidden,
+            Pickable::IGNORE,
+            DespawnOnExit(PHASE),
+        ))
+        .with_children(|tag| {
+            tag.spawn((
+                Node {
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(1),
+                    padding: UiRect::axes(px(7), px(3)),
+                    border_radius: BorderRadius::all(px(6)),
+                    ..default()
+                },
+                BackgroundColor(TAG_BACKGROUND),
+                Pickable::IGNORE,
+            ))
+            .with_children(|label| {
+                label.spawn((
+                    Text::new(name),
+                    TextFont::from_font_size(14.0),
+                    TextColor(color),
+                    Pickable::IGNORE,
+                ));
+                more(label);
+            });
+        });
+}
+
+/// Keep each tag over whoever it's for, and take it away with them.
+fn move_tags(
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
-    dodgers: Query<&GlobalTransform, With<Dodger>>,
+    tagged: Query<&GlobalTransform, With<Tagged>>,
     mut tags: Query<(Entity, &Tag, &mut Node, &mut Visibility, &mut ZIndex)>,
     mut commands: Commands,
 ) {
@@ -271,11 +303,11 @@ fn follow_dodgers(
     };
     let (camera, camera_transform) = *camera;
     for (entity, tag, mut node, mut visibility, mut z_index) in &mut tags {
-        let Ok(dodger) = dodgers.get(tag.dodger) else {
+        let Ok(player) = tagged.get(tag.over) else {
             commands.entity(entity).despawn();
             continue;
         };
-        let feet = dodger.translation();
+        let feet = player.translation();
         let shown = camera.world_to_viewport(camera_transform, feet + Vec3::Y * TAG_HEIGHT);
         let Ok(at) = shown else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -309,6 +341,51 @@ fn show_own_hearts(
         .with_children(|row| heart_icons(row, &image, dodger, hearts.max, 34.0));
 }
 
+/// This player's cannon, once they have one.
+type OwnCannon = (With<Cannoneer>, With<InputMarker<DodgeInput>>);
+
+/// Tell this player how to fire their cannon as they get it, and again if they change their
+/// controls.
+fn show_own_cannon(
+    controls: Res<Controls>,
+    own: Query<(), OwnCannon>,
+    new: Query<(), (With<Cannoneer>, Added<InputMarker<DodgeInput>>)>,
+    panel: Single<Entity, With<OwnPanel>>,
+    mut commands: Commands,
+) {
+    if !own.is_empty() && (!new.is_empty() || controls.is_changed()) {
+        say_in_own_panel(&mut commands, *panel, &cannon_hint(&controls));
+    }
+}
+
+/// How to aim and fire a cannon, with the first control bound to each.
+fn cannon_hint(controls: &Controls) -> String {
+    let bound = |verbs: &[Verb]| {
+        let names: Vec<String> = verbs
+            .iter()
+            .filter_map(|&verb| {
+                let action = ControlAction::new(Minigame::Dodge, verb);
+                controls.get(action).first()
+            })
+            .map(|control| control.name())
+            .collect();
+        names.join(" / ")
+    };
+    let hints = [
+        (
+            bound(&[Verb::Up, Verb::Left, Verb::Down, Verb::Right]),
+            "aim",
+        ),
+        (bound(&[Verb::Jump]), "fire"),
+    ];
+    let hints: Vec<String> = hints
+        .into_iter()
+        .filter(|(names, _)| !names.is_empty())
+        .map(|(names, what)| format!("{names}: {what}"))
+        .collect();
+    format!("You're out, but you have a cannon!\n{}", hints.join("    "))
+}
+
 /// Put `line` where this player's hearts were.
 fn say_in_own_panel(commands: &mut Commands, panel: Entity, line: &str) {
     commands
@@ -335,14 +412,16 @@ fn show_watching(
     }
 }
 
-/// Tell this player when they're the one who went out.
+/// Tell this player when they're the one who went out. If they get a cannon, [`show_own_cannon`]
+/// has more to say.
 fn tell_own_player_they_are_out(
     out: On<DodgerKnockedOut>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    own_cannon: Query<(), OwnCannon>,
     panel: Single<Entity, With<OwnPanel>>,
     mut commands: Commands,
 ) {
-    if local_peer_id(&local_client) == Some(out.owner) {
+    if local_peer_id(&local_client) == Some(out.owner) && own_cannon.is_empty() {
         say_in_own_panel(&mut commands, *panel, "You're out! Watching the rest");
     }
 }
@@ -357,5 +436,30 @@ fn color_hearts(dodgers: Query<&Hearts>, mut icons: Query<(&HeartIcon, &mut Imag
         if image.color != color {
             image.color = color;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::KeyCode;
+
+    use super::cannon_hint;
+    use crate::controls::{Control, ControlAction, Controls, Verb};
+    use crate::minigames::Minigame;
+
+    #[test]
+    fn the_hint_at_a_cannon_names_the_bound_controls() {
+        let mut controls = Controls::default();
+        let hint = |controls: &Controls| {
+            let text = cannon_hint(controls);
+            text.lines().last().unwrap().to_owned()
+        };
+        assert_eq!(hint(&controls), "W / A / S / D: aim    Space: fire");
+
+        let jump = ControlAction::new(Minigame::Dodge, Verb::Jump);
+        controls.bind(jump, 0, Control::Key(KeyCode::KeyK));
+        assert_eq!(hint(&controls), "W / A / S / D: aim    K: fire");
+        while controls.clear(jump, 0).is_some() {}
+        assert_eq!(hint(&controls), "W / A / S / D: aim");
     }
 }

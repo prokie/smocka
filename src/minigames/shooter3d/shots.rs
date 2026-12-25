@@ -22,16 +22,20 @@ use serde::{Deserialize, Serialize};
 use super::arena::ShooterLayer;
 use super::body::{
     Health, NextShot, RespawnAt, Shooter, ShooterState, SpawnShield, eye_position, look_direction,
+    look_rotation,
 };
 use super::config::{
     FIRE_COOLDOWN_TICKS, MUZZLE_FORWARD_OFFSET, PAINT_BALL_GRAVITY, PAINT_BALL_MAX_TICKS,
     PAINT_BALL_RADIUS, PAINT_BALL_SPEED, PLAYER_CAPSULE_LENGTH, PLAYER_RADIUS,
+    RAPID_FIRE_COOLDOWN_TICKS, SPREAD_ANGLE,
 };
+use super::pickups::HeldWeapon;
 use super::round::{Scoreboard, Shooter3dRules, apply_damage};
 use super::shooter_input::ShooterInput;
 use super::team::Team;
 use super::{PHASE, Shooter3dSystems};
 use crate::minigames::countdown::countdown_ticks;
+use crate::minigames::shootout::pickups::BuffKind;
 use crate::minigames::smoothing::PreviousTick;
 use crate::network::is_host;
 use crate::party::PartyStats;
@@ -191,6 +195,30 @@ pub fn muzzle_origin(spatial_query: &SpatialQuery, body_center: Vec3, direction:
     }
 }
 
+/// Ticks between two shots with `weapon` (or the ordinary gun).
+pub fn fire_cooldown_ticks(weapon: Option<BuffKind>) -> u32 {
+    match weapon {
+        Some(BuffKind::RapidFire) => RAPID_FIRE_COOLDOWN_TICKS,
+        Some(BuffKind::Spread) | None => FIRE_COOLDOWN_TICKS,
+    }
+}
+
+/// Which way each paint ball of one shot with `weapon` (or the ordinary gun) flies, for a player
+/// looking along `(yaw, pitch)`. A fan is level on their screen however far up or down they look.
+pub fn shot_directions(
+    yaw: f32,
+    pitch: f32,
+    weapon: Option<BuffKind>,
+) -> impl Iterator<Item = Vec3> {
+    let fan: &[f32] = match weapon {
+        Some(BuffKind::Spread) => &[0.0, -SPREAD_ANGLE, SPREAD_ANGLE],
+        Some(BuffKind::RapidFire) | None => &[0.0],
+    };
+    let looking = look_rotation(yaw, pitch);
+    fan.iter()
+        .map(move |&aside| looking * Quat::from_rotation_y(aside) * Vec3::NEG_Z)
+}
+
 /// Result of sweeping a paint ball from `start` to `end` against colliders.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SweepHit {
@@ -283,6 +311,7 @@ type HostShooter<'w> = (
     &'w ShooterState,
     &'w Health,
     &'w mut NextShot,
+    &'w HeldWeapon,
     Option<&'w ActionState<ShooterInput>>,
 );
 
@@ -292,11 +321,12 @@ type LocalShooter<'w> = (
     &'w ShooterState,
     &'w Health,
     &'w mut NextShot,
+    &'w HeldWeapon,
     &'w ActionState<ShooterInput>,
 );
 
-/// Host only: fire alive shooters holding Fire whose cooldown is up, spawn authoritative balls,
-/// record [`PartyStats::record_shot_fired`], and broadcast [`ShotFired`] to other remote clients.
+/// Host only: fire alive shooters holding Fire whose cooldown is up, with the weapon they hold:
+/// spawn authoritative balls, record [`PartyStats::record_shot_fired`], and broadcast [`ShotFired`] to other remote clients.
 fn fire_shooters_host(
     timeline: Res<LocalTimeline>,
     spatial_query: SpatialQuery,
@@ -306,7 +336,7 @@ fn fire_shooters_host(
     mut commands: Commands,
 ) {
     let tick = timeline.tick();
-    for (shooter, pos, state, health, mut next_shot, input) in &mut shooters {
+    for (shooter, pos, state, health, mut next_shot, held, input) in &mut shooters {
         if !health.is_alive() {
             continue;
         }
@@ -314,42 +344,44 @@ fn fire_shooters_host(
         if !firing || !next_shot.ready(tick) {
             continue;
         }
-        next_shot.0 = Some(tick + FIRE_COOLDOWN_TICKS as i32);
-        let direction = look_direction(state.yaw, state.pitch);
-        let origin = muzzle_origin(&spatial_query, pos.0, direction);
-        let velocity = direction * PAINT_BALL_SPEED;
-        if let Some(stats) = party_stats.as_deref_mut() {
-            stats.record_shot_fired(shooter.owner);
-        }
-        spawn_paint_ball(
-            &mut commands,
-            origin,
-            PaintBall {
+        let weapon = held.on(tick);
+        next_shot.0 = Some(tick + fire_cooldown_ticks(weapon) as i32);
+        let aim = look_direction(state.yaw, state.pitch);
+        let origin = muzzle_origin(&spatial_query, pos.0, aim);
+        for direction in shot_directions(state.yaw, state.pitch, weapon) {
+            if let Some(stats) = party_stats.as_deref_mut() {
+                stats.record_shot_fired(shooter.owner);
+            }
+            spawn_paint_ball(
+                &mut commands,
+                origin,
+                PaintBall {
+                    shooter: shooter.owner,
+                    color: shooter.color,
+                    team: shooter.team,
+                    velocity: direction * PAINT_BALL_SPEED,
+                    ticks_left: PAINT_BALL_MAX_TICKS,
+                    authoritative: true,
+                },
+            );
+            let shot = ShotFired {
                 shooter: shooter.owner,
                 color: shooter.color,
                 team: shooter.team,
-                velocity,
-                ticks_left: PAINT_BALL_MAX_TICKS,
-                authoritative: true,
-            },
-        );
-        let shot = ShotFired {
-            shooter: shooter.owner,
-            color: shooter.color,
-            team: shooter.team,
-            origin,
-            direction,
-            tick,
-        };
-        for (remote_id, mut sender) in &mut links {
-            if remote_id.0 != shooter.owner {
-                sender.send::<Shooter3dChannel>(shot);
+                origin,
+                direction,
+                tick,
+            };
+            for (remote_id, mut sender) in &mut links {
+                if remote_id.0 != shooter.owner {
+                    sender.send::<Shooter3dChannel>(shot);
+                }
             }
         }
     }
 }
 
-/// Joiners only: update predicted [`NextShot`] and spawn this player's own cosmetic ball at once,
+/// Joiners only: update predicted [`NextShot`] and spawn this player's own cosmetic balls at once,
 /// guarded by [`LastLocalShot`] so Lightyear rollback never spawns duplicates.
 fn fire_shooter_local(
     timeline: Res<LocalTimeline>,
@@ -359,30 +391,32 @@ fn fire_shooter_local(
     mut commands: Commands,
 ) {
     let tick = timeline.tick();
-    let (shooter, pos, state, health, ref mut next_shot, input) = *shooter;
+    let (shooter, pos, state, health, ref mut next_shot, held, input) = *shooter;
     if !health.is_alive() || !input.0.fire || !next_shot.ready(tick) {
         return;
     }
-    next_shot.0 = Some(tick + FIRE_COOLDOWN_TICKS as i32);
+    let weapon = held.on(tick);
+    next_shot.0 = Some(tick + fire_cooldown_ticks(weapon) as i32);
     if last_shot.0.is_some_and(|last| tick <= last) {
         return;
     }
     last_shot.0 = Some(tick);
-    let direction = look_direction(state.yaw, state.pitch);
-    let origin = muzzle_origin(&spatial_query, pos.0, direction);
-    let velocity = direction * PAINT_BALL_SPEED;
-    spawn_paint_ball(
-        &mut commands,
-        origin,
-        PaintBall {
-            shooter: shooter.owner,
-            color: shooter.color,
-            team: shooter.team,
-            velocity,
-            ticks_left: PAINT_BALL_MAX_TICKS,
-            authoritative: false,
-        },
-    );
+    let aim = look_direction(state.yaw, state.pitch);
+    let origin = muzzle_origin(&spatial_query, pos.0, aim);
+    for direction in shot_directions(state.yaw, state.pitch, weapon) {
+        spawn_paint_ball(
+            &mut commands,
+            origin,
+            PaintBall {
+                shooter: shooter.owner,
+                color: shooter.color,
+                team: shooter.team,
+                velocity: direction * PAINT_BALL_SPEED,
+                ticks_left: PAINT_BALL_MAX_TICKS,
+                authoritative: false,
+            },
+        );
+    }
 }
 
 type RemoteShotReceivers<'w, 's> = Query<
@@ -800,6 +834,35 @@ mod tests {
         let near_wall = Vec3::new(14.0, 1.5, -9.0);
         let splatted = catch_up_shot(&query, near_wall, velocity, Tick(100), Tick(132), dt);
         assert!(splatted.is_none(), "should stop at the east wall");
+    }
+
+    #[test]
+    fn each_weapon_fires_its_own_way() {
+        use super::{fire_cooldown_ticks, shot_directions};
+        use crate::minigames::shooter3d::body::{look_direction, look_rotation};
+        use crate::minigames::shooter3d::config::{FIRE_COOLDOWN_TICKS, SPREAD_ANGLE};
+        use crate::minigames::shootout::pickups::BuffKind;
+
+        let (yaw, pitch) = (0.8, 1.1);
+        let aim = look_direction(yaw, pitch);
+        for weapon in [None, Some(BuffKind::RapidFire)] {
+            let shots: Vec<Vec3> = shot_directions(yaw, pitch, weapon).collect();
+            assert_eq!(shots.len(), 1, "{weapon:?}");
+            assert!(shots[0].distance(aim) < 1e-5, "{weapon:?}");
+        }
+        assert!(fire_cooldown_ticks(Some(BuffKind::RapidFire)) < FIRE_COOLDOWN_TICKS);
+        assert_eq!(fire_cooldown_ticks(None), FIRE_COOLDOWN_TICKS);
+
+        let fan: Vec<Vec3> = shot_directions(yaw, pitch, Some(BuffKind::Spread)).collect();
+        assert_eq!(fan.len(), 3);
+        assert!(fan[0].distance(aim) < 1e-5, "one goes where they aim");
+        let right = look_rotation(yaw, pitch) * Vec3::X;
+        for shot in &fan[1..] {
+            assert!((shot.angle_between(aim) - SPREAD_ANGLE).abs() < 1e-3);
+            // Straight to the side, even looking up.
+            assert!((shot.dot(right).abs() - SPREAD_ANGLE.sin()).abs() < 1e-4);
+        }
+        assert!(fan[1].dot(right) * fan[2].dot(right) < 0.0, "either side");
     }
 
     #[test]

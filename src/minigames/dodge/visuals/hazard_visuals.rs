@@ -11,6 +11,7 @@ use lightyear::prelude::DisableReplicateHierarchy;
 use super::{ViewClock, flat_on_floor, pointing};
 use crate::minigames::countdown::StartTick;
 use crate::minigames::dodge::PHASE;
+use crate::minigames::dodge::cannoneer::{CannonAim, Cannoneer};
 use crate::minigames::dodge::config::{
     ARENA_RADIUS, BALL_RADIUS, BLAST_RADIUS, BOMB_RADIUS, CANNON_COUNT, HUB_RADIUS, LASER_ARMS,
     LASER_HEIGHT, LASER_RADIUS,
@@ -20,6 +21,7 @@ use crate::minigames::dodge::hazards::{Bomb, Cannonball, Lasers, cannon_position
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::lighting::brighter;
+use crate::players::player_color;
 
 const CANNON_BARREL_GLB: &str = "minigames/dodge/cannon_barrel.glb";
 const CANNON_STAND_GLB: &str = "minigames/dodge/cannon_stand.glb";
@@ -101,7 +103,7 @@ impl Plugin for HazardVisualsPlugin {
 }
 
 /// A material that glows in `color` whatever the light, see-through if the colour is.
-fn glowing(color: Color) -> StandardMaterial {
+pub(super) fn glowing(color: Color) -> StandardMaterial {
     StandardMaterial {
         base_color: color,
         unlit: true,
@@ -115,7 +117,11 @@ fn glowing(color: Color) -> StandardMaterial {
 }
 
 /// Set `material`'s alpha.
-fn fade(materials: &mut Assets<StandardMaterial>, material: &Handle<StandardMaterial>, alpha: f32) {
+pub(super) fn fade(
+    materials: &mut Assets<StandardMaterial>,
+    material: &Handle<StandardMaterial>,
+    alpha: f32,
+) {
     if let Some(mut material) = materials.get_mut(material) {
         material.base_color.set_alpha(alpha);
     }
@@ -228,8 +234,8 @@ fn draw_lasers(
 
 /// Cannon `index`, turned towards what it aims at.
 #[derive(Component)]
-struct CannonVisual {
-    index: u8,
+pub(super) struct CannonVisual {
+    pub(super) index: u8,
     barrel: Entity,
 }
 
@@ -324,11 +330,13 @@ fn spawn_cannons(
     }
 }
 
-/// Turn the cannons to where they're about to fire, and jump back as they do.
-fn aim_cannons(
+/// Turn the cannons to where they're about to fire, or where whoever is at them aims, and jump back
+/// as they fire.
+pub(super) fn aim_cannons(
     clock: ViewClock,
     time: Res<Time>,
     balls: Query<&Cannonball>,
+    crews: Query<(&Cannoneer, &CannonAim)>,
     mut cannons: Query<(&CannonVisual, &mut Transform)>,
     mut barrels: Query<&mut Transform, Without<CannonVisual>>,
 ) {
@@ -341,13 +349,19 @@ fn aim_cannons(
             .map(|ball| (clock.since(ball.fires_at), ball))
             .filter(|(since, _)| *since < RECOIL_TIME)
             .max_by(|(a, _), (b, _)| a.total_cmp(b));
-        let mut recoil = 0.0;
-        if let Some((since, ball)) = shot {
-            transform.rotation = transform.rotation.slerp(pointing(ball.direction), turned);
-            if since >= 0.0 {
-                recoil = RECOIL * (1.0 - since / RECOIL_TIME).powi(2);
-            }
+        let aimed_at = || {
+            let (crew, aim) = crews.iter().find(|(crew, _)| crew.cannon == cannon.index)?;
+            Some(aim.direction_from(crew.cannon))
+        };
+        let direction = shot.map(|(_, ball)| ball.direction).or_else(aimed_at);
+        if let Some(direction) = direction {
+            transform.rotation = transform.rotation.slerp(pointing(direction), turned);
         }
+        let recoil = shot
+            .filter(|(since, _)| *since >= 0.0)
+            .map_or(0.0, |(since, _)| {
+                RECOIL * (1.0 - since / RECOIL_TIME).powi(2)
+            });
         if let Ok(mut barrel) = barrels.get_mut(cannon.barrel) {
             barrel.translation.x = -recoil;
         }
@@ -379,7 +393,7 @@ impl HazardVisual {
 }
 
 /// The stretch of `ball`'s lane that's marked, in metres from its cannon.
-fn marked_lane(ball: Cannonball) -> (f32, f32) {
+pub(super) fn marked_lane(ball: Cannonball) -> (f32, f32) {
     let lane = ball.lane();
     let ends = if lane.hits_hub {
         lane.ends
@@ -389,7 +403,7 @@ fn marked_lane(ball: Cannonball) -> (f32, f32) {
     (lane.enters + LANE_INSET, ends)
 }
 
-/// Mark each new cannonball's lane on the floor. The entity itself stays at the origin: its parts
+/// Mark each new cannonball's lane on the floor, in the colour of whoever fired it. The entity itself stays at the origin: its parts
 /// move.
 fn attach_ball_visuals(
     clock: ViewClock,
@@ -397,19 +411,24 @@ fn attach_ball_visuals(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     balls: Query<(Entity, &Cannonball), Without<HazardVisual>>,
+    crews: Query<&Cannoneer>,
 ) {
     for (entity, ball) in &balls {
+        let fired_by = crews.iter().find(|crew| ball.fired_by == Some(crew.owner));
+        let (lane_color, ball_color) = fired_by.map_or((LANE_COLOR, BALL_COLOR), |crew| {
+            (player_color(crew.color), player_color(crew.color))
+        });
         let (from, to) = marked_lane(*ball);
         let length = to - from;
-        let mark_material = materials.add(glowing(LANE_COLOR.with_alpha(0.2)));
-        let filling_material = materials.add(glowing(LANE_COLOR.with_alpha(0.35)));
+        let mark_material = materials.add(glowing(lane_color.with_alpha(0.2)));
+        let filling_material = materials.add(glowing(lane_color.with_alpha(0.35)));
         let strip = meshes.add(Rectangle::new(1.0, 2.0 * BALL_RADIUS));
         let body = commands
             .spawn((
                 Mesh3d(meshes.add(Sphere::new(BALL_RADIUS))),
                 MeshMaterial3d(materials.add(StandardMaterial {
-                    base_color: BALL_COLOR,
-                    emissive: LinearRgba::from(BALL_COLOR) * 0.35,
+                    base_color: ball_color,
+                    emissive: LinearRgba::from(ball_color) * 0.35,
                     perceptual_roughness: 0.5,
                     ..default()
                 })),

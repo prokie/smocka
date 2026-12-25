@@ -1,15 +1,18 @@
 //! Dodge: every player gets a dodger, running and jumping work on every peer, hazards the host
-//! launches reach joiners and hit them on both sides alike, and the round ends with a winner, when
-//! time is up, or when everyone else leaves.
+//! launches reach joiners and hit them on both sides alike, hearts can be picked up, players who are
+//! out fire the cannons, and the round ends with a winner, when time is up, or when everyone else
+//! leaves.
 
 use std::time::Duration;
 
 use bevy::prelude::*;
 use lightyear::prelude::{Interpolated, LocalTimeline, PeerId, Predicted};
 use smocka::minigames::Minigame;
+use smocka::minigames::dodge::cannoneer::{CannonAim, Cannoneer};
 use smocka::minigames::dodge::config::{GRAVITY, HazardChoice, JUMP_SPEED, SAFE_AFTER_HIT};
 use smocka::minigames::dodge::dodger::{Dodger, DodgerKnockedOut, DodgerState, Hearts};
 use smocka::minigames::dodge::hazards::{Bomb, Cannonball, Lasers, cannon_position};
+use smocka::minigames::dodge::heart_pickups::{HeartPickup, HeartTaken};
 use smocka::minigames::dodge::launcher::spawn_hazard;
 use smocka::minigames::dodge::round::DodgeRules;
 use smocka::minigames::dodge::{HAZARDS_SETTING, HEARTS_SETTING};
@@ -203,6 +206,7 @@ fn jumping_clears_a_cannonball_that_hits_whoever_stands_in_its_lane() {
             direction,
             speed,
             fires_at,
+            fired_by: None,
         };
         spawn_hazard(&mut world.commands(), ball);
         world.flush();
@@ -259,6 +263,143 @@ fn losing_the_last_heart_knocks_out_and_the_last_one_standing_wins() {
         apps.iter_mut()
             .all(|app| count::<Dodger>(app) + count::<Bomb>(app) == 0)
     });
+}
+
+/// Have `is_owner`'s dodger lose all but `left` of its hearts, as the host sees it.
+fn set_hearts(host: &mut TestApp, is_owner: impl Fn(PeerId) -> bool, left: u32) {
+    let world = host.0.world_mut();
+    for (dodger, mut hearts) in world.query::<(&Dodger, &mut Hearts)>().iter_mut(world) {
+        if is_owner(dodger.owner) {
+            hearts.left = left;
+        }
+    }
+}
+
+fn aim(app: &mut TestApp) -> Option<(Cannoneer, CannonAim)> {
+    let world = app.0.world_mut();
+    world
+        .query::<(&Cannoneer, &CannonAim)>()
+        .iter(world)
+        .next()
+        .map(|(crew, aim)| (crew.clone(), *aim))
+}
+
+#[test]
+fn whoever_is_out_takes_over_a_cannon_and_hits_those_still_standing() {
+    let (mut host, mut bo, addr) = connected_pair();
+    let mut cy = TestApp::join(addr);
+    host.0.world_mut().insert_resource(quiet_rules());
+    let slow = Duration::from_secs(15);
+    update_until_within(&mut [&mut host, &mut bo, &mut cy], slow, |apps| {
+        apps[0].players() == 3
+    });
+    host.start_minigame(Minigame::Dodge);
+    update_until_within(&mut [&mut host, &mut bo, &mut cy], slow, |apps| {
+        apps.iter_mut().all(|app| count::<Dodger>(app) == 3)
+    });
+    let own = |app: &mut TestApp| {
+        let world = app.0.world_mut();
+        let mut dodgers = world.query_filtered::<&Dodger, With<Predicted>>();
+        dodgers.single(world).unwrap().owner
+    };
+    let (bo_id, cy_id) = (own(&mut bo), own(&mut cy));
+
+    set_hearts(&mut host, |id| id == bo_id, 1);
+    bomb(&mut host, |id| id == bo_id);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut().all(|app| {
+            count::<Dodger>(app) == 2 && aim(app).is_some_and(|(crew, _)| crew.owner == bo_id)
+        })
+    });
+    assert_eq!(count::<Predicted>(&mut bo), 1, "just their own cannon");
+
+    // They aim with the keys they ran with.
+    let (_, before) = aim(&mut host).unwrap();
+    hold(&mut bo, KeyCode::KeyD);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut()
+            .all(|app| aim(app).unwrap().1.mark.x > before.mark.x + 1.0)
+    });
+    bo.0.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::KeyD);
+
+    let (target, _) = dodger(&mut host, |id| id == cy_id).unwrap();
+    for app in [&mut host, &mut bo] {
+        let world = app.0.world_mut();
+        let mut aim = world.query::<&mut CannonAim>().single_mut(world).unwrap();
+        aim.mark = target.ground();
+    }
+    // Jump fires, on every peer in their name.
+    hold(&mut bo, KeyCode::Space);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut().all(|app| {
+            let world = app.0.world_mut();
+            let mut balls = world.query::<&Cannonball>();
+            balls.iter(world).any(|ball| ball.fired_by == Some(bo_id))
+        })
+    });
+    update_until_within(&mut [&mut host, &mut bo, &mut cy], slow, |apps| {
+        apps.iter_mut()
+            .all(|app| hearts(app, |id| id == cy_id) == Some(2))
+    });
+
+    // They're still out: the round ends with the last one standing, and they're last.
+    set_hearts(&mut host, |id| id == cy_id, 1);
+    update_until_within(&mut [&mut host, &mut bo, &mut cy], slow, |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Results) && count::<Cannoneer>(app) == 0)
+    });
+    let world = cy.0.world_mut();
+    let result = world.query::<&MinigameResult>().single(world).unwrap();
+    let placed: Vec<PeerId> = result.placements.iter().map(|place| place.player).collect();
+    assert!(hosts(placed[0]));
+    assert_eq!(placed[1..], [cy_id, bo_id]);
+}
+
+#[derive(Resource, Default)]
+struct HeartsSeen(Vec<PeerId>);
+
+#[test]
+fn a_joiner_who_lost_a_heart_picks_one_up() {
+    let (mut host, mut client) = dodge_pair(DodgeRules {
+        heart_first_delay: Duration::from_millis(500),
+        ..quiet_rules()
+    });
+    for app in [&mut host, &mut client] {
+        app.0.init_resource::<HeartsSeen>();
+        app.0
+            .add_observer(|taken: On<HeartTaken>, mut seen: ResMut<HeartsSeen>| {
+                seen.0.push(taken.owner);
+            });
+    }
+    set_hearts(&mut host, joiners, 2);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        hearts(apps[1], joiners) == Some(2) && count::<HeartPickup>(apps[1]) == 1
+    });
+
+    // Put them on it.
+    let world = client.0.world_mut();
+    let heart = *world.query::<&HeartPickup>().single(world).unwrap();
+    assert_eq!(heart.taken_by, None);
+    for app in [&mut host, &mut client] {
+        let world = app.0.world_mut();
+        let mut dodgers = world.query::<(&Dodger, &mut DodgerState)>();
+        for (dodger, mut state) in dodgers.iter_mut(world) {
+            if joiners(dodger.owner) {
+                *state = DodgerState::standing_at(heart.spot);
+            }
+        }
+    }
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| hearts(app, joiners) == Some(3) && count::<HeartPickup>(app) == 0)
+    });
+    for app in [&host, &client] {
+        let seen = &app.0.world().resource::<HeartsSeen>().0;
+        assert_eq!(seen.len(), 1);
+        assert!(joiners(seen[0]));
+    }
 }
 
 #[test]

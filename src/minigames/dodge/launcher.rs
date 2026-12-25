@@ -1,6 +1,6 @@
 //! Host only: when cannons fire and bombs fall, and at whom. They come one at a time with a long
 //! warning at first, then more at once and faster. The first of each lot is always aimed at a
-//! player, so nobody is safe standing still.
+//! player, so nobody is safe standing still. Cannons with a [`Cannoneer`] leave it to them.
 
 use std::f32::consts::TAU;
 use std::time::Duration;
@@ -10,6 +10,7 @@ use lightyear::prelude::*;
 use rand::seq::{IndexedRandom, SliceRandom};
 use rand::{Rng, RngExt};
 
+use super::cannoneer::Cannoneer;
 use super::config::{
     ARENA_RADIUS, BALL_SPEED, BLAST_TIME, BOMBS, Barrage, CANNON_COUNT, CANNON_MIN_RANGE, CANNONS,
     HUB_RADIUS, HazardChoice, PLAYER_RADIUS, SOLO_FIRST_AFTER, STAGGER,
@@ -55,10 +56,15 @@ impl Launcher {
             next_bombs: hazards.bombs().then(|| first(BOMBS)),
         }
     }
+
+    /// How fast the round gets harder (see [`HazardChoice::pace`]).
+    pub(super) fn pace(&self) -> f32 {
+        self.pace
+    }
 }
 
 /// `range` blended from its start to its end as `difficulty` goes from 0 to 1.
-fn blend((easy, hard): (f32, f32), difficulty: f32) -> f32 {
+pub(super) fn blend((easy, hard): (f32, f32), difficulty: f32) -> f32 {
     easy.lerp(hard, difficulty)
 }
 
@@ -104,6 +110,7 @@ pub(super) fn launch(
     start: Single<&StartTick>,
     mut launcher: ResMut<Launcher>,
     dodgers: Query<&DodgerState>,
+    crews: Query<&Cannoneer>,
     mut commands: Commands,
 ) {
     let now = timeline.tick();
@@ -117,7 +124,9 @@ pub(super) fn launch(
     let players: Vec<Vec2> = dodgers.iter().map(|state| aim_point(*state)).collect();
 
     if due(&mut launcher.next_cannons, elapsed, CANNONS, pace) {
-        let mut cannons: Vec<u8> = (0..CANNON_COUNT).collect();
+        let mut cannons: Vec<u8> = (0..CANNON_COUNT)
+            .filter(|cannon| crews.iter().all(|crew| crew.cannon != *cannon))
+            .collect();
         for (index, target) in targets(&players, CANNONS, hard, &mut rng)
             .into_iter()
             .enumerate()
@@ -131,6 +140,7 @@ pub(super) fn launch(
                 direction: (target - cannon_position(cannon)).to_angle(),
                 speed: blend(BALL_SPEED, hard),
                 fires_at: in_ticks(blend(CANNONS.warning, hard) + STAGGER * index as f32),
+                fired_by: None,
             };
             debug!("Cannon {cannon} aims at {target}: {ball:?}");
             spawn_hazard(&mut commands, ball);
@@ -151,7 +161,8 @@ pub(super) fn launch(
     }
 }
 
-/// Host only: put `hazard` in play on every peer.
+/// Host only: put `hazard`, or anything else in the arena that needs nothing more, in play on every
+/// peer.
 pub fn spawn_hazard(commands: &mut Commands, hazard: impl Component) {
     commands.spawn((
         hazard,
@@ -201,6 +212,7 @@ fn pick_cannon(target: Vec2, cannons: &[u8], rng: &mut impl Rng) -> Option<u8> {
                 direction: lane.to_angle(),
                 speed: 1.0,
                 fires_at: Tick(0),
+                fired_by: None,
             };
             lane.length() >= CANNON_MIN_RANGE && lane.length() <= ball.lane().ends
         })

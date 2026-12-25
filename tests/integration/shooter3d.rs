@@ -1,6 +1,6 @@
 //! 3D Shooter integration tests: starting the arena, player spawning/replication, walking,
-//! jumping, look angles, firing, damage, knockouts, respawning, spawn shield, settings, winning
-//! by knockouts, ending on time, watching, and abandoning.
+//! jumping, look angles, firing, weapon pickups, damage, knockouts, respawning, spawn shield,
+//! settings, winning by knockouts, ending on time, watching, and abandoning.
 
 use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
@@ -17,6 +17,7 @@ use smocka::minigames::shooter3d::body::{
     body_center_from_feet, normalize_angle,
 };
 use smocka::minigames::shooter3d::config::MAX_HEALTH;
+use smocka::minigames::shooter3d::pickups::{HeldWeapon, Stock, WeaponPad};
 use smocka::minigames::shooter3d::round::{RoundClock, Scoreboard, Shooter3dRules};
 use smocka::minigames::shooter3d::shots::{LocalHitConfirmed, PaintBall};
 use smocka::minigames::shooter3d::spectate::Watched;
@@ -26,6 +27,7 @@ use smocka::minigames::shooter3d::team::{
 use smocka::minigames::shooter3d::{
     ARENA_SETTING, KNOCKOUTS_TO_WIN_SETTING, LookAngles, MODE_SETTING, PHASE, TIME_LIMIT_SETTING,
 };
+use smocka::minigames::shootout::pickups::BuffKind;
 use smocka::session::{ReturnToLobby, SessionPhase};
 
 use crate::common::{TestApp, connected_pair, update_for, update_until};
@@ -457,6 +459,87 @@ fn joiner_shooting_the_host_knocks_it_out_and_it_respawns_with_shield() {
     }
 }
 
+/// The weapon that the player `is_owner` picks has, as `app` sees it.
+fn weapon_of(app: &mut TestApp, is_owner: impl Fn(PeerId) -> bool) -> Option<BuffKind> {
+    app.0
+        .world_mut()
+        .query::<(&Shooter, &HeldWeapon)>()
+        .iter(app.0.world())
+        .find(|(shooter, _)| is_owner(shooter.owner))
+        .and_then(|(_, held)| held.0)
+        .map(|weapon| weapon.kind)
+}
+
+fn pads(app: &mut TestApp) -> Vec<WeaponPad> {
+    let world = app.0.world_mut();
+    world.query::<&WeaponPad>().iter(world).copied().collect()
+}
+
+#[test]
+fn a_joiner_takes_a_weapon_off_its_pad_and_fires_three_balls_at_once() {
+    let (mut host, mut client) = shooter3d_pair_with(Shooter3dRules {
+        countdown: Duration::ZERO,
+        weapon_first_delay: Duration::ZERO,
+        ..default()
+    });
+    // Both peers see every pad get its first weapon.
+    let stocked = |pad: &WeaponPad| matches!(pad.stock, Stock::Ready(_));
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            let pads = pads(app);
+            pads.len() == COURTYARD.weapon_pads.len() && pads.iter().all(stocked)
+        })
+    });
+
+    let spot = COURTYARD.weapon_pads[0];
+    let world = host.0.world_mut();
+    for mut pad in world.query::<&mut WeaponPad>().iter_mut(world) {
+        pad.stock = Stock::Ready(BuffKind::Spread);
+    }
+    for app in [&mut host, &mut client] {
+        let world = app.0.world_mut();
+        for (shooter, mut at) in world.query::<(&Shooter, &mut Position)>().iter_mut(world) {
+            if joiners(shooter.owner) {
+                at.0 = body_center_from_feet(spot);
+            }
+        }
+    }
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            weapon_of(app, joiners) == Some(BuffKind::Spread)
+                && pads(app)
+                    .iter()
+                    .any(|pad| pad.position == spot && !stocked(pad))
+        })
+    });
+    assert_eq!(weapon_of(&mut host, hosts), None);
+
+    // The first shot is three balls, both the joiner's own and the host's, which count.
+    hold_mouse(&mut client, MouseButton::Left);
+    let mut first_shot = [0; 2];
+    update_until(&mut [&mut host, &mut client], |apps| {
+        for (app, balls) in apps.iter_mut().zip(&mut first_shot) {
+            if *balls == 0 {
+                *balls = paint_ball_shooters(app).len();
+            }
+        }
+        first_shot.iter().all(|balls| *balls > 0)
+    });
+    release_mouse(&mut client, MouseButton::Left);
+    assert_eq!(first_shot, [3, 3]);
+
+    // Knocked out, they lose it.
+    let world = host.0.world_mut();
+    for (shooter, mut health) in world.query::<(&Shooter, &mut Health)>().iter_mut(world) {
+        if joiners(shooter.owner) {
+            health.remaining = 0;
+        }
+    }
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| weapon_of(app, joiners).is_none())
+    });
+}
+
 #[test]
 fn round_played_to_knockouts_to_win_ends_with_the_right_winner() {
     let (mut host, mut client) = shooter3d_pair_with(Shooter3dRules {
@@ -464,7 +547,7 @@ fn round_played_to_knockouts_to_win_ends_with_the_right_winner() {
         respawn_delay: Duration::from_millis(120),
         spawn_shield: Duration::ZERO,
         knockouts_to_win_override: Some(2),
-        time_limit_override: None,
+        ..default()
     });
 
     // First knockout.
@@ -702,7 +785,7 @@ fn shooter3d_team_trio() -> (TestApp, TestApp, TestApp, PeerId, PeerId, PeerId) 
         respawn_delay: Duration::from_millis(80),
         spawn_shield: Duration::ZERO,
         knockouts_to_win_override: Some(2),
-        time_limit_override: None,
+        ..default()
     });
     update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
         apps[0].players() == 3

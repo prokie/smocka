@@ -1,10 +1,11 @@
 //! 3D Shooter: a first-person free-for-all or team paint-ball arena with raised platforms, ramps
-//! and cover.
+//! and cover, and better guns to fight over.
 
 pub mod arena;
 pub mod body;
 pub mod config;
 pub mod movement;
+pub mod pickups;
 pub mod round;
 pub mod shooter_input;
 pub mod shots;
@@ -126,11 +127,13 @@ pub fn thumbnail(settings: &SettingValues) -> &'static str {
 pub enum Shooter3dSystems {
     /// Walk, jump and slide players from this tick's input.
     Move,
+    /// Stock the weapon pads, and hand their weapons to whoever stands on them.
+    Pickups,
     /// Spawn paint balls for players firing this tick.
     Fire,
     /// Step paint balls and resolve wall and player hits.
     MoveBalls,
-    /// Respawn knocked-out players once their delay is up.
+    /// Take knocked-out players' weapons, and respawn them once their delay is up.
     Respawn,
     /// End the round on target knockouts, clock expiry, or abandonment.
     Finish,
@@ -150,6 +153,7 @@ impl Plugin for Shooter3dPlugin {
             shooter_input::ShooterInputPlugin,
             movement::MovementPlugin,
             shots::ShotsPlugin,
+            pickups::PickupsPlugin,
             round::RoundPlugin,
             spectate::SpectatePlugin,
         ));
@@ -157,6 +161,7 @@ impl Plugin for Shooter3dPlugin {
             FixedUpdate,
             (
                 Shooter3dSystems::Move,
+                Shooter3dSystems::Pickups,
                 Shooter3dSystems::Fire,
                 Shooter3dSystems::MoveBalls,
                 Shooter3dSystems::Respawn,
@@ -167,7 +172,12 @@ impl Plugin for Shooter3dPlugin {
         );
         app.configure_sets(
             FixedUpdate,
-            (Shooter3dSystems::Move, Shooter3dSystems::Fire).distributive_run_if(has_started),
+            (
+                Shooter3dSystems::Move,
+                Shooter3dSystems::Pickups,
+                Shooter3dSystems::Fire,
+            )
+                .distributive_run_if(has_started),
         );
     }
 }

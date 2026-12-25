@@ -51,11 +51,31 @@ pub enum BuffKind {
     RapidFire,
 }
 
+impl BuffKind {
+    /// Every weapon buff, for random selection.
+    pub const ALL: [Self; 2] = [Self::Spread, Self::RapidFire];
+
+    /// What players and logs call it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Spread => "Triple shot",
+            Self::RapidFire => "Rapid fire",
+        }
+    }
+}
+
 /// An active timed buff and the tick it expires on (exclusive).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ActiveBuff {
     pub kind: BuffKind,
     pub until: Tick,
+}
+
+impl ActiveBuff {
+    /// The buff on `tick`, or `None` if it has expired by then.
+    pub fn on(self, tick: Tick) -> Option<BuffKind> {
+        (tick < self.until).then_some(self.kind)
+    }
 }
 
 /// Replicated on every gunner: whichever timed buff it currently holds, if any.
@@ -65,9 +85,7 @@ pub struct GunnerBuff(pub Option<ActiveBuff>);
 impl GunnerBuff {
     /// The buff active on `tick`, or `None` if no buff is held or it has expired.
     pub fn active(self, tick: Tick) -> Option<BuffKind> {
-        self.0
-            .filter(|buff| tick < buff.until)
-            .map(|buff| buff.kind)
+        self.0.and_then(|buff| buff.on(tick))
     }
 
     /// Grant `kind` starting on `tick` for [`BUFF_DURATION_TICKS`].

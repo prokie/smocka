@@ -114,7 +114,7 @@ impl PartyStats {
         }
     }
 
-    /// Record a pickup or power-up grabbed in Shootout or Curve Fever.
+    /// Record a pickup or power-up grabbed in any minigame that has them.
     pub fn record_pickup(&mut self, player: PeerId) {
         self.entry(player).pickups_collected += 1;
     }
@@ -206,7 +206,7 @@ impl PartyStats {
             candidates.push(award("Paint Slinger", format!("{kos} knockouts"), player));
         }
 
-        // 6. Power Hungry: most Shootout pickups grabbed (at least 2).
+        // 6. Power Hungry: most pickups grabbed (at least 2).
         if let Some((player, count)) = best_by(&sorted, |p| stats_of(p).pickups_collected, 2) {
             candidates.push(award("Power Hungry", format!("{count} pickups"), player));
         }

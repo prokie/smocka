@@ -10,18 +10,20 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
+use super::cannoneer::Cannoneer;
 use super::dodger::Dodger;
 use crate::controls::{actions, fired};
 use crate::minigames::mark_controlled;
 
-/// What a player is doing with their dodger this tick.
+/// What a player is doing with their dodger this tick, or with their cannon once they're out (see
+/// [`cannoneer`](super::cannoneer)).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub struct DodgeInput {
     /// Which way to run: `1` right, `-1` left, `0` neither.
     pub run_x: i8,
     /// `1` up the screen (away from the camera), `-1` down, `0` neither.
     pub run_y: i8,
-    /// Whether the Jump control is held.
+    /// Whether the Jump control is held. It fires cannons.
     pub jump: bool,
 }
 
@@ -67,6 +69,7 @@ impl Plugin for DodgeInputPlugin {
             >,
         );
         app.add_observer(mark_controlled::<Dodger, DodgeInput>);
+        app.add_observer(mark_controlled::<Cannoneer, DodgeInput>);
     }
 }
 
@@ -76,15 +79,19 @@ fn buffer_dodge_input(
     left: Single<&TriggerState, With<Action<actions::Left>>>,
     right: Single<&TriggerState, With<Action<actions::Right>>>,
     jump: Single<&TriggerState, With<Action<actions::Jump>>>,
-    mut dodger: Single<&mut ActionState<DodgeInput>, With<InputMarker<DodgeInput>>>,
+    mut own: Query<&mut ActionState<DodgeInput>, With<InputMarker<DodgeInput>>>,
 ) {
-    dodger.0 = DodgeInput::from_actions(
+    let input = DodgeInput::from_actions(
         fired(&up),
         fired(&down),
         fired(&left),
         fired(&right),
         fired(&jump),
     );
+    // A dodger or a cannon, and for a moment both as one makes way for the other.
+    for mut state in &mut own {
+        state.0 = input;
+    }
 }
 
 #[cfg(test)]

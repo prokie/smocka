@@ -183,6 +183,24 @@ pub const CANNONS: Barrage = Barrage {
 /// How fast cannonballs fly, at the start of a round and at its hardest.
 pub const BALL_SPEED: (f32, f32) = (8.0, 12.5);
 
+/// How fast a knocked-out player's mark moves over the floor: faster than those it's for.
+pub const MARK_SPEED: f32 = 9.0;
+/// How long a knocked-out player's cannon takes to load after each shot.
+pub const CREW_RELOAD: Duration = Duration::from_millis(3500);
+/// How long after going out they can fire for the first time: enough to see where they are.
+pub const CREW_FIRST_SHOT_AFTER: Duration = Duration::from_millis(1500);
+
+/// How long into a round the first heart to pick up may come, and how long after its time is up the
+/// next may.
+pub const HEART_FIRST_DELAY: Duration = Duration::from_secs(20);
+pub const HEART_INTERVAL: Duration = Duration::from_secs(12);
+/// How long a heart is there to pick up.
+pub const HEART_LASTS: Duration = Duration::from_secs(8);
+/// Radius of a heart to pick up.
+pub const HEART_RADIUS: f32 = 0.4;
+/// Feet above this pass over a heart.
+pub const HEART_REACH_HEIGHT: f32 = 1.0;
+
 /// How the bombs fall.
 pub const BOMBS: Barrage = Barrage {
     first_after: 15.0,

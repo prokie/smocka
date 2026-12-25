@@ -57,6 +57,27 @@ pub const PAINT_BALL_MAX_TICKS: u16 = 384;
 /// Forward offset from the eye along the aim ray where a paint ball spawns when unobstructed.
 pub const MUZZLE_FORWARD_OFFSET: f32 = 0.45;
 
+/// Radius of a weapon pad (metres). Anyone touching it from above has its weapon.
+pub const WEAPON_PAD_RADIUS: f32 = 0.7;
+/// How far above or below a weapon pad a player's feet can be to reach it (metres): enough to hop
+/// over it, but not to take it from under the bridge.
+pub const WEAPON_REACH_HEIGHT: f32 = 1.2;
+/// How long a weapon from a pad lasts.
+pub const WEAPON_DURATION: Duration = Duration::from_secs(10);
+/// How long into a round the first weapons turn up, and how long after one is taken the next does.
+/// Longer than [`WEAPON_DURATION`], so nobody holds a pad and always has a weapon.
+pub const WEAPON_FIRST_DELAY: Duration = Duration::from_secs(5);
+pub const WEAPON_RESTOCK_DELAY: Duration = Duration::from_secs(14);
+/// Fixed ticks between consecutive shots with [`BuffKind::RapidFire`].
+///
+/// [`BuffKind::RapidFire`]: crate::minigames::shootout::pickups::BuffKind::RapidFire
+pub const RAPID_FIRE_COOLDOWN_TICKS: u32 = FIRE_COOLDOWN_TICKS / 2;
+/// How far to either side the outer two of [`BuffKind::Spread`]'s three paint balls fly (radians).
+/// All three hit someone within about 7 m, and only one beyond.
+///
+/// [`BuffKind::Spread`]: crate::minigames::shootout::pickups::BuffKind::Spread
+pub const SPREAD_ANGLE: f32 = 4.0_f32.to_radians();
+
 /// How long a knocked-out player waits before respawning.
 pub const RESPAWN_DELAY: Duration = Duration::from_secs(2);
 /// How long a freshly respawned player is protected from incoming paint-ball damage.
@@ -73,3 +94,5 @@ pub const MIN_TIME_LIMIT_MINUTES: u32 = 2;
 pub const MAX_TIME_LIMIT_MINUTES: u32 = 5;
 /// Lobby picker labels for each time-limit value (`2..=5`).
 pub const TIME_LIMIT_LABELS: [&str; 4] = ["2 min", "3 min", "4 min", "5 min"];
+
+const _: () = assert!(WEAPON_RESTOCK_DELAY.as_millis() > WEAPON_DURATION.as_millis());

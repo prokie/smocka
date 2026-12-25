@@ -11,10 +11,14 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::Face;
 use bevy::world_serialization::WorldAssetRoot;
-use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
+use lightyear::prelude::{Client, Connected, DisableReplicateHierarchy, LocalId, LocalTimeline};
 
-use super::gun::{Muzzle, PAINT_GUN_GLB_PATH, gun_model, muzzle, view_gun_material};
+use super::gun::{
+    Muzzle, PAINT_GUN_GLB_PATH, WeaponParts, gun_model, held_gun_model, muzzle, view_gun_material,
+    weapon_parts_model,
+};
 use super::paint::{flash_size, glowing_paint};
+use super::weapons::glowing_weapon;
 use crate::avatars::AVATARS;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
@@ -23,8 +27,10 @@ use crate::minigames::model::{Model, Rounded, surface};
 use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::body::{Health, Shooter, ShooterState, SpawnShield};
 use crate::minigames::shooter3d::config::{PLAYER_HEIGHT, WALK_SPEED};
+use crate::minigames::shooter3d::pickups::HeldWeapon;
 use crate::minigames::shooter3d::shots::PaintBall;
 use crate::minigames::shooter3d::spectate::Watched;
+use crate::minigames::shootout::pickups::BuffKind;
 use crate::players::{PLAYER_COLORS, local_peer_id};
 
 /// The dark line around characters, like the one around the avatars, and how wide it is (metres).
@@ -32,6 +38,9 @@ const OUTLINE: Color = Color::srgb(0.11, 0.12, 0.16);
 const OUTLINE_WIDTH: f32 = 0.014;
 /// The line around spawn-shielded characters instead. Bright enough to glow.
 const SHIELD: LinearRgba = LinearRgba::rgb(0.6, 3.4, 4.6);
+
+/// The stripes and paint of guns on weapon pads.
+const PAD_GUN: Color = Color::srgb(0.93, 0.94, 0.96);
 
 /// A little brighter than white, to stay white in the shade.
 const EYE_WHITE: LinearRgba = LinearRgba::rgb(1.35, 1.35, 1.38);
@@ -394,9 +403,9 @@ fn foot_model(color: Color) -> Model {
 }
 
 /// A mesh, and the outline around it.
-struct Outlined {
-    mesh: Handle<Mesh>,
-    outline: Handle<Mesh>,
+pub(super) struct Outlined {
+    pub(super) mesh: Handle<Mesh>,
+    pub(super) outline: Handle<Mesh>,
 }
 
 impl Outlined {
@@ -421,10 +430,27 @@ pub(super) struct CharacterLook {
     pub(super) view_gun: Handle<StandardMaterial>,
     pub(super) flash: Handle<Mesh>,
     pub(super) flash_materials: Vec<Handle<StandardMaterial>>,
+    /// The gun on a weapon pad, which is nobody's yet.
+    pub(super) pad_gun: Outlined,
+    /// What each weapon adds to a gun, in the order of [`BuffKind::ALL`].
+    weapon_parts: [Outlined; BuffKind::ALL.len()],
     /// White, for the models to colour.
-    skin: Handle<StandardMaterial>,
+    pub(super) skin: Handle<StandardMaterial>,
     outline: Handle<StandardMaterial>,
     shield: Handle<StandardMaterial>,
+    /// The line around whoever has each weapon, in the order of [`BuffKind::ALL`].
+    weapon_lines: [Handle<StandardMaterial>; BuffKind::ALL.len()],
+}
+
+impl CharacterLook {
+    pub(super) fn weapon_parts(&self, weapon: BuffKind) -> &Outlined {
+        &self.weapon_parts[weapon as usize]
+    }
+
+    /// Draws the outline of something as bright as `weapon`.
+    pub(super) fn weapon_line(&self, weapon: BuffKind) -> &Handle<StandardMaterial> {
+        &self.weapon_lines[weapon as usize]
+    }
 }
 
 /// Build every player's body and gun.
@@ -441,8 +467,10 @@ pub(super) fn prepare_characters(
         let figure = build(Tones::new(color));
         feet.push((!figure.floats).then(|| Outlined::new(foot_model(color), &mut meshes)));
         bodies.push(Outlined::new(figure.model, &mut meshes));
-        held_guns.push(Outlined::new(gun_model(color), &mut meshes));
+        held_guns.push(Outlined::new(held_gun_model(color), &mut meshes));
     }
+    let weapon_parts =
+        BuffKind::ALL.map(|weapon| Outlined::new(weapon_parts_model(weapon), &mut meshes));
     // Only the back of an outline is drawn, so it shows around what's inside it.
     let mut line = |color: LinearRgba| {
         materials.add(StandardMaterial {
@@ -453,6 +481,7 @@ pub(super) fn prepare_characters(
         })
     };
     let (outline, shield) = (line(OUTLINE.into()), line(SHIELD));
+    let weapon_lines = BuffKind::ALL.map(|weapon| line(glowing_weapon(weapon).into()));
     commands.insert_resource(CharacterLook {
         bodies,
         feet,
@@ -463,12 +492,15 @@ pub(super) fn prepare_characters(
         flash_materials: PLAYER_COLORS
             .map(|color| effects.glowing(&mut materials, glowing_paint(color)))
             .into(),
+        pad_gun: Outlined::new(gun_model(PAD_GUN), &mut meshes),
+        weapon_parts,
         skin: materials.add(StandardMaterial {
             perceptual_roughness: 0.45,
             ..default()
         }),
         outline,
         shield,
+        weapon_lines,
     });
 }
 
@@ -503,7 +535,7 @@ impl Plugin for CharactersPlugin {
             (
                 attach_characters,
                 hide_characters,
-                show_shields,
+                light_outlines,
                 (move_characters, flash_held_guns).chain().run_if(unfrozen),
             )
                 .chain()
@@ -542,6 +574,8 @@ fn attach_characters(
         let feet = look.feet[color]
             .as_ref()
             .map(|foot| [-1.0, 1.0].map(|side| part(foot, foot_at(side), figure)));
+        // Every peer builds its own: the host sends none of it.
+        commands.entity(figure).insert(DisableReplicateHierarchy);
         let arms = commands
             .spawn((
                 Transform::from_translation(SHOULDERS),
@@ -549,33 +583,37 @@ fn attach_characters(
                 ChildOf(figure),
             ))
             .id();
-        if let Some(scene) = &gun_glb {
+        let held = Transform::from_translation(HELD).with_scale(Vec3::splat(HELD_SCALE));
+        let gun = if let Some(scene) = &gun_glb {
             commands
                 .spawn((
                     WorldAssetRoot(scene.clone()),
                     TeamColorTint::new(PLAYER_COLORS[color]),
-                    Transform::from_translation(HELD).with_scale(Vec3::splat(HELD_SCALE)),
                     Visibility::default(),
+                    held,
                     ChildOf(arms),
                 ))
-                .with_child(muzzle(Some(shooter.owner), &look, shooter.color));
+                .id()
         } else {
-            let gun = spawn_part(
-                &mut commands,
-                &look,
-                &look.held_guns[color],
-                entity,
-                HELD,
-                figure,
-            );
-            commands
-                .entity(gun)
-                .insert((
-                    ChildOf(arms),
-                    Transform::from_translation(HELD).with_scale(Vec3::splat(HELD_SCALE)),
-                ))
-                .with_child(muzzle(Some(shooter.owner), &look, shooter.color));
+            let gun = &look.held_guns[color];
+            let gun = spawn_part(&mut commands, &look, gun, entity, HELD, arms);
+            commands.entity(gun).insert(held);
+            gun
+        };
+        for weapon in BuffKind::ALL {
+            let parts = look.weapon_parts(weapon);
+            let parts = spawn_part(&mut commands, &look, parts, entity, Vec3::ZERO, gun);
+            commands.entity(parts).insert((
+                WeaponParts {
+                    owner: Some(shooter.owner),
+                    weapon,
+                },
+                Visibility::Hidden,
+            ));
         }
+        commands
+            .entity(gun)
+            .with_child(muzzle(Some(shooter.owner), &look, shooter.color));
         commands.entity(entity).insert((
             Character {
                 figure,
@@ -629,23 +667,26 @@ fn hide_characters(
     }
 }
 
-/// Light up the outline of spawn-shielded opponents, so everyone can see they can't be hurt yet.
-fn show_shields(
+/// Light up the outline of opponents to look out for: those with a weapon from a pad in its colour,
+/// and spawn-shielded ones, who can't be hurt yet.
+fn light_outlines(
     timeline: Res<LocalTimeline>,
     look: Res<CharacterLook>,
-    characters: Query<&SpawnShield>,
+    characters: Query<(&SpawnShield, &HeldWeapon)>,
     mut outlines: Query<(&Outline, &mut MeshMaterial3d<StandardMaterial>)>,
 ) {
     let tick = timeline.tick();
     for (outline, mut material) in &mut outlines {
-        let shielded = characters
-            .get(outline.character)
-            .is_ok_and(|shield| shield.active(tick));
-        material.set_if_neq(MeshMaterial3d(if shielded {
-            look.shield.clone()
-        } else {
-            look.outline.clone()
-        }));
+        let line = match characters.get(outline.character) {
+            Ok((shield, _)) if shield.active(tick) => &look.shield,
+            Ok((_, held)) => held
+                .on(tick)
+                .map_or(&look.outline, |weapon| look.weapon_line(weapon)),
+            Err(_) => &look.outline,
+        };
+        if material.0 != *line {
+            material.0 = line.clone();
+        }
     }
 }
 
@@ -793,19 +834,21 @@ fn flash_held_guns(
 mod tests {
     use avian3d::prelude::{Position, Rotation};
     use bevy::prelude::*;
-    use lightyear::prelude::PeerId;
+    use lightyear::prelude::{LocalTimeline, PeerId, Tick};
 
     use super::{
-        Character, FIGURES, Figure, Motion, Tones, attach_characters, foot_at, foot_model,
-        hide_characters, prepare_characters,
+        Character, CharacterLook, FIGURES, Figure, Motion, Outline, Tones, attach_characters,
+        foot_at, foot_model, hide_characters, light_outlines, prepare_characters,
     };
     use crate::avatars::AVATARS;
     use crate::minigames::effect_materials::EffectMaterials;
-    use crate::minigames::shooter3d::body::{Health, Shooter};
+    use crate::minigames::shooter3d::body::{Health, Shooter, SpawnShield};
     use crate::minigames::shooter3d::config::{
         PAINT_BALL_RADIUS, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS, WALK_SPEED,
     };
+    use crate::minigames::shooter3d::pickups::HeldWeapon;
     use crate::minigames::shooter3d::spectate::Watched;
+    use crate::minigames::shootout::pickups::{ActiveBuff, BuffKind};
     use crate::players::PLAYER_COLORS;
 
     /// How far `point`, measured from a player's feet, is outside the capsule that shots hit.
@@ -957,6 +1000,39 @@ mod tests {
             let hidden = *world.get::<Visibility>(player).unwrap() == Visibility::Hidden;
             assert_eq!(hidden, color == 2 || color == 3);
         }
+    }
+
+    #[test]
+    fn armed_and_shielded_opponents_light_up() {
+        let mut world = World::new();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<StandardMaterial>>();
+        world.init_resource::<EffectMaterials>();
+        world.init_resource::<LocalTimeline>();
+        world.run_system_cached(prepare_characters).unwrap();
+        let until = Tick(0) + 10;
+        let kind = BuffKind::RapidFire;
+        let held = HeldWeapon(Some(ActiveBuff { kind, until }));
+        let armed = world.spawn((SpawnShield::default(), held)).id();
+        let shielded = world.spawn((SpawnShield(Some(until)), held)).id();
+        let neither = world
+            .spawn((SpawnShield::default(), HeldWeapon::default()))
+            .id();
+        let mut outline = |character| {
+            let line = MeshMaterial3d::<StandardMaterial>::default();
+            world.spawn((Outline { character }, line)).id()
+        };
+        let [armed, shielded, neither] = [armed, shielded, neither].map(&mut outline);
+        world.run_system_cached(light_outlines).unwrap();
+
+        let look = world.resource::<CharacterLook>();
+        let line = |outline: Entity| {
+            let material = world.get::<MeshMaterial3d<StandardMaterial>>(outline);
+            &material.unwrap().0
+        };
+        assert_eq!(line(armed), look.weapon_line(kind));
+        assert_eq!(line(shielded), &look.shield);
+        assert_eq!(line(neither), &look.outline);
     }
 
     #[test]

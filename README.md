@@ -58,10 +58,12 @@ Melee also share mouse/gamepad look sensitivity and *Invert Y* there.
   curve still alive. The host picks speed, power-ups and rounds.
 - **3D Shooter:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
   `Space` / gamepad `A` jump, left click / right trigger fire. First-person paint-ball across four
-  arenas.
+  arenas. Weapon pads in the spots worth fighting over give a triple shot or rapid fire for 10
+  seconds.
 - **Dodge:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump. Jump over
-  laser arms and cannonballs and escape marked danger lanes and circles before they hit. The host
-  picks hearts and which hazards appear.
+  laser arms and cannonballs and escape marked danger lanes and circles before they hit. Lost a
+  heart? Now and then one to pick up appears where it's hard to get. Knocked out, you take over a
+  cannon: the run controls aim it and jump fires. The host picks hearts and which hazards appear.
 - **Skiing:** `A` / `D` / `←` / `→` / left stick turn, `W` / `↑` / right trigger tuck (faster,
   turns wider), `S` / `↓` / left trigger brake, `Space` / gamepad `A` jump. Gates and ramps boost
   you, deep snow slows you down, logs can be jumped, and an optional avalanche chases you down a
@@ -165,12 +167,12 @@ used by Shootout).
 - **3D Shooter:** arenas in `src/minigames/shooter3d/arena.rs` use seamless white/grey textures
   (`floor.png`, `wall.png`, `crate.png`, `plate.png`, `chevrons.png`, `stripes.png`; `wall.png`
   tiles horizontally only), tinted per arena in `src/minigames/shooter3d/visuals/scenery.rs`.
-  Characters (`characters.rs`), paint gun (`gun.rs`) and backdrop (`backdrop.rs`) are built in
-  code.
+  Characters (`characters.rs`), paint gun (`gun.rs`), weapon pads (`weapons.rs`) and backdrop
+  (`backdrop.rs`) are built in code.
 - **Dodge, Skiing and Sumo:** arenas are built in code (`src/minigames/dodge/visuals.rs`,
   `skiing/visuals/`, `sumo/visuals.rs`); characters, hazards and slope props use Blender `.glb`
-  models with procedural mesh fallback. Dodge uses `dodge/heart.png` (white) for the HUD; Skiing and
-  Sumo only use their thumbnails.
+  models with procedural mesh fallback. Dodge uses `dodge/heart.png` (white) for the HUD
+  and the hearts to pick up; Skiing and Sumo only use their thumbnails.
 - **Medieval Melee:** arenas are built in code; knights, weapons, shields and arena props use Blender
   `.glb` models with procedural mesh fallback (banners are left out without theirs).
 

@@ -9,10 +9,12 @@ use lightyear::prelude::input::native::InputMarker;
 use rand::RngExt;
 
 use super::hazard_visuals::{BallBurst, BombExploded, CannonFired};
+use super::hud::HEART_COLOR;
 use crate::minigames::dodge::PHASE;
 use crate::minigames::dodge::config::{BLAST_RADIUS, GRAVITY, PLAYER_HEIGHT};
 use crate::minigames::dodge::dodge_input::DodgeInput;
-use crate::minigames::dodge::dodger::{DodgerHurt, DodgerKnockedOut};
+use crate::minigames::dodge::dodger::{DodgerHurt, DodgerKnockedOut, on_floor};
+use crate::minigames::dodge::heart_pickups::HeartTaken;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
@@ -72,6 +74,7 @@ impl Plugin for EffectsPlugin {
         app.add_observer(show_ball_burst);
         app.add_observer(show_hit);
         app.add_observer(show_knockout);
+        app.add_observer(show_heart_taken);
         app.add_systems(
             Update,
             (animate_puffs, animate_bits)
@@ -186,6 +189,12 @@ fn show_knockout(out: On<DodgerKnockedOut>, mut effects: Effects, mut impact: Re
     effects.puff(middle, color.with_alpha(0.8), (0.6, 1.7), 0.4);
     effects.bits(middle, color, BITS);
     impact.knockout(SHAKE_ON_KNOCKOUT);
+}
+
+fn show_heart_taken(taken: On<HeartTaken>, mut effects: Effects) {
+    let middle = on_floor(taken.spot) + Vec3::Y * PLAYER_HEIGHT * 0.5;
+    let flash = brighter(HEART_COLOR.with_alpha(0.7), HIT_GLOW);
+    effects.puff(middle, flash, (0.4, 1.3), 0.35);
 }
 
 fn animate_puffs(

@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use super::arena::ArenaId;
 use super::body::{Health, RespawnAt, Shooter, ShooterKnockedOut};
-use super::config::{RESPAWN_DELAY, SPAWN_SHIELD_DURATION};
+use super::config::{
+    RESPAWN_DELAY, SPAWN_SHIELD_DURATION, WEAPON_FIRST_DELAY, WEAPON_RESTOCK_DELAY,
+};
 use super::team::{PlayerShooter3dTeam, Shooter3dMode, Team, TeamPick, assign_teams};
 use super::{
     ARENA_SETTING, KNOCKOUTS_TO_WIN_SETTING, MODE_SETTING, PHASE, Shooter3dSystems,
@@ -33,6 +35,10 @@ pub struct Shooter3dRules {
     pub respawn_delay: Duration,
     /// How long a freshly respawned player is shielded from damage.
     pub spawn_shield: Duration,
+    /// How long after the start the first weapons turn up.
+    pub weapon_first_delay: Duration,
+    /// How long after a weapon is taken the next one turns up in its place.
+    pub weapon_restock_delay: Duration,
     /// When set, overrides [`KNOCKOUTS_TO_WIN_SETTING`].
     pub knockouts_to_win_override: Option<u32>,
     /// When set, overrides [`TIME_LIMIT_SETTING`].
@@ -45,6 +51,8 @@ impl Default for Shooter3dRules {
             countdown: START_COUNTDOWN,
             respawn_delay: RESPAWN_DELAY,
             spawn_shield: SPAWN_SHIELD_DURATION,
+            weapon_first_delay: WEAPON_FIRST_DELAY,
+            weapon_restock_delay: WEAPON_RESTOCK_DELAY,
             knockouts_to_win_override: None,
             time_limit_override: None,
         }

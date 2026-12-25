@@ -6,6 +6,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
+use super::cannoneer::Cannoneer;
 use super::config::SAFE_AFTER_HIT;
 use super::dodger::{Dodger, DodgerState, Hearts};
 use super::hazards::{Bomb, Cannonball, Lasers, seconds_since};
@@ -38,32 +39,56 @@ struct Hazards<'w, 's> {
     lasers: Query<'w, 's, &'static Lasers>,
     balls: Query<'w, 's, &'static Cannonball>,
     bombs: Query<'w, 's, &'static Bomb>,
+    crews: Query<'w, 's, &'static Cannoneer>,
+}
+
+/// What hit a dodger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hazard {
+    Laser,
+    /// With the player who fired it, if any.
+    Cannonball(Option<PeerId>),
+    Bomb,
 }
 
 impl Hazards<'_, '_> {
-    /// What hits a dodger with its feet at `feet` now, if anything: its name, and the velocity it
-    /// throws the dodger at.
-    fn hit(&self, feet: Vec3) -> Option<(&'static str, Vec3)> {
+    /// What hits a dodger with its feet at `feet` now, if anything, and the velocity it throws the
+    /// dodger at.
+    fn hit(&self, feet: Vec3) -> Option<(Hazard, Vec3)> {
         let since = |tick: Tick| seconds_since(tick, self.timeline.tick(), self.fixed.timestep());
         let laser = || {
             self.lasers
                 .iter()
                 .find_map(|lasers| lasers.hit(since(self.start.0), feet))
-                .map(|thrown| ("a laser", thrown))
+                .map(|thrown| (Hazard::Laser, thrown))
         };
         let ball = || {
-            self.balls
-                .iter()
-                .find_map(|ball| ball.hit(since(ball.fires_at), feet))
-                .map(|thrown| ("a cannonball", thrown))
+            self.balls.iter().find_map(|ball| {
+                let thrown = ball.hit(since(ball.fires_at), feet)?;
+                Some((Hazard::Cannonball(ball.fired_by), thrown))
+            })
         };
         let bomb = || {
             self.bombs
                 .iter()
                 .find_map(|bomb| bomb.hit(since(bomb.lands_at), feet))
-                .map(|thrown| ("a bomb", thrown))
+                .map(|thrown| (Hazard::Bomb, thrown))
         };
         laser().or_else(ball).or_else(bomb)
+    }
+
+    /// What logs call `hazard`, with who is behind it.
+    fn describe(&self, hazard: Hazard) -> String {
+        match hazard {
+            Hazard::Laser => "a laser".into(),
+            Hazard::Cannonball(None) => "a cannonball".into(),
+            Hazard::Cannonball(Some(owner)) => {
+                let crew = self.crews.iter().find(|crew| crew.owner == owner);
+                let name = crew.map_or("someone gone", |crew| crew.name.as_str());
+                format!("a cannonball from {name} ({owner:?})")
+            }
+            Hazard::Bomb => "a bomb".into(),
+        }
     }
 }
 
@@ -105,6 +130,7 @@ fn take_hits(
         let Some(director) = director.as_deref_mut() else {
             continue;
         };
+        let hazard = hazards.describe(hazard);
         debug!(
             "{} ({:?}) hit by {hazard}: {} of {} hearts left",
             dodger.name, dodger.owner, hearts.left, hearts.max
@@ -117,7 +143,7 @@ fn take_hits(
                 "{} ({:?}) knocked out by {hazard} on tick {}",
                 dodger.name, dodger.owner, tick.0
             );
-            director.record_knockout(dodger.clone(), tick);
+            director.record_knockout(dodger.clone(), tick, state.ground());
             commands.entity(entity).despawn();
         }
     }

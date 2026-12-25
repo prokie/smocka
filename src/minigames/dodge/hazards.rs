@@ -134,6 +134,9 @@ pub struct Cannonball {
     pub direction: f32,
     pub speed: f32,
     pub fires_at: Tick,
+    /// The knocked-out player who fired it (see [`Cannoneer`](super::cannoneer::Cannoneer)).
+    /// `None` if the cannon fires by itself.
+    pub fired_by: Option<PeerId>,
 }
 
 /// The stretch of the arena a [`Cannonball`] crosses, in metres from its cannon.
@@ -270,6 +273,7 @@ mod tests {
             direction: (-cannon_position(0)).to_angle() + aside,
             speed: 8.0,
             fires_at: Tick(0),
+            fired_by: None,
         }
     }
 

@@ -1,12 +1,15 @@
-//! Dodge's sounds: cannons, blasts, laser arms lighting up, jumps, hits and knockouts. Each peer
-//! plays them locally from what it sees.
+//! Dodge's sounds: cannons, blasts, laser arms lighting up, jumps, hits, hearts picked up and
+//! knockouts. Each peer plays them locally from what it sees.
 
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
+use lightyear::prelude::{Client, Connected, LocalId};
 
 use super::dodge_input::DodgeInput;
 use super::dodger::{DodgerHurt, DodgerKnockedOut};
+use super::heart_pickups::HeartTaken;
 use super::visuals::{BallBurst, BombExploded, CannonFired, DodgerJumped, LaserLit};
+use crate::players::local_peer_id;
 use crate::sound::{play_sound, play_varied_sound, sound_effect_at_speed};
 
 const CANNON_VOLUME: f32 = 0.45;
@@ -16,6 +19,7 @@ const LASER_VOLUME: f32 = 0.45;
 const JUMP_VOLUME: f32 = 0.3;
 const HURT_VOLUME: f32 = 0.65;
 const KNOCKOUT_VOLUME: f32 = 0.6;
+const HEART_VOLUME: f32 = 0.6;
 /// How loud what happens to other players is, next to this one.
 const OTHERS: f32 = 0.45;
 /// A cannonball breaking on the hub is a small, high blast.
@@ -29,6 +33,7 @@ struct DodgeSounds {
     jump: Handle<AudioSource>,
     hurt: Handle<AudioSource>,
     knockout: Handle<AudioSource>,
+    heart: Handle<AudioSource>,
 }
 
 /// Plays Dodge's sounds on every peer.
@@ -44,6 +49,7 @@ impl Plugin for DodgeSoundsPlugin {
         app.add_observer(play_jump);
         app.add_observer(play_hurt);
         app.add_observer(play_knockout);
+        app.add_observer(play_heart);
     }
 }
 
@@ -55,6 +61,8 @@ fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
         jump: assets.load("minigames/dodge/jump.wav"),
         hurt: assets.load("minigames/dodge/hurt.wav"),
         knockout: assets.load("minigames/dodge/knockout.wav"),
+        // Shootout's, for now.
+        heart: assets.load("minigames/shootout/pickup.wav"),
     });
 }
 
@@ -99,4 +107,15 @@ fn play_hurt(
 
 fn play_knockout(_: On<DodgerKnockedOut>, sounds: Res<DodgeSounds>, mut commands: Commands) {
     play_sound(&mut commands, &sounds.knockout, KNOCKOUT_VOLUME);
+}
+
+fn play_heart(
+    taken: On<HeartTaken>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    sounds: Res<DodgeSounds>,
+    mut commands: Commands,
+) {
+    let own = local_peer_id(&local_client) == Some(taken.owner);
+    let volume = if own { 1.0 } else { OTHERS };
+    play_sound(&mut commands, &sounds.heart, HEART_VOLUME * volume);
 }

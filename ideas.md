@@ -37,8 +37,6 @@ every peer can work it out the same way from what it already has.
 
 ## 3D Shooter
 
-- [ ] **Weapon pickups**, reusing Shootout's buffs, on the spots worth fighting over: the bridge,
-      the top of the pyramid.
 - [ ] **Teams**, reusing Shootout's team mode.
 - [ ] **Headshots**: a second, smaller box that takes more health. **Cheap**: only the host decides
       hits.
@@ -49,11 +47,8 @@ every peer can work it out the same way from what it already has.
 
 - [ ] **High lasers** in another colour that only hit players in the air, so jumping isn't always
       right. **Cheap**: another height in `Lasers`.
-- [ ] **Knocked-out players fire the cannons**: each takes over one and picks when and where. Going
-      out first is the least fun part of a last-one-standing game.
 - [ ] **A shove**, to push someone into a laser.
 - [ ] **Floor that breaks** where bombs land, so there's less and less of it to stand on.
-- [ ] **Heart pickups** in the spots hardest to reach.
 
 ## Across the party
 

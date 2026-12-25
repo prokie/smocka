@@ -235,6 +235,9 @@ pub struct ArenaLayout {
     inner: &'static [Block],
     pub ramps: &'static [Ramp],
     pub spawns: &'static [Vec3; 8],
+    /// Where weapons turn up (see [`pickups`](super::pickups)): the spots worth fighting over, on
+    /// the high ground or out in the open. The thumbnails leave them out.
+    pub weapon_pads: &'static [Vec3],
 }
 
 impl ArenaLayout {
@@ -355,6 +358,8 @@ pub const COURTYARD: ArenaLayout = ArenaLayout {
         Vec3::new(-12.0, 2.0, 0.0),
         Vec3::new(12.0, 2.0, 0.0),
     ],
+    // Either side of the middle, in view of both platforms.
+    weapon_pads: &[Vec3::new(0.0, 0.0, -4.5), Vec3::new(0.0, 0.0, 4.5)],
 };
 
 /// A bridge across the middle, the only high ground, with two ways through under it.
@@ -391,6 +396,8 @@ pub const BRIDGE: ArenaLayout = ArenaLayout {
         ),
     ],
     spawns: &OUTER_SPAWNS,
+    // Half way across the bridge.
+    weapon_pads: &[Vec3::new(0.0, 2.4, 0.0)],
 };
 
 /// How wide each of [`PILLARS`]' pillars is.
@@ -421,6 +428,8 @@ pub const PILLARS: ArenaLayout = ArenaLayout {
     ],
     ramps: &[],
     spawns: &OUTER_SPAWNS,
+    // On the stage.
+    weapon_pads: &[Vec3::new(0.0, 1.2, 0.0)],
 };
 
 /// A hill of two steps in the middle: each can be jumped onto from the one below, or walked up by
@@ -466,6 +475,8 @@ pub const PYRAMID: ArenaLayout = ArenaLayout {
         ),
     ],
     spawns: &OUTER_SPAWNS,
+    // At the very top.
+    weapon_pads: &[Vec3::new(0.0, 2.4, 0.0)],
 };
 
 /// Avian3d collision layers separating static arena geometry from player capsules.
@@ -588,6 +599,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn nobody_starts_next_to_a_weapon_pad() {
+        for arena in ArenaId::ALL {
+            let layout = arena.layout();
+            assert!(!layout.weapon_pads.is_empty(), "{arena:?}");
+            for &pad in layout.weapon_pads {
+                for &spawn in layout.spawns {
+                    let gap = pad.distance(spawn);
+                    assert!(gap >= 5.0, "{arena:?}: {gap} m from {spawn} to {pad}");
+                }
+            }
+        }
+    }
+
     /// `point` once the arena is turned half way round.
     fn turned(point: Vec3) -> Vec3 {
         Vec3::new(-point.x, point.y, -point.z)
@@ -634,6 +659,15 @@ mod tests {
                         .iter()
                         .any(|&other| same(other, turned(spawn))),
                     "{arena:?}: nothing opposite the spawn at {spawn}"
+                );
+            }
+            for &pad in layout.weapon_pads {
+                assert!(
+                    layout
+                        .weapon_pads
+                        .iter()
+                        .any(|&other| same(other, turned(pad))),
+                    "{arena:?}: nothing opposite the weapon pad at {pad}"
                 );
             }
         }
@@ -716,7 +750,7 @@ mod tests {
     }
 
     #[test]
-    fn spawns_do_not_overlap_any_arena_collider_and_stand_on_solid_ground() {
+    fn spawns_and_weapon_pads_are_on_solid_ground_clear_of_any_arena_collider() {
         for arena in ArenaId::ALL {
             let layout = arena.layout();
             let mut app = arena_app(arena);
@@ -732,7 +766,8 @@ mod tests {
             let mut system_state = SystemState::<SpatialQuery>::new(app.world_mut());
             let query = system_state.get(app.world()).unwrap();
 
-            for (i, &spawn) in layout.spawns.iter().enumerate() {
+            let spots = layout.spawns.iter().chain(layout.weapon_pads);
+            for (i, &spawn) in spots.enumerate() {
                 // Stand just slightly above the surface (2 cm) so touching the floor isn't counted
                 // as penetrating it.
                 let center = spawn + Vec3::Y * (PLAYER_HEIGHT * 0.5 + 0.02);
@@ -744,7 +779,7 @@ mod tests {
                 );
                 assert!(
                     hits.is_empty(),
-                    "{arena:?} spawn {i} at {spawn} overlaps arena colliders: {hits:?}"
+                    "{arena:?} spot {i} at {spawn} overlaps arena colliders: {hits:?}"
                 );
 
                 // Ray straight down from knee height should hit the floor or platform right at
@@ -757,11 +792,11 @@ mod tests {
                     true,
                     &SpatialQueryFilter::default(),
                 );
-                let hit = ground
-                    .unwrap_or_else(|| panic!("{arena:?} spawn {i} at {spawn} has no ground"));
+                let hit =
+                    ground.unwrap_or_else(|| panic!("{arena:?} spot {i} at {spawn} has no ground"));
                 assert!(
                     (hit.distance - 0.5).abs() < 0.02,
-                    "{arena:?} spawn {i} at {spawn} ground distance was {}",
+                    "{arena:?} spot {i} at {spawn} ground distance was {}",
                     hit.distance
                 );
             }

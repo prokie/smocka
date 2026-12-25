@@ -26,6 +26,8 @@ license.workspace = true
 # `--no-default-features` to drop `art_studio` and Bevy's background file watcher.
 default = ["dev"]
 dev = ["bevy/file_watcher"]
+# Enable Tracy profiler instrumentation (`cargo run --release --features profile`).
+profile = ["bevy/trace_tracy"]
 
 [dependencies]
 smocka-relay = { path = "crates/smocka-relay" }

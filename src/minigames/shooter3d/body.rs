@@ -21,6 +21,7 @@ use super::arena::{ArenaId, ShooterLayer};
 use super::config::{
     EYE_HEIGHT, MAX_HEALTH, MAX_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
 };
+use super::pickups::HeldWeapon;
 use super::round::{Scoreboard, Shooter3dRules, start_round};
 use super::shooter_input::{LookAngles, ShooterInput};
 use super::team::{Shooter3dMode, Team, team_spawns};
@@ -608,6 +609,7 @@ fn spawn_shooters(
                 RespawnAt::default(),
                 SpawnShield::default(),
                 NextShot::default(),
+                HeldWeapon::default(),
             ),
             (
                 RigidBody::Kinematic,

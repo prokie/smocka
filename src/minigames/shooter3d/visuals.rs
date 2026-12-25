@@ -1,7 +1,8 @@
 //! Local-only 3D visuals and HUD for 3D Shooter: first-person camera, cursor grab, floating name
 //! tags, crosshair, hit marker, health bar, round clock, leader line, and hold-`Tab` scoreboard.
-//! The arena with its sky and light, what's beyond its walls, opponents, guns, flying paint and its
-//! splats, camera kicks and flashes, and the kill feed have their own files in `visuals/`.
+//! The arena with its sky and light, what's beyond its walls, opponents, guns, weapon pads, flying
+//! paint and its splats, camera kicks and flashes, and the kill feed have their own files in
+//! `visuals/`.
 //!
 //! Spectators get the same view and HUD through the eyes of the player they watch (see
 //! [`spectate`](super::spectate)), and that player's name.
@@ -15,6 +16,7 @@ mod paint;
 mod scenery;
 mod splats;
 mod tiles;
+mod weapons;
 
 use std::f32::consts::FRAC_PI_4;
 
@@ -54,6 +56,7 @@ use kill_feed::KillFeedPlugin;
 use paint::PaintPlugin;
 use scenery::SceneryPlugin;
 use splats::PaintSplatsPlugin;
+use weapons::{WeaponPadsPlugin, WeaponsInHand, weapon_color};
 
 /// Behind everything until the arena is known, and with it the sky.
 const SKY_COLOR: Color = Color::srgb(0.50, 0.76, 0.95);
@@ -108,6 +111,15 @@ struct LeaderText;
 #[derive(Component)]
 struct StatusText;
 
+/// Panel beside the health bar with the weapon in hand and its seconds left. Hidden with just the
+/// ordinary gun.
+#[derive(Component)]
+struct WeaponPanel;
+
+/// The text inside [`WeaponPanel`].
+#[derive(Component)]
+struct WeaponText;
+
 /// Bottom-centre lines naming the player a spectator watches, and how to switch. Hidden while
 /// playing.
 #[derive(Component)]
@@ -153,6 +165,7 @@ impl Plugin for Shooter3dVisualsPlugin {
             KillFeedPlugin,
             CharactersPlugin,
             ViewGunPlugin,
+            WeaponPadsPlugin,
             PaintPlugin,
             PaintSplatsPlugin,
             SceneryPlugin,
@@ -172,6 +185,7 @@ impl Plugin for Shooter3dVisualsPlugin {
                 ),
                 attach_name_tags,
                 update_health_and_status_hud,
+                update_weapon_hud,
                 update_round_hud,
                 update_watched_panel,
                 update_scoreboard_overlay,
@@ -273,7 +287,7 @@ fn sync_fov(
 }
 
 /// Spawn the FPS HUD: top-centre round clock / score / leader bar, centre crosshair + hit marker,
-/// bottom-left health pips + status banner, bottom-centre watched player (for spectators), and
+/// bottom-left health pips + weapon + status banner, bottom-centre watched player (for spectators), and
 /// hidden hold-`Tab` scoreboard overlay.
 fn spawn_hud(mut commands: Commands) {
     // Top-centre status strip: round clock, your knockouts, and current leader.
@@ -411,27 +425,50 @@ fn spawn_hud(mut commands: Commands) {
                 Visibility::Hidden,
             ));
             corner
-                .spawn((
-                    Node {
-                        column_gap: px(6.0),
-                        padding: UiRect::all(px(8.0)),
-                        border_radius: BorderRadius::all(px(6.0)),
-                        ..default()
-                    },
-                    BackgroundColor(HUD_BG),
-                ))
-                .with_children(|bar| {
-                    for index in 0..MAX_HEALTH {
-                        bar.spawn((
-                            HealthPip(index),
-                            Node {
-                                width: px(26.0),
-                                height: px(12.0),
-                                ..default()
-                            },
-                            BackgroundColor(Color::srgb(0.28, 0.82, 0.45)),
-                        ));
-                    }
+                .spawn(Node {
+                    column_gap: px(8.0),
+                    align_items: AlignItems::Center,
+                    ..default()
+                })
+                .with_children(|row| {
+                    row.spawn((
+                        Node {
+                            column_gap: px(6.0),
+                            padding: UiRect::all(px(8.0)),
+                            border_radius: BorderRadius::all(px(6.0)),
+                            ..default()
+                        },
+                        BackgroundColor(HUD_BG),
+                    ))
+                    .with_children(|bar| {
+                        for index in 0..MAX_HEALTH {
+                            bar.spawn((
+                                HealthPip(index),
+                                Node {
+                                    width: px(26.0),
+                                    height: px(12.0),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgb(0.28, 0.82, 0.45)),
+                            ));
+                        }
+                    });
+                    row.spawn((
+                        WeaponPanel,
+                        Visibility::Hidden,
+                        Node {
+                            padding: UiRect::axes(px(10.0), px(4.0)),
+                            border_radius: BorderRadius::all(px(6.0)),
+                            ..default()
+                        },
+                        BackgroundColor(HUD_BG),
+                    ))
+                    .with_child((
+                        WeaponText,
+                        Text::new(""),
+                        TextFont::from_font_size(16.0),
+                        TextColor(Color::WHITE),
+                    ));
                 });
         });
 
@@ -585,6 +622,25 @@ fn update_health_and_status_hud(
     } else {
         status.2.set_if_neq(Visibility::Hidden);
     }
+}
+
+/// Show the weapon that the player whose eyes this peer sees through has, and for how much longer.
+fn update_weapon_hud(
+    timeline: Res<LocalTimeline>,
+    fixed: Res<Time<Fixed>>,
+    weapons: WeaponsInHand,
+    mut panel: Single<&mut Visibility, With<WeaponPanel>>,
+    text: Single<(&mut Text, &mut TextColor), With<WeaponText>>,
+) {
+    let Some((weapon, until)) = weapons.of(None) else {
+        panel.set_if_neq(Visibility::Hidden);
+        return;
+    };
+    panel.set_if_neq(Visibility::Inherited);
+    let (mut text, mut color) = text.into_inner();
+    let left = (until - timeline.tick()).max(0) as f32 * fixed.timestep().as_secs_f32();
+    text.set_if_neq(Text(format!("{} {:.0}s", weapon.name(), left.ceil())));
+    color.set_if_neq(TextColor(weapon_color(weapon)));
 }
 
 type ClockHudQuery<'w, 's> = Single<

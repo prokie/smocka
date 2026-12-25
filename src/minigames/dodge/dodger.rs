@@ -103,6 +103,11 @@ impl Hearts {
         }
     }
 
+    /// Whether it has lost any, so it could get one back.
+    pub fn is_missing_any(self) -> bool {
+        (1..self.max).contains(&self.left)
+    }
+
     /// Whether a hit on `tick` counts.
     pub fn can_be_hit(self, tick: Tick) -> bool {
         self.left > 0 && !self.is_safe(tick)

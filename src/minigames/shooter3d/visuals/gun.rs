@@ -1,5 +1,5 @@
-//! The paint gun: what it looks like, in opponents' hands and in front of the camera, and how the
-//! one in front of the camera moves.
+//! The paint gun: what it looks like, in opponents' hands and in front of the camera, what the
+//! weapons from pads add to it, and how the one in front of the camera moves.
 
 use avian3d::prelude::LinearVelocity;
 use bevy::light::NotShadowCaster;
@@ -11,6 +11,7 @@ use lightyear::prelude::input::native::InputMarker;
 use super::characters::CharacterLook;
 use super::feel::Feel;
 use super::paint::flash_size;
+use super::weapons::{WeaponsInHand, glowing_weapon};
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded};
@@ -18,6 +19,7 @@ use crate::minigames::shooter3d::body::{Shooter, ShooterState};
 use crate::minigames::shooter3d::config::WALK_SPEED;
 use crate::minigames::shooter3d::spectate::Watched;
 use crate::minigames::shooter3d::{PHASE, ShooterInput};
+use crate::minigames::shootout::pickups::BuffKind;
 use crate::players::PLAYER_COLORS;
 
 /// Optional Blender `.glb` override for the paint gun.
@@ -72,6 +74,7 @@ impl Plugin for ViewGunPlugin {
             Update,
             (
                 color_view_gun,
+                show_weapon_parts,
                 (move_view_gun, flash_view_gun).run_if(unfrozen),
             )
                 .run_if(in_state(PHASE)),
@@ -80,6 +83,19 @@ impl Plugin for ViewGunPlugin {
 }
 
 /// A paint gun, with the hands holding it, in a player's `color`.
+pub(super) fn held_gun_model(color: Color) -> Model {
+    let mut gun = gun_model(color);
+    for (y, z) in [(-0.095, 0.10), (-0.082, -0.115)] {
+        gun.add(
+            Rounded::new(Vec3::new(0.040, 0.044, 0.048), 0.8, 0.8),
+            color,
+            Transform::from_xyz(0.0, y, z),
+        );
+    }
+    gun
+}
+
+/// A paint gun with its stripes and paint in `color`.
 pub(super) fn gun_model(color: Color) -> Model {
     let mut gun = Model::default();
     let boxy = |x: f32, y: f32, z: f32| Rounded::new(Vec3::new(x, y, z), 0.35, 0.35);
@@ -149,15 +165,47 @@ pub(super) fn gun_model(color: Color) -> Model {
         lying(-0.012, 0.24),
     );
     gun.add(tube(0.040, 0.02), color, lying(-0.012, 0.23));
-    // The hands.
-    for (y, z) in [(-0.095, 0.10), (-0.082, -0.115)] {
-        gun.add(
-            Rounded::new(Vec3::new(0.040, 0.044, 0.048), 0.8, 0.8),
-            color,
-            Transform::from_xyz(0.0, y, z),
-        );
-    }
     gun
+}
+
+/// What `weapon` adds to a paint gun: a barrel on either side for three balls at once, or rings
+/// around the one there is for firing fast.
+pub(super) fn weapon_parts_model(weapon: BuffKind) -> Model {
+    let mut parts = Model::default();
+    let glowing = glowing_weapon(weapon);
+    match weapon {
+        BuffKind::Spread => {
+            for side in [-1.0, 1.0] {
+                let root = Vec3::new(side * 0.030, MUZZLE.y, -0.13);
+                let end = Vec3::new(side * 0.092, MUZZLE.y, -0.45);
+                parts.add_stick(root, end, 0.018, DARK_METAL);
+                parts.add_stick(root.lerp(end, 0.82), end.lerp(root, 0.02), 0.027, glowing);
+            }
+        }
+        BuffKind::RapidFire => {
+            let across = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+            for ring in 0..4 {
+                parts.add(
+                    Torus {
+                        minor_radius: 0.010,
+                        major_radius: 0.036,
+                    },
+                    glowing,
+                    Transform::from_xyz(0.0, MUZZLE.y, -0.17 - 0.065 * ring as f32)
+                        .with_rotation(across),
+                );
+            }
+        }
+    }
+    parts
+}
+
+/// What a weapon from a pad adds to a gun, hidden until its player has that `weapon`.
+#[derive(Component)]
+pub(super) struct WeaponParts {
+    /// Whose gun it's on, or `None` for the gun in front of the camera.
+    pub(super) owner: Option<PeerId>,
+    pub(super) weapon: BuffKind,
 }
 
 /// The flash at the end of a gun, hidden until it fires. Goes inside the gun.
@@ -177,6 +225,7 @@ pub(super) fn view_gun() -> impl Bundle {
     (
         ViewGun::default(),
         view_pose(0.0, Vec2::ZERO),
+        Visibility::default(),
         NotShadowCaster,
     )
 }
@@ -241,6 +290,30 @@ fn color_view_gun(
             ));
         }
         cmd.with_child(muzzle(None, &look, color));
+        for weapon in BuffKind::ALL {
+            cmd.with_child((
+                WeaponParts {
+                    owner: None,
+                    weapon,
+                },
+                Mesh3d(look.weapon_parts(weapon).mesh.clone()),
+                MeshMaterial3d(look.view_gun.clone()),
+                Visibility::Hidden,
+                NotShadowCaster,
+            ));
+        }
+    }
+}
+
+/// Show what each player's weapon adds to their gun for as long as they have it.
+fn show_weapon_parts(weapons: WeaponsInHand, mut parts: Query<(&WeaponParts, &mut Visibility)>) {
+    for (part, mut visibility) in &mut parts {
+        let held = weapons.of(part.owner).map(|(weapon, _)| weapon);
+        visibility.set_if_neq(if held == Some(part.weapon) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 

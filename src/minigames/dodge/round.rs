@@ -13,7 +13,7 @@ use lightyear::prelude::*;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
-use super::config::{HazardChoice, TIME_LIMIT};
+use super::config::{HEART_FIRST_DELAY, HEART_INTERVAL, HazardChoice, TIME_LIMIT};
 use super::dodger::{Dodger, Hearts};
 use super::hazards::{Lasers, seconds_since};
 use super::launcher::Launcher;
@@ -33,6 +33,10 @@ pub struct DodgeRules {
     /// Whether the picked hazards come by themselves. Without, there are only those someone
     /// [launches](super::launcher::spawn_hazard).
     pub hazards: bool,
+    /// How long after the start the first heart to pick up may come.
+    pub heart_first_delay: Duration,
+    /// How long after its time is up the next may.
+    pub heart_interval: Duration,
 }
 
 impl Default for DodgeRules {
@@ -41,6 +45,8 @@ impl Default for DodgeRules {
             countdown: START_COUNTDOWN,
             time_limit: TIME_LIMIT,
             hazards: true,
+            heart_first_delay: HEART_FIRST_DELAY,
+            heart_interval: HEART_INTERVAL,
         }
     }
 }
@@ -63,14 +69,33 @@ impl EndTick {
 pub struct DodgeDirector {
     /// Knocked-out dodgers in the order they went out, with the tick they went out on.
     knocked_out: Vec<(Dodger, Tick)>,
+    /// Those who went out and don't have a cannon yet, and where they went out (x, z).
+    waiting: Vec<(Dodger, Vec2)>,
     /// Set once the round has handed control back to the session, so it only does that once.
     over: bool,
 }
 
 impl DodgeDirector {
-    /// Record that `dodger` was knocked out on `tick`.
-    pub fn record_knockout(&mut self, dodger: Dodger, tick: Tick) {
+    /// Record that `dodger` was knocked out on `tick`, at `spot` (x, z).
+    pub fn record_knockout(&mut self, dodger: Dodger, tick: Tick, spot: Vec2) {
+        self.waiting.push((dodger.clone(), spot));
         self.knocked_out.push((dodger, tick));
+    }
+
+    /// Whether the round has ended.
+    pub(super) fn is_over(&self) -> bool {
+        self.over
+    }
+
+    /// Whether anyone who went out is waiting for a cannon (see
+    /// [`cannoneer`](super::cannoneer)).
+    pub(super) fn has_waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Those waiting for a cannon, and where they went out (x, z). They don't wait any longer.
+    pub(super) fn take_waiting(&mut self) -> Vec<(Dodger, Vec2)> {
+        std::mem::take(&mut self.waiting)
     }
 }
 
@@ -98,7 +123,7 @@ impl Plugin for RoundPlugin {
 
 /// Host only: set the round and its hazards up, and count down to its start (see
 /// [`countdown`](crate::minigames::countdown)).
-fn start_round(
+pub(super) fn start_round(
     rules: Res<DodgeRules>,
     settings: Res<MinigameSettings>,
     timeline: Res<LocalTimeline>,
@@ -137,7 +162,7 @@ fn start_round(
 
 /// Host only: finish once at most one dodger is left or time is up, or abandon the round if
 /// everyone else left before anyone went out.
-fn end_round(
+pub(super) fn end_round(
     timeline: Res<LocalTimeline>,
     fixed: Res<Time<Fixed>>,
     round: Single<(&StartTick, &EndTick)>,

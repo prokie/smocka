@@ -1,19 +1,22 @@
 //! Dodge: everyone runs and jumps around a round platform while the arena tries to hit them.
 //! Laser arms sweep round from the hub in the middle (jump over them), cannons on the rim fire
 //! along marked lanes, and bombs drop on marked circles. Each hit costs a heart, it all gets
-//! faster, and the last player standing wins.
+//! faster, and the last player standing wins. Now and then a heart to pick up turns up where it's
+//! hard to get. Whoever is out takes over a cannon, and fires it at the others.
 //!
 //! The whole arena is seen from one fixed camera, so it's played with nothing but walking and
-//! jumping, and players who are out just keep watching.
+//! jumping. Those at the cannons use the same controls to aim and fire.
 //!
 //! Where a hazard is follows from its replicated data and the tick alone (see [`hazards`]). So
 //! the host, and a joiner predicting their own dodger ahead of the host, see the same hazard in
 //! the same place on the same tick, and agree on what hits whom.
 
+pub mod cannoneer;
 pub mod config;
 pub mod dodge_input;
 pub mod dodger;
 pub mod hazards;
+pub mod heart_pickups;
 pub mod hits;
 pub mod launcher;
 pub mod movement;
@@ -91,13 +94,16 @@ pub const HAZARDS_SETTING: SettingId = SettingId::new(Minigame::Dodge, 1);
 /// The order Dodge's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DodgeSystems {
-    /// Aim new cannonballs and bombs, and take away spent ones.
+    /// Aim new cannonballs and bombs, by themselves or by those at the cannons, and take away spent
+    /// ones.
     Launch,
     /// Run, jump, and push touching players apart.
     Move,
+    /// Put hearts in the arena, and give them to whoever gets there.
+    Pickups,
     /// Take a heart from everyone a hazard touches, and knock out those with none left.
     Hit,
-    /// End the round.
+    /// End the round, or put those who went out at the cannons.
     Finish,
 }
 
@@ -111,6 +117,7 @@ impl Plugin for DodgePlugin {
             (
                 DodgeSystems::Launch,
                 DodgeSystems::Move,
+                DodgeSystems::Pickups,
                 DodgeSystems::Hit,
                 DodgeSystems::Finish,
             )
@@ -122,7 +129,9 @@ impl Plugin for DodgePlugin {
             dodger::DodgerPlugin,
             hazards::HazardsPlugin,
             launcher::LauncherPlugin,
+            cannoneer::CannoneerPlugin,
             movement::MovementPlugin,
+            heart_pickups::HeartPickupsPlugin,
             hits::HitsPlugin,
             round::RoundPlugin,
         ));

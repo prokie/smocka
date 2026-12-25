@@ -13,7 +13,8 @@ use crate::minigames::shooter3d::body::{ShooterHurt, ShooterKnockedOut, ShooterR
 use crate::minigames::shooter3d::shots::PaintBall;
 use crate::minigames::shooter3d::spectate::Viewpoint;
 
-/// How long the kick of a shot takes to settle (seconds). Shorter than the time between shots.
+/// How long the kick of a shot takes to settle (seconds). Shorter than the time between shots, but
+/// not than that of rapid fire: its gun never quite settles.
 const KICK_TIME: f32 = 0.14;
 /// How far up a shot kicks the camera (radians).
 const KICK_PITCH: f32 = 0.5_f32.to_radians();

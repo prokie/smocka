@@ -1,11 +1,14 @@
 //! Local-only visuals for Dodge: one fixed camera over the whole arena, the platform, the
-//! dodgers, and in `visuals/` the hazards, the effects and the HUD.
+//! dodgers, and in `visuals/` the hazards, those at the cannons, the hearts to pick up, the effects
+//! and the HUD.
 //!
 //! Hazards are drawn at the moment the dodgers this player cares about are drawn at (see
 //! [`ViewClock`]), so what looks like a hit is one.
 
+mod cannoneer_visuals;
 mod effects;
 mod hazard_visuals;
+mod heart_visuals;
 mod hud;
 
 use std::f32::consts::FRAC_PI_2;
@@ -33,9 +36,11 @@ use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::lighting::{Glow, arena_shadows, fill_light, sunlight};
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::{local_peer_id, player_color};
+use cannoneer_visuals::CannoneerVisualsPlugin;
 use effects::EffectsPlugin;
-use hazard_visuals::HazardVisualsPlugin;
 pub use hazard_visuals::{BallBurst, BombExploded, CannonFired, LaserLit};
+use hazard_visuals::{HazardVisualsPlugin, glowing};
+use heart_visuals::HeartVisualsPlugin;
 use hud::HudPlugin;
 
 const LASER_HUB_GLB: &str = "minigames/dodge/laser_hub.glb";
@@ -119,6 +124,8 @@ impl Plugin for DodgeVisualsPlugin {
             DodgeSoundsPlugin,
             EffectsPlugin,
             HazardVisualsPlugin,
+            CannoneerVisualsPlugin,
+            HeartVisualsPlugin,
             HudPlugin,
         ));
         app.add_systems(OnEnter(PHASE), (spawn_camera_and_sun, spawn_arena));
@@ -144,14 +151,14 @@ impl Plugin for DodgeVisualsPlugin {
 ///
 /// A player's own dodger is drawn between its last two ticks (see
 /// [`smoothing`](crate::minigames::smoothing)), as is everyone on the host. A joiner who only
-/// watches sees every dodger a little in the past, so sees the hazards then too: otherwise a laser
+/// watches, or fires a cannon, sees every dodger a little in the past, so sees the hazards then too: otherwise a laser
 /// would pass through people before they jumped it.
 #[derive(SystemParam)]
 struct ViewClock<'w, 's> {
     timeline: Res<'w, LocalTimeline>,
     fixed: Res<'w, Time<Fixed>>,
     interpolation: Option<Res<'w, InterpolationTimeline>>,
-    own: Query<'w, 's, (), With<InputMarker<DodgeInput>>>,
+    own: Query<'w, 's, (), (With<Dodger>, With<InputMarker<DodgeInput>>)>,
     interpolated: Query<'w, 's, (), (With<Dodger>, With<Interpolated>)>,
 }
 
@@ -356,8 +363,8 @@ struct DodgerVisual {
     in_air: bool,
 }
 
-/// Give every new dodger its figure in its player's colour (a capsule with a visor if its Blender
-/// model is missing), a shadow on the floor, and a ring round this player's own.
+/// Give every new dodger its figure in its player's colour, a shadow on the floor, and a ring round
+/// this player's own.
 fn attach_dodger_visuals(
     mut commands: Commands,
     assets: Res<AssetServer>,
@@ -367,19 +374,6 @@ fn attach_dodger_visuals(
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
 ) {
     for (entity, dodger, state) in &dodgers {
-        let mut material = |color: Color, unlit: bool| {
-            materials.add(StandardMaterial {
-                base_color: color,
-                perceptual_roughness: 0.6,
-                unlit,
-                alpha_mode: if color.alpha() < 1.0 {
-                    AlphaMode::Blend
-                } else {
-                    AlphaMode::Opaque
-                },
-                ..default()
-            })
-        };
         let color = player_color(dodger.color);
         let body = commands
             .spawn((
@@ -388,31 +382,19 @@ fn attach_dodger_visuals(
                 DisableReplicateHierarchy,
             ))
             .id();
-        // The sun's shadow would fall beside the one below, which shows where it lands.
-        if let Some(scene) = load_glb_scene(&assets, RUNNER_GLB) {
-            commands.entity(body).insert((
-                WorldAssetRoot(scene),
-                TeamColorTint::new(color).without_shadow(),
-            ));
-        } else {
-            let capsule = Capsule3d::new(PLAYER_RADIUS, PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS);
-            let visor = Cuboid::new(0.2, 0.2, 0.56);
-            commands.entity(body).insert((
-                Mesh3d(meshes.add(capsule)),
-                MeshMaterial3d(material(color, false)),
-                NotShadowCaster,
-                children![(
-                    Mesh3d(meshes.add(visor)),
-                    MeshMaterial3d(material(VISOR_COLOR, false)),
-                    NotShadowCaster,
-                    Transform::from_xyz(PLAYER_RADIUS * 0.8, 0.32, 0.0),
-                )],
-            ));
-        }
+        insert_figure(
+            &mut commands,
+            &assets,
+            &mut meshes,
+            &mut materials,
+            body,
+            color,
+        );
+        let mut flat = |color: Color| materials.add(glowing(color));
         let shadow = commands
             .spawn((
                 Mesh3d(meshes.add(Circle::new(PLAYER_RADIUS * 1.15))),
-                MeshMaterial3d(material(Color::srgba(0.01, 0.01, 0.04, 0.6), true)),
+                MeshMaterial3d(flat(Color::srgba(0.01, 0.01, 0.04, 0.6))),
                 NotShadowCaster,
                 Transform::from_rotation(flat_on_floor()),
                 DisableReplicateHierarchy,
@@ -422,7 +404,7 @@ fn attach_dodger_visuals(
             let ring = Annulus::new(PLAYER_RADIUS * 1.3, PLAYER_RADIUS * 1.6);
             commands.spawn((
                 Mesh3d(meshes.add(ring.mesh().resolution(48).build())),
-                MeshMaterial3d(material(Color::WHITE, true)),
+                MeshMaterial3d(flat(Color::WHITE)),
                 NotShadowCaster,
                 // The shadow's own height and flatness.
                 Transform::default(),
@@ -442,6 +424,47 @@ fn attach_dodger_visuals(
             ))
             .add_children(&[body, shadow]);
     }
+}
+
+/// Give `body` a player's figure in `color`, with its middle at the origin: a Blender model, or a
+/// capsule with a visor if it's missing.
+fn insert_figure(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    body: Entity,
+    color: Color,
+) {
+    let mut body = commands.entity(body);
+    // The sun's shadow would fall beside the one on the floor, which shows where a dodger lands.
+    if let Some(scene) = load_glb_scene(assets, RUNNER_GLB) {
+        body.insert((
+            WorldAssetRoot(scene),
+            TeamColorTint::new(color).without_shadow(),
+        ));
+        return;
+    }
+    let mut material = |color: Color| {
+        materials.add(StandardMaterial {
+            base_color: color,
+            perceptual_roughness: 0.6,
+            ..default()
+        })
+    };
+    let capsule = Capsule3d::new(PLAYER_RADIUS, PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS);
+    let visor = Cuboid::new(0.2, 0.2, 0.56);
+    body.insert((
+        Mesh3d(meshes.add(capsule)),
+        MeshMaterial3d(material(color)),
+        NotShadowCaster,
+        children![(
+            Mesh3d(meshes.add(visor)),
+            MeshMaterial3d(material(VISOR_COLOR)),
+            NotShadowCaster,
+            Transform::from_xyz(PLAYER_RADIUS * 0.8, 0.32, 0.0),
+        )],
+    ));
 }
 
 /// Draw every dodger where it is, between ticks. One that was just hit blinks.
