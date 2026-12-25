@@ -437,4 +437,75 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Activated>().0, vec![btn_a]);
     }
+
+    #[test]
+    fn a_gamepad_browses_the_controls_screen_minigame_by_minigame() {
+        use crate::controls::{BindingColumn, ControlAction, Controls, Verb};
+        use crate::menu::MenuButton;
+        use crate::menu::controls::{OpenControls, ShowControlsFor};
+
+        let mut app = App::new();
+        app.add_plugins(TabNavigationPlugin);
+        app.init_resource::<Time<Real>>();
+        app.init_resource::<InputFocus>();
+        app.init_resource::<InputFocusVisible>();
+        app.init_resource::<Controls>();
+        app.insert_resource(State::new(AppState::MainMenu));
+        app.add_observer(
+            |trigger: On<Activate>, buttons: Query<&MenuButton>, mut commands: Commands| {
+                if let Ok(MenuButton::ShowControls(game)) = buttons.get(trigger.entity) {
+                    commands.queue(ShowControlsFor(*game));
+                }
+            },
+        );
+        app.add_systems(Update, navigate_menus_with_gamepad);
+        let pad = app.world_mut().spawn(Gamepad::default()).id();
+        app.world_mut().commands().queue(OpenControls);
+        app.update();
+
+        // Press and let go of `button`, and return which button has focus then.
+        let mut tap = |button: GamepadButton| -> MenuButton {
+            let mut gamepad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            gamepad.digital_mut().press(button);
+            app.update();
+            let mut gamepad = app.world_mut().get_mut::<Gamepad>(pad).unwrap();
+            gamepad.digital_mut().reset_all();
+            app.update();
+            let focused = app.world().resource::<InputFocus>().get().unwrap();
+            *app.world().get::<MenuButton>(focused).unwrap()
+        };
+        let binding =
+            |game, verb, column| MenuButton::Rebind(ControlAction::new(game, verb), column);
+        let (pong, racing) = (Minigame::TwoPlayerPong, Minigame::Racing);
+
+        // From Pong's first binding to its gamepad one, down a row, and back out to the sidebar.
+        assert_eq!(
+            tap(GamepadButton::DPadRight),
+            binding(pong, Verb::Up, BindingColumn::Alt)
+        );
+        tap(GamepadButton::DPadRight);
+        assert_eq!(
+            tap(GamepadButton::DPadDown),
+            binding(pong, Verb::Down, BindingColumn::Gamepad)
+        );
+        tap(GamepadButton::DPadLeft);
+        tap(GamepadButton::DPadLeft);
+        assert_eq!(tap(GamepadButton::DPadLeft), MenuButton::ShowControls(pong));
+        // Down the sidebar only moves; right opens that minigame's bindings.
+        assert_eq!(
+            tap(GamepadButton::DPadDown),
+            MenuButton::ShowControls(racing)
+        );
+        assert_eq!(
+            tap(GamepadButton::DPadRight),
+            binding(racing, Verb::Throttle, BindingColumn::Primary)
+        );
+        // `A` does the same.
+        tap(GamepadButton::DPadLeft);
+        tap(GamepadButton::DPadUp);
+        assert_eq!(
+            tap(GamepadButton::South),
+            binding(pong, Verb::Up, BindingColumn::Primary)
+        );
+    }
 }
