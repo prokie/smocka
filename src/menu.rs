@@ -33,8 +33,16 @@ pub type MenuOverlay = Or<(
     With<minigame_settings::MinigameSettingsScreen>,
 )>;
 
+/// Query filter matching the settings screens that cover whichever menu opened them.
+type SettingsScreen = Or<(
+    With<controls::ControlsScreen>,
+    With<display::DisplayScreen>,
+    With<sound::SoundScreen>,
+)>;
+
 use std::net::SocketAddr;
 
+use bevy::camera::visibility::VisibilitySystems;
 use bevy::clipboard::Clipboard;
 use bevy::ecs::error::warn;
 use bevy::ecs::system::SystemParam;
@@ -67,7 +75,7 @@ use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMiniga
 use crate::sound::{ChangeVolume, VolumeControl, VolumeSettings};
 use crate::tournament::PlaceBet;
 use crate::updater::{self, UpdateSettings, UpdateState};
-use widgets::{label, menu_button, screen};
+use widgets::{HiddenUnderSettings, label, menu_button, screen};
 
 /// The font for all text.
 const UI_FONT: &[u8] = include_bytes!(concat!(
@@ -225,6 +233,11 @@ impl Plugin for MenuPlugin {
 
         app.add_observer(on_menu_button);
 
+        // After anything that opens or closes a screen, so the two never show together.
+        app.add_systems(
+            PostUpdate,
+            hide_menus_under_settings.before(VisibilitySystems::VisibilityPropagate),
+        );
         app.add_systems(
             Update,
             (
@@ -286,6 +299,23 @@ pub fn use_ui_font(mut fonts: ResMut<Assets<Font>>) {
         return;
     }
     debug!("Using Fira Mono for all text");
+}
+
+/// Hide the menus under an open [`SettingsScreen`]: its backdrop lets the background artwork show
+/// through, and bright text would too. They're hidden rather than despawned, so typed text stays
+/// and the button that opened the screen can get keyboard focus back.
+fn hide_menus_under_settings(
+    settings: Query<(), SettingsScreen>,
+    mut menus: Query<&mut Visibility, With<HiddenUnderSettings>>,
+) {
+    let visibility = if settings.is_empty() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut menu in &mut menus {
+        menu.set_if_neq(visibility);
+    }
 }
 
 /// Main-menu fields read when the Join button is activated.
@@ -448,5 +478,60 @@ fn cancel_connecting_on_escape(
             .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
     if cancel {
         commands.queue(LeaveSession);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+
+    use super::controls::{CloseControls, OpenControls};
+    use super::display::{CloseDisplay, OpenDisplay};
+    use super::hide_menus_under_settings;
+    use super::session_menu::{OpenSessionMenu, SessionMenuScreen};
+    use super::sound::{CloseSound, OpenSound};
+    use super::widgets::{HiddenUnderSettings, screen};
+    use crate::app_state::AppState;
+    use crate::controls::Controls;
+
+    #[test]
+    fn settings_screens_hide_the_menus_under_them_until_they_close() {
+        let mut app = App::new();
+        app.init_resource::<Controls>();
+        app.add_systems(PostUpdate, hide_menus_under_settings);
+        let lobby = app.world_mut().spawn(screen(AppState::InSession)).id();
+        app.world_mut().commands().queue(OpenSessionMenu);
+        app.update();
+        let backdrop = app
+            .world_mut()
+            .query_filtered::<Entity, With<SessionMenuScreen>>()
+            .single(app.world())
+            .unwrap();
+        let widgets = app.world().get::<Children>(backdrop).unwrap()[0];
+        assert!(app.world().get::<HiddenUnderSettings>(widgets).is_some());
+
+        let check = |app: &mut App, expected: Visibility, when: &str| {
+            app.update();
+            for menu in [lobby, widgets] {
+                let shown = *app.world().get::<Visibility>(menu).unwrap();
+                assert_eq!(shown, expected, "{when}");
+            }
+            // It still dims what's under the settings screen.
+            let backdrop = *app.world().get::<Visibility>(backdrop).unwrap();
+            assert_eq!(backdrop, Visibility::Inherited, "{when}");
+        };
+        check(&mut app, Visibility::Inherited, "nothing open");
+        app.world_mut().commands().queue(OpenControls);
+        check(&mut app, Visibility::Hidden, "Controls open");
+        app.world_mut().commands().queue(CloseControls);
+        check(&mut app, Visibility::Inherited, "Controls closed");
+        app.world_mut().commands().queue(OpenDisplay);
+        check(&mut app, Visibility::Hidden, "Display open");
+        app.world_mut().commands().queue(CloseDisplay);
+        check(&mut app, Visibility::Inherited, "Display closed");
+        app.world_mut().commands().queue(OpenSound);
+        check(&mut app, Visibility::Hidden, "Sound open");
+        app.world_mut().commands().queue(CloseSound);
+        check(&mut app, Visibility::Inherited, "Sound closed");
     }
 }

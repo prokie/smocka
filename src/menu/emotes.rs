@@ -28,7 +28,7 @@ use super::minigame_settings::MinigameSettingsScreen;
 use super::notices::NOTICE_BACKGROUND;
 use super::session_menu::SessionMenuScreen;
 use super::sound::SoundScreen;
-use super::widgets::{BUTTON_COLOR, HINT_COLOR, label};
+use super::widgets::{BUTTON_COLOR, HINT_COLOR, HiddenUnderSettings, label};
 use crate::app_state::AppState;
 use crate::camera::GameplayCamera;
 use crate::controls::InputDevice;
@@ -228,6 +228,7 @@ pub(super) fn spawn_emote_hud(assets: Option<Res<EmoteAssets>>, mut commands: Co
     commands
         .spawn((
             EmoteBar,
+            HiddenUnderSettings,
             DespawnOnExit(AppState::InSession),
             Pickable::IGNORE,
             Node {

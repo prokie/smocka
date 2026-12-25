@@ -86,10 +86,16 @@ pub struct ScrollFade {
     height: f32,
 }
 
+/// Menu widgets hidden while a settings screen is open over them (see
+/// [`hide_menus_under_settings`](super::hide_menus_under_settings)).
+#[derive(Component, Debug, Clone, Copy)]
+pub struct HiddenUnderSettings;
+
 /// A full-window column, centred, that is despawned when `state` is left.
 pub fn screen<S: States>(state: S) -> impl Bundle {
     (
         DespawnOnExit(state),
+        HiddenUnderSettings,
         // `Tab` only moves between focusable entities inside a tab group.
         TabGroup::new(0),
         Node {

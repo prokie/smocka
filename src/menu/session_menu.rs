@@ -13,7 +13,7 @@ use super::controls::ControlsScreen;
 use super::display::DisplayScreen;
 use super::minigame_settings::MinigameSettingsScreen;
 use super::sound::SoundScreen;
-use super::widgets::{HINT_COLOR, label, wide_menu_button};
+use super::widgets::{HINT_COLOR, HiddenUnderSettings, label, wide_menu_button};
 use crate::app_state::AppState;
 use crate::controls::InputDevice;
 use crate::network::{Hosting, is_host};
@@ -56,6 +56,7 @@ pub fn menu_hint_label(device: InputDevice) -> &'static str {
 fn spawn_menu_hint(mut commands: Commands) {
     commands.spawn((
         DespawnOnExit(AppState::InSession),
+        HiddenUnderSettings,
         Node {
             position_type: PositionType::Absolute,
             left: px(12),
@@ -132,24 +133,16 @@ impl Command for OpenSessionMenu {
             node.display = Display::None;
         }
 
-        let menu = world
+        // Everything but the backdrop, which stays under a settings screen to dim the minigame.
+        let widgets = world
             .spawn((
-                SessionMenuScreen,
-                DespawnOnExit(AppState::InSession),
-                // `Tab` stays on this menu.
-                TabGroup::modal(),
-                GlobalZIndex(SESSION_MENU_Z_INDEX),
+                HiddenUnderSettings,
                 Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
                     row_gap: px(16),
                     ..default()
                 },
-                BackgroundColor(BACKDROP_COLOR),
                 children![
                     label("Menu", 48.0, Color::WHITE),
                     (
@@ -161,11 +154,27 @@ impl Command for OpenSessionMenu {
                     wide_menu_button(MenuButton::Sound, "Sound"),
                 ],
             ))
+            .add_child(back_to_lobby)
+            .with_child(wide_menu_button(MenuButton::LeaveToMainMenu, "Main menu"))
             .id();
-        world.entity_mut(menu).add_child(back_to_lobby);
         world
-            .entity_mut(menu)
-            .with_child(wide_menu_button(MenuButton::LeaveToMainMenu, "Main menu"));
+            .spawn((
+                SessionMenuScreen,
+                DespawnOnExit(AppState::InSession),
+                // `Tab` stays on this menu.
+                TabGroup::modal(),
+                GlobalZIndex(SESSION_MENU_Z_INDEX),
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100),
+                    height: percent(100),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                BackgroundColor(BACKDROP_COLOR),
+            ))
+            .add_child(widgets);
     }
 }
 
