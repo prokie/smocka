@@ -1049,7 +1049,7 @@ mod tests {
         switch_hint, sync_fov, team_score_line,
     };
     use crate::camera::GameplayCamera;
-    use crate::controls::{Control, ControlAction, Controls, Verb};
+    use crate::controls::{BindingColumn, Control, ControlAction, Controls, Verb};
     use crate::display::DisplaySettings;
     use crate::minigames::Minigame;
     use crate::minigames::shooter3d::body::{Shooter, ShooterState, look_rotation};
@@ -1185,11 +1185,16 @@ mod tests {
         let mut controls = Controls::default();
         assert_eq!(switch_hint(&controls), "A / D: switch player");
 
-        controls.bind(right, 0, Control::Key(KeyCode::KeyK));
-        while controls.clear(left, 0).is_some() {}
+        controls.bind(right, BindingColumn::Primary, Control::Key(KeyCode::KeyK));
+        // The last first: clearing the primary key moves the other one up.
+        for column in BindingColumn::ALL.into_iter().rev() {
+            controls.clear(left, column);
+        }
         assert_eq!(switch_hint(&controls), "K: switch player");
 
-        while controls.clear(right, 0).is_some() {}
+        for column in BindingColumn::ALL.into_iter().rev() {
+            controls.clear(right, column);
+        }
         assert_eq!(switch_hint(&controls), "");
     }
 

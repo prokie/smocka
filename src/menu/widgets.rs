@@ -43,6 +43,8 @@ const MONO_CHAR_WIDTH: f32 = 0.6;
 const TEXT_SLOT_PADDING: f32 = 8.0;
 /// The least room between a button's text and its left and right edges, in pixels.
 const BUTTON_PADDING: f32 = 4.0;
+/// How wide a [`control_button`] is, in pixels.
+pub const CONTROL_BUTTON_WIDTH: f32 = 140.0;
 /// Font size of a [`menu_button`]'s text, in pixels.
 const BUTTON_FONT_SIZE: f32 = 24.0;
 /// The room either side of a [`fitted_button`]'s widest text, in pixels.
@@ -203,7 +205,7 @@ pub fn icon_button_node() -> Node {
 /// A narrower [`menu_button`] with smaller text, for one binding on the Controls screen. It starts
 /// empty: the screen fills its text in.
 pub fn control_button(action: MenuButton) -> impl Bundle {
-    button(action, "", 140.0, 18.0)
+    button(action, "", CONTROL_BUTTON_WIDTH, 18.0)
 }
 
 /// A button in a vertical list to pick one from, with its text on the left and room for text

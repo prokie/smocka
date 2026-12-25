@@ -444,7 +444,7 @@ mod tests {
     use bevy::prelude::KeyCode;
 
     use super::cannon_hint;
-    use crate::controls::{Control, ControlAction, Controls, Verb};
+    use crate::controls::{BindingColumn, Control, ControlAction, Controls, Verb};
     use crate::minigames::Minigame;
 
     #[test]
@@ -457,9 +457,12 @@ mod tests {
         assert_eq!(hint(&controls), "W / A / S / D: aim    Space: fire");
 
         let jump = ControlAction::new(Minigame::Dodge, Verb::Jump);
-        controls.bind(jump, 0, Control::Key(KeyCode::KeyK));
+        controls.bind(jump, BindingColumn::Primary, Control::Key(KeyCode::KeyK));
         assert_eq!(hint(&controls), "W / A / S / D: aim    K: fire");
-        while controls.clear(jump, 0).is_some() {}
+        // The last first: clearing the primary key moves the other one up.
+        for column in BindingColumn::ALL.into_iter().rev() {
+            controls.clear(jump, column);
+        }
         assert_eq!(hint(&controls), "W / A / S / D: aim");
     }
 }

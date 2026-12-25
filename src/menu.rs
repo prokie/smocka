@@ -55,7 +55,8 @@ use bevy::window::WindowCloseRequested;
 use crate::app_state::AppState;
 use crate::config::network::HOST_ADDR;
 use crate::controls::{
-    AimControl, AimSettings, ChangeAimSensitivity, ControlAction, Controls, ToggleInvertY,
+    AimControl, AimSettings, BindingColumn, ChangeAimSensitivity, ControlAction, Controls,
+    ToggleInvertY,
 };
 use crate::display::{
     ChangeFov, DisplaySettings, DisplayToggle, ResetDisplaySettings, ToggleDisplay,
@@ -119,8 +120,8 @@ pub enum MenuButton {
     ShowControls(Minigame),
     /// Put the controls the Controls screen shows back to their defaults.
     ResetControls,
-    /// Bind the next key, gamepad button or stick push to this action's binding (from 0).
-    Rebind(ControlAction, usize),
+    /// Bind the next key, gamepad button or stick push to this action, for this column.
+    Rebind(ControlAction, BindingColumn),
     /// Change 3D Shooter mouse or gamepad look sensitivity by this many steps.
     ChangeAimSensitivity(AimControl, i32),
     /// Toggle vertical look inversion in 3D Shooter.
@@ -389,9 +390,9 @@ fn on_menu_button(
         MenuButton::CloseControls => commands.queue(controls::CloseControls),
         MenuButton::ShowControls(game) => commands.queue(controls::ShowControlsFor(*game)),
         MenuButton::ResetControls => commands.queue(controls::ResetControls),
-        MenuButton::Rebind(action, slot) => commands.queue(controls::StartRebinding {
+        MenuButton::Rebind(action, column) => commands.queue(controls::StartRebinding {
             action: *action,
-            slot: *slot,
+            column: *column,
             button: trigger.entity,
         }),
         MenuButton::ChangeAimSensitivity(control, steps) => commands.queue(ChangeAimSensitivity {

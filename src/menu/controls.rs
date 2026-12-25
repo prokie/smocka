@@ -12,13 +12,13 @@ use bevy::ui::{InteractionDisabled, UiSystems};
 use super::MenuButton;
 use super::gamepad_nav::NavDir;
 use super::widgets::{
-    HINT_COLOR, control_button, label, list_button, menu_button, scroll_column, small_button,
-    text_slot_width,
+    CONTROL_BUTTON_WIDTH, HINT_COLOR, control_button, label, list_button, menu_button,
+    scroll_column, small_button, text_slot_width,
 };
 use crate::app_state::AppState;
 use crate::controls::{
-    ACTUATION, AimControl, AimSettings, Control, ControlAction, Controls, MAX_SENSITIVITY_PERCENT,
-    MIN_SENSITIVITY_PERCENT, RESERVED_KEY, SLOTS, sensitivity_label,
+    ACTUATION, AimControl, AimSettings, BindingColumn, Control, ControlAction, Controls,
+    MAX_SENSITIVITY_PERCENT, MIN_SENSITIVITY_PERCENT, RESERVED_KEY, sensitivity_label,
 };
 use crate::display::toggle_label;
 use crate::minigames::Minigame;
@@ -29,8 +29,11 @@ const HINT: &str = "Click a binding, then press a key, mouse or gamepad button, 
                     Backspace clears it. Esc cancels.";
 /// How wide the column of action names is, in pixels.
 const ACTION_COLUMN_WIDTH: f32 = 216.0;
-/// Total width of the `SLOTS` binding buttons and the gaps between them, in pixels.
-const CONTROLS_COLUMNS_WIDTH: f32 = SLOTS as f32 * 140.0 + (SLOTS - 1) as f32 * 8.0;
+/// Space between the columns, in pixels.
+const COLUMN_GAP: f32 = 8.0;
+/// Total width of the binding columns and the gaps between them, in pixels.
+const CONTROLS_COLUMNS_WIDTH: f32 =
+    BindingColumn::ALL.len() as f32 * (CONTROL_BUTTON_WIDTH + COLUMN_GAP) - COLUMN_GAP;
 /// Shown on a binding while it waits for input.
 const WAITING_LABEL: &str = "Press...";
 /// Shown on an empty binding.
@@ -151,7 +154,9 @@ pub fn current_minigame(phase: Option<SessionPhase>) -> Option<Minigame> {
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rebinding {
     pub action: ControlAction,
-    pub slot: usize,
+    /// The column it was picked in. What's pressed may land in another: see
+    /// [`Controls::landing_column`].
+    pub column: BindingColumn,
     /// The binding's button, which gets keyboard focus back when it's done.
     button: Entity,
     /// Whether the frame it started on is over. That frame's press (`Enter` on a focused binding,
@@ -333,17 +338,46 @@ impl Command for ShowControlsFor {
                 .entity_mut(pane)
                 .despawn_children()
                 .with_children(|pane| {
-                    pane.spawn((
-                        label(game.info().name, 24.0, HINT_COLOR),
-                        Node {
-                            width: px(ACTION_COLUMN_WIDTH + 8.0 + CONTROLS_COLUMNS_WIDTH),
-                            ..keep_height()
-                        },
-                    ));
+                    pane.spawn(column_headers(game));
                     pane.spawn(scroll_column(8.0, move |list| spawn_bindings(list, game)));
                 });
         }
     }
+}
+
+/// The row above the bindings, which doesn't scroll with them: the minigame's name over its
+/// actions, then each [`BindingColumn`]'s.
+fn column_headers(game: Minigame) -> impl Bundle {
+    let header = |column: BindingColumn| {
+        (
+            label(column.name(), 16.0, HINT_COLOR),
+            TextLayout::justify(Justify::Center),
+            Node {
+                width: px(CONTROL_BUTTON_WIDTH),
+                ..default()
+            },
+        )
+    };
+    let [primary, alt, gamepad] = BindingColumn::ALL.map(header);
+    (
+        Node {
+            column_gap: px(COLUMN_GAP),
+            align_items: AlignItems::Center,
+            ..keep_height()
+        },
+        children![
+            (
+                label(game.info().name, 24.0, HINT_COLOR),
+                Node {
+                    width: px(ACTION_COLUMN_WIDTH),
+                    ..default()
+                },
+            ),
+            primary,
+            alt,
+            gamepad,
+        ],
+    )
 }
 
 /// Spawn a row for each of `game`'s actions, then the aiming rows if it has any.
@@ -351,7 +385,7 @@ fn spawn_bindings(list: &mut ChildSpawner, game: Minigame) {
     let mut rows = 0;
     for action in ControlAction::of(game) {
         list.spawn(Node {
-            column_gap: px(8),
+            column_gap: px(COLUMN_GAP),
             align_items: AlignItems::Center,
             ..default()
         })
@@ -363,15 +397,15 @@ fn spawn_bindings(list: &mut ChildSpawner, game: Minigame) {
                     ..default()
                 },
             ));
-            for slot in 0..SLOTS {
+            for (index, column) in BindingColumn::ALL.into_iter().enumerate() {
                 let mut button = row.spawn((
-                    control_button(MenuButton::Rebind(action, slot)),
+                    control_button(MenuButton::Rebind(action, column)),
                     Spot::Bindings {
                         row: rows,
-                        column: slot,
+                        column: index,
                     },
                 ));
-                if rows == 0 && slot == 0 {
+                if rows == 0 && index == 0 {
                     button.insert(AutoFocus);
                 }
             }
@@ -558,12 +592,14 @@ impl Command for ResetControls {
     }
 }
 
-/// Command: make `action`'s `slot` wait for the next key, gamepad button or stick push. Takes
+/// Command: make `action`'s `column` wait for the next key, gamepad button or stick push. Takes
 /// keyboard focus off its `button`, or `Enter` and `Space` would press it again instead.
 #[derive(Debug, Clone, Copy)]
 pub struct StartRebinding {
     pub action: ControlAction,
-    pub slot: usize,
+    /// The column it was picked in. What's pressed may land in another: see
+    /// [`Controls::landing_column`].
+    pub column: BindingColumn,
     pub button: Entity,
 }
 
@@ -571,10 +607,10 @@ impl Command for StartRebinding {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        debug!("{} waits for a control", describe(self.action, self.slot));
+        debug!("{} waits for a control", describe(self.action, self.column));
         world.insert_resource(Rebinding {
             action: self.action,
-            slot: self.slot,
+            column: self.column,
             button: self.button,
             armed: false,
         });
@@ -584,13 +620,13 @@ impl Command for StartRebinding {
     }
 }
 
-/// "Racing: Accelerate, binding 2", for the log.
-fn describe(action: ControlAction, slot: usize) -> String {
+/// "Racing: Accelerate, Primary", for the log.
+fn describe(action: ControlAction, column: BindingColumn) -> String {
     format!(
-        "{}: {}, binding {}",
+        "{}: {}, {}",
         action.game.info().name,
         action.name(),
-        slot + 1
+        column.name()
     )
 }
 
@@ -656,44 +692,46 @@ pub(super) fn capture_control(
     };
     let Rebinding {
         action,
-        slot,
+        column,
         button,
         ..
     } = *rebinding;
-    let what = describe(action, slot);
-    let old = controls.get(action).get(slot).copied();
+    let what = describe(action, column);
     match captured {
-        Captured::Cancel => debug!("{what} stays {}", slot_label(&controls, action, slot)),
-        Captured::Clear => match controls.clear(action, slot) {
+        Captured::Cancel => debug!("{what} stays {}", binding_label(&controls, action, column)),
+        Captured::Clear => match controls.clear(action, column) {
             Some(old) => info!("{what}: {} -> nothing", old.name()),
             None => debug!("{what} stays empty"),
         },
-        Captured::Bind(control) if old == Some(control) => {
-            debug!("{what} stays {}", control.name());
-        }
         Captured::Bind(control) => {
-            let taken_from = controls.bind(action, slot, control);
-            info!(
-                "{what}: {} -> {}{}",
-                old.map_or_else(|| "nothing".into(), Control::name),
-                control.name(),
-                taken_from.map_or_else(String::new, |other| format!(
-                    " (taken from {})",
-                    other.name()
-                ))
-            );
+            let column = controls.landing_column(action, column, control);
+            let what = describe(action, column);
+            let old = controls.in_column(action, column);
+            if old == Some(control) {
+                debug!("{what} stays {}", control.name());
+            } else {
+                let taken_from = controls.bind(action, column, control);
+                info!(
+                    "{what}: {} -> {}{}",
+                    old.map_or_else(|| "nothing".into(), Control::name),
+                    control.name(),
+                    taken_from.map_or_else(String::new, |other| format!(
+                        " (taken from {})",
+                        other.name()
+                    ))
+                );
+            }
         }
     }
     commands.remove_resource::<Rebinding>();
     focus.set(button, FocusCause::Navigated);
 }
 
-/// What `action`'s `slot` shows when it isn't waiting.
-pub fn slot_label(controls: &Controls, action: ControlAction, slot: usize) -> String {
+/// What `action`'s `column` shows when it isn't waiting.
+pub fn binding_label(controls: &Controls, action: ControlAction, column: BindingColumn) -> String {
     controls
-        .get(action)
-        .get(slot)
-        .map_or_else(|| EMPTY_LABEL.into(), |control| control.name())
+        .in_column(action, column)
+        .map_or_else(|| EMPTY_LABEL.into(), Control::name)
 }
 
 /// Show each binding's control, or that it waits for one.
@@ -704,16 +742,16 @@ pub(super) fn update_control_labels(
     mut texts: Query<&mut Text>,
 ) {
     for (button, children) in &buttons {
-        let MenuButton::Rebind(action, slot) = *button else {
+        let MenuButton::Rebind(action, column) = *button else {
             continue;
         };
         let waiting = rebinding
             .as_ref()
-            .is_some_and(|rebinding| rebinding.action == action && rebinding.slot == slot);
+            .is_some_and(|rebinding| rebinding.action == action && rebinding.column == column);
         let shown = if waiting {
             WAITING_LABEL.into()
         } else {
-            slot_label(&controls, action, slot)
+            binding_label(&controls, action, column)
         };
         for child in children.iter() {
             if let Ok(mut text) = texts.get_mut(child)
@@ -734,7 +772,7 @@ fn spawn_aim_rows(list: &mut ChildSpawner, first_row: usize) {
             column,
         };
         list.spawn(Node {
-            column_gap: px(8),
+            column_gap: px(COLUMN_GAP),
             align_items: AlignItems::Center,
             ..default()
         })
@@ -748,7 +786,7 @@ fn spawn_aim_rows(list: &mut ChildSpawner, first_row: usize) {
             ));
             row.spawn(Node {
                 width: px(CONTROLS_COLUMNS_WIDTH),
-                column_gap: px(8),
+                column_gap: px(COLUMN_GAP),
                 align_items: AlignItems::Center,
                 ..default()
             })
@@ -778,7 +816,7 @@ fn spawn_aim_rows(list: &mut ChildSpawner, first_row: usize) {
         });
     }
     list.spawn(Node {
-        column_gap: px(8),
+        column_gap: px(COLUMN_GAP),
         align_items: AlignItems::Center,
         ..default()
     })
@@ -882,12 +920,12 @@ mod tests {
     use super::{
         BUTTONS_ROW, Captured, CloseControls, ControlsNav, ControlsScreen, ControlsStep,
         OpenControls, Rebinding, ResetControls, ShowControlsFor, Spot, StartRebinding,
-        capture_control, captured_input, listed_games, slot_label, update_aim_controls,
+        binding_label, capture_control, captured_input, listed_games, update_aim_controls,
         update_control_labels,
     };
     use crate::app_state::AppState;
     use crate::controls::{
-        Control, ControlAction, Controls, ControlsPlugin, SLOTS, Verb, actions, fired,
+        BindingColumn, Control, ControlAction, Controls, ControlsPlugin, Verb, actions, fired,
     };
     use crate::minigames::Minigame;
     use crate::session::SessionPhase;
@@ -993,7 +1031,7 @@ mod tests {
         let button = world.spawn_empty().id();
         world.commands().queue(StartRebinding {
             action: THROTTLE,
-            slot: 0,
+            column: BindingColumn::Primary,
             button,
         });
         world.flush();
@@ -1022,7 +1060,10 @@ mod tests {
         world.run_system_once(capture_control).unwrap();
         assert!(!world.contains_resource::<Rebinding>());
         let controls = world.resource::<Controls>();
-        assert_eq!(slot_label(controls, THROTTLE, 0), "K");
+        assert_eq!(
+            binding_label(controls, THROTTLE, BindingColumn::Primary),
+            "K"
+        );
         assert_eq!(world.resource::<InputFocus>().get(), Some(button));
     }
 
@@ -1043,27 +1084,34 @@ mod tests {
         press(&mut world, KeyCode::Backspace);
         world.run_system_once(capture_control).unwrap();
         let controls = world.resource::<Controls>();
-        assert_eq!(slot_label(controls, THROTTLE, 0), "Up");
-        assert_eq!(slot_label(controls, THROTTLE, 2), "-");
+        assert_eq!(
+            binding_label(controls, THROTTLE, BindingColumn::Primary),
+            "Up"
+        );
+        assert_eq!(binding_label(controls, THROTTLE, BindingColumn::Alt), "-");
+        assert_eq!(
+            binding_label(controls, THROTTLE, BindingColumn::Gamepad),
+            "Pad RT"
+        );
     }
 
     #[test]
     fn defaults_undo_every_change() {
         let mut world = World::new();
         let mut controls = Controls::default();
-        controls.bind(BRAKE, 1, Control::Key(KeyCode::Space));
+        controls.bind(BRAKE, BindingColumn::Alt, Control::Key(KeyCode::Space));
         world.insert_resource(controls);
         world.commands().queue(ResetControls);
         world.flush();
         assert_eq!(*world.resource::<Controls>(), Controls::default());
     }
 
-    /// The text on `action`'s `slot` binding.
-    fn shown(world: &mut World, action: ControlAction, slot: usize) -> String {
+    /// The text on `action`'s binding in `column`.
+    fn shown(world: &mut World, action: ControlAction, column: BindingColumn) -> String {
         let mut buttons = world.query::<(&MenuButton, &Children)>();
         let child = buttons
             .iter(world)
-            .find(|(button, _)| **button == MenuButton::Rebind(action, slot))
+            .find(|(button, _)| **button == MenuButton::Rebind(action, column))
             .map(|(_, children)| children[0])
             .unwrap();
         world.get::<Text>(child).unwrap().0.clone()
@@ -1124,7 +1172,7 @@ mod tests {
             // Changing a control there rebuilds them all, which mustn't wake them up.
             app.world_mut().resource_mut::<Controls>().bind(
                 ControlAction::new(game, Verb::Fire),
-                1,
+                BindingColumn::Alt,
                 Control::Key(KeyCode::KeyK),
             );
             app.update();
@@ -1199,7 +1247,10 @@ mod tests {
             world.commands().queue(ShowControlsFor(picked));
             world.flush();
             let shown = shown_bindings(&mut world);
-            assert_eq!(shown.len(), ControlAction::of(picked).count() * SLOTS);
+            assert_eq!(
+                shown.len(),
+                ControlAction::of(picked).count() * BindingColumn::ALL.len()
+            );
             assert!(shown.iter().all(|action| action.game == picked));
             let expected: Vec<(Minigame, bool)> =
                 listed_games().map(|game| (game, game == picked)).collect();
@@ -1209,7 +1260,7 @@ mod tests {
             let first = ControlAction::of(picked).next().unwrap();
             assert_eq!(
                 world.get::<MenuButton>(focused),
-                Some(&MenuButton::Rebind(first, 0))
+                Some(&MenuButton::Rebind(first, BindingColumn::Primary))
             );
         }
     }
@@ -1218,17 +1269,23 @@ mod tests {
     fn bindings_show_their_control_or_that_they_wait_for_one() {
         let mut world = controls_opened_while_racing();
         world.run_system_once(update_control_labels).unwrap();
-        assert_eq!(shown(&mut world, THROTTLE, 2), "Pad RT");
-        assert_eq!(shown(&mut world, STEER_LEFT, 0), "A");
+        assert_eq!(
+            shown(&mut world, THROTTLE, BindingColumn::Gamepad),
+            "Pad RT"
+        );
+        assert_eq!(shown(&mut world, STEER_LEFT, BindingColumn::Primary), "A");
 
         world.insert_resource(Rebinding {
             action: THROTTLE,
-            slot: 2,
+            column: BindingColumn::Gamepad,
             button: Entity::PLACEHOLDER,
             armed: true,
         });
         world.run_system_once(update_control_labels).unwrap();
-        assert_eq!(shown(&mut world, THROTTLE, 2), "Press...");
+        assert_eq!(
+            shown(&mut world, THROTTLE, BindingColumn::Gamepad),
+            "Press..."
+        );
     }
 
     /// Where every button that stays on screen is: the sidebar's and the ones under the bindings.
@@ -1407,7 +1464,7 @@ mod tests {
         let shown = shown_bindings(&mut world);
         assert_eq!(
             shown.len(),
-            ControlAction::of(Minigame::Racing).count() * SLOTS
+            ControlAction::of(Minigame::Racing).count() * BindingColumn::ALL.len()
         );
         assert!(shown.iter().all(|action| action.game == Minigame::Racing));
     }
@@ -1417,8 +1474,8 @@ mod tests {
         let mut world = controls_opened_while_racing();
         let pong_up = ControlAction::new(Minigame::TwoPlayerPong, Verb::Up);
         let mut controls = Controls::default();
-        controls.bind(BRAKE, 1, Control::Key(KeyCode::Space));
-        controls.bind(pong_up, 0, Control::Key(KeyCode::KeyI));
+        controls.bind(BRAKE, BindingColumn::Alt, Control::Key(KeyCode::Space));
+        controls.bind(pong_up, BindingColumn::Primary, Control::Key(KeyCode::KeyI));
         world.insert_resource(controls);
 
         world.commands().queue(ResetControls);
@@ -1549,7 +1606,7 @@ mod tests {
         let action = ControlAction::new(Minigame::TwoPlayerPong, Verb::Up);
         app.world_mut().commands().queue(StartRebinding {
             action,
-            slot: 0,
+            column: BindingColumn::Primary,
             button: btn,
         });
         app.world_mut().flush();
@@ -1565,8 +1622,11 @@ mod tests {
         app.update();
 
         assert_eq!(
-            app.world().resource::<Controls>().get(action)[0],
-            Control::Button(GamepadButton::East)
+            app.world()
+                .resource::<Controls>()
+                .in_column(action, BindingColumn::Gamepad),
+            Some(Control::Button(GamepadButton::East)),
+            "in its own column, though the keys' was waiting"
         );
         assert!(app.world().get_resource::<Rebinding>().is_none());
         assert_eq!(

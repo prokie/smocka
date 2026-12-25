@@ -286,7 +286,7 @@ mod tests {
         LEGACY_NAME_FILE, MAX_NAME_CHARS, SETTINGS_FILE, SavedSettings, clean_name,
         name_from_user_data, name_to_user_data,
     };
-    use crate::controls::{AimSettings, Control, ControlAction, Controls, Verb};
+    use crate::controls::{AimSettings, BindingColumn, Control, ControlAction, Controls, Verb};
     use crate::display::DisplaySettings;
     use crate::minigames::Minigame;
     use crate::sound::VolumeSettings;
@@ -308,7 +308,7 @@ mod tests {
         let mut controls = Controls::default();
         controls.bind(
             ControlAction::new(Minigame::Racing, Verb::Throttle),
-            0,
+            BindingColumn::Gamepad,
             Control::Button(GamepadButton::South),
         );
         let saved = SavedSettings {

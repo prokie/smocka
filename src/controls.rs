@@ -101,8 +101,38 @@ pub enum InputDevice {
     Gamepad,
 }
 
-/// How many controls each action can have.
-pub const SLOTS: usize = 3;
+/// A column of bindings on the Controls screen. Each action has at most one control in each: two
+/// keys or mouse buttons, and one gamepad button or stick direction.
+///
+/// Only the screen has columns: [`Controls`] keeps (and saves) a plain list per action, and which
+/// column a control is in follows from its device and its place among those of that device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BindingColumn {
+    /// The first key or mouse button.
+    Primary,
+    /// The second key or mouse button.
+    Alt,
+    /// The gamepad button or stick direction.
+    Gamepad,
+}
+
+impl BindingColumn {
+    /// Every column, from the left.
+    pub const ALL: [BindingColumn; 3] = [
+        BindingColumn::Primary,
+        BindingColumn::Alt,
+        BindingColumn::Gamepad,
+    ];
+
+    /// Its header on the Controls screen, also used in logs.
+    pub fn name(self) -> &'static str {
+        match self {
+            BindingColumn::Primary => "Primary",
+            BindingColumn::Alt => "Alt",
+            BindingColumn::Gamepad => "Gamepad",
+        }
+    }
+}
 
 /// Lowest allowed mouse or gamepad look sensitivity (percentage of default).
 pub const MIN_SENSITIVITY_PERCENT: u16 = 10;
@@ -473,6 +503,14 @@ pub enum Control {
 }
 
 impl Control {
+    /// Whether it's on a gamepad, rather than the keyboard or mouse.
+    pub fn is_gamepad(self) -> bool {
+        match self {
+            Control::Key(_) | Control::Mouse(_) => false,
+            Control::Button(_) | Control::Stick { .. } => true,
+        }
+    }
+
     /// What the Controls screen calls it, short enough for its buttons: `W`, `Up`, `Mouse left`,
     /// `Pad RT`, `LStick left`.
     pub fn name(self) -> String {
@@ -571,8 +609,9 @@ fn stick_name(axis: GamepadAxis, positive: bool) -> String {
     format!("{stick} {direction}")
 }
 
-/// This player's controls for every action, up to [`SLOTS`] each. Defaults until the main menu
-/// loads the saved ones (see [`Controls::load`]), so headless tests always play with the defaults.
+/// This player's controls for every action, up to one per [`BindingColumn`] each. Defaults until
+/// the main menu loads the saved ones (see [`Controls::load`]), so headless tests always play with
+/// the defaults.
 ///
 /// Saved as a table per minigame with a list of controls per [`Verb`]. Reading one fills in the
 /// defaults for actions it's missing (such as ones added since), skips actions that no longer
@@ -679,7 +718,7 @@ impl Controls {
         }
     }
 
-    /// The controls bound to `action`, in slot order.
+    /// The controls bound to `action`, in the order of their [`BindingColumn`]s.
     pub fn get(&self, action: ControlAction) -> &[Control] {
         self.0
             .get(&action.game)
@@ -695,29 +734,55 @@ impl Controls {
             .or_default()
     }
 
-    /// Bind `control` to `action`'s `slot` (from 0 to [`SLOTS`]), in place of what was there, or
-    /// after the others if that slot is empty. One control does one thing per minigame, so if
-    /// another of the minigame's actions had it, that one loses it: its name is returned.
+    /// The control `action` has in `column`, if any.
+    pub fn in_column(&self, action: ControlAction, column: BindingColumn) -> Option<Control> {
+        let (gamepad, index) = match column {
+            BindingColumn::Primary => (false, 0),
+            BindingColumn::Alt => (false, 1),
+            BindingColumn::Gamepad => (true, 0),
+        };
+        self.get(action)
+            .iter()
+            .copied()
+            .filter(|control| control.is_gamepad() == gamepad)
+            .nth(index)
+    }
+
+    /// The column `control` goes in when it's pressed for `action`'s `column`: the one for its
+    /// device, whichever column was waiting. So a player with only a gamepad in hand is never
+    /// stuck with a column that waits for a key.
+    ///
+    /// A key goes in [`Primary`](BindingColumn::Primary) while that's empty. Pressed for the
+    /// gamepad column, it otherwise goes in [`Alt`](BindingColumn::Alt), unless it's the primary
+    /// one already.
+    pub fn landing_column(
+        &self,
+        action: ControlAction,
+        column: BindingColumn,
+        control: Control,
+    ) -> BindingColumn {
+        if control.is_gamepad() {
+            return BindingColumn::Gamepad;
+        }
+        match (self.in_column(action, BindingColumn::Primary), column) {
+            (None, _) => BindingColumn::Primary,
+            (Some(primary), BindingColumn::Gamepad) if primary == control => BindingColumn::Primary,
+            (Some(_), BindingColumn::Gamepad) => BindingColumn::Alt,
+            (Some(_), column) => column,
+        }
+    }
+
+    /// Bind `control` to `action`, pressed for `column`, in place of what was in its
+    /// [`landing_column`](Self::landing_column). One control does one thing per minigame, so if
+    /// another of the minigame's actions had it, that one loses it, and is returned.
     pub fn bind(
         &mut self,
         action: ControlAction,
-        slot: usize,
+        column: BindingColumn,
         control: Control,
     ) -> Option<ControlAction> {
-        let list = self.get_mut(action);
-        let kept = if slot < list.len() {
-            list[slot] = control;
-            slot
-        } else {
-            list.push(control);
-            list.len() - 1
-        };
-        let mut index = 0;
-        list.retain(|bound| {
-            let keep = *bound != control || index == kept;
-            index += 1;
-            keep
-        });
+        let column = self.landing_column(action, column, control);
+        self.set_column(action, column, Some(control));
         let mut taken_from = None;
         for other in ControlAction::of(action.game) {
             if other != action {
@@ -732,15 +797,40 @@ impl Controls {
         taken_from
     }
 
-    /// Unbind whatever is in `action`'s `slot`, and return it. The controls after it move up.
-    pub fn clear(&mut self, action: ControlAction, slot: usize) -> Option<Control> {
-        let list = self.get_mut(action);
-        (slot < list.len()).then(|| list.remove(slot))
+    /// Unbind whatever `action` has in `column`, and return it. Without a primary key, the
+    /// alternative one becomes it.
+    pub fn clear(&mut self, action: ControlAction, column: BindingColumn) -> Option<Control> {
+        let old = self.in_column(action, column);
+        if old.is_some() {
+            self.set_column(action, column, None);
+        }
+        old
     }
 
-    /// These controls made safe to use, for ones read from a file someone may have edited: at most
-    /// [`SLOTS`] per action, none doing two things in one minigame (the first keeps it), and
-    /// never the [`RESERVED_KEY`].
+    /// Put `control` in `action`'s `column`, and take it out of any other it was in.
+    fn set_column(
+        &mut self,
+        action: ControlAction,
+        column: BindingColumn,
+        control: Option<Control>,
+    ) {
+        *self.get_mut(action) = BindingColumn::ALL
+            .into_iter()
+            .filter_map(|other| {
+                if other == column {
+                    control
+                } else {
+                    self.in_column(action, other)
+                        .filter(|bound| Some(*bound) != control)
+                }
+            })
+            .collect();
+    }
+
+    /// These controls made safe to use, for ones read from a file someone may have edited, or that
+    /// a version without [`BindingColumn`]s saved: at most one per column for each action (others
+    /// couldn't be seen or changed), none doing two things in one minigame (the first keeps it),
+    /// and never the [`RESERVED_KEY`].
     pub fn sanitized(mut self) -> Self {
         let mut seen: Vec<(Minigame, Control)> = Vec::new();
         for action in ControlAction::all() {
@@ -754,7 +844,18 @@ impl Controls {
                 }
                 keep
             });
-            list.truncate(SLOTS);
+            let columns = BindingColumn::ALL.map(|column| self.in_column(action, column));
+            for control in self.get(action) {
+                if !columns.contains(&Some(*control)) {
+                    warn!(
+                        "Ignoring saved control {} for {}: {}, which has no column left for it",
+                        control.name(),
+                        game.info().name,
+                        action.name()
+                    );
+                }
+            }
+            *self.get_mut(action) = columns.into_iter().flatten().collect();
         }
         self
     }
@@ -1131,21 +1232,28 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        Control, ControlAction, Controls, ControlsPlugin, InputDevice, MinigameControls,
-        RESERVED_KEY, SLOTS, Verb, actions, fired,
+        BindingColumn, Control, ControlAction, Controls, ControlsPlugin, InputDevice,
+        MinigameControls, RESERVED_KEY, Verb, actions, fired,
     };
     use crate::app_state::AppState;
     use crate::minigames::Minigame;
     use crate::session::SessionPhase;
 
+    const PRIMARY: BindingColumn = BindingColumn::Primary;
+    const ALT: BindingColumn = BindingColumn::Alt;
+    const PAD: BindingColumn = BindingColumn::Gamepad;
+
     const W: Control = Control::Key(KeyCode::KeyW);
     const UP: Control = Control::Key(KeyCode::ArrowUp);
     const K: Control = Control::Key(KeyCode::KeyK);
     const RT: Control = Control::Button(GamepadButton::RightTrigger2);
+    const LB: Control = Control::Button(GamepadButton::LeftTrigger);
 
     const THROTTLE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Throttle);
     const BRAKE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Brake);
     const STEER_LEFT: ControlAction = ControlAction::new(Minigame::Racing, Verb::Left);
+    const JUMP: ControlAction = ControlAction::new(Minigame::Shooter3d, Verb::Jump);
+    const FIRE: ControlAction = ControlAction::new(Minigame::Shooter3d, Verb::Fire);
     const PADDLE_UP: ControlAction = ControlAction::new(Minigame::TwoPlayerPong, Verb::Up);
     const SUMO_LEFT: ControlAction = ControlAction::new(Minigame::Sumo, Verb::Left);
 
@@ -1168,51 +1276,76 @@ mod tests {
     fn every_action_has_keys_and_a_gamepad_control_by_default() {
         let controls = Controls::default();
         for action in ControlAction::all() {
-            let bound = controls.get(action);
-            assert!((2..=SLOTS).contains(&bound.len()), "{action:?}");
-            assert!(
-                matches!(bound[0], Control::Key(_) | Control::Mouse(_)),
-                "{action:?}"
-            );
-            assert!(
-                matches!(
-                    bound.last(),
-                    Some(Control::Button(_) | Control::Stick { .. })
-                ),
-                "{action:?}"
-            );
+            let bound = |column| controls.in_column(action, column);
+            assert!(bound(PRIMARY).is_some(), "{action:?}");
+            assert!(bound(PAD).is_some(), "{action:?}");
         }
         assert_eq!(controls.clone().sanitized(), controls, "defaults clash");
     }
 
-    #[test]
-    fn binding_a_slot_replaces_what_was_there() {
-        let mut controls = Controls::default();
-        assert_eq!(controls.bind(THROTTLE, 2, K), None);
-        assert_eq!(controls.get(THROTTLE), [W, UP, K]);
+    /// What `action` shows in each column, from the left.
+    fn columns(controls: &Controls, action: ControlAction) -> [Option<Control>; 3] {
+        BindingColumn::ALL.map(|column| controls.in_column(action, column))
     }
 
     #[test]
-    fn binding_an_empty_slot_adds_after_the_others() {
-        let mut controls = Controls::default();
-        controls.clear(THROTTLE, 0);
-        controls.clear(THROTTLE, 0);
-        assert_eq!(controls.get(THROTTLE), [RT]);
-        controls.bind(THROTTLE, 2, K);
-        assert_eq!(controls.get(THROTTLE), [RT, K]);
+    fn gamepad_controls_are_in_the_gamepad_column_even_without_a_second_key() {
+        let controls = Controls::default();
+        let space = Control::Key(KeyCode::Space);
+        let click = Control::Mouse(MouseButton::Left);
+        let south = Control::Button(GamepadButton::South);
+        assert_eq!(columns(&controls, THROTTLE), [Some(W), Some(UP), Some(RT)]);
+        assert_eq!(columns(&controls, JUMP), [Some(space), None, Some(south)]);
+        assert_eq!(columns(&controls, FIRE), [Some(click), None, Some(RT)]);
     }
 
     #[test]
-    fn a_control_moved_within_an_action_leaves_its_old_slot() {
+    fn binding_a_column_replaces_what_was_there() {
         let mut controls = Controls::default();
-        controls.bind(THROTTLE, 2, W);
-        assert_eq!(controls.get(THROTTLE), [UP, W]);
+        assert_eq!(controls.bind(THROTTLE, ALT, K), None);
+        assert_eq!(controls.get(THROTTLE), [W, K, RT]);
+        controls.bind(THROTTLE, PRIMARY, UP);
+        controls.bind(THROTTLE, PAD, LB);
+        assert_eq!(controls.get(THROTTLE), [UP, K, LB]);
+    }
+
+    #[test]
+    fn controls_land_in_a_column_for_their_device() {
+        // A gamepad button pressed for a key's column.
+        let mut controls = Controls::default();
+        controls.bind(THROTTLE, PRIMARY, LB);
+        assert_eq!(controls.get(THROTTLE), [W, UP, LB]);
+        // A key pressed for the gamepad's: the second one, so the first keeps working.
+        controls.bind(THROTTLE, PAD, K);
+        assert_eq!(controls.get(THROTTLE), [W, K, LB]);
+        // The key it already has first changes nothing.
+        controls.bind(THROTTLE, PAD, W);
+        assert_eq!(controls.get(THROTTLE), [W, K, LB]);
+        // Without any keys, whichever column was picked, it's the first.
+        for column in BindingColumn::ALL {
+            let mut controls = Controls::default();
+            controls.clear(THROTTLE, ALT);
+            controls.clear(THROTTLE, PRIMARY);
+            assert_eq!(columns(&controls, THROTTLE), [None, None, Some(RT)]);
+            controls.bind(THROTTLE, column, K);
+            assert_eq!(columns(&controls, THROTTLE), [Some(K), None, Some(RT)]);
+        }
+    }
+
+    #[test]
+    fn a_key_moved_within_an_action_leaves_its_old_column() {
+        let mut controls = Controls::default();
+        controls.bind(THROTTLE, ALT, W);
+        assert_eq!(controls.get(THROTTLE), [W, RT]);
+        let mut controls = Controls::default();
+        controls.bind(THROTTLE, PRIMARY, UP);
+        assert_eq!(controls.get(THROTTLE), [UP, RT]);
     }
 
     #[test]
     fn a_control_taken_by_another_action_of_the_minigame_leaves_the_first() {
         let mut controls = Controls::default();
-        let taken_from = controls.bind(BRAKE, 0, W);
+        let taken_from = controls.bind(BRAKE, PRIMARY, W);
         assert_eq!(taken_from, Some(THROTTLE));
         assert_eq!(controls.get(THROTTLE), [UP, RT]);
         assert_eq!(controls.get(BRAKE)[0], W);
@@ -1221,11 +1354,26 @@ mod tests {
     }
 
     #[test]
-    fn clearing_a_slot_moves_the_rest_up() {
+    fn clearing_the_primary_key_moves_the_other_up_but_not_the_gamepads() {
         let mut controls = Controls::default();
-        assert_eq!(controls.clear(THROTTLE, 0), Some(W));
-        assert_eq!(controls.get(THROTTLE), [UP, RT]);
-        assert_eq!(controls.clear(THROTTLE, 2), None);
+        assert_eq!(controls.clear(THROTTLE, PRIMARY), Some(W));
+        assert_eq!(columns(&controls, THROTTLE), [Some(UP), None, Some(RT)]);
+        assert_eq!(controls.clear(THROTTLE, ALT), None);
+        assert_eq!(controls.clear(THROTTLE, PAD), Some(RT));
+        assert_eq!(columns(&controls, THROTTLE), [Some(UP), None, None]);
+    }
+
+    #[test]
+    fn saved_controls_in_any_order_keep_the_ones_with_a_column() {
+        let mut controls = Controls::default();
+        // As versions without columns could save them: the gamepad's in between, and two of them.
+        *controls.get_mut(THROTTLE) = vec![RT, W, LB, K];
+        *controls.get_mut(BRAKE) =
+            vec![Control::Key(KeyCode::KeyS), UP, Control::Key(KeyCode::KeyX)];
+        assert_eq!(columns(&controls, THROTTLE), [Some(W), Some(K), Some(RT)]);
+        let controls = controls.sanitized();
+        assert_eq!(controls.get(THROTTLE), [W, K, RT]);
+        assert_eq!(controls.get(BRAKE), [Control::Key(KeyCode::KeyS), UP]);
     }
 
     #[test]
@@ -1242,7 +1390,7 @@ mod tests {
     #[test]
     fn controls_survive_a_trip_through_the_settings_file() {
         let mut controls = Controls::default();
-        controls.bind(STEER_LEFT, 1, RT);
+        controls.bind(STEER_LEFT, PAD, RT);
         let text = toml::to_string_pretty(&controls).unwrap();
         assert_eq!(toml::from_str::<Controls>(&text).unwrap(), controls);
     }
@@ -1253,9 +1401,9 @@ mod tests {
         let table: toml::Table = toml::from_str(&text).unwrap();
         assert_eq!(
             table["Racing"]["throttle"].as_array().map(Vec::len),
-            Some(SLOTS)
+            Some(3)
         );
-        assert_eq!(table["Sumo"]["left"].as_array().map(Vec::len), Some(SLOTS));
+        assert_eq!(table["Sumo"]["left"].as_array().map(Vec::len), Some(3));
     }
 
     #[test]
@@ -1442,7 +1590,7 @@ mod tests {
         // Rebinding Pong's Up to K mid-game rebuilds the context without duplicating it.
         app.world_mut()
             .resource_mut::<Controls>()
-            .bind(PADDLE_UP, 0, K);
+            .bind(PADDLE_UP, PRIMARY, K);
         app.update();
         assert_eq!(contexts(&mut app), 1);
         app.update();

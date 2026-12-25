@@ -7,7 +7,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::{LocalTimeline, PeerId, Rollback, Tick};
-use smocka::controls::{Control, ControlAction, Controls, Verb};
+use smocka::controls::{BindingColumn, Control, ControlAction, Controls, Verb};
 use smocka::minigames::Minigame;
 use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::racing::bumps::contact;
@@ -310,7 +310,7 @@ fn a_joiner_drives_with_the_controls_they_picked() {
     let mut controls = Controls::default();
     controls.bind(
         ControlAction::new(Minigame::Racing, Verb::Throttle),
-        0,
+        BindingColumn::Primary,
         Control::Key(KeyCode::KeyI),
     );
     let (mut host, mut client) = race_pair_with_joiner_controls(controls);
