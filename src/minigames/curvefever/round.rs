@@ -9,7 +9,7 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::config::{ROUND_COUNTDOWN, ROUND_PAUSE, speed_scale};
+use super::config::{CurveArena, MAX_PLAYERS, ROUND_COUNTDOWN, ROUND_PAUSE, speed_scale};
 use super::curve::{
     CurveAlive, CurveEffects, CurveHead, CurveState, CurveStep, curve_seed, spawn_curve_for,
     spawn_pose,
@@ -72,10 +72,20 @@ pub struct CurveFeverBoard {
     pub total_rounds: u32,
     /// Speed multiplier chosen by the host so every peer predicts identically.
     pub speed_scale: f32,
+    /// Starting player count (`2..=MAX_PLAYERS`) used to scale the arena consistently on every
+    /// peer.
+    pub player_count: u8,
     /// Current cumulative scores for every participant.
     pub scores: Vec<CurveScore>,
     /// Brief announcement shown between rounds (e.g. `"Ada wins Round 1!"`).
     pub round_note: Option<String>,
+}
+
+impl CurveFeverBoard {
+    /// Arena bounds scaled to this match's starting player count.
+    pub fn arena(&self) -> CurveArena {
+        CurveArena::for_players(self.player_count as usize)
+    }
 }
 
 impl Default for CurveFeverBoard {
@@ -84,6 +94,7 @@ impl Default for CurveFeverBoard {
             round: 1,
             total_rounds: 1,
             speed_scale: 1.0,
+            player_count: 2,
             scores: Vec::new(),
             round_note: None,
         }
@@ -201,12 +212,14 @@ fn start_match(
         rules.countdown.as_secs_f32().ceil() as u32,
         start.0.0
     );
+    let player_count = scores.len().clamp(2, MAX_PLAYERS) as u8;
     commands.spawn((
         start,
         CurveFeverBoard {
             round: 1,
             total_rounds,
             speed_scale: speed,
+            player_count,
             scores,
             round_note: None,
         },
@@ -404,9 +417,10 @@ fn begin_next_round(
 
     let total = active_players.len();
     let round_num = board.round;
+    let arena = board.arena();
 
     for (slot, &(player, link)) in active_players.iter().enumerate() {
-        let (position, heading) = spawn_pose(slot, total, round_num);
+        let (position, heading) = spawn_pose(slot, total, round_num, arena);
         let seed = curve_seed(slot, round_num);
         if let Some((_, mut state, mut alive, mut effects, mut step)) = curves
             .iter_mut()

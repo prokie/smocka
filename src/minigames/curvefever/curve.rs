@@ -9,8 +9,7 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::config::{
-    ARENA_BOTTOM, ARENA_CENTER_X, ARENA_CENTER_Y, ARENA_HEIGHT, ARENA_LEFT, ARENA_RIGHT, ARENA_TOP,
-    ARENA_WIDTH, BASE_SPEED, BASE_TURN_RATE, GAP_DURATION_SECONDS, GAP_INTERVAL_MAX,
+    BASE_SPEED, BASE_TURN_RATE, CurveArena, GAP_DURATION_SECONDS, GAP_INTERVAL_MAX,
     GAP_INTERVAL_MIN, GHOST_TICKS, HEAD_RADIUS, INVERT_TICKS, SLOW_DOWN_FACTOR, SLOW_DOWN_TICKS,
     SPAWN_GRACE_SECONDS, SPAWN_WALL_MARGIN, SPEED_UP_FACTOR, SPEED_UP_TICKS, SPEED_UP_TURN_FACTOR,
     THICK_TICKS, THICK_TRAIL_RADIUS, TRAIL_RADIUS, WRAP_TICKS,
@@ -288,22 +287,21 @@ fn detect_client_crashes(
     }
 }
 
-/// Safe, well-spaced starting `(position, heading)` for `slot` out of `total` on round `round`.
-/// Curves spawn on an ellipse inset cleanly from the arena walls and face generally inward (with
-/// a gentle round-dependent swirl so every round plays differently and nobody launches into a wall).
-pub fn spawn_pose(slot: usize, total: usize, round: u32) -> (Vec2, f32) {
+/// Safe, well-spaced starting `(position, heading)` for `slot` out of `total` on round `round`
+/// inside `arena`. Curves spawn on an ellipse inset cleanly from the arena walls and face
+/// generally inward (with a gentle round-dependent swirl so every round plays differently and
+/// nobody launches into a wall).
+pub fn spawn_pose(slot: usize, total: usize, round: u32, arena: CurveArena) -> (Vec2, f32) {
     let count = total.max(1);
-    let rx = (ARENA_WIDTH * 0.5 - SPAWN_WALL_MARGIN - 30.0).max(40.0);
-    let ry = (ARENA_HEIGHT * 0.5 - SPAWN_WALL_MARGIN - 12.0).max(32.0);
+    let center = arena.center();
+    let rx = (arena.width() * 0.5 - SPAWN_WALL_MARGIN - 30.0).max(40.0);
+    let ry = (arena.height() * 0.5 - SPAWN_WALL_MARGIN - 12.0).max(32.0);
     // Rotate the ring each round so players get fresh angles and neighbours.
     let round_angle = (round.saturating_sub(1) as f32) * 0.85;
     let angle = round_angle + TAU * (slot as f32) / (count as f32);
-    let position = Vec2::new(
-        ARENA_CENTER_X + angle.cos() * rx,
-        ARENA_CENTER_Y + angle.sin() * ry,
-    );
-    let inward = (Vec2::new(ARENA_CENTER_X, ARENA_CENTER_Y) - position).to_angle();
-    // Slight deterministic offset (±0.38 rad) so curves don't all collide head-on at the exact centre.
+    let position = Vec2::new(center.x + angle.cos() * rx, center.y + angle.sin() * ry);
+    let inward = (center - position).to_angle();
+    // Slight deterministic offset (±0.36 rad) so curves don't all collide head-on at the exact centre.
     let swirl = if slot.is_multiple_of(2) { 0.36 } else { -0.36 };
     let heading = wrap_angle(inward + swirl);
     (position, heading)
@@ -377,8 +375,9 @@ fn spawn_curves(
             .collect::<Vec<_>>()
     );
 
+    let arena = CurveArena::for_players(total);
     for (slot, (player, link)) in active.into_iter().enumerate() {
-        let (position, heading) = spawn_pose(slot, total, 1);
+        let (position, heading) = spawn_pose(slot, total, 1, arena);
         let seed = curve_seed(slot, 1);
         spawn_curve_for(
             &mut commands,
@@ -413,7 +412,8 @@ fn step_curves(
     let tick = timeline.tick();
     let paused = board.as_ref().is_some_and(|b| b.round_note.is_some());
     let may_move = start.has_started(tick) && !paused;
-    let speed_scale = board.map_or(1.0, |b| b.speed_scale);
+    let speed_scale = board.as_ref().map_or(1.0, |b| b.speed_scale);
+    let arena = board.map_or_else(CurveArena::default, |b| b.arena());
     let dt = time.delta_secs();
 
     for (mut state, alive, effects, step, input) in &mut curves {
@@ -427,7 +427,7 @@ fn step_curves(
         }
         let prev = state.position;
         let input = input.map_or(CurveInput::default(), |i| i.0);
-        let (next, wrapped) = step_curve(*state, input, *effects, speed_scale, tick, dt);
+        let (next, wrapped) = step_curve(*state, input, *effects, speed_scale, arena, tick, dt);
         state.set_if_neq(next);
         if let Some(mut step) = step {
             step.prev_position = prev;
@@ -437,13 +437,14 @@ fn step_curves(
     }
 }
 
-/// Advance one curve by `dt` seconds with `input`, `effects`, and `speed_scale`. Returns the next
-/// [`CurveState`] and whether the curve wrapped across an arena wall this tick.
+/// Advance one curve by `dt` seconds with `input`, `effects`, `speed_scale`, and `arena`. Returns
+/// the next [`CurveState`] and whether the curve wrapped across an arena wall this tick.
 pub fn step_curve(
     mut state: CurveState,
     input: CurveInput,
     effects: CurveEffects,
     speed_scale: f32,
+    arena: CurveArena,
     tick: Tick,
     dt: f32,
 ) -> (CurveState, bool) {
@@ -465,22 +466,22 @@ pub fn step_curve(
 
     let mut wrapped = false;
     if effects.can_wrap(tick) {
-        let min_x = ARENA_LEFT + HEAD_RADIUS;
-        let max_x = ARENA_RIGHT - HEAD_RADIUS;
-        let min_y = ARENA_BOTTOM + HEAD_RADIUS;
-        let max_y = ARENA_TOP - HEAD_RADIUS;
+        let min_x = arena.left + HEAD_RADIUS;
+        let max_x = arena.right - HEAD_RADIUS;
+        let min_y = arena.bottom + HEAD_RADIUS;
+        let max_y = arena.top - HEAD_RADIUS;
         if state.position.x < min_x {
-            state.position.x = max_x - (min_x - state.position.x).min(ARENA_WIDTH * 0.5);
+            state.position.x = max_x - (min_x - state.position.x).min(arena.width() * 0.5);
             wrapped = true;
         } else if state.position.x > max_x {
-            state.position.x = min_x + (state.position.x - max_x).min(ARENA_WIDTH * 0.5);
+            state.position.x = min_x + (state.position.x - max_x).min(arena.width() * 0.5);
             wrapped = true;
         }
         if state.position.y < min_y {
-            state.position.y = max_y - (min_y - state.position.y).min(ARENA_HEIGHT * 0.5);
+            state.position.y = max_y - (min_y - state.position.y).min(arena.height() * 0.5);
             wrapped = true;
         } else if state.position.y > max_y {
-            state.position.y = min_y + (state.position.y - max_y).min(ARENA_HEIGHT * 0.5);
+            state.position.y = min_y + (state.position.y - max_y).min(arena.height() * 0.5);
             wrapped = true;
         }
     }
@@ -501,12 +502,12 @@ pub fn step_curve(
     (state, wrapped)
 }
 
-/// Whether `position` hits any outer wall of the enclosed arena.
-pub fn hits_wall(position: Vec2) -> bool {
-    position.x - HEAD_RADIUS <= ARENA_LEFT
-        || position.x + HEAD_RADIUS >= ARENA_RIGHT
-        || position.y - HEAD_RADIUS <= ARENA_BOTTOM
-        || position.y + HEAD_RADIUS >= ARENA_TOP
+/// Whether `position` hits any outer wall of `arena`.
+pub fn hits_wall(position: Vec2, arena: CurveArena) -> bool {
+    position.x - HEAD_RADIUS <= arena.left
+        || position.x + HEAD_RADIUS >= arena.right
+        || position.y - HEAD_RADIUS <= arena.bottom
+        || position.y + HEAD_RADIUS >= arena.top
 }
 
 /// Deterministic xorshift32 step returning a float in `[0.0, 1.0)`.
@@ -542,22 +543,23 @@ mod tests {
 
     use super::{CurveEffects, CurveState, hits_wall, spawn_pose, step_curve};
     use crate::minigames::curvefever::config::{
-        ARENA_BOTTOM, ARENA_LEFT, ARENA_RIGHT, ARENA_TOP, BASE_SPEED, GAP_DURATION_SECONDS,
-        GAP_INTERVAL_MAX, HEAD_RADIUS, SPAWN_GRACE_SECONDS, SPAWN_WALL_MARGIN,
+        BASE_SPEED, CurveArena, GAP_DURATION_SECONDS, GAP_INTERVAL_MAX, HEAD_RADIUS,
+        SPAWN_GRACE_SECONDS, SPAWN_WALL_MARGIN,
     };
     use crate::minigames::curvefever::curve_input::CurveInput;
 
     #[test]
     fn spawns_are_safely_inside_the_arena_for_up_to_eight_players() {
         for total in 2..=8 {
+            let arena = CurveArena::for_players(total);
             for round in 1..=3 {
                 for slot in 0..total {
-                    let (pos, _) = spawn_pose(slot, total, round);
-                    assert!(pos.x >= ARENA_LEFT + SPAWN_WALL_MARGIN - 1.0);
-                    assert!(pos.x <= ARENA_RIGHT - SPAWN_WALL_MARGIN + 1.0);
-                    assert!(pos.y >= ARENA_BOTTOM + SPAWN_WALL_MARGIN - 1.0);
-                    assert!(pos.y <= ARENA_TOP - SPAWN_WALL_MARGIN + 1.0);
-                    assert!(!hits_wall(pos));
+                    let (pos, _) = spawn_pose(slot, total, round, arena);
+                    assert!(pos.x >= arena.left + SPAWN_WALL_MARGIN - 1.0);
+                    assert!(pos.x <= arena.right - SPAWN_WALL_MARGIN + 1.0);
+                    assert!(pos.y >= arena.bottom + SPAWN_WALL_MARGIN - 1.0);
+                    assert!(pos.y <= arena.top - SPAWN_WALL_MARGIN + 1.0);
+                    assert!(!hits_wall(pos, arena));
                 }
             }
         }
@@ -565,39 +567,68 @@ mod tests {
 
     #[test]
     fn steering_turns_and_invert_reverses_direction() {
+        let arena = CurveArena::default();
         let state = CurveState::spawned(Vec2::ZERO, 0.0, 42);
         let left = CurveInput {
             steer: crate::controls::AnalogAxis::FULL,
         };
-        let (normal, _) = step_curve(state, left, CurveEffects::default(), 1.0, Tick(10), 0.1);
+        let (normal, _) = step_curve(
+            state,
+            left,
+            CurveEffects::default(),
+            1.0,
+            arena,
+            Tick(10),
+            0.1,
+        );
         assert!(normal.heading > 0.0);
         assert!(normal.position.x > 0.0);
 
         let half = CurveInput {
             steer: crate::controls::AnalogAxis::from_f32(0.5),
         };
-        let (gentle, _) = step_curve(state, half, CurveEffects::default(), 1.0, Tick(10), 0.1);
+        let (gentle, _) = step_curve(
+            state,
+            half,
+            CurveEffects::default(),
+            1.0,
+            arena,
+            Tick(10),
+            0.1,
+        );
         assert!(gentle.heading > 0.0 && (gentle.heading - normal.heading * 0.5).abs() < 1e-2);
 
         let mut inverted = CurveEffects::default();
         inverted.grant_invert(Tick(10));
-        let (flipped, _) = step_curve(state, left, inverted, 1.0, Tick(10), 0.1);
+        let (flipped, _) = step_curve(state, left, inverted, 1.0, arena, Tick(10), 0.1);
         assert!(flipped.heading < 0.0);
     }
 
     #[test]
     fn wall_wrap_teleports_to_opposite_side_without_hitting_wall() {
-        let mut effects = CurveEffects::default();
-        effects.grant_wrap(Tick(10));
-        let edge = CurveState::spawned(Vec2::new(ARENA_RIGHT - HEAD_RADIUS - 0.5, 0.0), 0.0, 7);
-        let (next, wrapped) = step_curve(edge, CurveInput::default(), effects, 1.0, Tick(10), 0.1);
-        assert!(wrapped);
-        assert!(next.position.x < ARENA_LEFT + 30.0);
-        assert!(!hits_wall(next.position));
+        for players in [2, 5, 8] {
+            let arena = CurveArena::for_players(players);
+            let mut effects = CurveEffects::default();
+            effects.grant_wrap(Tick(10));
+            let edge = CurveState::spawned(Vec2::new(arena.right - HEAD_RADIUS - 0.5, 0.0), 0.0, 7);
+            let (next, wrapped) = step_curve(
+                edge,
+                CurveInput::default(),
+                effects,
+                1.0,
+                arena,
+                Tick(10),
+                0.1,
+            );
+            assert!(wrapped);
+            assert!(next.position.x < arena.left + 30.0);
+            assert!(!hits_wall(next.position, arena));
+        }
     }
 
     #[test]
     fn grace_ends_then_curve_draws_and_opens_a_gap() {
+        let arena = CurveArena::default();
         let mut state = CurveState::spawned(Vec2::ZERO, 0.0, 123);
         assert!(!state.is_drawing());
         let dt = 1.0 / 64.0;
@@ -608,6 +639,7 @@ mod tests {
                 CurveInput::default(),
                 CurveEffects::default(),
                 1.0,
+                arena,
                 Tick(i as u32),
                 dt,
             );
@@ -624,6 +656,7 @@ mod tests {
                 CurveInput::default(),
                 CurveEffects::default(),
                 1.0,
+                arena,
                 Tick(100 + i as u32),
                 dt,
             );

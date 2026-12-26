@@ -415,9 +415,7 @@ mod tests {
             .spawn(CurveFeverBoard {
                 round: 1,
                 total_rounds: 3,
-                scores: Vec::new(),
-                round_note: None,
-                speed_scale: 1.0,
+                ..default()
             })
             .id();
         let curve = world

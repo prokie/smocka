@@ -14,10 +14,9 @@ use rand::RngExt;
 use serde::{Deserialize, Serialize};
 
 use super::config::{
-    ARENA_BOTTOM, ARENA_LEFT, ARENA_RIGHT, ARENA_TOP, HEAD_RADIUS, POWERUP_FIRST_DELAY_CHAOS,
-    POWERUP_FIRST_DELAY_NORMAL, POWERUP_HEAD_CLEARANCE, POWERUP_INTERVAL_CHAOS,
-    POWERUP_INTERVAL_NORMAL, POWERUP_MAX_CHAOS, POWERUP_MAX_NORMAL, POWERUP_RADIUS,
-    POWERUP_SEPARATION, POWERUP_WALL_MARGIN,
+    CurveArena, HEAD_RADIUS, POWERUP_FIRST_DELAY_CHAOS, POWERUP_FIRST_DELAY_NORMAL,
+    POWERUP_HEAD_CLEARANCE, POWERUP_INTERVAL_CHAOS, POWERUP_INTERVAL_NORMAL, POWERUP_MAX_CHAOS,
+    POWERUP_MAX_NORMAL, POWERUP_RADIUS, POWERUP_SEPARATION, POWERUP_WALL_MARGIN,
 };
 use super::curve::{CurveAlive, CurveEffects, CurveHead, CurveState};
 use super::round::{CurveFeverBoard, CurveFeverRules};
@@ -240,7 +239,12 @@ fn tick_powerup_spawner(
     let existing_positions: Vec<Vec2> = existing.iter().map(|p| p.position).collect();
 
     let mut rng = rand::rng();
-    let Some(position) = pick_spawn_position(&head_positions, &existing_positions, &mut rng) else {
+    let Some(position) = pick_spawn_position(
+        board.arena(),
+        &head_positions,
+        &existing_positions,
+        &mut rng,
+    ) else {
         return;
     };
     let kind = PowerupKind::ALL[rng.random_range(0..PowerupKind::ALL.len())];
@@ -255,14 +259,15 @@ fn tick_powerup_spawner(
 }
 
 fn pick_spawn_position(
+    arena: CurveArena,
     heads: &[Vec2],
     existing: &[Vec2],
     rng: &mut impl rand::Rng,
 ) -> Option<Vec2> {
-    let min_x = ARENA_LEFT + POWERUP_WALL_MARGIN;
-    let max_x = ARENA_RIGHT - POWERUP_WALL_MARGIN;
-    let min_y = ARENA_BOTTOM + POWERUP_WALL_MARGIN;
-    let max_y = ARENA_TOP - POWERUP_WALL_MARGIN;
+    let min_x = arena.left + POWERUP_WALL_MARGIN;
+    let max_x = arena.right - POWERUP_WALL_MARGIN;
+    let min_y = arena.bottom + POWERUP_WALL_MARGIN;
+    let max_y = arena.top - POWERUP_WALL_MARGIN;
     let head_sq = POWERUP_HEAD_CLEARANCE * POWERUP_HEAD_CLEARANCE;
     let sep_sq = POWERUP_SEPARATION * POWERUP_SEPARATION;
 

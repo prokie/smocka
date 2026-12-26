@@ -9,9 +9,7 @@ use lightyear::prelude::{LocalTimeline, Tick};
 use super::powerups::powerup_color;
 use super::{CaptionText, fade_caption, spawn_caption};
 use crate::minigames::bursts::{Bursts, Throw};
-use crate::minigames::curvefever::config::{
-    ARENA_CENTER_X, ARENA_CENTER_Y, ARENA_HEIGHT, ARENA_WIDTH, POWERUP_RADIUS,
-};
+use crate::minigames::curvefever::config::{CurveArena, POWERUP_RADIUS};
 use crate::minigames::curvefever::curve::{CurveAlive, CurveCrashed, CurveEffects, CurveState};
 use crate::minigames::curvefever::powerups::{PowerupKind, PowerupPickedUp};
 use crate::minigames::curvefever::round::CurveFeverBoard;
@@ -95,7 +93,12 @@ fn show_crash(crashed: On<CurveCrashed>, mut impact: ResMut<Impact>, mut bursts:
     bursts.ring(at, flash, (0.2, 1.5), 0.45);
 }
 
-fn show_pickup(taken: On<PowerupPickedUp>, mut bursts: Bursts, mut commands: Commands) {
+fn show_pickup(
+    taken: On<PowerupPickedUp>,
+    board: Option<Single<&CurveFeverBoard>>,
+    mut bursts: Bursts,
+    mut commands: Commands,
+) {
     let color = powerup_color(taken.kind);
     let at = to_world(taken.position, 0.3);
     bursts.shards(at, brighter(color, SHARD_GLOW), PICKUP_THROW);
@@ -115,15 +118,16 @@ fn show_pickup(taken: On<PowerupPickedUp>, mut bursts: Bursts, mut commands: Com
         callout,
     );
 
+    let arena = board.map_or_else(CurveArena::default, |b| b.arena());
     if taken.kind == PowerupKind::ClearTrails {
-        let centre = to_world(Vec2::new(ARENA_CENTER_X, ARENA_CENTER_Y), 0.02);
-        let size = Vec2::new(ARENA_WIDTH, ARENA_HEIGHT) * WORLD_SCALE;
+        let centre = to_world(arena.center(), 0.02);
+        let size = Vec2::new(arena.width(), arena.height()) * WORLD_SCALE;
         bursts.sheet(centre, CLEAR_COLOR, size, CLEAR_FLASH_DURATION);
         let reach = (0.3, CLEAR_RING_REACH * size.x);
         bursts.ring(at.with_y(0.1), flash, reach, 2.0 * CLEAR_FLASH_DURATION);
     } else if taken.kind == PowerupKind::InvertRivals {
-        let centre = to_world(Vec2::new(ARENA_CENTER_X, ARENA_CENTER_Y), 0.02);
-        let size = Vec2::new(ARENA_WIDTH, ARENA_HEIGHT) * WORLD_SCALE;
+        let centre = to_world(arena.center(), 0.02);
+        let size = Vec2::new(arena.width(), arena.height()) * WORLD_SCALE;
         bursts.sheet(centre, INVERT_FLASH_COLOR, size, INVERT_FLASH_DURATION);
     }
 }
@@ -228,9 +232,7 @@ mod tests {
         world.spawn(CurveFeverBoard {
             round: 1,
             total_rounds: 3,
-            scores: Vec::new(),
-            round_note: None,
-            speed_scale: 1.0,
+            ..default()
         });
         let curve = world
             .spawn((

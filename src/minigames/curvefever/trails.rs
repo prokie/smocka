@@ -456,10 +456,11 @@ fn check_collisions_and_record_trails(
     let mut crashed_entities: Vec<(Entity, CurveHead, Vec2, &'static str)> = Vec::new();
     let head_hit_sq = (2.0 * HEAD_RADIUS) * (2.0 * HEAD_RADIUS);
 
+    let arena = board.arena();
     for (i, a) in snapshots.iter().enumerate() {
         let mut reason: Option<&'static str> = None;
 
-        if !a.can_wrap && hits_wall(a.pos) {
+        if !a.can_wrap && hits_wall(a.pos, arena) {
             reason = Some("wall");
         } else if !a.ghost {
             let seg_from = if a.wrapped { a.pos } else { a.prev };
