@@ -2,8 +2,12 @@
 // for the logs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::time::Duration;
+
+use bevy::app::ScheduleRunnerPlugin;
 use bevy::audio::Volume;
 use bevy::ecs::error::warn;
+use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition};
 use smocka::config::network::{DEFAULT_RELAY_ADDR, HOST_ADDR, SERVER_ADDR};
@@ -66,6 +70,8 @@ fn main() {
     });
     // `--mute` plays without sound, so two copies on one machine (`tools/dev.sh`) aren't heard twice.
     let mute = has("--mute");
+    // `--headless` runs a networked peer without a window or GPU rendering (for multi-player dev).
+    let headless = has("--headless");
     // `--lag` (or `--lag=good`, `--lag=average`, `--lag=poor`) makes the connection worse than it
     // is, to try the game as if over the internet. See `smocka::network::SimulatedLag`.
     let lag = flags.iter().find_map(|flag| match flag.as_str() {
@@ -104,34 +110,52 @@ fn main() {
         _ => Launch::Menu,
     };
 
+    if headless && matches!(launch, Launch::Menu) {
+        eprintln!("--headless requires `host` or `join`");
+        std::process::exit(2);
+    }
+
     let mut app = App::new();
-    // Single-file release builds (`--no-default-features`) read all art and sound straight from
-    // the executable instead of a sibling `assets/` folder. Must run before `DefaultPlugins`.
-    #[cfg(not(feature = "dev"))]
-    smocka::embedded_assets::register_default_source(&mut app);
-    app.add_plugins((
-        DefaultPlugins
-            // Smooth filtering for the 1080p art (see `config::display::ART_SCALE`).
-            .set(ImagePlugin::default_linear())
-            .set(WindowPlugin {
-                primary_window: Some(Window {
-                    // Bevy's default is the executable's name, which has the version in releases.
-                    title: "Smocka".into(),
+    if headless {
+        app.add_plugins((
+            MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
+                1.0 / 60.0,
+            ))),
+            LogPlugin::default(),
+            bevy::input::InputPlugin,
+            bevy::state::app::StatesPlugin,
+            SmockaPlugin,
+        ));
+        info!("Running headless");
+    } else {
+        // Single-file release builds (`--no-default-features`) read all art and sound straight from
+        // the executable instead of a sibling `assets/` folder. Must run before `DefaultPlugins`.
+        #[cfg(not(feature = "dev"))]
+        smocka::embedded_assets::register_default_source(&mut app);
+        app.add_plugins((
+            DefaultPlugins
+                // Smooth filtering for the 1080p art (see `config::display::ART_SCALE`).
+                .set(ImagePlugin::default_linear())
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        // Bevy's default is the executable's name, which has the version in releases.
+                        title: "Smocka".into(),
+                        ..default()
+                    }),
                     ..default()
                 }),
-                ..default()
-            }),
-        camera::CameraPlugin,
-        minigames::MinigameVisualsPlugin,
-        smocka::party::BoardVisualsPlugin,
-        // Loads saved settings, so before `SoundPlugin` and `DisplayPlugin`, which only add
-        // defaults.
-        MenuPlugin,
-        sound::SoundPlugin,
-        display::DisplayPlugin,
-        window_icon::WindowIconPlugin,
-        SmockaPlugin,
-    ));
+            camera::CameraPlugin,
+            minigames::MinigameVisualsPlugin,
+            smocka::party::BoardVisualsPlugin,
+            // Loads saved settings, so before `SoundPlugin` and `DisplayPlugin`, which only add
+            // defaults.
+            MenuPlugin,
+            sound::SoundPlugin,
+            display::DisplayPlugin,
+            window_icon::WindowIconPlugin,
+            SmockaPlugin,
+        ));
+    }
 
     let relay_config = RelayConfig::from_endpoint(&relay_spec);
     info!("Relay endpoint: {}", relay_config.describe());
@@ -142,7 +166,7 @@ fn main() {
         info!("Lag is on (--lag={lag}): sessions will be slower than this network is");
         app.insert_resource(SimulatedLag::from(lag));
     }
-    if mute {
+    if mute && !headless {
         info!("Sound is off (--mute)");
         app.insert_resource(GlobalVolume::new(Volume::SILENT));
     }
@@ -153,7 +177,9 @@ fn main() {
     if let Launch::Join(JoinTarget::Direct(addr)) = launch {
         app.insert_resource(LastAddress(addr.to_string()));
     }
-    if let Some(half) = half {
+    if let Some(half) = half
+        && !headless
+    {
         app.insert_resource(half);
         // Side-by-side dev windows stay windowed without overwriting the saved fullscreen setting.
         let mut display = *app.world().resource::<DisplaySettings>();

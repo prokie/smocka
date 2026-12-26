@@ -1,37 +1,32 @@
-//! A label for each player in Pong Royale, beside the arena, saying which side is theirs and how
-//! many lives they have left.
+//! A label for each active player in Pong Royale, pinned radially outside their goal edge on the
+//! polygon, showing their name and how many lives they have left. When a player is knocked out and
+//! their side is removed, their label goes away with it.
 
 use bevy::prelude::*;
+use lightyear::prelude::PeerId;
 use lightyear::prelude::input::native::InputMarker;
 
-use super::ViewerSide;
-use crate::config::display::VIEW_WIDTH;
-use crate::minigames::pong_royale::arena::Side;
-use crate::minigames::pong_royale::config::ARENA_HALF;
+use crate::minigames::pong_royale::arena::ArenaLayout;
 use crate::minigames::pong_royale::paddles::{Lives, Paddle};
+use crate::minigames::pong_royale::play::ArenaState;
 use crate::minigames::pong_royale::{PHASE, RoyaleInput};
 use crate::minigames::tabletop::{Pinned, pinned, to_world};
 use crate::players::player_color;
 
-/// A label for a player who's out.
-const OUT_COLOR: Color = Color::srgb(0.45, 0.45, 0.5);
 const LABEL_BACKGROUND: Color = Color::srgba(0.07, 0.05, 0.14, 0.72);
-const LABEL_FONT_SIZE: f32 = 20.0;
+const LABEL_FONT_SIZE: f32 = 17.0;
+/// How far outside each goal line (in world units) the player's label sits.
+const LABEL_OUTSET: f32 = 22.0;
 
-/// Labels are over the space either side of the arena, in world units.
-const LABEL_X: f32 = (ARENA_HALF + VIEW_WIDTH / 2.0) / 2.0 + 6.0;
-const LABEL_END_Y: f32 = ARENA_HALF - 30.0;
-
-/// The label for whoever plays `side`, made when their paddle first arrives and kept after they
-/// go out. Holds their name, since their paddle goes when they do.
+/// The label for an active player, keyed by their [`PeerId`].
 #[derive(Component, Debug)]
-pub(super) struct SideLabel {
-    pub(super) side: Side,
+pub(super) struct PlayerLabel {
+    owner: PeerId,
     name: String,
-    pub(super) color: u8,
+    color: u8,
 }
 
-/// Shows the labels.
+/// Shows the radial player labels.
 pub(super) struct LabelsPlugin;
 
 impl Plugin for LabelsPlugin {
@@ -41,55 +36,41 @@ impl Plugin for LabelsPlugin {
     }
 }
 
-/// Where `side`'s label goes: the left and right players' beside their own side, the bottom
-/// player's low on the right and the top player's high on the left.
-fn label_position(side: Side) -> Vec2 {
-    match side {
-        Side::Left => Vec2::new(-LABEL_X, 0.0),
-        Side::Right => Vec2::new(LABEL_X, 0.0),
-        Side::Bottom => Vec2::new(LABEL_X, -LABEL_END_Y),
-        Side::Top => Vec2::new(-LABEL_X, LABEL_END_Y),
-    }
+/// Where `seat`'s label sits in 3D world space: radially outside their goal line.
+fn label_world_position(layout: ArenaLayout, seat: u8) -> Vec3 {
+    to_world(
+        layout.seat_normal(seat) * (layout.apothem() + LABEL_OUTSET),
+        0.0,
+    )
 }
 
-/// Where `side`'s label goes in 3D world space when `viewer` sits at the bottom of the screen.
-fn label_world_position(side: Side, viewer: Side) -> Vec3 {
-    let screen_side = side.seen_from(viewer);
-    let turn = Quat::from_rotation_y(viewer.viewer_yaw());
-    turn * to_world(label_position(screen_side), 0.0)
-}
-
-/// What `side`'s label says: an arrow to their side and their name (and "you" for this player),
-/// then a heart for each life left, or that they're out.
-fn label_text(side: Side, name: &str, you: bool, lives: Option<u32>) -> String {
+/// What a player's label says: their name (with "(you)" for the local player) and a heart per life.
+fn label_text(name: &str, you: bool, lives: u32) -> String {
     let you = if you { " (you)" } else { "" };
-    let lives = match lives {
-        Some(lives) => "♥".repeat(lives as usize),
-        None => "out".into(),
-    };
-    format!("{} {name}{you}\n{lives}", side.arrow())
+    let hearts = "♥".repeat(lives as usize);
+    format!("{name}{you}\n{hearts}")
 }
 
-/// Label a new paddle's side, unless it has a label already.
+/// Spawn a radial label for a newly arrived paddle, unless one for that owner already exists.
 fn add_label(
     trigger: On<Add<Paddle>>,
-    viewer: Option<Res<ViewerSide>>,
+    arena: Option<Single<&ArenaState>>,
     paddles: Query<&Paddle>,
-    labels: Query<&SideLabel>,
+    labels: Query<&PlayerLabel>,
     mut commands: Commands,
 ) {
     let Ok(paddle) = paddles.get(trigger.entity) else {
         return;
     };
-    if labels.iter().any(|label| label.side == paddle.side) {
+    if labels.iter().any(|label| label.owner == paddle.owner) {
         return;
     }
-    let viewer = viewer.map_or(Side::Bottom, |viewer| viewer.0);
+    let layout = arena.map_or_else(|| ArenaLayout::for_players(4), |arena| arena.layout());
     commands
-        .spawn(pinned(PHASE, label_world_position(paddle.side, viewer)))
+        .spawn(pinned(PHASE, label_world_position(layout, paddle.seat)))
         .with_child((
-            SideLabel {
-                side: paddle.side,
+            PlayerLabel {
+                owner: paddle.owner,
                 name: paddle.name.clone(),
                 color: paddle.color,
             },
@@ -98,7 +79,7 @@ fn add_label(
             TextLayout::justify(Justify::Center),
             TextColor(player_color(paddle.color)),
             Node {
-                padding: UiRect::axes(px(12), px(6)),
+                padding: UiRect::axes(px(10), px(4)),
                 border_radius: BorderRadius::all(px(8)),
                 ..default()
             },
@@ -107,66 +88,74 @@ fn add_label(
         ));
 }
 
-/// Keep each player's label up to date: their lives, screen-relative position and arrow, or that
-/// they're out once their paddle has gone.
+/// Keep every active player's label pinned outside their current seat and updated with their lives.
+/// Despawn labels whose players have been eliminated or left.
 pub(super) fn update_labels(
-    viewer: Option<Res<ViewerSide>>,
+    arena: Option<Single<&ArenaState>>,
     paddles: Query<(&Paddle, &Lives, Has<InputMarker<RoyaleInput>>)>,
     mut pins: Query<&mut Pinned>,
-    mut labels: Query<(&SideLabel, &ChildOf, &mut Text, &mut TextColor)>,
+    mut labels: Query<(&PlayerLabel, &ChildOf, &mut Text, &mut TextColor)>,
+    mut commands: Commands,
 ) {
-    let viewer = viewer.map_or(Side::Bottom, |viewer| viewer.0);
+    let Some(arena) = arena else {
+        return;
+    };
+    let layout = arena.layout();
     for (label, parent, mut text, mut color) in &mut labels {
-        let screen_side = label.side.seen_from(viewer);
+        let Some((paddle, lives, you)) = paddles
+            .iter()
+            .find(|(paddle, _, _)| paddle.owner == label.owner)
+        else {
+            commands.entity(parent.parent()).despawn();
+            continue;
+        };
         if let Ok(mut pin) = pins.get_mut(parent.parent()) {
             pin.set_if_neq(Pinned {
-                at: label_world_position(label.side, viewer),
+                at: label_world_position(layout, paddle.seat),
             });
         }
-        let playing = paddles
-            .iter()
-            .find(|(paddle, _, _)| paddle.side == label.side);
-        let you = playing.is_some_and(|(_, _, you)| you);
-        let lives = playing.map(|(_, lives, _)| lives.0);
-        text.set_if_neq(Text::new(label_text(screen_side, &label.name, you, lives)));
-        let shade = if lives.is_some() {
-            player_color(label.color)
-        } else {
-            OUT_COLOR
-        };
-        color.set_if_neq(TextColor(shade));
+        text.set_if_neq(Text::new(label_text(&label.name, you, lives.0)));
+        color.set_if_neq(TextColor(player_color(label.color)));
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{label_position, label_text, label_world_position};
-    use crate::minigames::pong_royale::arena::Side;
-    use crate::minigames::pong_royale::visuals::camera_at_rest;
-    use crate::minigames::tabletop::to_world;
+    use super::{label_text, label_world_position};
+    use crate::minigames::pong_royale::arena::ArenaLayout;
+    use crate::minigames::pong_royale::config::{MAX_PLAYERS, MIN_PLAYERS};
+    use crate::minigames::pong_royale::visuals::{VIEW_HALF_HEIGHT, camera_at_rest};
 
     #[test]
-    fn a_label_points_to_its_side_and_shows_lives_or_out() {
-        assert_eq!(label_text(Side::Top, "Ada", false, Some(3)), "↑ Ada\n♥♥♥");
-        assert_eq!(label_text(Side::Left, "Bo", true, Some(1)), "← Bo (you)\n♥");
-        assert_eq!(label_text(Side::Right, "Cy", false, None), "→ Cy\nout");
+    fn a_label_shows_name_you_marker_and_lives() {
+        assert_eq!(label_text("Ada", false, 3), "Ada\n♥♥♥");
+        assert_eq!(label_text("Bo", true, 1), "Bo (you)\n♥");
     }
 
     #[test]
-    fn rotated_labels_project_identically_to_default_view() {
-        let default_inv = camera_at_rest(Side::Bottom).to_matrix().inverse();
-        for viewer in Side::ALL {
-            assert_eq!(viewer.seen_from(viewer).arrow(), "↓");
-            let viewer_inv = camera_at_rest(viewer).to_matrix().inverse();
-            for side in Side::ALL {
-                let screen_side = side.seen_from(viewer);
-                let expected =
-                    default_inv.transform_point3(to_world(label_position(screen_side), 0.0));
-                let actual = viewer_inv.transform_point3(label_world_position(side, viewer));
-                assert!(
-                    actual.distance(expected) < 1e-4,
-                    "viewer={viewer:?} side={side:?}: actual={actual} expected={expected}"
-                );
+    fn every_radial_label_stays_inside_the_camera_frustum() {
+        let aspect = 16.0 / 9.0;
+        for players in MIN_PLAYERS as u8..=MAX_PLAYERS as u8 {
+            let layout = ArenaLayout::for_players(players);
+            let half_height = VIEW_HALF_HEIGHT * layout.camera_zoom();
+            let half_width = half_height * aspect;
+            for viewer_seat in 0..players {
+                let cam_inv = camera_at_rest(layout.viewer_yaw(viewer_seat))
+                    .to_matrix()
+                    .inverse();
+                for seat in 0..players {
+                    let p = cam_inv.transform_point3(label_world_position(layout, seat));
+                    assert!(p.z < 0.0, "{players}p viewer={viewer_seat} seat={seat}");
+                    let (x, y) = (p.x / -p.z, p.y / -p.z);
+                    assert!(
+                        y.abs() < half_height,
+                        "{players}p viewer={viewer_seat} seat={seat}: y={y} >= {half_height}"
+                    );
+                    assert!(
+                        x.abs() < half_width,
+                        "{players}p viewer={viewer_seat} seat={seat}: x={x} >= {half_width}"
+                    );
+                }
             }
         }
     }

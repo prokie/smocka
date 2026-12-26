@@ -115,6 +115,7 @@ fn visual_app() -> TestApp {
     });
     app.insert_resource(RoyaleRules {
         countdown: Duration::ZERO,
+        reshape_pause: Duration::ZERO,
     });
     app.insert_resource(RaceRules {
         countdown: Duration::ZERO,

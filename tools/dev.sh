@@ -1,16 +1,25 @@
 #!/usr/bin/env bash
 # Build once, then start a host on the left half of the secondary monitor and a joiner on the
 # right. Set SMOCKA_MONITOR=primary to use the primary monitor instead.
-# Closing the joiner (or Ctrl+C) also closes the host. Extra arguments go to `cargo build`,
-# e.g. `tools/dev.sh --release`. Shows the game's debug logs (set RUST_LOG to override), each line
-# marked [host] or [join], and keeps each player's log in logs/host.log and logs/join.log.
+# Set SMOCKA_PLAYERS=N (default 2, e.g. `SMOCKA_PLAYERS=8 tools/dev.sh`) to also spawn N-2
+# headless joiners (`P3`..`PN`) with no window or GPU rendering, for testing 3–8 player games on
+# one machine. Closing the joiner (or Ctrl+C) closes the host and every headless joiner.
+# Extra arguments go to `cargo build`, e.g. `tools/dev.sh --release`.
+# Shows the game's debug logs (set RUST_LOG to override), each line marked [host], [join], or
+# [p3].., and keeps each player's log in logs/<peer>.log.
 # Only the host plays sound: the joiner is muted, so nothing is heard twice.
-# Set SMOCKA_LAG=good, average or poor to play as if over the internet: both get `--lag` (see the
-# README), e.g. `SMOCKA_LAG=average tools/dev.sh`.
+# Set SMOCKA_LAG=good, average or poor to play as if over the internet: all peers get `--lag` (see
+# the README), e.g. `SMOCKA_LAG=average tools/dev.sh`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
+
+players="${SMOCKA_PLAYERS:-2}"
+if ! [[ "$players" =~ ^[0-9]+$ ]] || (( players < 2 )); then
+    echo "SMOCKA_PLAYERS must be an integer >= 2 (got: $players)" >&2
+    exit 2
+fi
 
 monitor=()
 [[ "${SMOCKA_MONITOR:-secondary}" == secondary ]] && monitor=(--secondary)
@@ -41,10 +50,18 @@ log_as() {
     tee >(sed -u 's/\x1b\[[0-9;]*m//g' >"$logs/$peer.log") | sed -u "s/^/[$peer] /"
 }
 
-"$game" host --left --name=Host "${monitor[@]}" "${lag[@]}" > >(log_as host) 2>&1 &
-host=$!
-trap 'kill "$host" 2>/dev/null || true' EXIT
+pids=()
+trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 
-# Give the host a moment to start listening before the joiner knocks.
+"$game" host --left --name=Host "${monitor[@]}" "${lag[@]}" > >(log_as host) 2>&1 &
+pids+=("$!")
+
+# Give the host a moment to start listening before joiners knock.
 sleep 1
+
+for ((i = 3; i <= players; i++)); do
+    "$game" join --headless --name="P$i" "${lag[@]}" > >(log_as "p$i") 2>&1 &
+    pids+=("$!")
+done
+
 "$game" join --right --name=Joiner --mute "${monitor[@]}" "${lag[@]}" > >(log_as join) 2>&1

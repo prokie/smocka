@@ -10,14 +10,13 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
-use super::arena::Side;
 use super::paddles::Paddle;
 use crate::controls::{AnalogAxis, actions, strength};
 use crate::minigames::mark_controlled;
 
 /// Which way a player is pushing along their side, in `[-1.0, 1.0]`: `-1.0` left on their
 /// screen, `+1.0` right on their screen. Each player sees their own side at the bottom of the
-/// table.
+/// table, where `+tangent` always points screen-right.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub struct RoyaleInput {
     pub x: AnalogAxis,
@@ -42,9 +41,10 @@ impl RoyaleInput {
         }
     }
 
-    /// Which way and how fast to move a paddle on `side`: along its [`tangent`](Side::tangent).
-    pub fn along(self, side: Side) -> f32 {
-        self.x.as_f32() * side.screen_right_sign()
+    /// Which way and how fast to move a paddle along its
+    /// [`seat_tangent`](super::arena::ArenaLayout::seat_tangent).
+    pub fn along(self) -> f32 {
+        self.x.as_f32()
     }
 }
 
@@ -82,7 +82,6 @@ fn buffer_royale_input(
 mod tests {
     use super::RoyaleInput;
     use crate::controls::AnalogAxis;
-    use crate::minigames::pong_royale::arena::Side;
 
     #[test]
     fn opposite_ways_at_once_cancel_out() {
@@ -101,16 +100,12 @@ mod tests {
     }
 
     #[test]
-    fn screen_right_maps_along_each_sides_tangent() {
+    fn screen_right_maps_positively_along_every_seats_tangent() {
         let right = RoyaleInput::from_actions(false, true);
-        for side in [Side::Bottom, Side::Right] {
-            assert!((right.along(side) - 1.0).abs() < 1e-6, "{side:?}");
-        }
-        for side in [Side::Top, Side::Left] {
-            assert!((right.along(side) + 1.0).abs() < 1e-6, "{side:?}");
-        }
+        assert!((right.along() - 1.0).abs() < 1e-6);
+        let left = RoyaleInput::from_actions(true, false);
+        assert!((left.along() + 1.0).abs() < 1e-6);
         let half_right = RoyaleInput::from_analog(0.0, 0.5);
-        assert!((half_right.along(Side::Right) - 0.5).abs() < 0.02);
-        assert!((half_right.along(Side::Left) + 0.5).abs() < 0.02);
+        assert!((half_right.along() - 0.5).abs() < 0.02);
     }
 }

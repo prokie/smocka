@@ -52,7 +52,8 @@ pub enum Minigame {
     Racing,
     /// A top-down shootout for every player: the last one standing wins.
     Shootout,
-    /// Pong for up to four, a player on each side: the last with lives left wins.
+    /// Pong for up to eight in a shrinking polygon arena: each knockout removes a side; last one
+    /// standing wins.
     PongRoyale,
     /// Bumper cars on a shrinking round platform: the last car on it wins.
     Sumo,

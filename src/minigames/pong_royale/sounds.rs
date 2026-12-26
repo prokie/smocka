@@ -1,23 +1,19 @@
-//! Pong Royale's sounds: the ball bouncing off a paddle or a wall, a lost life, and a player going
-//! out. They're Pong's and the shootout's. A fast paddle hit, a lost life and a player going out
-//! also shake the camera (see [`impact`](crate::minigames::impact)).
+//! Pong Royale's sounds: the ball bouncing off a paddle, wall, or corner post, a lost life, and a
+//! player going out. They're Pong's and the shootout's. A fast paddle hit, a lost life and a
+//! player going out also shake the camera (see [`impact`](crate::minigames::impact)).
 //!
-//! Each peer plays them from what it sees: bounces when the ball it draws turns, lost lives from
-//! the replicated [`Lives`], and a player going out when a [`Wall`] goes up once play has started.
-//! [`BallBounced`], [`LifeLost`] and [`WentOut`] tell the visuals when to show them.
+//! Each peer plays them from what it sees: bounces when the ball it draws changes direction, lost
+//! lives from the replicated [`Lives`], and a player going out when [`ArenaState::revision`]
+//! advances with a [`KnockoutCue`](super::play::KnockoutCue). [`BallBounced`], [`LifeLost`] and
+//! [`WentOut`] tell the visuals when to show them.
 
 use bevy::prelude::*;
-use lightyear::prelude::LocalTimeline;
 use lightyear::prelude::input::native::InputMarker;
 
-use super::arena::Side;
-use super::config::{
-    ARENA_HALF, BALL_MAX_SPEED, BALL_SIZE, GOAL_HALF_WIDTH, PADDLE_LENGTH, WALL_THICKNESS,
-};
+use super::config::{BALL_MAX_SPEED, BALL_SIZE, PADDLE_LENGTH};
 use super::paddles::{Lives, Paddle};
-use super::play::{Ball, Wall};
+use super::play::{ArenaState, Ball};
 use super::{PHASE, RoyaleInput};
-use crate::minigames::countdown::StartTick;
 use crate::minigames::impact::{Impact, fast_hit_shake};
 use crate::minigames::tabletop::from_world;
 use crate::sound::{play_sound, play_varied_sound};
@@ -38,14 +34,14 @@ const LIFE_LOST_SHAKE: f32 = 0.35;
 const OWN_LIFE_LOST_SHAKE: f32 = 0.55;
 
 /// A ball that turned this close to a paddle's centre bounced off it; anywhere else, off a wall or
-/// a corner block.
+/// a corner post.
 const NEAR_PADDLE: f32 = PADDLE_LENGTH / 2.0 + BALL_SIZE * 2.0;
 /// A ball that moved further than this in a frame was served again from the centre: not a bounce.
 /// As far as the fastest ball moves in a frame at 15 frames per second.
 const SERVE_JUMP: f32 = BALL_MAX_SPEED / 15.0;
-/// A ball this far out has got past a paddle, so it's served again from the centre next rather
-/// than bouncing.
-const PAST_PADDLES: f32 = ARENA_HALF - WALL_THICKNESS;
+/// Cosine of the smallest direction change (~18°) counted as a bounce. Works for any angled
+/// polygon wall or circular corner post, even when neither coordinate flips sign.
+const BOUNCE_DOT_THRESHOLD: f32 = 0.95;
 
 /// What the ball bounced off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,20 +63,26 @@ pub struct BallBounced {
 /// Local only: triggered as a player is seen to lose a life, but not their last.
 #[derive(Event, Debug, Clone, Copy, PartialEq)]
 pub struct LifeLost {
-    pub side: Side,
     /// Index into [`player_color`](crate::players::player_color).
     pub color: u8,
-    /// How far along their side the ball was.
-    pub along: f32,
+    /// Where along their goal line the ball went in, in world units.
+    pub position: Vec2,
+    /// Unit vector pointing from that goal into the arena.
+    pub inward: Vec2,
 }
 
-/// Local only: triggered as the player on `side` is seen to go out.
+/// Local only: triggered as a player is seen to go out.
 #[derive(Event, Debug, Clone, Copy, PartialEq)]
 pub struct WentOut {
-    pub side: Side,
+    /// Index into [`player_color`](crate::players::player_color).
+    pub color: u8,
+    /// Midpoint of the eliminated player's goal line, in world units.
+    pub position: Vec2,
+    /// Unit vector pointing from that goal into the arena.
+    pub inward: Vec2,
 }
 
-/// Where the ball was drawn on the last frame, and the way it last moved.
+/// Where the ball was drawn on the last frame, and its unit heading vector.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct BallTrack {
     last: Vec2,
@@ -100,14 +102,31 @@ impl BallTrack {
     }
 
     /// The track once the ball is drawn at `position`, `dt` seconds after the last frame, and what
-    /// it bounced off since then, if it turned back along either axis: a paddle if one of `paddles` (their centres) is
-    /// near where it turned, otherwise a wall.
-    pub fn moved_to(self, position: Vec2, dt: f32, paddles: &[Vec2]) -> (Self, Option<Bounce>) {
+    /// it bounced off since then, if its direction turned: a paddle if one of `paddles` (their
+    /// centres) is near where it turned, otherwise a wall or post.
+    pub fn moved_to(
+        self,
+        position: Vec2,
+        dt: f32,
+        paddles: &[Vec2],
+        past_goal: bool,
+    ) -> (Self, Option<Bounce>) {
         let step = position - self.last;
-        if step.length() > SERVE_JUMP || self.last.abs().max_element() > PAST_PADDLES {
+        let step_len = step.length();
+        if step_len > SERVE_JUMP || past_goal {
             return (Self::new(position), None);
         }
-        let turned = step.x * self.heading.x < 0.0 || step.y * self.heading.y < 0.0;
+        if step_len <= 1e-4 {
+            return (
+                Self {
+                    last: position,
+                    ..self
+                },
+                None,
+            );
+        }
+        let dir = step / step_len;
+        let turned = self.heading != Vec2::ZERO && dir.dot(self.heading) < BOUNCE_DOT_THRESHOLD;
         let bounce = turned.then(|| {
             let near_paddle = paddles
                 .iter()
@@ -118,20 +137,14 @@ impl BallTrack {
                 Bounce::Wall
             }
         });
-        let heading = |step: f32, heading: f32| {
-            if step == 0.0 { heading } else { step.signum() }
-        };
-        let speed = if bounce.is_some() || step == Vec2::ZERO || dt <= 0.0 {
+        let speed = if bounce.is_some() || dt <= 0.0 {
             self.speed
         } else {
-            step.length() / dt
+            step_len / dt
         };
         let track = Self {
             last: position,
-            heading: Vec2::new(
-                heading(step.x, self.heading.x),
-                heading(step.y, self.heading.y),
-            ),
+            heading: dir,
             speed,
         };
         (track, bounce)
@@ -141,6 +154,10 @@ impl BallTrack {
 /// The lives a paddle had when this peer last looked, to hear when one is lost.
 #[derive(Component, Debug)]
 struct SeenLives(u32);
+
+/// The last [`ArenaState::revision`] this peer reacted to, so each knockout cue fires once.
+#[derive(Resource, Debug, Default)]
+struct SeenArenaRevision(Option<u32>);
 
 #[derive(Resource)]
 struct RoyaleSounds {
@@ -156,10 +173,20 @@ pub struct RoyaleSoundsPlugin;
 impl Plugin for RoyaleSoundsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_sounds);
-        app.add_observer(hear_and_feel_going_out);
+        app.add_systems(OnEnter(PHASE), |mut commands: Commands| {
+            commands.insert_resource(SeenArenaRevision::default());
+        });
+        app.add_systems(OnExit(PHASE), |mut commands: Commands| {
+            commands.remove_resource::<SeenArenaRevision>();
+        });
         app.add_systems(
             Update,
-            (hear_and_feel_bounces, hear_and_feel_lost_lives).run_if(in_state(PHASE)),
+            (
+                hear_and_feel_bounces,
+                hear_and_feel_lost_lives,
+                hear_and_feel_going_out,
+            )
+                .run_if(in_state(PHASE)),
         );
     }
 }
@@ -178,12 +205,14 @@ fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
 /// camera shakes.
 fn hear_and_feel_bounces(
     time: Res<Time>,
+    arena: Option<Single<&ArenaState>>,
     mut balls: Query<(Entity, &Transform, Option<&mut BallTrack>), With<Ball>>,
     paddles: Query<&Transform, (With<Paddle>, Without<Ball>)>,
     sounds: Res<RoyaleSounds>,
     mut impact: ResMut<Impact>,
     mut commands: Commands,
 ) {
+    let layout = arena.map(|arena| arena.layout());
     let paddles: Vec<Vec2> = paddles
         .iter()
         .map(|transform| from_world(transform.translation))
@@ -195,8 +224,9 @@ fn hear_and_feel_bounces(
             continue;
         };
         let turned_at = track.last;
+        let past_goal = layout.is_some_and(|layout| layout.is_past_goal(track.last));
         let bounce;
-        (*track, bounce) = track.moved_to(position, time.delta_secs(), &paddles);
+        (*track, bounce) = track.moved_to(position, time.delta_secs(), &paddles, past_goal);
         if let Some(off) = bounce {
             commands.trigger(BallBounced {
                 off,
@@ -230,12 +260,17 @@ type LifeWatch = (
 /// Play a sound, shake the camera and trigger [`LifeLost`] when a player loses a life (but not
 /// their last: going out has its own).
 fn hear_and_feel_lost_lives(
+    arena: Option<Single<&ArenaState>>,
     mut paddles: Query<LifeWatch>,
     balls: Query<&BallTrack>,
     sounds: Res<RoyaleSounds>,
     mut impact: ResMut<Impact>,
     mut commands: Commands,
 ) {
+    let Some(arena) = arena else {
+        return;
+    };
+    let layout = arena.layout();
     for (entity, paddle, lives, seen, own) in &mut paddles {
         let Some(mut seen) = seen else {
             commands.entity(entity).insert(SeenLives(lives.0));
@@ -249,12 +284,15 @@ fn hear_and_feel_lost_lives(
                 LIFE_LOST_SHAKE
             });
             let ball = balls.iter().next().map_or(Vec2::ZERO, |track| track.last);
+            let normal = layout.seat_normal(paddle.seat);
+            let tangent = layout.seat_tangent(paddle.seat);
+            let along = ball
+                .dot(tangent)
+                .clamp(-layout.goal_half_width(), layout.goal_half_width());
             commands.trigger(LifeLost {
-                side: paddle.side,
                 color: paddle.color,
-                along: ball
-                    .dot(paddle.side.tangent())
-                    .clamp(-GOAL_HALF_WIDTH, GOAL_HALF_WIDTH),
+                position: normal * layout.apothem() + tangent * along,
+                inward: -normal,
             });
         }
         if seen.0 != lives.0 {
@@ -263,25 +301,33 @@ fn hear_and_feel_lost_lives(
     }
 }
 
-/// A wall going up once play has started is a player going out (the walls across empty sides go
-/// up before): play its sound, make it felt and trigger [`WentOut`].
+/// Whenever [`ArenaState::revision`] advances with a knockout cue, play the knockout sound, shake
+/// the camera, and trigger [`WentOut`].
 fn hear_and_feel_going_out(
-    wall: On<Add<Wall>>,
-    walls: Query<&Wall>,
-    start: Option<Single<&StartTick>>,
-    timeline: Option<Res<LocalTimeline>>,
+    arena: Option<Single<&ArenaState>>,
+    mut seen: ResMut<SeenArenaRevision>,
     sounds: Option<Res<RoyaleSounds>>,
     mut impact: ResMut<Impact>,
     mut commands: Commands,
 ) {
-    let started = match (start, timeline) {
-        (Some(start), Some(timeline)) => start.has_started(timeline.tick()),
-        _ => false,
+    let Some(arena) = arena else {
+        return;
     };
-    if let (true, Some(sounds), Ok(Wall(side))) = (started, sounds, walls.get(wall.entity)) {
+    if seen.0 == Some(arena.revision) {
+        return;
+    }
+    let previous = seen.0.replace(arena.revision);
+    if previous.is_none() && arena.revision == 0 {
+        return;
+    }
+    if let (Some(sounds), Some(cue)) = (sounds, arena.last_knockout) {
         play_sound(&mut commands, &sounds.out, OUT_VOLUME);
         impact.knockout(OUT_SHAKE);
-        commands.trigger(WentOut { side: *side });
+        commands.trigger(WentOut {
+            color: cue.color,
+            position: cue.position,
+            inward: cue.inward,
+        });
     }
 }
 
@@ -300,7 +346,7 @@ mod tests {
             .iter()
             .map(|&position| {
                 let bounce;
-                (track, bounce) = track.moved_to(position, 0.01, paddles);
+                (track, bounce) = track.moved_to(position, 0.01, paddles, false);
                 bounce
             })
             .collect()
@@ -327,6 +373,16 @@ mod tests {
     }
 
     #[test]
+    fn angled_polygon_bounce_without_axis_sign_flip_is_still_detected() {
+        // Ball moving (+x, +y) at 15° deflects to (+x, +y) at 60° off an angled corner post:
+        // neither x nor y flips sign, yet the heading turned by 45°.
+        let a = Vec2::from_angle(15.0_f32.to_radians()) * 4.0;
+        let b = Vec2::from_angle(60.0_f32.to_radians()) * 4.0;
+        let positions = [Vec2::ZERO, a, a * 2.0, a * 2.0 + b];
+        assert_eq!(follow(&positions, &[]), [None, None, Some(Bounce::Wall)]);
+    }
+
+    #[test]
     fn the_fastest_balls_bounces_are_noticed_on_a_slow_screen() {
         // Straight at the left paddle and back at top speed, drawn 30 times a second.
         let paddle = Vec2::new(-158.0, 0.0);
@@ -335,10 +391,10 @@ mod tests {
         let mut track = BallTrack::new(turn + step * 2.0);
         for next in [turn + step, turn] {
             let bounce;
-            (track, bounce) = track.moved_to(next, 1.0 / 30.0, &[paddle]);
+            (track, bounce) = track.moved_to(next, 1.0 / 30.0, &[paddle], false);
             assert_eq!(bounce, None);
         }
-        let (track, bounce) = track.moved_to(turn + step, 1.0 / 30.0, &[paddle]);
+        let (track, bounce) = track.moved_to(turn + step, 1.0 / 30.0, &[paddle], false);
         assert_eq!(bounce, Some(Bounce::Paddle));
         assert!((track.speed - BALL_MAX_SPEED).abs() < 1.0, "{track:?}");
     }

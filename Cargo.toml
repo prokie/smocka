@@ -6,7 +6,6 @@ edition = "2024"
 license = "MIT"
 
 [workspace.lints.clippy]
-# Name module files after their folder (`menu.rs` next to `menu/`), never `mod.rs`.
 mod_module_files = "warn"
 float_cmp = "warn"
 let_underscore_must_use = "warn"

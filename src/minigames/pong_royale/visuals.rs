@@ -1,23 +1,25 @@
-//! Local-only 3D visuals for Pong Royale: a square neon table floating in the dark with a goal on
-//! every side, the paddles, the ball and the walls on it, and in `visuals/` the effects and a
-//! label for each player. The game itself stays flat (see
-//! [`tabletop`](crate::minigames::tabletop)).
+//! Local-only 3D visuals for Pong Royale: a procedural neon polygon table floating in the dark
+//! with a goal on every active side, circular corner posts at each vertex, the paddles, the ball,
+//! and in `visuals/` the effects and radial player labels. Whenever a player goes out or leaves,
+//! the arena rebuilds for the smaller polygon and every camera smoothly turns to keep the local
+//! player's paddle at the bottom.
 
 mod effects;
 mod labels;
 
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{PI, TAU};
 
+use bevy::asset::RenderAssetUsages;
+use bevy::light::NotShadowCaster;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
+use lightyear::prelude::LocalTimeline;
 use lightyear::prelude::input::native::InputMarker;
 
-use super::arena::{CORNERS, Side};
-use super::config::{
-    ARENA_HALF, BALL_MAX_SPEED, BALL_SIZE, CORNER_SIZE, GOAL_HALF_WIDTH, PADDLE_LENGTH,
-    PADDLE_THICKNESS, WALL_THICKNESS,
-};
+use super::arena::ArenaLayout;
+use super::config::{BALL_MAX_SPEED, BALL_SIZE, PADDLE_LENGTH, PADDLE_THICKNESS, WALL_THICKNESS};
 use super::paddles::{Paddle, PaddlePosition};
-use super::play::{Ball, BallPosition, Wall};
+use super::play::{ArenaState, Ball, BallPosition};
 use super::sounds::RoyaleSoundsPlugin;
 use super::{PHASE, RoyaleInput};
 use crate::camera::GameplayCamera;
@@ -25,6 +27,7 @@ use crate::config::network::TICK_RATE;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::unfrozen;
 use crate::minigames::lighting::brighter;
+use crate::minigames::model::surface;
 use crate::minigames::paddle_model::{PaddleLook, PaddleModels, ball_height, spawn_ball_model};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::minigames::tabletop::{
@@ -41,17 +44,15 @@ const CORNER_COLOR: Color = Color::srgb(0.36, 0.28, 0.58);
 const LINE_COLOR: Color = Color::srgb(0.48, 0.34, 0.82);
 const NEON_COLOR: Color = Color::srgb(0.66, 0.34, 1.0);
 const DEPTHS_COLOR: Color = Color::srgb(0.22, 0.12, 0.38);
-/// A wall across a goal, and that goal's line.
+/// Static side walls in the 2-player square arena, and dim goal lines.
 const WALL_COLOR: Color = Color::srgb(0.46, 0.44, 0.58);
 /// How much brighter than their colours what glows is.
 const NEON_GLOW: f32 = 3.6;
 const GOAL_GLOW: f32 = 4.5;
 
-/// How high the corner blocks and the walls are, in metres.
+/// How high the corner posts and 2-player side walls are, in metres.
 const CORNER_HEIGHT: f32 = 0.5;
 const WALL_HEIGHT: f32 = 0.34;
-/// How long a wall takes to rise out of the table, in seconds.
-const WALL_RISES: f32 = 0.4;
 /// How far the table sticks out past the goal lines, in world units.
 const MARGIN: f32 = 6.0;
 /// How thick the table is, in metres.
@@ -61,36 +62,74 @@ const LINE_WIDTH: f32 = 1.6;
 const LINE_HEIGHT: f32 = 0.012;
 const CENTRE_CIRCLE_RADIUS: f32 = 34.0;
 const GOAL_LINE_WIDTH: f32 = 3.0;
+/// How long the pop-in animation lasts when the polygon shrinks, in seconds.
+const RESHAPE_ANIM_SECS: f32 = 0.35;
+/// Exponential damping rate for camera yaw and zoom transitions.
+const CAMERA_DAMP_RATE: f32 = 12.0;
 
-/// Where the camera is when it isn't shaking, and what it looks at: steep, so the top and bottom
-/// players see their ball coming as well as the others.
+/// Polygon depth frames under the table: extra radius and vertical drop, in metres.
+const DEPTHS: [(f32, f32); 4] = [(1.6, -4.5), (3.0, -9.0), (4.8, -14.5), (7.0, -21.0)];
+const DEPTHS_THICKNESS: f32 = 0.08;
+
+/// Where the camera is when it isn't shaking, and what it looks at: steep enough that every side
+/// around the polygon reads clearly.
 const CAMERA_EYE: Vec3 = Vec3::new(0.0, 19.0, 9.6);
 const CAMERA_TARGET: Vec3 = Vec3::new(0.0, 0.0, 0.45);
-const VIEW: TableView = TableView::new(0.253);
+pub(super) const VIEW_HALF_HEIGHT: f32 = 0.375;
+const VIEW: TableView = TableView::new(VIEW_HALF_HEIGHT);
 
 /// A ball further than this from where the tick before left it was served again from the
 /// centre: draw it there rather than sliding it back. Twice as far as it can move in a tick.
 const BALL_RESET_STEP: f32 = 2.0 * BALL_MAX_SPEED / TICK_RATE as f32;
 
-/// The glowing line across one side's goal: in its player's colour, or dim if nobody has it.
+/// Marks every 3D entity belonging to the current polygon table so it can be cleanly replaced
+/// when the arena shrinks.
 #[derive(Component)]
-struct GoalLine(Side);
+struct ArenaVisual;
 
-/// On a wall that is still coming up out of the table.
+/// The glowing line across `seat`'s goal: in its player's colour, or dim if nobody has it.
+#[derive(Component)]
+struct GoalLine(u8);
+
+/// Attached to newly spawned arena visuals after a mid-match shrink for a crisp ease-out settle.
 #[derive(Component, Default)]
-struct Rising {
+struct Reshaping {
     age: f32,
 }
 
-/// Which arena [`Side`] sits at the bottom of this peer's screen. Defaults to [`Side::Bottom`]
-/// (used by spectators and until the local paddle replicates), then latches onto the local
-/// player's side for the rest of the match so their view doesn't spin if they go out.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ViewerSide(pub Side);
+/// Which arena version is currently drawn on this peer.
+#[derive(Resource, Debug, Default)]
+struct ShownArena {
+    revision: Option<u32>,
+    players: u8,
+}
 
-impl Default for ViewerSide {
+/// Which direction sits at the bottom of this peer's screen, and how wide the arena is.
+/// Snaps onto the local player's seat on first arrival, smoothly turns whenever the polygon
+/// shrinks, and stays put if the local player is knocked out.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct ViewerView {
+    /// Current camera yaw around `+Y`, in radians.
+    pub yaw: f32,
+    /// Target camera yaw around `+Y`, in radians.
+    pub target_yaw: f32,
+    /// Current camera zoom factor.
+    pub zoom: f32,
+    /// Target camera zoom factor.
+    pub target_zoom: f32,
+    /// Whether the local player's initial seat has been latched yet.
+    pub latched: bool,
+}
+
+impl Default for ViewerView {
     fn default() -> Self {
-        Self(Side::Bottom)
+        Self {
+            yaw: 0.0,
+            target_yaw: 0.0,
+            zoom: 1.0,
+            target_zoom: 1.0,
+            latched: false,
+        }
     }
 }
 
@@ -100,13 +139,13 @@ pub struct RoyaleVisualsPlugin;
 impl Plugin for RoyaleVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((RoyaleSoundsPlugin, EffectsPlugin, LabelsPlugin));
-        app.add_systems(OnEnter(PHASE), (spawn_camera_and_lights, spawn_arena));
+        app.add_systems(OnEnter(PHASE), spawn_camera_and_lights);
         app.add_systems(OnExit(PHASE), |mut commands: Commands| {
-            commands.remove_resource::<ViewerSide>();
+            commands.remove_resource::<ViewerView>();
+            commands.remove_resource::<ShownArena>();
         });
         app.add_observer(add_paddle_model);
         app.add_observer(add_ball_model);
-        app.add_observer(add_wall_model);
         app.add_systems(
             FixedFirst,
             (
@@ -118,9 +157,10 @@ impl Plugin for RoyaleVisualsPlugin {
         app.add_systems(
             Update,
             (
+                sync_arena_visuals,
                 orient_camera.before(labels::update_labels),
                 color_goal_lines,
-                raise_walls.run_if(unfrozen),
+                animate_reshaping.run_if(unfrozen),
             )
                 .run_if(in_state(PHASE)),
         );
@@ -134,88 +174,276 @@ impl Plugin for RoyaleVisualsPlugin {
     }
 }
 
-/// The camera when it isn't shaking, rotated so `viewer` sits at the bottom middle of the screen.
-pub(crate) fn camera_at_rest(viewer: Side) -> Transform {
-    let turn = Quat::from_rotation_y(viewer.viewer_yaw());
+/// Shortest signed angular delta from `from` to `to`, in `(-π, π]`.
+fn shortest_angle_diff(from: f32, to: f32) -> f32 {
+    (to - from + PI).rem_euclid(TAU) - PI
+}
+
+/// The camera when it isn't shaking, rotated by `yaw` radians around `+Y`.
+pub(crate) fn camera_at_rest(yaw: f32) -> Transform {
+    let turn = Quat::from_rotation_y(yaw);
     Transform::from_translation(turn * CAMERA_EYE).looking_at(turn * CAMERA_TARGET, Vec3::Y)
 }
 
 fn spawn_camera_and_lights(mut commands: Commands) {
     debug!("Spawning the 3D Pong Royale camera and lights");
-    commands.insert_resource(ViewerSide::default());
+    commands.insert_resource(ViewerView::default());
+    commands.insert_resource(ShownArena::default());
     commands.spawn(table_camera(
         PHASE,
-        camera_at_rest(Side::Bottom),
+        camera_at_rest(0.0),
         VIEW,
         BACKDROP_COLOR,
     ));
     spawn_table_lights(&mut commands, PHASE);
 }
 
-/// Rotate the local gameplay camera once the local player's paddle arrives, putting their side at
-/// the bottom middle of the screen for the rest of the match.
+/// Rotate and zoom the local gameplay camera so the local player's seat stays at the bottom
+/// middle of the screen, smoothly tracking seat changes when the polygon shrinks and staying put
+/// after knockout.
 fn orient_camera(
+    time: Res<Time>,
+    arena: Option<Single<&ArenaState>>,
     own: Query<&Paddle, With<InputMarker<RoyaleInput>>>,
-    mut viewer: ResMut<ViewerSide>,
-    mut cameras: Query<&mut Transform, With<GameplayCamera>>,
+    mut viewer: ResMut<ViewerView>,
+    mut cameras: Query<(&mut Transform, &mut TableView), With<GameplayCamera>>,
 ) {
-    let Some(paddle) = own.iter().next() else {
-        return;
+    let layout = arena.map(|arena| arena.layout());
+    if let Some(layout) = layout {
+        viewer.target_zoom = layout.camera_zoom();
+        if !viewer.latched {
+            viewer.zoom = viewer.target_zoom;
+        }
+    }
+    if let (Some(layout), Some(paddle)) = (layout, own.iter().next()) {
+        let target_yaw = layout.viewer_yaw(paddle.seat);
+        viewer.target_yaw = target_yaw;
+        if !viewer.latched {
+            viewer.yaw = target_yaw;
+            viewer.zoom = viewer.target_zoom;
+            viewer.latched = true;
+            debug!(
+                "Orienting Pong Royale camera for seat {} ({} players)",
+                paddle.seat,
+                layout.players()
+            );
+        }
+    }
+
+    let dt = time.delta_secs();
+    let alpha = if dt > 0.0 {
+        1.0 - (-CAMERA_DAMP_RATE * dt).exp()
+    } else {
+        1.0
     };
-    if viewer.0 == paddle.side {
-        return;
+    let yaw_delta = shortest_angle_diff(viewer.yaw, viewer.target_yaw);
+    if yaw_delta.abs() < 1e-4 {
+        viewer.yaw = viewer.target_yaw;
+    } else {
+        viewer.yaw += yaw_delta * alpha;
     }
-    viewer.0 = paddle.side;
-    debug!("Orienting Pong Royale camera for {:?} side", paddle.side);
-    let place = camera_at_rest(paddle.side);
-    for mut transform in &mut cameras {
+    if (viewer.target_zoom - viewer.zoom).abs() < 1e-4 {
+        viewer.zoom = viewer.target_zoom;
+    } else {
+        viewer.zoom += (viewer.target_zoom - viewer.zoom) * alpha;
+    }
+
+    let place = camera_at_rest(viewer.yaw);
+    for (mut transform, mut view) in &mut cameras {
         *transform = place;
+        view.zoom = viewer.zoom;
     }
 }
 
-/// A box lying along `side`: `out` world units from the centre, this `long` and `thick` in world
-/// units, and `height` metres high.
-fn along_side(side: Side, out: f32, [long, thick]: [f32; 2], height: f32) -> (Vec3, Vec3) {
-    let size = (side.tangent() * long + side.normal().abs() * thick) * WORLD_SCALE;
-    (
-        Vec3::new(size.x, height, size.y),
-        to_world(side.normal() * out, 0.0),
+/// Build a closed regular-polygon prism from counter-clockwise 2D `vertices` (in world units),
+/// spanning vertically from `bottom_y` to `top_y` (in metres).
+fn prism_mesh(vertices: &[Vec2], bottom_y: f32, top_y: f32) -> Mesh {
+    let count = vertices.len();
+    // `surface` expects clockwise rings seen from above; `vertices` is counter-clockwise.
+    let cw: Vec<Vec2> = vertices.iter().rev().copied().collect();
+    let bottom_ring: Vec<Vec3> = cw.iter().map(|&v| to_world(v, bottom_y)).collect();
+    let top_ring: Vec<Vec3> = cw.iter().map(|&v| to_world(v, top_y)).collect();
+    let side_mesh = surface(&[bottom_ring, top_ring]);
+
+    let mut positions: Vec<Vec3> = side_mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .and_then(|v| v.as_float3())
+        .map(|pts| pts.iter().map(|&p| Vec3::from(p)).collect())
+        .unwrap_or_default();
+    let mut indices: Vec<u32> = side_mesh
+        .indices()
+        .map(|idx| idx.iter().map(|i| i as u32).collect())
+        .unwrap_or_default();
+
+    // Top cap (+Y): counter-clockwise fan seen from above.
+    let top_centre = positions.len() as u32;
+    positions.push(Vec3::new(0.0, top_y, 0.0));
+    let top_start = positions.len() as u32;
+    for &v in vertices {
+        positions.push(to_world(v, top_y));
+    }
+    for i in 0..count as u32 {
+        let next = (i + 1) % count as u32;
+        indices.extend([top_centre, top_start + i, top_start + next]);
+    }
+
+    // Bottom cap (-Y): clockwise fan seen from above.
+    let bottom_centre = positions.len() as u32;
+    positions.push(Vec3::new(0.0, bottom_y, 0.0));
+    let bottom_start = positions.len() as u32;
+    for &v in &cw {
+        positions.push(to_world(v, bottom_y));
+    }
+    for i in 0..count as u32 {
+        let next = (i + 1) % count as u32;
+        indices.extend([bottom_centre, bottom_start + i, bottom_start + next]);
+    }
+
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::MAIN_WORLD,
     )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
-fn spawn_arena(
+/// Transform for a strip lying along a polygon side with outward `normal`, `out` world units from
+/// the centre, at vertical height `y` metres. A cuboid of `(thick, height, length)` rotated by
+/// this transform has `thick` along `normal` and `length` along `normal.perp()`.
+fn side_strip_transform(normal: Vec2, out: f32, y: f32) -> Transform {
+    Transform::from_translation(to_world(normal * out, y)).with_rotation(facing(normal.to_angle()))
+}
+
+/// Rebuild the 3D polygon table whenever [`ArenaState`] first arrives or changes revision.
+#[allow(clippy::too_many_arguments)]
+fn sync_arena_visuals(
+    arena: Option<Single<&ArenaState>>,
+    mut shown: ResMut<ShownArena>,
+    existing: Query<Entity, With<ArenaVisual>>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut effects: ResMut<EffectMaterials>,
 ) {
+    let Some(arena) = arena else {
+        return;
+    };
+    if shown.revision == Some(arena.revision) && shown.players == arena.players {
+        return;
+    }
+    let animate = shown.revision.is_some();
+    shown.revision = Some(arena.revision);
+    shown.players = arena.players;
+
+    for entity in &existing {
+        commands.entity(entity).despawn();
+    }
+    spawn_arena_for(
+        arena.layout(),
+        animate,
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &mut effects,
+    );
+}
+
+fn spawn_arena_for(
+    layout: ArenaLayout,
+    animate: bool,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    effects: &mut EffectMaterials,
+) {
     let mut table = Table::default();
-    let size = 2.0 * (ARENA_HALF + MARGIN) * WORLD_SCALE;
-    table.add_box(Vec3::new(size, 0.1, size), FLOOR_COLOR, Vec3::Y * -0.05);
-    let body = Vec3::new(size + 0.16, TABLE_DEPTH, size + 0.16);
-    table.add_box(body, SIDE_COLOR, Vec3::Y * -(0.06 + TABLE_DEPTH * 0.5));
+    let sides = layout.polygon_sides();
+    let cos_half = (PI / sides as f32).cos();
+    let sin_half = (PI / sides as f32).sin();
 
-    for corner in CORNERS {
-        // They fill the corners of the table too, past the goal lines.
-        let outer = corner.centre + corner.centre.signum() * MARGIN / 2.0;
-        let width = (CORNER_SIZE + MARGIN) * WORLD_SCALE;
-        let block = Vec3::new(width, CORNER_HEIGHT, width);
-        table.add_box(block, CORNER_COLOR, to_world(outer, CORNER_HEIGHT * 0.5));
-        let lid = Vec3::new(width * 0.42, 0.03, width * 0.42);
-        table.add_neon(lid, NEON_COLOR, NEON_GLOW, to_world(outer, CORNER_HEIGHT));
+    // Floor deck and thicker body underneath.
+    let outer_radius = (layout.apothem() + MARGIN) / cos_half;
+    let outer_verts = layout.polygon_vertices(outer_radius);
+    table.solid.add_flat(
+        prism_mesh(&outer_verts, -0.10, 0.0),
+        FLOOR_COLOR,
+        Transform::IDENTITY,
+    );
+
+    let body_radius = outer_radius + (0.16 / WORLD_SCALE) / cos_half;
+    let body_verts = layout.polygon_vertices(body_radius);
+    table.solid.add_flat(
+        prism_mesh(&body_verts, -(0.06 + TABLE_DEPTH), -0.06),
+        SIDE_COLOR,
+        Transform::IDENTITY,
+    );
+
+    // Circular corner posts and glowing caps at every polygon vertex.
+    let post_r = layout.post_radius() * WORLD_SCALE;
+    let post_mesh = Cylinder::new(post_r, CORNER_HEIGHT).mesh().resolution(20);
+    let cap_mesh = Cylinder::new(post_r * 0.45, 0.03).mesh().resolution(16);
+    for vertex in layout.vertices() {
+        table.solid.add(
+            post_mesh,
+            CORNER_COLOR,
+            Transform::from_translation(to_world(vertex, CORNER_HEIGHT * 0.5)),
+        );
+        table.neon.add(
+            cap_mesh,
+            brighter(NEON_COLOR, NEON_GLOW),
+            Transform::from_translation(to_world(vertex, CORNER_HEIGHT)),
+        );
     }
 
-    for side in Side::ALL {
-        // A neon strip round its edge.
-        let (strip, at) = along_side(side, ARENA_HALF + MARGIN, [size / WORLD_SCALE, 1.7], 0.05);
-        let edge = at + to_world(side.normal(), 0.0) * (0.08 / WORLD_SCALE);
-        table.add_neon(strip, NEON_COLOR, NEON_GLOW, edge - Vec3::Y * 0.09);
+    // Outer neon rim and inner paddle-track guide lines along every polygon side.
+    let outer_edge_len = 2.0 * outer_radius * sin_half;
+    let inner_edge_len = 2.0 * layout.goal_half_width();
+    for i in 0..sides {
+        let angle = -std::f32::consts::FRAC_PI_2 + TAU * i as f32 / sides as f32;
+        let normal = Vec2::from_angle(angle);
 
-        // How far out the paddles are.
-        let long = 2.0 * GOAL_HALF_WIDTH;
-        let (line, at) = along_side(side, GOAL_HALF_WIDTH, [long, LINE_WIDTH], LINE_HEIGHT);
-        table.add_box(line, LINE_COLOR, at);
+        let rim = Cuboid::new(1.7 * WORLD_SCALE, 0.05, outer_edge_len * WORLD_SCALE);
+        table.neon.add(
+            rim,
+            brighter(NEON_COLOR, NEON_GLOW),
+            side_strip_transform(
+                normal,
+                layout.apothem() + MARGIN + 0.08 / WORLD_SCALE,
+                -0.09,
+            ),
+        );
+
+        let guide = Cuboid::new(
+            LINE_WIDTH * WORLD_SCALE,
+            LINE_HEIGHT,
+            inner_edge_len * WORLD_SCALE,
+        );
+        table.solid.add(
+            guide,
+            LINE_COLOR,
+            side_strip_transform(normal, layout.paddle_distance(), 0.0),
+        );
     }
+
+    // Static side walls in the 2-player square arena.
+    for &normal in layout.wall_normals() {
+        let wall = Cuboid::new(
+            WALL_THICKNESS * WORLD_SCALE,
+            WALL_HEIGHT,
+            2.0 * layout.goal_half_width() * WORLD_SCALE,
+        );
+        table.solid.add(
+            wall,
+            WALL_COLOR,
+            side_strip_transform(
+                normal,
+                layout.apothem() - WALL_THICKNESS / 2.0,
+                WALL_HEIGHT * 0.5,
+            ),
+        );
+    }
+
+    // Centre circle.
     let circle = Torus {
         major_radius: CENTRE_CIRCLE_RADIUS * WORLD_SCALE,
         minor_radius: LINE_WIDTH * 0.5 * WORLD_SCALE,
@@ -225,20 +453,99 @@ fn spawn_arena(
         LINE_COLOR,
         Transform::from_scale(Vec3::new(1.0, 0.4, 1.0)),
     );
-    table.add_depths(Vec2::splat(size), DEPTHS_COLOR);
-    table.spawn(&mut commands, &mut meshes, &mut materials, PHASE);
 
-    for side in Side::ALL {
-        let out = ARENA_HALF - GOAL_LINE_WIDTH / 2.0;
-        let long = 2.0 * GOAL_HALF_WIDTH;
-        let (line, at) = along_side(side, out, [long, GOAL_LINE_WIDTH], 0.03);
-        commands.spawn((
-            GoalLine(side),
-            Mesh3d(meshes.add(Cuboid::from_size(line))),
-            MeshMaterial3d(effects.glowing(&mut materials, WALL_COLOR)),
-            Transform::from_translation(at),
+    // Polygon depth frames going down into the dark.
+    for (wider, down) in DEPTHS {
+        let r = outer_radius * WORLD_SCALE + wider;
+        let edge_len = 2.0 * r * sin_half;
+        let apothem_m = r * cos_half;
+        let bar = Cuboid::new(DEPTHS_THICKNESS, DEPTHS_THICKNESS, edge_len);
+        for i in 0..sides {
+            let angle = -std::f32::consts::FRAC_PI_2 + TAU * i as f32 / sides as f32;
+            let normal = Vec2::from_angle(angle);
+            let at = Vec3::new(normal.x * apothem_m, down, -normal.y * apothem_m);
+            table.neon.add(
+                bar,
+                DEPTHS_COLOR,
+                Transform::from_translation(at).with_rotation(facing(normal.to_angle())),
+            );
+        }
+    }
+
+    let solid_material = materials.add(StandardMaterial {
+        perceptual_roughness: 0.62,
+        reflectance: 0.12,
+        ..default()
+    });
+    let neon_material = materials.add(StandardMaterial {
+        unlit: true,
+        ..default()
+    });
+
+    let solid_entity = commands
+        .spawn((
+            ArenaVisual,
+            Mesh3d(meshes.add(table.solid.build())),
+            MeshMaterial3d(solid_material),
+            Transform::default(),
             DespawnOnExit(PHASE),
-        ));
+        ))
+        .id();
+    let neon_entity = commands
+        .spawn((
+            ArenaVisual,
+            Mesh3d(meshes.add(table.neon.build())),
+            MeshMaterial3d(neon_material),
+            NotShadowCaster,
+            Transform::default(),
+            DespawnOnExit(PHASE),
+        ))
+        .id();
+    if animate {
+        commands.entity(solid_entity).insert(Reshaping::default());
+        commands.entity(neon_entity).insert(Reshaping::default());
+    }
+
+    // Glowing goal lines on every open player seat.
+    let goal_mesh = meshes.add(Cuboid::new(
+        GOAL_LINE_WIDTH * WORLD_SCALE,
+        0.03,
+        2.0 * layout.goal_half_width() * WORLD_SCALE,
+    ));
+    for seat in 0..layout.players() {
+        let normal = layout.seat_normal(seat);
+        let entity = commands
+            .spawn((
+                ArenaVisual,
+                GoalLine(seat),
+                Mesh3d(goal_mesh.clone()),
+                MeshMaterial3d(effects.glowing(materials, WALL_COLOR)),
+                side_strip_transform(normal, layout.apothem() - GOAL_LINE_WIDTH / 2.0, 0.0),
+                DespawnOnExit(PHASE),
+            ))
+            .id();
+        if animate {
+            commands.entity(entity).insert(Reshaping::default());
+        }
+    }
+}
+
+/// Crisp ease-out settle on XZ when the polygon shrinks after an elimination.
+fn animate_reshaping(
+    time: Res<Time>,
+    mut items: Query<(Entity, &mut Reshaping, &mut Transform)>,
+    mut commands: Commands,
+) {
+    for (entity, mut reshaping, mut transform) in &mut items {
+        reshaping.age += time.delta_secs();
+        let progress = (reshaping.age / RESHAPE_ANIM_SECS).min(1.0);
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        let scale = 1.06_f32.lerp(1.0, eased);
+        transform.scale = Vec3::new(scale, 1.0, scale);
+        if progress >= 1.0 {
+            transform.scale = Vec3::ONE;
+            commands.entity(entity).remove::<Reshaping>();
+        }
     }
 }
 
@@ -249,10 +556,10 @@ fn color_goal_lines(
     mut effects: ResMut<EffectMaterials>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    for (GoalLine(side), mut material) in &mut lines {
+    for (GoalLine(seat), mut material) in &mut lines {
         let color = paddles
             .iter()
-            .find(|paddle| paddle.side == *side)
+            .find(|paddle| paddle.seat == *seat)
             .map_or(WALL_COLOR, |paddle| {
                 brighter(player_color(paddle.color), GOAL_GLOW)
             });
@@ -263,10 +570,16 @@ fn color_goal_lines(
 
 /// Draw a paddle in its owner's colour and [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin),
 /// its front towards the middle of the arena.
-fn add_paddle_model(trigger: On<Add<Paddle>>, paddles: Query<&Paddle>, mut models: PaddleModels) {
+fn add_paddle_model(
+    trigger: On<Add<Paddle>>,
+    arena: Option<Single<&ArenaState>>,
+    paddles: Query<&Paddle>,
+    mut models: PaddleModels,
+) {
     let Ok(paddle) = paddles.get(trigger.entity) else {
         return;
     };
+    let layout = arena.map_or_else(|| ArenaLayout::for_players(4), |arena| arena.layout());
     let look = PaddleLook {
         owner: paddle.owner,
         color: paddle.color,
@@ -274,20 +587,34 @@ fn add_paddle_model(trigger: On<Add<Paddle>>, paddles: Query<&Paddle>, mut model
         length: PADDLE_LENGTH,
         thickness: PADDLE_THICKNESS,
     };
-    let place = to_world(paddle.side.paddle_centre(0.0), 0.0);
-    let inward = (-paddle.side.normal()).to_angle();
+    let place = to_world(layout.paddle_centre(paddle.seat, 0.0), 0.0);
+    let inward = (-layout.seat_normal(paddle.seat)).to_angle();
     let place = Transform::from_translation(place).with_rotation(facing(inward));
     models.dress(trigger.entity, look, place);
 }
 
-/// Draw each paddle between its last two ticks (see [`smoothing`](crate::minigames::smoothing)).
+/// Draw each paddle between its last two ticks (see [`smoothing`](crate::minigames::smoothing)),
+/// keeping its position and inward orientation synced with the current polygon layout.
 fn sync_paddle_transform(
     time: Res<Time<Fixed>>,
+    timeline: Res<LocalTimeline>,
+    arena: Option<Single<&ArenaState>>,
     mut paddles: Query<(&Paddle, Smoothed<PaddlePosition>)>,
 ) {
+    let Some(arena) = arena else {
+        return;
+    };
+    let layout = arena.layout();
+    let paused = timeline.tick() < arena.resume_tick;
     for (paddle, (position, previous, mut transform)) in &mut paddles {
-        let shown = smoothed(position, previous, time.overstep_fraction());
-        transform.translation = to_world(paddle.side.paddle_centre(shown.0), 0.0);
+        let shown = if paused {
+            position.0
+        } else {
+            smoothed(position, previous, time.overstep_fraction()).0
+        };
+        transform.translation = to_world(layout.paddle_centre(paddle.seat, shown), 0.0);
+        let inward = (-layout.seat_normal(paddle.seat)).to_angle();
+        transform.rotation = facing(inward);
     }
 }
 
@@ -314,111 +641,113 @@ fn sync_ball_transform(
     }
 }
 
-/// Which way a side's wall is turned: those on the bottom and top lie across the others.
-fn side_rotation(side: Side) -> Quat {
-    match side {
-        Side::Left | Side::Right => Quat::IDENTITY,
-        Side::Bottom | Side::Top => facing(FRAC_PI_2),
-    }
-}
-
-fn add_wall_model(
-    trigger: On<Add<Wall>>,
-    walls: Query<&Wall>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    mut commands: Commands,
-) {
-    let Ok(Wall(side)) = walls.get(trigger.entity) else {
-        return;
-    };
-    let size = Vec3::new(
-        WALL_THICKNESS * WORLD_SCALE,
-        WALL_HEIGHT,
-        2.0 * GOAL_HALF_WIDTH * WORLD_SCALE,
-    );
-    let centre = side.normal() * (ARENA_HALF - WALL_THICKNESS / 2.0);
-    commands.entity(trigger.entity).insert((
-        Rising::default(),
-        Mesh3d(meshes.add(Cuboid::from_size(size))),
-        MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: WALL_COLOR,
-            perceptual_roughness: 0.6,
-            ..default()
-        })),
-        Transform::from_translation(to_world(centre, -WALL_HEIGHT))
-            .with_rotation(side_rotation(*side)),
-    ));
-}
-
-/// Bring new walls up out of the table, fast and then slower.
-fn raise_walls(
-    time: Res<Time>,
-    mut walls: Query<(Entity, &mut Rising, &mut Transform)>,
-    mut commands: Commands,
-) {
-    for (wall, mut rising, mut transform) in &mut walls {
-        rising.age += time.delta_secs();
-        let progress = (rising.age / WALL_RISES).min(1.0);
-        let up = 1.0 - (1.0 - progress).powi(3);
-        transform.translation.y = WALL_HEIGHT * (up - 0.5);
-        if progress >= 1.0 {
-            commands.entity(wall).remove::<Rising>();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::PI;
+
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
-    use lightyear::prelude::PeerId;
     use lightyear::prelude::input::native::InputMarker;
+    use lightyear::prelude::{PeerId, Tick};
 
     use super::{
-        CORNER_HEIGHT, MARGIN, VIEW, ViewerSide, WALL_THICKNESS, along_side, camera_at_rest,
-        orient_camera, side_rotation,
+        CORNER_HEIGHT, MARGIN, VIEW, VIEW_HALF_HEIGHT, ViewerView, camera_at_rest, orient_camera,
+        prism_mesh, side_strip_transform,
     };
     use crate::camera::GameplayCamera;
+    use crate::minigames::lighting::ARENA_SHADOW_DISTANCE;
+    use crate::minigames::model::Model;
     use crate::minigames::pong_paddle::PaddleShape;
     use crate::minigames::pong_royale::RoyaleInput;
-    use crate::minigames::pong_royale::arena::Side;
-    use crate::minigames::pong_royale::config::ARENA_HALF;
+    use crate::minigames::pong_royale::arena::ArenaLayout;
+    use crate::minigames::pong_royale::config::{MAX_PLAYERS, MIN_PLAYERS};
     use crate::minigames::pong_royale::paddles::Paddle;
-    use crate::minigames::tabletop::{assert_table_in_view, to_world};
+    use crate::minigames::pong_royale::play::ArenaState;
+    use crate::minigames::tabletop::to_world;
 
     #[test]
     fn the_whole_table_is_in_view_on_any_screen() {
-        let half = Vec2::splat(ARENA_HALF + MARGIN);
-        for side in Side::ALL {
-            assert_table_in_view(camera_at_rest(side), VIEW, [-half, half], CORNER_HEIGHT);
+        const VIEW_ASPECT: f32 = 16.0 / 9.0;
+        const DEPTHS_FADE_START: f32 = 29.0;
+        for players in MIN_PLAYERS as u8..=MAX_PLAYERS as u8 {
+            let layout = ArenaLayout::for_players(players);
+            let outer_radius =
+                (layout.apothem() + MARGIN) / (PI / layout.polygon_sides() as f32).cos();
+            let verts = layout.polygon_vertices(outer_radius);
+            let zoomed_half = VIEW_HALF_HEIGHT * layout.camera_zoom();
+            for seat in 0..players {
+                let cam_inv = camera_at_rest(layout.viewer_yaw(seat))
+                    .to_matrix()
+                    .inverse();
+                for &vert in &verts {
+                    for height in [0.0, CORNER_HEIGHT] {
+                        let point = cam_inv.transform_point3(to_world(vert, height));
+                        assert!(
+                            -point.z < ARENA_SHADOW_DISTANCE,
+                            "{players}p seat {seat}: {point} past shadow distance"
+                        );
+                        assert!(
+                            point.length() < DEPTHS_FADE_START,
+                            "{players}p seat {seat}: {point} enters fog"
+                        );
+                        for aspect in [1.0, 4.0 / 3.0, VIEW_ASPECT, 21.0 / 9.0] {
+                            let half_height = zoomed_half * (VIEW_ASPECT / aspect).max(1.0);
+                            let (x, y) = (point.x / -point.z, point.y / -point.z);
+                            assert!(
+                                y.abs() < half_height,
+                                "{players}p seat {seat} aspect {aspect}: y={y} >= {half_height}"
+                            );
+                            assert!(
+                                x.abs() < half_height * aspect,
+                                "{players}p seat {seat} aspect {aspect}: x={x} >= {}",
+                                half_height * aspect
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
     #[test]
-    fn rotated_camera_puts_each_side_at_bottom_and_aligns_screen_right() {
-        for side in Side::ALL {
-            let camera = camera_at_rest(side);
-            assert!(
-                camera.translation.dot(to_world(side.normal(), 0.0)) > 0.0,
-                "{side:?}: camera not behind side: {:?}",
-                camera.translation
-            );
-            let move_right = to_world(side.tangent() * side.screen_right_sign(), 0.0).normalize();
-            let camera_right = camera.right().as_vec3();
-            assert!(
-                move_right.dot(camera_right) > 0.999,
-                "{side:?}: move_right={move_right} camera_right={camera_right}"
-            );
+    fn rotated_camera_puts_each_seat_at_bottom_and_aligns_screen_right() {
+        for players in MIN_PLAYERS as u8..=MAX_PLAYERS as u8 {
+            let layout = ArenaLayout::for_players(players);
+            for seat in 0..players {
+                let camera = camera_at_rest(layout.viewer_yaw(seat));
+                assert!(
+                    camera
+                        .translation
+                        .dot(to_world(layout.seat_normal(seat), 0.0))
+                        > 0.0,
+                    "{players}p seat {seat}: camera not behind seat: {:?}",
+                    camera.translation
+                );
+                let move_right = to_world(layout.seat_tangent(seat), 0.0).normalize();
+                let camera_right = camera.right().as_vec3();
+                assert!(
+                    move_right.dot(camera_right) > 0.999,
+                    "{players}p seat {seat}: move_right={move_right} camera_right={camera_right}"
+                );
+            }
         }
     }
 
     #[test]
-    fn orient_camera_latches_onto_local_paddle_and_stays_after_knockout() {
+    fn orient_camera_tracks_seat_changes_and_stays_after_knockout() {
         let mut world = World::new();
-        world.insert_resource(ViewerSide::default());
+        world.insert_resource(Time::<()>::default());
+        world.insert_resource(ViewerView::default());
         let camera = world
-            .spawn((GameplayCamera, camera_at_rest(Side::Bottom)))
+            .spawn((GameplayCamera, camera_at_rest(0.0), VIEW))
+            .id();
+        let arena = world
+            .spawn(ArenaState {
+                players: 4,
+                revision: 0,
+                resume_tick: Tick(0),
+                last_knockout: None,
+            })
             .id();
         let paddle = world
             .spawn((
@@ -426,7 +755,7 @@ mod tests {
                     owner: PeerId::Netcode(1),
                     name: "Ada".into(),
                     color: 0,
-                    side: Side::Left,
+                    seat: 1,
                     shape: PaddleShape::Classic,
                 },
                 InputMarker::<RoyaleInput>::default(),
@@ -434,31 +763,66 @@ mod tests {
             .id();
 
         world.run_system_once(orient_camera).unwrap();
-        assert_eq!(world.resource::<ViewerSide>().0, Side::Left);
+        let layout4 = ArenaLayout::for_players(4);
+        assert!((world.resource::<ViewerView>().yaw - layout4.viewer_yaw(1)).abs() < 1e-5);
         assert_eq!(
             *world.get::<Transform>(camera).unwrap(),
-            camera_at_rest(Side::Left)
+            camera_at_rest(layout4.viewer_yaw(1))
         );
 
-        // Despawning the paddle (knockout) keeps the camera oriented for the rest of the match.
+        // Shrinking to 3 players updates target_yaw to the new seat angle.
+        world.get_mut::<ArenaState>(arena).unwrap().players = 3;
+        world.get_mut::<Paddle>(paddle).unwrap().seat = 2;
+        world.run_system_once(orient_camera).unwrap();
+        let layout3 = ArenaLayout::for_players(3);
+        assert!((world.resource::<ViewerView>().target_yaw - layout3.viewer_yaw(2)).abs() < 1e-5);
+
+        // Despawning the paddle (knockout) keeps the camera target yaw locked.
+        let locked_yaw = world.resource::<ViewerView>().target_yaw;
         world.despawn(paddle);
         world.run_system_once(orient_camera).unwrap();
-        assert_eq!(world.resource::<ViewerSide>().0, Side::Left);
-        assert_eq!(
-            *world.get::<Transform>(camera).unwrap(),
-            camera_at_rest(Side::Left)
-        );
+        assert!((world.resource::<ViewerView>().target_yaw - locked_yaw).abs() < 1e-5);
     }
 
     #[test]
-    fn walls_and_lines_lie_along_their_side() {
-        for side in Side::ALL {
-            let along = to_world(side.tangent(), 0.0).normalize();
-            let wall = side_rotation(side) * Vec3::Z;
-            assert!(wall.dot(along).abs() > 0.999, "{side:?}");
-            let (size, at) = along_side(side, 100.0, [80.0, WALL_THICKNESS], 0.1);
-            assert!((size * along).length() > 2.0, "{side:?}: {size}");
-            assert!(at.dot(along).abs() < 1e-4, "{side:?}: {at}");
+    fn side_strips_align_along_every_polygon_side() {
+        for players in MIN_PLAYERS as u8..=MAX_PLAYERS as u8 {
+            let layout = ArenaLayout::for_players(players);
+            for seat in 0..players {
+                let normal = layout.seat_normal(seat);
+                let tangent = layout.seat_tangent(seat);
+                let transform = side_strip_transform(normal, layout.apothem(), 0.0);
+                let strip_along = transform.rotation * Vec3::Z;
+                let world_tangent = to_world(tangent, 0.0).normalize();
+                assert!(
+                    strip_along.dot(world_tangent).abs() > 0.999,
+                    "{players}p seat {seat}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn prism_mesh_faces_outwards_for_every_polygon() {
+        for players in 3..=MAX_PLAYERS as u8 {
+            let layout = ArenaLayout::for_players(players);
+            let verts = layout.polygon_vertices(layout.circumradius());
+            let mut model = Model::default();
+            model.add_flat(
+                prism_mesh(&verts, -0.5, 0.5),
+                LinearRgba::WHITE,
+                Transform::IDENTITY,
+            );
+            for corners in model.indices.chunks(3) {
+                let [a, b, c] = [0, 1, 2].map(|i| corners[i] as usize);
+                let [p, q, r] = [a, b, c].map(|i| model.positions[i]);
+                let centre = (p + q + r) / 3.0;
+                let normal = model.normals[a];
+                assert!(
+                    centre.dot(normal) > 0.0,
+                    "{players}-gon triangle at {centre} has inward normal {normal}"
+                );
+            }
         }
     }
 }

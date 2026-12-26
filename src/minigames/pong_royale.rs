@@ -1,8 +1,8 @@
-//! Pong Royale: Pong for up to four, one player defending each side of a square arena. Letting
-//! the ball into your goal costs a life; lose them all and a wall goes up where you stood. The
+//! Pong Royale: Pong for 2 to 8 players in a shrinking polygon arena, one player defending each
+//! side. Letting the ball into your goal costs a life; lose them all and your side is removed as
+//! the arena collapses to the remaining players (down to a 2-goal square for the final 1v1). The
 //! last player with lives left wins.
 //!
-//! With fewer than four players, the empty sides are walls from the start (see [`arena::seats`]).
 //! Like Pong, the host simulates the ball, and each player predicts their own paddle.
 
 pub mod arena;
@@ -14,7 +14,7 @@ pub mod sounds;
 mod visuals;
 
 pub use royale_input::RoyaleInput;
-pub use visuals::{RoyaleVisualsPlugin, ViewerSide};
+pub use visuals::{RoyaleVisualsPlugin, ViewerView};
 
 use std::time::Duration;
 
@@ -25,18 +25,17 @@ use super::settings::{Setting, SettingId};
 use super::{Minigame, MinigameInfo};
 use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
-use arena::Side;
-use config::{LIVES, MAX_LIVES, MIN_LIVES};
+use config::{LIVES, MAX_LIVES, MAX_PLAYERS, MIN_LIVES, MIN_PLAYERS, RESHAPE_PAUSE};
 
 /// The phase a game of Pong Royale is played in.
 pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::PongRoyale);
 
-/// What the session and the menus need to know about Pong Royale. Up to a player per side; with
-/// more here, the rest watch.
+/// What the session and the menus need to know about Pong Royale. Up to [`MAX_PLAYERS`] play at
+/// once; with more here, the rest watch.
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Pong Royale",
-    min_players: 2,
-    max_players: Side::ALL.len(),
+    min_players: MIN_PLAYERS,
+    max_players: MAX_PLAYERS,
     thumbnail: "minigames/pong_royale/thumbnail.png",
     settings: &[Setting {
         name: "Lives",
@@ -66,12 +65,16 @@ pub struct RoyaleRules {
     /// How long the paddles and the ball wait before play starts. Defaults to
     /// [`START_COUNTDOWN`]; tests shorten it.
     pub countdown: Duration,
+    /// How long play pauses when the polygon shrinks after a knockout or disconnect. Defaults to
+    /// [`RESHAPE_PAUSE`]; tests shorten it.
+    pub reshape_pause: Duration,
 }
 
 impl Default for RoyaleRules {
     fn default() -> Self {
         Self {
             countdown: START_COUNTDOWN,
+            reshape_pause: RESHAPE_PAUSE,
         }
     }
 }
@@ -83,7 +86,7 @@ pub enum RoyaleSystems {
     MovePaddles,
     /// Host only: move the ball, and take a life from whoever let it into their goal.
     MoveBall,
-    /// Host only: wall off sides nobody defends any more, and end the game once one player is
+    /// Host only: shrink the arena if a player disconnected, and end the game once one player is
     /// left.
     Finish,
 }
@@ -103,10 +106,13 @@ impl Plugin for PongRoyalePlugin {
                 .chain()
                 .run_if(in_state(PHASE)),
         );
-        // Neither the paddles nor the ball move until the countdown is over.
+        // Neither the paddles nor the ball move until the countdown (and any arena reshape pause)
+        // is over.
         app.configure_sets(
             FixedUpdate,
-            (RoyaleSystems::MovePaddles, RoyaleSystems::MoveBall).distributive_run_if(has_started),
+            (RoyaleSystems::MovePaddles, RoyaleSystems::MoveBall)
+                .distributive_run_if(has_started)
+                .distributive_run_if(play::arena_active),
         );
         app.init_resource::<RoyaleRules>();
 

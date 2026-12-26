@@ -44,6 +44,7 @@ impl TestApp {
         });
         app.insert_resource(RoyaleRules {
             countdown: Duration::ZERO,
+            reshape_pause: Duration::ZERO,
         });
         // `App::run` normally calls these; lightyear inserts resources in `finish`.
         app.init_resource::<Departures>();
