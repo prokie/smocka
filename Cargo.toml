@@ -22,8 +22,8 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# Enabled for local development (`cargo run`, `cargo run -- art`). Shipped releases build with
-# `--no-default-features` to drop `art_studio` and Bevy's background file watcher.
+# Enabled for local development (`cargo run`). Shipped releases build with `--no-default-features`
+# to embed `assets/` and drop Bevy's background file watcher.
 default = ["dev"]
 dev = ["bevy/file_watcher"]
 # Enable Tracy profiler instrumentation (`cargo run --release --features profile`).

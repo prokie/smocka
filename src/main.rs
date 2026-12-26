@@ -5,11 +5,7 @@
 use bevy::audio::Volume;
 use bevy::ecs::error::warn;
 use bevy::prelude::*;
-#[cfg(feature = "dev")]
-use bevy::window::WindowResolution;
 use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition};
-#[cfg(feature = "dev")]
-use smocka::art_studio;
 use smocka::config::network::{DEFAULT_RELAY_ADDR, HOST_ADDR, SERVER_ADDR};
 use smocka::display::DisplaySettings;
 use smocka::menu::MenuPlugin;
@@ -28,9 +24,6 @@ enum Launch {
     Host,
     /// `cargo run -- join [code|address]`: join straight away (default: a host on this machine).
     Join(JoinTarget),
-    /// `cargo run -- art`: open the live-reloading art studio window.
-    #[cfg(feature = "dev")]
-    Art,
 }
 
 /// Where to put the window, to test two players side by side: the left or right half
@@ -97,8 +90,6 @@ fn main() {
         .to_string();
     let mut args = positional.into_iter();
     let launch = match args.next().as_deref() {
-        #[cfg(feature = "dev")]
-        Some("art") => Launch::Art,
         Some("host") => Launch::Host,
         Some("join") => match args.next() {
             Some(typed) => match parse_join_target(&typed) {
@@ -112,32 +103,6 @@ fn main() {
         },
         _ => Launch::Menu,
     };
-
-    #[cfg(feature = "dev")]
-    if matches!(launch, Launch::Art) {
-        let mut app = App::new();
-        app.add_plugins((
-            DefaultPlugins
-                .set(ImagePlugin::default_linear())
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Smocka — Art Studio".into(),
-                        resolution: WindowResolution::new(1440, 860),
-                        ..default()
-                    }),
-                    ..default()
-                }),
-            camera::CameraPlugin,
-            window_icon::WindowIconPlugin,
-            art_studio::ArtStudioPlugin,
-        ));
-        if let Some(half) = half {
-            app.insert_resource(half);
-            app.add_systems(Update, place_window.run_if(resource_exists::<ScreenHalf>));
-        }
-        app.run();
-        return;
-    }
 
     let mut app = App::new();
     // Single-file release builds (`--no-default-features`) read all art and sound straight from
@@ -199,8 +164,6 @@ fn main() {
 
     app.add_systems(Startup, move |mut commands: Commands| match launch {
         Launch::Menu => {}
-        #[cfg(feature = "dev")]
-        Launch::Art => {}
         // A failure stays in the main menu, which shows why.
         Launch::Host => commands.queue_handled(HostSession { addr: HOST_ADDR }, warn),
         Launch::Join(JoinTarget::Direct(addr)) => {

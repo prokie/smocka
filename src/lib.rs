@@ -1,6 +1,4 @@
 pub mod app_state;
-#[cfg(feature = "dev")]
-pub mod art_studio;
 pub mod avatars;
 pub mod camera;
 pub mod config;
