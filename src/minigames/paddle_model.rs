@@ -173,7 +173,10 @@ impl PaddleModels<'_, '_> {
             ),
             MeshMaterial3d(self.materials.add(StandardMaterial {
                 base_color: color,
-                perceptual_roughness: 0.45,
+                perceptual_roughness: 0.30,
+                metallic: 0.15,
+                clearcoat: 0.4,
+                clearcoat_perceptual_roughness: 0.2,
                 ..default()
             })),
             place,

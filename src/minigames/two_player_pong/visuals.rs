@@ -31,6 +31,7 @@ use hud::HudPlugin;
 
 const BACKDROP_COLOR: Color = Color::srgb(0.018, 0.026, 0.062);
 const FLOOR_COLOR: Color = Color::srgb(0.075, 0.115, 0.235);
+const GRID_COLOR: Color = Color::srgb(0.11, 0.17, 0.34);
 const SIDE_COLOR: Color = Color::srgb(0.10, 0.13, 0.25);
 const RAIL_COLOR: Color = Color::srgb(0.26, 0.33, 0.56);
 const LINE_COLOR: Color = Color::srgb(0.30, 0.46, 0.84);
@@ -51,6 +52,9 @@ const TABLE_DEPTH: f32 = 0.7;
 /// The lines on it: how wide in world units, and how thick in metres.
 const LINE_WIDTH: f32 = 1.6;
 const LINE_HEIGHT: f32 = 0.012;
+const GRID_DIVISIONS: (u32, u32) = (12, 6);
+const GRID_LINE_WIDTH: f32 = 0.9;
+const GRID_LINE_HEIGHT: f32 = 0.006;
 const CENTRE_CIRCLE_RADIUS: f32 = 46.0;
 const GOAL_LINE_WIDTH: f32 = 3.0;
 
@@ -139,6 +143,35 @@ fn spawn_arena(
         let strip = Vec3::new(size.x, 0.03, 0.06);
         let along_edge = to_world(Vec2::new(0.0, side * (inner + 1.4)), RAIL_HEIGHT);
         table.add_neon(strip, NEON_COLOR, NEON_GLOW, along_edge);
+    }
+
+    // Subtle floor grid matching Curve Fever's tabletop look.
+    let playable_height = 2.0 * inner;
+    for col in 1..GRID_DIVISIONS.0 {
+        let x = -VIEW_WIDTH / 2.0 + VIEW_WIDTH * col as f32 / GRID_DIVISIONS.0 as f32;
+        let line = Vec3::new(
+            GRID_LINE_WIDTH * WORLD_SCALE,
+            GRID_LINE_HEIGHT,
+            playable_height * WORLD_SCALE,
+        );
+        table.add_box(
+            line,
+            GRID_COLOR,
+            to_world(Vec2::new(x, 0.0), GRID_LINE_HEIGHT * 0.5),
+        );
+    }
+    for row in 1..GRID_DIVISIONS.1 {
+        let y = -inner + playable_height * row as f32 / GRID_DIVISIONS.1 as f32;
+        let line = Vec3::new(
+            VIEW_WIDTH * WORLD_SCALE,
+            GRID_LINE_HEIGHT,
+            GRID_LINE_WIDTH * WORLD_SCALE,
+        );
+        table.add_box(
+            line,
+            GRID_COLOR,
+            to_world(Vec2::new(0.0, y), GRID_LINE_HEIGHT * 0.5),
+        );
     }
 
     // The lines on the floor.

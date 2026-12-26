@@ -179,6 +179,19 @@ pub(super) fn spawn_table_lights(commands: &mut Commands, phase: SessionPhase) {
     ));
 }
 
+/// Shared semi-gloss lacquered material for neon tabletops, catching moving lights and
+/// screen-space reflections cleanly without washing out colours.
+pub(super) fn table_solid_material() -> StandardMaterial {
+    StandardMaterial {
+        perceptual_roughness: 0.28,
+        reflectance: 0.55,
+        metallic: 0.08,
+        clearcoat: 0.35,
+        clearcoat_perceptual_roughness: 0.22,
+        ..default()
+    }
+}
+
 /// The parts of a table that never move, in one mesh for each way they're lit.
 #[derive(Default)]
 pub(super) struct Table {
@@ -229,12 +242,7 @@ impl Table {
         phase: SessionPhase,
     ) {
         // The colours are the models' own.
-        let solid = materials.add(StandardMaterial {
-            perceptual_roughness: 0.62,
-            // The camera looks into the lamp's reflection, which would wash the colours out.
-            reflectance: 0.12,
-            ..default()
-        });
+        let solid = materials.add(table_solid_material());
         let neon = materials.add(StandardMaterial {
             unlit: true,
             ..default()

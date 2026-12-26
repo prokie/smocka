@@ -5,6 +5,7 @@
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Hdr, ScalingMode};
+use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 
@@ -69,7 +70,12 @@ pub fn gameplay_camera_2d<S: States>(phase: S, min_width: f32, min_height: f32) 
 /// and HUD over it. A minigame can add [`Hdr`] (or something that needs it, such as `Bloom`): the
 /// [`UiCamera`] follows.
 pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
-    (GameplayCamera, DespawnOnExit(phase), Camera3d::default())
+    (
+        GameplayCamera,
+        DespawnOnExit(phase),
+        Camera3d::default(),
+        Tonemapping::AgX,
+    )
 }
 
 /// With a minigame on screen the UI is drawn over it, so the [`UiCamera`] mustn't clear the

@@ -31,7 +31,8 @@ use crate::minigames::model::surface;
 use crate::minigames::paddle_model::{PaddleLook, PaddleModels, ball_height, spawn_ball_model};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::minigames::tabletop::{
-    Table, TableView, WORLD_SCALE, facing, spawn_table_lights, table_camera, to_world,
+    Table, TableView, WORLD_SCALE, facing, spawn_table_lights, table_camera, table_solid_material,
+    to_world,
 };
 use crate::players::player_color;
 use effects::EffectsPlugin;
@@ -39,6 +40,7 @@ use labels::LabelsPlugin;
 
 const BACKDROP_COLOR: Color = Color::srgb(0.036, 0.020, 0.062);
 const FLOOR_COLOR: Color = Color::srgb(0.170, 0.115, 0.310);
+const GRID_COLOR: Color = Color::srgb(0.24, 0.16, 0.44);
 const SIDE_COLOR: Color = Color::srgb(0.14, 0.10, 0.24);
 const CORNER_COLOR: Color = Color::srgb(0.36, 0.28, 0.58);
 const LINE_COLOR: Color = Color::srgb(0.48, 0.34, 0.82);
@@ -60,6 +62,8 @@ const TABLE_DEPTH: f32 = 0.7;
 /// The lines on it: how wide in world units, and how thick in metres.
 const LINE_WIDTH: f32 = 1.6;
 const LINE_HEIGHT: f32 = 0.012;
+const GRID_WIDTH: f32 = 1.0;
+const GRID_HEIGHT: f32 = 0.006;
 const CENTRE_CIRCLE_RADIUS: f32 = 34.0;
 const GOAL_LINE_WIDTH: f32 = 3.0;
 /// How long the pop-in animation lasts when the polygon shrinks, in seconds.
@@ -378,10 +382,17 @@ fn spawn_arena_for(
         Transform::IDENTITY,
     );
 
-    // Circular corner posts and glowing caps at every polygon vertex.
+    // Circular corner posts, glowing caps, and mid-height neon trim rings at every polygon vertex.
     let post_r = layout.post_radius() * WORLD_SCALE;
     let post_mesh = Cylinder::new(post_r, CORNER_HEIGHT).mesh().resolution(20);
     let cap_mesh = Cylinder::new(post_r * 0.45, 0.03).mesh().resolution(16);
+    let trim_mesh = Torus {
+        major_radius: post_r * 1.02,
+        minor_radius: 0.018,
+    }
+    .mesh()
+    .minor_resolution(8)
+    .major_resolution(24);
     for vertex in layout.vertices() {
         table.solid.add(
             post_mesh,
@@ -393,11 +404,37 @@ fn spawn_arena_for(
             brighter(NEON_COLOR, NEON_GLOW),
             Transform::from_translation(to_world(vertex, CORNER_HEIGHT)),
         );
+        table.neon.add(
+            trim_mesh.clone(),
+            brighter(NEON_COLOR, NEON_GLOW * 0.75),
+            Transform::from_translation(to_world(vertex, CORNER_HEIGHT * 0.55)),
+        );
+
+        // Subtle radial spoke from the centre circle out to each corner post.
+        let dist = vertex.length();
+        let spoke_len = (dist - CENTRE_CIRCLE_RADIUS - layout.post_radius()).max(0.0);
+        if spoke_len > 1.0 {
+            let dir = vertex / dist;
+            let mid = dir * (CENTRE_CIRCLE_RADIUS + spoke_len * 0.5);
+            let spoke = Cuboid::new(
+                spoke_len * WORLD_SCALE,
+                GRID_HEIGHT,
+                GRID_WIDTH * WORLD_SCALE,
+            );
+            table.solid.add(
+                spoke,
+                GRID_COLOR,
+                Transform::from_translation(to_world(mid, GRID_HEIGHT * 0.5))
+                    .with_rotation(facing(dir.to_angle())),
+            );
+        }
     }
 
-    // Outer neon rim and inner paddle-track guide lines along every polygon side.
+    // Outer neon rim, inner paddle-track guide lines, and an intermediate polygon floor ring.
     let outer_edge_len = 2.0 * outer_radius * sin_half;
     let inner_edge_len = 2.0 * layout.goal_half_width();
+    let ring_apothem = layout.apothem() * 0.55;
+    let ring_edge_len = 2.0 * ring_apothem * (PI / sides as f32).tan();
     for i in 0..sides {
         let angle = -std::f32::consts::FRAC_PI_2 + TAU * i as f32 / sides as f32;
         let normal = Vec2::from_angle(angle);
@@ -422,6 +459,17 @@ fn spawn_arena_for(
             guide,
             LINE_COLOR,
             side_strip_transform(normal, layout.paddle_distance(), 0.0),
+        );
+
+        let ring_bar = Cuboid::new(
+            GRID_WIDTH * WORLD_SCALE,
+            GRID_HEIGHT,
+            ring_edge_len * WORLD_SCALE,
+        );
+        table.solid.add(
+            ring_bar,
+            GRID_COLOR,
+            side_strip_transform(normal, ring_apothem, GRID_HEIGHT * 0.5),
         );
     }
 
@@ -472,11 +520,7 @@ fn spawn_arena_for(
         }
     }
 
-    let solid_material = materials.add(StandardMaterial {
-        perceptual_roughness: 0.62,
-        reflectance: 0.12,
-        ..default()
-    });
+    let solid_material = materials.add(table_solid_material());
     let neon_material = materials.add(StandardMaterial {
         unlit: true,
         ..default()
