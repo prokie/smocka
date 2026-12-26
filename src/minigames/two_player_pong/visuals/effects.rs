@@ -55,6 +55,9 @@ fn show_bounce(bounced: On<BallBounced>, paddles: Query<&Paddle>, mut bursts: Bu
             bursts.shards(at, brighter(color, SPARK_GLOW), throw);
             let flash = brighter(color.with_alpha(0.7), FLASH_GLOW);
             bursts.light(at, flash, (0.14, 0.34 + 0.3 * hard), 0.18);
+            if hard > 0.35 {
+                bursts.flash_light(at + Vec3::Y * 0.35, color, 45_000.0 * hard, 5.0, 0.22);
+            }
         }
         Bounce::Wall => {
             let throw = Throw {
@@ -93,5 +96,6 @@ fn show_goal(
     bursts.light(at, flash, (0.3, 1.5), 0.4);
     let ring = to_world(position, 0.05);
     bursts.ring(ring, flash, (0.4, 3.4), 0.55);
+    bursts.flash_light(to_world(position, 0.75), color, 110_000.0, 9.0, 0.45);
     impact.knockout(GOAL_SHAKE);
 }

@@ -6,6 +6,7 @@
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Hdr, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
+use bevy::post_process::effect_stack::ChromaticAberration;
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 
@@ -75,6 +76,11 @@ pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
         DespawnOnExit(phase),
         Camera3d::default(),
         Tonemapping::AgX,
+        ChromaticAberration {
+            intensity: 0.0,
+            max_samples: 6,
+            ..default()
+        },
     )
 }
 

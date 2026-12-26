@@ -68,6 +68,9 @@ fn show_bounce(
     bursts.shards(at, brighter(color, SPARK_GLOW), throw);
     let flash = brighter(color.with_alpha(0.7), FLASH_GLOW);
     bursts.light(at, flash, (0.14, 0.34 + 0.3 * hard), 0.18);
+    if hard > 0.35 {
+        bursts.flash_light(at + Vec3::Y * 0.35, color, 45_000.0 * hard, 5.0, 0.22);
+    }
 }
 
 /// A burst at `position` along a goal line, throwing sparks along `inward`, `size` times the usual.
@@ -83,6 +86,13 @@ fn burst_in_goal(bursts: &mut Bursts, position: Vec2, inward: Vec2, color: Color
     let flash = brighter(color.with_alpha(0.75), FLASH_GLOW);
     bursts.light(at, flash, (0.25, 1.1 * size), 0.36);
     bursts.ring(to_world(position, 0.05), flash, (0.3, 2.4 * size), 0.5);
+    bursts.flash_light(
+        to_world(position, 0.75),
+        color,
+        90_000.0 * size,
+        7.5 * size,
+        0.4 * size,
+    );
 }
 
 fn show_lost_life(lost: On<LifeLost>, mut bursts: Bursts) {

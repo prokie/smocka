@@ -60,6 +60,14 @@ struct Shard {
     spin: Vec3,
 }
 
+/// A short-lived dynamic [`PointLight`] that fades quadratically and despawns.
+#[derive(Component)]
+struct FadingLight {
+    age: f32,
+    lasts: f32,
+    peak_intensity: f32,
+}
+
 /// How [`Bursts::shards`] throws them.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Throw {
@@ -80,7 +88,7 @@ impl Plugin for BurstsPlugin {
         app.add_systems(Startup, load_meshes);
         app.add_systems(
             Update,
-            (animate_fading, animate_shards)
+            (animate_fading, animate_shards, animate_fading_lights)
                 .run_if(in_state_any_minigame.or_else(in_state(SessionPhase::Board)))
                 .run_if(unfrozen),
         );
@@ -201,6 +209,37 @@ impl Bursts<'_, '_> {
         ));
     }
 
+    /// A short-lived dynamic [`PointLight`] at `at` that casts `color` across nearby surfaces and
+    /// fades out over `lasts` seconds.
+    pub(crate) fn flash_light(
+        &mut self,
+        at: Vec3,
+        color: Color,
+        intensity: f32,
+        range: f32,
+        lasts: f32,
+    ) {
+        let Some(phase) = &self.phase else {
+            return;
+        };
+        self.commands.spawn((
+            FadingLight {
+                age: 0.0,
+                lasts,
+                peak_intensity: intensity,
+            },
+            PointLight {
+                color,
+                intensity,
+                range,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(at),
+            DespawnOnExit(*phase.get()),
+        ));
+    }
+
     /// Bits of `color` thrown from `at`.
     pub(crate) fn shards(&mut self, at: Vec3, color: Color, throw: Throw) {
         let (Some(phase), Some(meshes)) = (&self.phase, &self.meshes) else {
@@ -275,6 +314,23 @@ fn animate_shards(
     }
 }
 
+fn animate_fading_lights(
+    time: Res<Time>,
+    mut lights: Query<(Entity, &mut FadingLight, &mut PointLight)>,
+    mut commands: Commands,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut fading, mut light) in &mut lights {
+        fading.age += dt;
+        let progress = fading.age / fading.lasts;
+        if progress >= 1.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        light.intensity = fading.peak_intensity * (1.0 - progress).powi(2);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -282,7 +338,10 @@ mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
 
-    use super::{Bursts, Fading, Shard, Throw, animate_fading, animate_shards, load_meshes};
+    use super::{
+        Bursts, Fading, FadingLight, Shard, Throw, animate_fading, animate_fading_lights,
+        animate_shards, load_meshes,
+    };
     use crate::minigames::Minigame;
     use crate::minigames::effect_materials::EffectMaterials;
     use crate::session::SessionPhase;
@@ -302,6 +361,7 @@ mod tests {
                 bursts.ring(Vec3::ZERO, Color::WHITE, (0.1, 0.5), 0.3);
                 bursts.sheet(Vec3::ZERO, Color::WHITE, Vec2::ONE, 0.3);
             }
+            bursts.flash_light(Vec3::ZERO, Color::WHITE, 50_000.0, 6.0, 0.3);
             let throw = Throw {
                 count: 12,
                 speed: 5.0,
@@ -313,6 +373,7 @@ mod tests {
         world.run_system_once(burst).unwrap();
         assert_eq!(world.query::<&Fading>().iter(&world).count(), 15);
         assert_eq!(world.query::<&Shard>().iter(&world).count(), 12);
+        assert_eq!(world.query::<&FadingLight>().iter(&world).count(), 1);
         assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), 2);
 
         for _ in 0..6 {
@@ -321,8 +382,10 @@ mod tests {
                 .advance_by(Duration::from_millis(100));
             world.run_system_once(animate_fading).unwrap();
             world.run_system_once(animate_shards).unwrap();
+            world.run_system_once(animate_fading_lights).unwrap();
         }
         assert_eq!(world.query::<&Fading>().iter(&world).count(), 0);
         assert_eq!(world.query::<&Shard>().iter(&world).count(), 0);
+        assert_eq!(world.query::<&FadingLight>().iter(&world).count(), 0);
     }
 }

@@ -11,6 +11,7 @@
 use std::time::Duration;
 
 use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
+use bevy::post_process::effect_stack::ChromaticAberration;
 use bevy::prelude::*;
 use bevy::time::TimeSystems;
 
@@ -20,6 +21,11 @@ use crate::controls::InputDevice;
 const FREEZE_SECONDS: f32 = 0.05;
 /// How much a shake dies down per second.
 const SHAKE_DECAY: f32 = 3.0;
+/// Peak RGB-split chromatic aberration intensity on a knockout, and how fast it decays per second.
+const KNOCKOUT_CHROMATIC: f32 = 0.018;
+const CHROMATIC_DECAY: f32 = 4.5;
+/// Shake intensity above which a heavy hit also triggers a subtle chromatic aberration pulse.
+const HEAVY_SHAKE_THRESHOLD: f32 = 0.5;
 
 /// How far a 2D camera moves at a shake of 1, in world units.
 const REACH_2D: f32 = 7.0;
@@ -45,6 +51,8 @@ pub struct Impact {
     shake: f32,
     /// How long the picture still stands still, in seconds.
     freeze: f32,
+    /// Current chromatic aberration pulse intensity on 3D gameplay cameras.
+    chromatic: f32,
     /// Pending controller rumble pulse for the current frame.
     rumble: Option<RumblePulse>,
 }
@@ -54,6 +62,11 @@ impl Impact {
     pub fn shake(&mut self, amount: f32) {
         let clamped = amount.clamp(0.0, 1.0);
         self.shake = self.shake.max(clamped);
+        if clamped > HEAVY_SHAKE_THRESHOLD {
+            self.chromatic = self
+                .chromatic
+                .max((clamped - HEAVY_SHAKE_THRESHOLD) * 0.016);
+        }
         if clamped >= RUMBLE_MIN_SHAKE {
             self.rumble = Some(match self.rumble {
                 Some(prev) => RumblePulse {
@@ -72,6 +85,7 @@ impl Impact {
     pub fn knockout(&mut self, shake: f32) {
         self.freeze = FREEZE_SECONDS;
         self.shake(shake);
+        self.chromatic = self.chromatic.max(KNOCKOUT_CHROMATIC);
         let strength = self
             .rumble
             .map_or(shake.clamp(0.0, 1.0), |prev| {
@@ -89,12 +103,22 @@ impl Impact {
         self.freeze > 0.0
     }
 
-    /// `dt` seconds later. A shake waits for a freeze to end.
+    /// Current chromatic aberration intensity to apply to 3D cameras (silent while frozen).
+    fn chromatic_intensity(self) -> f32 {
+        if self.is_frozen() {
+            0.0
+        } else {
+            self.chromatic
+        }
+    }
+
+    /// `dt` seconds later. A shake and chromatic pulse wait for a freeze to end.
     fn fade(&mut self, dt: f32) {
         if self.is_frozen() {
             self.freeze = (self.freeze - dt).max(0.0);
         } else {
             self.shake = (self.shake - SHAKE_DECAY * dt).max(0.0);
+            self.chromatic = (self.chromatic - CHROMATIC_DECAY * dt * KNOCKOUT_CHROMATIC).max(0.0);
         }
     }
 
@@ -227,6 +251,7 @@ impl Plugin for ImpactPlugin {
                 shake_cameras
                     .in_set(ShakeCameras)
                     .before(TransformSystems::Propagate),
+                apply_chromatic_aberration,
                 send_impact_rumble,
             ),
         );
@@ -288,6 +313,16 @@ fn steady_cameras(mut cameras: Query<(&mut Transform, &mut ShakyCamera)>) {
             && let Some(place) = camera.place.take()
         {
             *transform = place;
+        }
+    }
+}
+
+/// Drive [`ChromaticAberration::intensity`] on 3D gameplay cameras from [`Impact`].
+fn apply_chromatic_aberration(impact: Res<Impact>, mut cameras: Query<&mut ChromaticAberration>) {
+    let target = impact.chromatic_intensity();
+    for mut aberration in &mut cameras {
+        if (aberration.intensity - target).abs() > 1e-5 {
+            aberration.intensity = target;
         }
     }
 }
@@ -461,5 +496,82 @@ mod tests {
         assert!(0.0 < fast && fast < fastest && fastest < 1.0);
         // A measured speed can come out a little over the top.
         assert_eq!(fast_hit_shake(700.0, 600.0), Some(fastest));
+    }
+
+    #[test]
+    fn chromatic_aberration_pulses_on_knockouts_and_heavy_hits_then_decays() {
+        use bevy::post_process::effect_stack::ChromaticAberration;
+
+        let (mut app, camera) = app_with_camera();
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(ChromaticAberration {
+                intensity: 0.0,
+                ..default()
+            });
+
+        // Light shake does not trigger chromatic aberration.
+        app.world_mut().resource_mut::<Impact>().shake(0.3);
+        app.update();
+        assert!(
+            app.world()
+                .get::<ChromaticAberration>(camera)
+                .unwrap()
+                .intensity
+                < 1e-6
+        );
+
+        // Heavy shake triggers a subtle pulse and decays back to zero.
+        app.world_mut().resource_mut::<Impact>().shake(0.9);
+        app.update();
+        let heavy = app
+            .world()
+            .get::<ChromaticAberration>(camera)
+            .unwrap()
+            .intensity;
+        assert!(heavy > 0.002, "expected heavy hit pulse, got {heavy}");
+        for _ in 0..30 {
+            app.update();
+        }
+        assert!(
+            app.world()
+                .get::<ChromaticAberration>(camera)
+                .unwrap()
+                .intensity
+                < 1e-6
+        );
+
+        // Knockout holds intensity at 0 during hitstop freeze, then pulses strongly and decays.
+        app.world_mut().resource_mut::<Impact>().knockout(0.6);
+        app.update();
+        assert!(
+            app.world()
+                .get::<ChromaticAberration>(camera)
+                .unwrap()
+                .intensity
+                < 1e-6
+        );
+        for _ in 0..3 {
+            app.update();
+        }
+        let ko = app
+            .world()
+            .get::<ChromaticAberration>(camera)
+            .unwrap()
+            .intensity;
+        assert!(
+            ko > heavy,
+            "expected knockout pulse > heavy ({ko} vs {heavy})"
+        );
+        for _ in 0..30 {
+            app.update();
+        }
+        assert!(
+            app.world()
+                .get::<ChromaticAberration>(camera)
+                .unwrap()
+                .intensity
+                < 1e-6
+        );
     }
 }
