@@ -109,7 +109,7 @@ impl PowerupKind {
             Self::Ghost => "GHOST!",
             Self::WallWrap => "WALL WRAP!",
             Self::ThickRivals => "THICK!",
-            Self::InvertRivals => "SWAP!",
+            Self::InvertRivals => "FLIPPED!",
             Self::ClearTrails => "CLEAR!",
         }
     }

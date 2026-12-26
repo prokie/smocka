@@ -21,7 +21,7 @@ pub const WALL_THICKNESS: f32 = 6.0;
 /// How far inward from each goal line a paddle's centre sits.
 pub const PADDLE_INSET: f32 = 12.0;
 /// Paddle length (along its side) and thickness.
-pub const PADDLE_LENGTH: f32 = 48.0;
+pub const PADDLE_LENGTH: f32 = 36.0;
 pub const PADDLE_THICKNESS: f32 = 8.0;
 pub const PADDLE_SPEED: f32 = 300.0;
 

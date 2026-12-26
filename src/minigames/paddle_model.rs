@@ -28,6 +28,8 @@ const EDGE_GLOW: f32 = 3.2;
 const CURVE_STEPS: usize = 16;
 /// How far above the paddle each layer of its skin lies, in metres.
 const SKIN_LAYER: f32 = 0.004;
+/// Base paddle length (in world units) the skin sprites in `tools/make_art.py` are authored for.
+const PADDLE_SPRITE_BASE_LENGTH: f32 = 48.0;
 
 const BALL_COLOR: Color = Color::srgb(0.94, 0.98, 1.0);
 const BALL_GLOW: f32 = 6.0;
@@ -186,7 +188,10 @@ impl PaddleModels<'_, '_> {
         let Some(art) = skin.art(look.shape) else {
             return;
         };
-        let size = Vec2::new(PADDLE_SPRITE_WIDTH, PADDLE_SPRITE_HEIGHT) * WORLD_SCALE;
+        let height_scale =
+            look.shape.half_length(look.length) / look.shape.half_length(PADDLE_SPRITE_BASE_LENGTH);
+        let size =
+            Vec2::new(PADDLE_SPRITE_WIDTH, PADDLE_SPRITE_HEIGHT * height_scale) * WORLD_SCALE;
         let picture = self.meshes.add(Rectangle::from_size(size));
         let layers = [
             (skin.color_layer(look.shape), color, 1.0),
