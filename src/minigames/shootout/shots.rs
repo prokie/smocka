@@ -33,7 +33,8 @@ use super::pickups::{BuffKind, GunnerBuff};
 use super::round::{ShootoutDirector, apply_damage};
 use super::shootout_input::ShootoutInput;
 use super::team::Team;
-use super::{PHASE, ShootoutSystems};
+use super::{PHASE, ShootoutSystems, paint_ball_bounces};
+use crate::minigames::settings::{MinigameSettings, PublishedSettings};
 use crate::minigames::smoothing::PreviousTick;
 use crate::network::is_host;
 use crate::party::PartyStats;
@@ -68,6 +69,7 @@ pub struct PaintBall {
     pub color: u8,
     pub team: Option<Team>,
     pub velocity: Vec2,
+    /// How many more walls it ricochets off before it splats.
     pub bounces_left: u8,
     pub authoritative: bool,
 }
@@ -215,12 +217,14 @@ type HostGunner<'w> = (
 /// broadcast [`ShotFired`] to every remote client other than the shooter.
 fn fire_gunners_host(
     timeline: Res<LocalTimeline>,
+    settings: Res<MinigameSettings>,
     mut party_stats: Option<ResMut<PartyStats>>,
     mut gunners: Query<HostGunner>,
     mut links: RemoteShotLinks,
     mut commands: Commands,
 ) {
     let tick = timeline.tick();
+    let bounces_left = paint_ball_bounces(&settings);
     for (gunner, state, mut next_shot, buff, input) in &mut gunners {
         let firing = input.is_some_and(|input| input.0.fire);
         if !firing || !next_shot.ready(tick) {
@@ -243,7 +247,7 @@ fn fire_gunners_host(
                     color: gunner.color,
                     team: gunner.team,
                     velocity,
-                    bounces_left: PAINT_BALL_BOUNCES,
+                    bounces_left,
                     authoritative: true,
                 },
             );
@@ -264,10 +268,16 @@ fn fire_gunners_host(
     }
 }
 
+/// Joiners only: how many times a new paint ball ricochets, from the settings the host published.
+fn published_bounces(settings: Option<Single<&PublishedSettings>>) -> u8 {
+    settings.map_or(PAINT_BALL_BOUNCES, |settings| paint_ball_bounces(&settings))
+}
+
 /// Joiners only: update this player's predicted [`NextShot`] and spawn their own cosmetic paint
 /// ball the moment they fire, without waiting for a round trip to the host.
 fn fire_gunner_local(
     timeline: Res<LocalTimeline>,
+    settings: Option<Single<&PublishedSettings>>,
     mut last_shot: ResMut<LastLocalShot>,
     mut gunner: Single<LocalGunner, With<InputMarker<ShootoutInput>>>,
     mut commands: Commands,
@@ -286,6 +296,7 @@ fn fire_gunner_local(
     }
     last_shot.0 = Some(tick);
     let origin = muzzle_position(*state);
+    let bounces_left = published_bounces(settings);
     for &offset in shot_angle_offsets(active_buff) {
         let angle = normalize_angle(state.aim + offset);
         let velocity = Vec2::from_angle(angle) * PAINT_BALL_SPEED;
@@ -297,7 +308,7 @@ fn fire_gunner_local(
                 color: gunner.color,
                 team: gunner.team,
                 velocity,
-                bounces_left: PAINT_BALL_BOUNCES,
+                bounces_left,
                 authoritative: false,
             },
         );
@@ -331,11 +342,13 @@ fn estimate_host_tick(
 fn receive_shots(
     fixed: Res<Time<Fixed>>,
     arena: Option<Single<&ArenaId>>,
+    settings: Option<Single<&PublishedSettings>>,
     mut receivers: RemoteShotReceivers,
     mut commands: Commands,
 ) {
     let dt = fixed.timestep().as_secs_f32();
     let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
+    let bounces = published_bounces(settings);
     for (mut receiver, remote_timeline, ping_manager) in &mut receivers {
         let host_tick = estimate_host_tick(
             remote_timeline.and_then(RemoteTimeline::last_received_tick),
@@ -349,12 +362,12 @@ fn receive_shots(
             let velocity = Vec2::from_angle(shot.angle) * PAINT_BALL_SPEED;
             let (position, velocity, bounces_left) = match host_tick {
                 Some(now) => {
-                    match catch_up_shot(shot.origin, velocity, shot.tick, now, dt, cover) {
+                    match catch_up_shot(shot.origin, velocity, bounces, shot.tick, now, dt, cover) {
                         Some(state) => state,
                         None => continue,
                     }
                 }
-                None => (shot.origin, velocity, PAINT_BALL_BOUNCES),
+                None => (shot.origin, velocity, bounces),
             };
             spawn_paint_ball(
                 &mut commands,
@@ -381,8 +394,9 @@ struct ShotHitState<'w, 's> {
 }
 
 /// Move every paint ball along its line and check the stretch it covered against the walls,
-/// cover and other gunners. A ball ricochets off walls up to [`PAINT_BALL_BOUNCES`] times before
-/// splatting. Only the host's authoritative balls reduce [`Health`] and knock gunners out.
+/// cover and other gunners. A ball ricochets off walls until it has no
+/// [`bounces_left`](PaintBall::bounces_left), then splats on the next one. Only the host's
+/// authoritative balls reduce [`Health`] and knock gunners out.
 fn step_paint_balls(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,

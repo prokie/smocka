@@ -2,7 +2,7 @@
 //! it, and the shootout is abandoned when the other players leave.
 
 use std::f32::consts::FRAC_PI_2;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTargetInfo};
 use bevy::prelude::*;
@@ -27,7 +27,9 @@ use smocka::minigames::shootout::team::{
     PickShootoutTeam, PlayerShootoutTeam, ShootoutMode, Team, TeamPick,
 };
 use smocka::minigames::shootout::zone::SafeZone;
-use smocka::minigames::shootout::{ARENA_SETTING, HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING};
+use smocka::minigames::shootout::{
+    ARENA_SETTING, BOUNCE_SETTING, HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING,
+};
 use smocka::network::LagPreset;
 use smocka::party::PartyRules;
 use smocka::players::Player;
@@ -667,31 +669,77 @@ fn a_shootout_holds_up_over_an_average_connection_and_catches_up_incoming_shots(
     }
 }
 
+/// Host only: put both gunners on opposite sides of the centre cover block at (0, 0), and aim the
+/// host's at the top border wall midway between them, so that a single bounce lands on the joiner.
+fn line_up_bank_shot(host: &mut TestApp) {
+    let top_bounce_y = ARENA_HALF_HEIGHT - PAINT_BALL_RADIUS;
+    let bank_angle = Vec2::new(80.0, top_bounce_y).to_angle();
+    let world = host.0.world_mut();
+    for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
+        if hosts(gunner.owner) {
+            state.position = Vec2::new(-80.0, 0.0);
+            state.aim = bank_angle;
+        } else {
+            state.position = Vec2::new(80.0, 0.0);
+            state.aim = std::f32::consts::PI;
+        }
+    }
+}
+
 #[test]
 fn a_bank_shot_ricochets_off_the_top_wall_and_hits_a_gunner_behind_cover() {
     let (mut host, mut client) = shootout_pair();
-    // Place host and joiner on opposite sides of the centre cover block at (0, 0), and aim the
-    // host at the top border wall midway between them so the single bounce lands on the joiner.
-    let top_bounce_y = ARENA_HALF_HEIGHT - PAINT_BALL_RADIUS;
-    let bank_angle = Vec2::new(80.0, top_bounce_y).to_angle();
-    {
-        let world = host.0.world_mut();
-        for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
-            if hosts(gunner.owner) {
-                state.position = Vec2::new(-80.0, 0.0);
-                state.aim = bank_angle;
-            } else {
-                state.position = Vec2::new(80.0, 0.0);
-                state.aim = std::f32::consts::PI;
-            }
-        }
-    }
+    line_up_bank_shot(&mut host);
 
     hold_mouse(&mut host, MouseButton::Left);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut()
             .all(|app| health(app, joiners).is_some_and(|hp| hp < HITS_TO_KNOCK_OUT))
     });
+}
+
+#[test]
+fn paint_balls_splat_on_the_first_wall_on_every_peer_when_the_host_turns_bouncing_off() {
+    let (mut host, mut client, _) = connected_pair();
+    host.set_setting(BOUNCE_SETTING, 0);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps[0].players() == 2 && {
+            let world = apps[1].0.world_mut();
+            world
+                .query::<&PublishedSettings>()
+                .iter(world)
+                .any(|settings| settings.get(BOUNCE_SETTING) == 0)
+        }
+    });
+    skip_countdown(&mut host);
+    host.start_minigame(Minigame::Shootout);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| gunners(app).len() == 2)
+    });
+    line_up_bank_shot(&mut host);
+    hold_mouse(&mut host, MouseButton::Left);
+    hold_mouse(&mut client, MouseButton::Left);
+
+    // Long enough for the host's first shots to reach the joiner if they bounced (about a second).
+    // The host's go up at the wall, and would come back down after bouncing off it.
+    let mut seen = [[false; 2]; 2];
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        update_for(&mut [&mut host, &mut client], Duration::from_millis(5));
+        for (app, seen) in [&mut host, &mut client].into_iter().zip(&mut seen) {
+            let (from_host, from_joiner) = (balls_from(app, hosts), balls_from(app, joiners));
+            seen[0] |= !from_host.is_empty();
+            seen[1] |= !from_joiner.is_empty();
+            for ball in from_host.iter().chain(&from_joiner) {
+                assert_eq!(ball.bounces_left, 0, "{ball:?}");
+            }
+            for ball in from_host {
+                assert!(ball.velocity.y > 0.0, "bounced: {ball:?}");
+            }
+        }
+    }
+    assert_eq!(seen, [[true; 2]; 2], "each peer should see both fire");
+    assert_eq!(health(&mut host, joiners), Some(HITS_TO_KNOCK_OUT));
 }
 
 #[test]

@@ -7,7 +7,7 @@ use bevy::math::{Rect, Vec2};
 use lightyear::prelude::Tick;
 
 use crate::minigames::shootout::config::{
-    ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, GUNNER_RADIUS, PAINT_BALL_BOUNCES, PAINT_BALL_RADIUS,
+    ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, GUNNER_RADIUS, PAINT_BALL_RADIUS,
 };
 
 /// Where and at what surface normal a paint ball hit the border wall or a cover block.
@@ -33,12 +33,13 @@ pub fn reflect(velocity: Vec2, normal: Vec2) -> Vec2 {
     velocity - 2.0 * velocity.dot(normal) * normal
 }
 
-/// How far along its flight (including up to [`PAINT_BALL_BOUNCES`] wall ricochets) a shot fired
-/// on `shot_tick` already is when the host is at `host_tick` (with fixed timestep `dt`). Returns
-/// `None` if it already splatted on a wall while in transit.
+/// How far along its flight (including up to `bounces` wall ricochets) a shot fired on `shot_tick`
+/// already is when the host is at `host_tick` (with fixed timestep `dt`): its position, velocity
+/// and bounces left. Returns `None` if it already splatted on a wall while in transit.
 pub fn catch_up_shot(
     origin: Vec2,
     velocity: Vec2,
+    bounces: u8,
     shot_tick: Tick,
     host_tick: Tick,
     dt: f32,
@@ -47,7 +48,7 @@ pub fn catch_up_shot(
     let mut remaining = (host_tick - shot_tick).max(0) as f32 * dt;
     let mut position = origin;
     let mut velocity = velocity;
-    let mut bounces_left = PAINT_BALL_BOUNCES;
+    let mut bounces_left = bounces;
     while remaining > 0.0 {
         let target = position + velocity * remaining;
         match wall_hit(position, target, cover) {
@@ -379,17 +380,41 @@ mod tests {
 
         // No delay or slightly early estimate leaves the ball at its origin.
         assert_eq!(
-            catch_up_shot(origin, velocity, Tick(50), Tick(50), dt, &COVER),
+            catch_up_shot(
+                origin,
+                velocity,
+                PAINT_BALL_BOUNCES,
+                Tick(50),
+                Tick(50),
+                dt,
+                &COVER
+            ),
             Some((origin, velocity, PAINT_BALL_BOUNCES))
         );
         assert_eq!(
-            catch_up_shot(origin, velocity, Tick(50), Tick(48), dt, &COVER),
+            catch_up_shot(
+                origin,
+                velocity,
+                PAINT_BALL_BOUNCES,
+                Tick(50),
+                Tick(48),
+                dt,
+                &COVER
+            ),
             Some((origin, velocity, PAINT_BALL_BOUNCES))
         );
 
         // 8 ticks behind advances 8 ticks along its line.
-        let (caught_up, caught_vel, bounces) =
-            catch_up_shot(origin, velocity, Tick(50), Tick(58), dt, &COVER).unwrap();
+        let (caught_up, caught_vel, bounces) = catch_up_shot(
+            origin,
+            velocity,
+            PAINT_BALL_BOUNCES,
+            Tick(50),
+            Tick(58),
+            dt,
+            &COVER,
+        )
+        .unwrap();
         assert!(
             caught_up.distance(origin + velocity * (8.0 * dt)) < 1e-4,
             "{caught_up}"
@@ -401,6 +426,7 @@ mod tests {
         let (pos, vel, bounces) = catch_up_shot(
             Vec2::new(-40.0, 0.0),
             velocity,
+            PAINT_BALL_BOUNCES,
             Tick(50),
             Tick(60),
             dt,
@@ -416,11 +442,29 @@ mod tests {
             catch_up_shot(
                 Vec2::new(-40.0, 0.0),
                 velocity,
+                PAINT_BALL_BOUNCES,
                 Tick(50),
                 Tick(180),
                 dt,
                 &COVER
             ),
+            None
+        );
+    }
+
+    #[test]
+    fn catch_up_drops_a_shot_on_the_first_wall_when_bouncing_is_off() {
+        let dt = 1.0 / 128.0;
+        let origin = Vec2::new(-40.0, 0.0);
+        let velocity = Vec2::new(600.0, 0.0);
+        // Still on its way to the centre cover.
+        assert_eq!(
+            catch_up_shot(origin, velocity, 0, Tick(50), Tick(51), dt, &COVER),
+            Some((origin + velocity * dt, velocity, 0))
+        );
+        // Would be on its way back by now if it bounced.
+        assert_eq!(
+            catch_up_shot(origin, velocity, 0, Tick(50), Tick(60), dt, &COVER),
             None
         );
     }

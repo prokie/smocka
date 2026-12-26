@@ -26,7 +26,9 @@ use super::{Minigame, MinigameInfo};
 use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
 use arena::ArenaId;
-use config::{HITS_TO_KNOCK_OUT, MAX_HITS_TO_KNOCK_OUT, MIN_HITS_TO_KNOCK_OUT, SPAWNS};
+use config::{
+    HITS_TO_KNOCK_OUT, MAX_HITS_TO_KNOCK_OUT, MIN_HITS_TO_KNOCK_OUT, PAINT_BALL_BOUNCES, SPAWNS,
+};
 use team::ShootoutMode;
 
 /// The phase a shootout is played in.
@@ -61,6 +63,13 @@ pub const INFO: MinigameInfo = MinigameInfo {
             max: ArenaId::ALL.len() as u32 - 1,
             default: ArenaId::Classic as u32,
             labels: &ArenaId::NAMES,
+        },
+        Setting {
+            name: "Paint ball bounce",
+            min: 0,
+            max: 1,
+            default: 1,
+            labels: &["Off", "On"],
         },
     ],
     controls: &[
@@ -101,6 +110,21 @@ pub const MODE_SETTING: SettingId = SettingId::new(Minigame::Shootout, 1);
 /// Which arena layout the shootout is played on, picked by the host: an index in [`ArenaId::ALL`]
 /// (see [`ArenaId::from_setting`]).
 pub const ARENA_SETTING: SettingId = SettingId::new(Minigame::Shootout, 2);
+
+/// Whether paint balls bounce off walls and cover (1) or splat on the first one they hit (0),
+/// picked by the host (see [`paint_ball_bounces`]).
+pub const BOUNCE_SETTING: SettingId = SettingId::new(Minigame::Shootout, 3);
+
+/// How many times a newly fired paint ball ricochets before splatting with `settings` picked:
+/// [`PAINT_BALL_BOUNCES`], or none if the host turned bouncing off. Every peer flies its own copy
+/// of each ball, so they must all ask this of the host's settings.
+pub fn paint_ball_bounces(settings: &SettingValues) -> u8 {
+    if settings.get(BOUNCE_SETTING) == 0 {
+        0
+    } else {
+        PAINT_BALL_BOUNCES
+    }
+}
 
 /// Shootout's picture on its lobby tile and setup screen with `settings` picked: the picked
 /// arena's preview.
@@ -169,5 +193,27 @@ impl Plugin for ShootoutPlugin {
             )
                 .distributive_run_if(has_started),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::config::PAINT_BALL_BOUNCES;
+    use super::{BOUNCE_SETTING, paint_ball_bounces};
+    use crate::minigames::settings::SettingValues;
+
+    #[test]
+    fn paint_balls_bounce_unless_the_host_turns_it_off() {
+        let setting = BOUNCE_SETTING.setting();
+        assert_eq!(setting.name, "Paint ball bounce");
+        assert_eq!(setting.label(0), "Off");
+        assert_eq!(setting.label(1), "On");
+
+        let mut settings = SettingValues::default();
+        assert_eq!(paint_ball_bounces(&settings), PAINT_BALL_BOUNCES);
+        settings.set(BOUNCE_SETTING, 0);
+        assert_eq!(paint_ball_bounces(&settings), 0);
+        settings.set(BOUNCE_SETTING, 1);
+        assert_eq!(paint_ball_bounces(&settings), PAINT_BALL_BOUNCES);
     }
 }

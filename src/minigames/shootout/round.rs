@@ -19,7 +19,7 @@ use super::config::{
 };
 use super::gunner::{Gunner, Health};
 use super::team::{ShootoutMode, Team};
-use super::{ARENA_SETTING, MODE_SETTING, PHASE, ShootoutSystems};
+use super::{ARENA_SETTING, BOUNCE_SETTING, MODE_SETTING, PHASE, ShootoutSystems};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
 use crate::minigames::settings::MinigameSettings;
@@ -144,9 +144,10 @@ fn start_round(
     let arena = ArenaId::from_setting(settings.get(ARENA_SETTING));
     let start = StartTick::after(timeline.tick(), rules.countdown, fixed.timestep());
     info!(
-        "Shootout ({}, {}) starts in {} s, on tick {}",
+        "Shootout ({}, {}, paint ball bounce {}) starts in {} s, on tick {}",
         mode.name(),
         arena.name(),
+        BOUNCE_SETTING.setting().label(settings.get(BOUNCE_SETTING)),
         rules.countdown.as_secs_f32().ceil() as u32,
         start.0.0
     );
