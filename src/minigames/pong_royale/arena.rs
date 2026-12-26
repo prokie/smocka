@@ -5,6 +5,8 @@
 //! something is towards that side's goal (along its [`normal`](Side::normal)), and how far along
 //! the side (its [`tangent`](Side::tangent)).
 
+use std::f32::consts::{FRAC_PI_2, PI};
+
 use bevy::math::Vec2;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -53,6 +55,48 @@ impl Side {
     /// Where the centre of this side's paddle is, `along` its side.
     pub fn paddle_centre(self, along: f32) -> Vec2 {
         self.normal() * PADDLE_DISTANCE + self.tangent() * along
+    }
+
+    /// Every side, in clockwise order around the arena seen from above, starting at the bottom.
+    const CLOCKWISE: [Side; 4] = [Side::Bottom, Side::Left, Side::Top, Side::Right];
+
+    fn clockwise_index(self) -> usize {
+        match self {
+            Side::Bottom => 0,
+            Side::Left => 1,
+            Side::Top => 2,
+            Side::Right => 3,
+        }
+    }
+
+    /// The side directly across the arena from this one.
+    pub fn opposite(self) -> Side {
+        Self::CLOCKWISE[(self.clockwise_index() + 2) % 4]
+    }
+
+    /// Where this side appears on screen when `viewer` sits at the bottom middle.
+    pub fn seen_from(self, viewer: Side) -> Side {
+        Self::CLOCKWISE[(self.clockwise_index() + 4 - viewer.clockwise_index()) % 4]
+    }
+
+    /// The sign of moving right on screen relative to [`tangent`](Self::tangent) when viewing the
+    /// arena from this side at the bottom.
+    pub fn screen_right_sign(self) -> f32 {
+        match self {
+            Side::Bottom | Side::Right => 1.0,
+            Side::Top | Side::Left => -1.0,
+        }
+    }
+
+    /// Yaw in radians around `+Y` that rotates the default [`Side::Bottom`] camera behind this
+    /// side.
+    pub fn viewer_yaw(self) -> f32 {
+        match self {
+            Side::Bottom => 0.0,
+            Side::Right => FRAC_PI_2,
+            Side::Top => PI,
+            Side::Left => -FRAC_PI_2,
+        }
     }
 
     /// An arrow pointing at this side, for labels.
@@ -536,5 +580,39 @@ mod tests {
             Side::Left.paddle_centre(0.0),
             Vec2::new(-PADDLE_DISTANCE, 0.0)
         );
+    }
+
+    #[test]
+    fn seen_from_places_viewer_at_bottom_and_preserves_clockwise_order() {
+        for viewer in Side::ALL {
+            assert_eq!(viewer.seen_from(viewer), Side::Bottom, "{viewer:?}");
+            assert_eq!(viewer.opposite().seen_from(viewer), Side::Top, "{viewer:?}");
+            let left = Side::ALL
+                .into_iter()
+                .find(|&side| side.seen_from(viewer) == Side::Left)
+                .unwrap();
+            let right = Side::ALL
+                .into_iter()
+                .find(|&side| side.seen_from(viewer) == Side::Right)
+                .unwrap();
+            assert_eq!(left.opposite(), right, "{viewer:?}");
+            // Looking inward (-viewer.normal()), perp() points left and -perp() points right.
+            assert_eq!(left.normal(), (-viewer.normal()).perp(), "{viewer:?}");
+            assert_eq!(right.normal(), -(-viewer.normal()).perp(), "{viewer:?}");
+        }
+    }
+
+    #[test]
+    fn screen_right_sign_matches_clockwise_right_from_inward() {
+        for side in Side::ALL {
+            let inward = -side.normal();
+            let screen_right = -inward.perp();
+            let expected = screen_right.dot(side.tangent());
+            assert!(
+                (side.screen_right_sign() - expected).abs() < 1e-6,
+                "{side:?}: got {}, expected {expected}",
+                side.screen_right_sign()
+            );
+        }
     }
 }

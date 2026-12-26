@@ -14,7 +14,7 @@ pub mod sounds;
 mod visuals;
 
 pub use royale_input::RoyaleInput;
-pub use visuals::RoyaleVisualsPlugin;
+pub use visuals::{RoyaleVisualsPlugin, ViewerSide};
 
 use std::time::Duration;
 
@@ -46,14 +46,6 @@ pub const INFO: MinigameInfo = MinigameInfo {
         labels: &[],
     }],
     controls: &[
-        ControlInfo {
-            verb: Verb::Up,
-            name: "Up",
-        },
-        ControlInfo {
-            verb: Verb::Down,
-            name: "Down",
-        },
         ControlInfo {
             verb: Verb::Left,
             name: "Left",

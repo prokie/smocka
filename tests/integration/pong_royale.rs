@@ -113,8 +113,8 @@ fn two_players_face_each_other_and_the_other_sides_are_walled() {
 #[test]
 fn the_joiner_moves_their_paddle_along_their_side_on_every_peer() {
     let (mut host, mut client) = royale_pair(3);
-    // The joiner is on the right: up moves their paddle along it.
-    hold(&mut client, KeyCode::KeyW);
+    // The joiner is on the right (screen right = +tangent), so holding right moves +along.
+    hold(&mut client, KeyCode::KeyD);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut()
             .all(|app| paddle_of(app, joiners).is_some_and(|(_, along, _)| along > 10.0))
@@ -123,6 +123,13 @@ fn the_joiner_moves_their_paddle_along_their_side_on_every_peer() {
         paddle_of(&mut host, hosts).map(|(_, along, _)| along),
         Some(0.0)
     );
+
+    // The host is on the left (screen right = -tangent), so holding right moves -along.
+    hold(&mut host, KeyCode::KeyD);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| paddle_of(app, hosts).is_some_and(|(_, along, _)| along < -10.0))
+    });
 }
 
 #[test]

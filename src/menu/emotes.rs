@@ -37,6 +37,7 @@ use crate::minigames::Minigame;
 use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
 use crate::minigames::dodge;
 use crate::minigames::dodge::dodger::Dodger;
+use crate::minigames::pong_royale::ViewerSide as RoyaleViewerSide;
 use crate::minigames::pong_royale::arena::Side as RoyaleSide;
 use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
 use crate::minigames::racing::car::Car;
@@ -119,10 +120,9 @@ const SKIER_BUBBLE_HEIGHT: f32 = 2.6;
 /// How high above a paddle on a table the bubble sits, and above a curve's head. They're seen from
 /// high up, so it's this high to be above them on screen too.
 const PADDLE_BUBBLE_HEIGHT: f32 = 2.1;
-/// Where the bubble sits relative to Pong Royale's top paddle, which is near the top edge of the
-/// screen: lowered and leaning inward toward the table centre so it isn't clipped above the view
-/// or covering the paddle.
-const ROYALE_TOP_BUBBLE_OFFSET: Vec3 = Vec3::new(0.0, 0.0, 2.5);
+/// How far inward (toward the table centre) the bubble leans for whichever Pong Royale paddle is
+/// visually at the top of the screen, so it isn't clipped above the view or covering the paddle.
+const ROYALE_TOP_BUBBLE_LEAN: f32 = 2.5;
 /// How far towards the middle of the table the bubble leans over Pong's paddles, which are at the
 /// edges of the screen.
 const PONG_BUBBLE_LEAN: f32 = 1.5;
@@ -460,6 +460,7 @@ pub(super) struct HeadBubbles<'w, 's> {
     skiers: Query<'w, 's, (Entity, &'static Skier, &'static Transform)>,
     pong_paddles: Query<'w, 's, (Entity, &'static PongPaddle, &'static Transform)>,
     royale_paddles: Query<'w, 's, (Entity, &'static RoyalePaddle, &'static Transform)>,
+    royale_viewer: Option<Res<'w, RoyaleViewerSide>>,
     curve_heads: Query<
         'w,
         's,
@@ -522,12 +523,17 @@ impl HeadBubbles<'_, '_> {
                 })
         };
         let royale_paddle = || {
+            let viewer = self
+                .royale_viewer
+                .as_deref()
+                .map_or(RoyaleSide::Bottom, |viewer| viewer.0);
             self.royale_paddles
                 .iter()
                 .find(|(_, paddle, _)| paddle.owner == player)
                 .map(|(entity, paddle, at)| {
-                    let offset = if paddle.side == RoyaleSide::Top {
-                        ROYALE_TOP_BUBBLE_OFFSET
+                    let offset = if paddle.side.seen_from(viewer) == RoyaleSide::Top {
+                        let inward = -paddle.side.normal();
+                        Vec3::new(inward.x, 0.0, -inward.y) * ROYALE_TOP_BUBBLE_LEAN
                     } else {
                         Vec3::Y * PADDLE_BUBBLE_HEIGHT
                     };
@@ -861,8 +867,8 @@ mod tests {
 
     use super::{
         EmoteAssets, EmoteFeedArea, FADE_OUT_SECS, HEAD_BUBBLE_SIZE, HeadEmoteBubble, HudEmotePill,
-        POP_IN_SECS, RoyaleSide, animate_head_bubbles, bubble_animation, on_emote_received,
-        pressed_emote,
+        POP_IN_SECS, RoyaleSide, RoyaleViewerSide, animate_head_bubbles, bubble_animation,
+        on_emote_received, pressed_emote,
     };
     use crate::camera::GameplayCamera;
     use crate::emotes::{Emote, EmoteReceived};
@@ -1044,59 +1050,66 @@ mod tests {
 
         use bevy::ecs::system::RunSystemOnce;
 
-        let player = PeerId::Netcode(1);
-        let mut world = world_with_emotes(pong_royale::PHASE);
-        let mut time = Time::<()>::default();
-        // After pop-in so the bubble is at full size.
-        time.advance_by(Duration::from_millis(500));
-        world.insert_resource(time);
+        for viewer in RoyaleSide::ALL {
+            let player = PeerId::Netcode(1);
+            let mut world = world_with_emotes(pong_royale::PHASE);
+            let mut time = Time::<()>::default();
+            // After pop-in so the bubble is at full size.
+            time.advance_by(Duration::from_millis(500));
+            world.insert_resource(time);
+            world.insert_resource(RoyaleViewerSide(viewer));
 
-        let camera = Transform::from_translation(Vec3::new(0.0, 19.0, 9.6))
-            .looking_at(Vec3::new(0.0, 0.0, 0.45), Vec3::Y);
-        world.spawn((GameplayCamera, camera));
+            let turn = Quat::from_rotation_y(viewer.viewer_yaw());
+            let camera = Transform::from_translation(turn * Vec3::new(0.0, 19.0, 9.6))
+                .looking_at(turn * Vec3::new(0.0, 0.0, 0.45), Vec3::Y);
+            world.spawn((GameplayCamera, camera));
 
-        let paddle_2d = RoyaleSide::Top.paddle_centre(0.0);
-        world.spawn((
-            RoyalePaddle {
-                side: RoyaleSide::Top,
-                owner: player,
+            let top_side = viewer.opposite();
+            let paddle_2d = top_side.paddle_centre(0.0);
+            let paddle_world = Vec3::new(paddle_2d.x * 0.03, 0.0, -paddle_2d.y * 0.03);
+            world.spawn((
+                RoyalePaddle {
+                    side: top_side,
+                    owner: player,
+                    name: String::new(),
+                    color: 0,
+                    shape: PaddleShape::default(),
+                },
+                Transform::from_translation(paddle_world),
+            ));
+
+            world.trigger(EmoteReceived {
+                player,
                 name: String::new(),
                 color: 0,
-                shape: PaddleShape::default(),
-            },
-            Transform::from_xyz(paddle_2d.x * 0.03, 0.0, -paddle_2d.y * 0.03),
-        ));
+                emote: Emote::Haha,
+            });
+            world.flush();
+            world.run_system_once(animate_head_bubbles).unwrap();
 
-        world.trigger(EmoteReceived {
-            player,
-            name: String::new(),
-            color: 0,
-            emote: Emote::Haha,
-        });
-        world.flush();
-        world.run_system_once(animate_head_bubbles).unwrap();
-
-        let (bubble, bubble_tf) = world
-            .query::<(&HeadEmoteBubble, &Transform)>()
-            .single(&world)
-            .unwrap();
-        assert!(
-            bubble.offset.z > 0.0,
-            "expected inward lean: {:?}",
-            bubble.offset
-        );
-
-        let to_cam = camera.to_matrix().inverse();
-        let half_height = 0.253;
-        let half_extent = HEAD_BUBBLE_SIZE * 0.5 * bubble_tf.scale.y;
-        let up = camera.rotation * Vec3::Y;
-        for sign in [-1.0, 1.0] {
-            let corner = to_cam.transform_point3(bubble_tf.translation + up * (sign * half_extent));
-            let y = corner.y / -corner.z;
+            let (bubble, bubble_tf) = world
+                .query::<(&HeadEmoteBubble, &Transform)>()
+                .single(&world)
+                .unwrap();
             assert!(
-                y.abs() < half_height,
-                "bubble edge clipped: y={y}, half_height={half_height}, corner={corner}"
+                bubble.offset.dot(-paddle_world) > 0.0,
+                "viewer={viewer:?}: expected inward lean: {:?}",
+                bubble.offset
             );
+
+            let to_cam = camera.to_matrix().inverse();
+            let half_height = 0.253;
+            let half_extent = HEAD_BUBBLE_SIZE * 0.5 * bubble_tf.scale.y;
+            let up = camera.rotation * Vec3::Y;
+            for sign in [-1.0, 1.0] {
+                let corner =
+                    to_cam.transform_point3(bubble_tf.translation + up * (sign * half_extent));
+                let y = corner.y / -corner.z;
+                assert!(
+                    y.abs() < half_height,
+                    "viewer={viewer:?}: bubble edge clipped: y={y}, half_height={half_height}, corner={corner}"
+                );
+            }
         }
     }
 

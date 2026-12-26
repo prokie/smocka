@@ -665,11 +665,11 @@ impl<'de> Deserialize<'de> for Controls {
                     }
                 }
                 Entry::Legacy(bound) => match legacy_action(&key) {
-                    Some(action) => {
+                    Some(action) if action.info().is_some() => {
                         *controls.get_mut(action) = bound;
                         migrated = true;
                     }
-                    None => warn!("Ignoring saved controls for unknown action {key:?}"),
+                    _ => warn!("Ignoring saved controls for unknown action {key:?}"),
                 },
             }
         }
@@ -699,8 +699,6 @@ fn legacy_action(key: &str) -> Option<ControlAction> {
         "move_left" => (Minigame::Shootout, Verb::Left),
         "move_right" => (Minigame::Shootout, Verb::Right),
         "fire" => (Minigame::Shootout, Verb::Fire),
-        "royale_up" => (Minigame::PongRoyale, Verb::Up),
-        "royale_down" => (Minigame::PongRoyale, Verb::Down),
         "royale_left" => (Minigame::PongRoyale, Verb::Left),
         "royale_right" => (Minigame::PongRoyale, Verb::Right),
         "sumo_throttle" => (Minigame::Sumo, Verb::Up),
@@ -1470,8 +1468,6 @@ mod tests {
             "move_left",
             "move_right",
             "fire",
-            "royale_up",
-            "royale_down",
             "royale_left",
             "royale_right",
             "sumo_throttle",

@@ -9,8 +9,8 @@ mod labels;
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
+use lightyear::prelude::input::native::InputMarker;
 
-use super::PHASE;
 use super::arena::{CORNERS, Side};
 use super::config::{
     ARENA_HALF, BALL_MAX_SPEED, BALL_SIZE, CORNER_SIZE, GOAL_HALF_WIDTH, PADDLE_LENGTH,
@@ -19,6 +19,8 @@ use super::config::{
 use super::paddles::{Paddle, PaddlePosition};
 use super::play::{Ball, BallPosition, Wall};
 use super::sounds::RoyaleSoundsPlugin;
+use super::{PHASE, RoyaleInput};
+use crate::camera::GameplayCamera;
 use crate::config::network::TICK_RATE;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::unfrozen;
@@ -80,6 +82,18 @@ struct Rising {
     age: f32,
 }
 
+/// Which arena [`Side`] sits at the bottom of this peer's screen. Defaults to [`Side::Bottom`]
+/// (used by spectators and until the local paddle replicates), then latches onto the local
+/// player's side for the rest of the match so their view doesn't spin if they go out.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ViewerSide(pub Side);
+
+impl Default for ViewerSide {
+    fn default() -> Self {
+        Self(Side::Bottom)
+    }
+}
+
 /// Local-only 3D visuals, labels and sounds for Pong Royale.
 pub struct RoyaleVisualsPlugin;
 
@@ -87,6 +101,9 @@ impl Plugin for RoyaleVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((RoyaleSoundsPlugin, EffectsPlugin, LabelsPlugin));
         app.add_systems(OnEnter(PHASE), (spawn_camera_and_lights, spawn_arena));
+        app.add_systems(OnExit(PHASE), |mut commands: Commands| {
+            commands.remove_resource::<ViewerSide>();
+        });
         app.add_observer(add_paddle_model);
         app.add_observer(add_ball_model);
         app.add_observer(add_wall_model);
@@ -100,7 +117,12 @@ impl Plugin for RoyaleVisualsPlugin {
         );
         app.add_systems(
             Update,
-            (color_goal_lines, raise_walls.run_if(unfrozen)).run_if(in_state(PHASE)),
+            (
+                orient_camera.before(labels::update_labels),
+                color_goal_lines,
+                raise_walls.run_if(unfrozen),
+            )
+                .run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
@@ -112,15 +134,43 @@ impl Plugin for RoyaleVisualsPlugin {
     }
 }
 
-/// The camera when it isn't shaking.
-fn camera_at_rest() -> Transform {
-    Transform::from_translation(CAMERA_EYE).looking_at(CAMERA_TARGET, Vec3::Y)
+/// The camera when it isn't shaking, rotated so `viewer` sits at the bottom middle of the screen.
+pub(crate) fn camera_at_rest(viewer: Side) -> Transform {
+    let turn = Quat::from_rotation_y(viewer.viewer_yaw());
+    Transform::from_translation(turn * CAMERA_EYE).looking_at(turn * CAMERA_TARGET, Vec3::Y)
 }
 
 fn spawn_camera_and_lights(mut commands: Commands) {
     debug!("Spawning the 3D Pong Royale camera and lights");
-    commands.spawn(table_camera(PHASE, camera_at_rest(), VIEW, BACKDROP_COLOR));
+    commands.insert_resource(ViewerSide::default());
+    commands.spawn(table_camera(
+        PHASE,
+        camera_at_rest(Side::Bottom),
+        VIEW,
+        BACKDROP_COLOR,
+    ));
     spawn_table_lights(&mut commands, PHASE);
+}
+
+/// Rotate the local gameplay camera once the local player's paddle arrives, putting their side at
+/// the bottom middle of the screen for the rest of the match.
+fn orient_camera(
+    own: Query<&Paddle, With<InputMarker<RoyaleInput>>>,
+    mut viewer: ResMut<ViewerSide>,
+    mut cameras: Query<&mut Transform, With<GameplayCamera>>,
+) {
+    let Some(paddle) = own.iter().next() else {
+        return;
+    };
+    if viewer.0 == paddle.side {
+        return;
+    }
+    viewer.0 = paddle.side;
+    debug!("Orienting Pong Royale camera for {:?} side", paddle.side);
+    let place = camera_at_rest(paddle.side);
+    for mut transform in &mut cameras {
+        *transform = place;
+    }
 }
 
 /// A box lying along `side`: `out` world units from the centre, this `long` and `thick` in world
@@ -320,19 +370,84 @@ fn raise_walls(
 
 #[cfg(test)]
 mod tests {
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
+    use lightyear::prelude::PeerId;
+    use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        CORNER_HEIGHT, MARGIN, VIEW, WALL_THICKNESS, along_side, camera_at_rest, side_rotation,
+        CORNER_HEIGHT, MARGIN, VIEW, ViewerSide, WALL_THICKNESS, along_side, camera_at_rest,
+        orient_camera, side_rotation,
     };
+    use crate::camera::GameplayCamera;
+    use crate::minigames::pong_paddle::PaddleShape;
+    use crate::minigames::pong_royale::RoyaleInput;
     use crate::minigames::pong_royale::arena::Side;
     use crate::minigames::pong_royale::config::ARENA_HALF;
+    use crate::minigames::pong_royale::paddles::Paddle;
     use crate::minigames::tabletop::{assert_table_in_view, to_world};
 
     #[test]
     fn the_whole_table_is_in_view_on_any_screen() {
         let half = Vec2::splat(ARENA_HALF + MARGIN);
-        assert_table_in_view(camera_at_rest(), VIEW, [-half, half], CORNER_HEIGHT);
+        for side in Side::ALL {
+            assert_table_in_view(camera_at_rest(side), VIEW, [-half, half], CORNER_HEIGHT);
+        }
+    }
+
+    #[test]
+    fn rotated_camera_puts_each_side_at_bottom_and_aligns_screen_right() {
+        for side in Side::ALL {
+            let camera = camera_at_rest(side);
+            assert!(
+                camera.translation.dot(to_world(side.normal(), 0.0)) > 0.0,
+                "{side:?}: camera not behind side: {:?}",
+                camera.translation
+            );
+            let move_right = to_world(side.tangent() * side.screen_right_sign(), 0.0).normalize();
+            let camera_right = camera.right().as_vec3();
+            assert!(
+                move_right.dot(camera_right) > 0.999,
+                "{side:?}: move_right={move_right} camera_right={camera_right}"
+            );
+        }
+    }
+
+    #[test]
+    fn orient_camera_latches_onto_local_paddle_and_stays_after_knockout() {
+        let mut world = World::new();
+        world.insert_resource(ViewerSide::default());
+        let camera = world
+            .spawn((GameplayCamera, camera_at_rest(Side::Bottom)))
+            .id();
+        let paddle = world
+            .spawn((
+                Paddle {
+                    owner: PeerId::Netcode(1),
+                    name: "Ada".into(),
+                    color: 0,
+                    side: Side::Left,
+                    shape: PaddleShape::Classic,
+                },
+                InputMarker::<RoyaleInput>::default(),
+            ))
+            .id();
+
+        world.run_system_once(orient_camera).unwrap();
+        assert_eq!(world.resource::<ViewerSide>().0, Side::Left);
+        assert_eq!(
+            *world.get::<Transform>(camera).unwrap(),
+            camera_at_rest(Side::Left)
+        );
+
+        // Despawning the paddle (knockout) keeps the camera oriented for the rest of the match.
+        world.despawn(paddle);
+        world.run_system_once(orient_camera).unwrap();
+        assert_eq!(world.resource::<ViewerSide>().0, Side::Left);
+        assert_eq!(
+            *world.get::<Transform>(camera).unwrap(),
+            camera_at_rest(Side::Left)
+        );
     }
 
     #[test]
