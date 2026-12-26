@@ -31,6 +31,8 @@ pub enum DisplayToggle {
     Shadows,
     /// Let bright things glow in 3D minigames.
     Glow,
+    /// Enable SSAO, screen-space reflections, and FXAA in 3D minigames.
+    HighQuality,
 }
 
 impl DisplayToggle {
@@ -42,6 +44,7 @@ impl DisplayToggle {
             DisplayToggle::ShowFps => "Show FPS",
             DisplayToggle::Shadows => "3D Shadows",
             DisplayToggle::Glow => "3D Glow",
+            DisplayToggle::HighQuality => "3D High quality",
         }
     }
 }
@@ -62,6 +65,9 @@ pub struct DisplaySettings {
     pub shadows: bool,
     /// Blur light around bright things (bloom) in 3D minigames.
     pub glow: bool,
+    /// Enable high-quality 3D effects (SSAO, screen-space reflections, FXAA). Off by default so
+    /// laptops stay fast.
+    pub high_quality: bool,
 }
 
 impl Default for DisplaySettings {
@@ -73,6 +79,7 @@ impl Default for DisplaySettings {
             fov_degrees: DEFAULT_FOV_DEGREES,
             shadows: true,
             glow: true,
+            high_quality: false,
         }
     }
 }
@@ -86,6 +93,7 @@ impl DisplaySettings {
             DisplayToggle::ShowFps => self.show_fps,
             DisplayToggle::Shadows => self.shadows,
             DisplayToggle::Glow => self.glow,
+            DisplayToggle::HighQuality => self.high_quality,
         }
     }
 
@@ -96,6 +104,7 @@ impl DisplaySettings {
             DisplayToggle::ShowFps => &mut self.show_fps,
             DisplayToggle::Shadows => &mut self.shadows,
             DisplayToggle::Glow => &mut self.glow,
+            DisplayToggle::HighQuality => &mut self.high_quality,
         }
     }
 
@@ -301,11 +310,15 @@ mod tests {
         world
             .commands()
             .queue(ToggleDisplay(DisplayToggle::Shadows));
+        world
+            .commands()
+            .queue(ToggleDisplay(DisplayToggle::HighQuality));
         world.commands().queue(ChangeFov(2));
         world.flush();
         let settings = *world.resource::<DisplaySettings>();
         assert!(settings.show_fps);
         assert!(!settings.shadows);
+        assert!(settings.high_quality);
         assert_eq!(
             settings.fov_degrees,
             DEFAULT_FOV_DEGREES + (2 * FOV_STEP_DEGREES) as u16

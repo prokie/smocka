@@ -21,7 +21,11 @@ impl Plugin for CameraPlugin {
         app.add_systems(Startup, spawn_ui_camera);
         app.add_systems(
             PostUpdate,
-            (clear_only_without_gameplay, match_gameplay_hdr),
+            (
+                clear_only_without_gameplay,
+                match_gameplay_hdr,
+                match_gameplay_msaa,
+            ),
         );
     }
 }
@@ -116,9 +120,29 @@ fn match_gameplay_hdr(
     }
 }
 
+/// Cameras drawing into the same target must share the same [`Msaa`] sample count. When High
+/// Quality mode disables MSAA on a 3D gameplay camera (required by SSAO and SSR), [`UiCamera`]
+/// follows and restores default MSAA once no gameplay camera disables it.
+fn match_gameplay_msaa(
+    mut ui: Single<&mut Msaa, With<UiCamera>>,
+    gameplay: Query<&Msaa, (With<GameplayCamera>, Without<UiCamera>)>,
+) {
+    let target = if gameplay.iter().any(|msaa| *msaa == Msaa::Off) {
+        Msaa::Off
+    } else {
+        Msaa::default()
+    };
+    if **ui != target {
+        **ui = target;
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{GameplayCamera, UiCamera, clear_only_without_gameplay, match_gameplay_hdr};
+    use super::{
+        GameplayCamera, UiCamera, clear_only_without_gameplay, match_gameplay_hdr,
+        match_gameplay_msaa,
+    };
     use bevy::camera::Hdr;
     use bevy::prelude::*;
 
@@ -162,6 +186,28 @@ mod tests {
 
         world.despawn(gameplay);
         assert!(!ui_has_hdr(&mut world), "back in the menus");
+    }
+
+    #[test]
+    fn the_ui_camera_matches_msaa_off_over_a_high_quality_minigame() {
+        let mut world = World::new();
+        let ui = world
+            .spawn((UiCamera, Camera::default(), Msaa::default()))
+            .id();
+        let gameplay = world
+            .spawn((GameplayCamera, Camera::default(), Msaa::default()))
+            .id();
+
+        world.run_system_cached(match_gameplay_msaa).unwrap();
+        assert_eq!(*world.get::<Msaa>(ui).unwrap(), Msaa::default());
+
+        world.entity_mut(gameplay).insert(Msaa::Off);
+        world.run_system_cached(match_gameplay_msaa).unwrap();
+        assert_eq!(*world.get::<Msaa>(ui).unwrap(), Msaa::Off);
+
+        world.despawn(gameplay);
+        world.run_system_cached(match_gameplay_msaa).unwrap();
+        assert_eq!(*world.get::<Msaa>(ui).unwrap(), Msaa::default());
     }
 
     #[test]

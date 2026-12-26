@@ -2,11 +2,15 @@
 //! what's in the shade, and a [`Glow`] around bright things. [`DisplaySettings`] turns shadows and
 //! glow on and off, also while playing.
 
+use bevy::anti_alias::fxaa::Fxaa;
 use bevy::camera::Hdr;
+use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, NormalPrepass};
 use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
+use bevy::pbr::{DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 
+use crate::camera::GameplayCamera;
 use crate::display::DisplaySettings;
 
 /// How far from the camera [`arena_shadows`] reach, in metres.
@@ -44,13 +48,17 @@ impl Glow {
 #[derive(Component)]
 struct Sun;
 
-/// Applies [`DisplaySettings`] to every [`Glow`] and to all [`sunlight`].
+/// Marker on a 3D [`GameplayCamera`] that currently has High Quality rendering effects attached.
+#[derive(Component)]
+struct HighQualityApplied;
+
+/// Applies [`DisplaySettings`] to every [`Glow`], all [`sunlight`], and 3D High Quality effects.
 pub struct LightingPlugin;
 
 impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
         // Every frame, so it also applies to a minigame that just started.
-        app.add_systems(Update, (apply_glow, apply_shadows));
+        app.add_systems(Update, (apply_glow, apply_shadows, apply_high_quality));
     }
 }
 
@@ -77,6 +85,54 @@ fn apply_shadows(
     for mut sun in &mut suns {
         if sun.shadow_maps_enabled != wanted {
             sun.shadow_maps_enabled = wanted;
+        }
+    }
+}
+
+type HighQualityCameras<'w, 's> =
+    Query<'w, 's, (Entity, Has<HighQualityApplied>), (With<GameplayCamera>, With<Camera3d>)>;
+
+/// Toggle SSAO, screen-space reflections, FXAA, and deferred opaque rendering on 3D gameplay
+/// cameras according to [`DisplaySettings::high_quality`].
+fn apply_high_quality(
+    display: Option<Res<DisplaySettings>>,
+    mut opaque_method: Option<ResMut<DefaultOpaqueRendererMethod>>,
+    cameras: HighQualityCameras,
+    mut commands: Commands,
+) {
+    let wanted = display
+        .map(|display| *display)
+        .unwrap_or_default()
+        .high_quality;
+    if let Some(method) = opaque_method.as_deref_mut() {
+        if wanted {
+            method.set_to_deferred();
+        } else {
+            method.set_to_forward();
+        }
+    }
+    for (camera, applied) in &cameras {
+        if wanted && !applied {
+            commands.entity(camera).insert((
+                HighQualityApplied,
+                Msaa::Off,
+                Fxaa::default(),
+                ScreenSpaceAmbientOcclusion::default(),
+                ScreenSpaceReflections::default(),
+            ));
+        } else if applied && !wanted {
+            commands
+                .entity(camera)
+                .remove::<(
+                    HighQualityApplied,
+                    Fxaa,
+                    ScreenSpaceAmbientOcclusion,
+                    ScreenSpaceReflections,
+                    DepthPrepass,
+                    NormalPrepass,
+                    DeferredPrepass,
+                )>()
+                .insert(Msaa::default());
         }
     }
 }
@@ -204,5 +260,63 @@ mod tests {
     fn brighter_keeps_how_see_through_a_color_is() {
         let color = brighter(Color::linear_rgba(0.5, 0.25, 0.0, 0.4), 6.0).to_linear();
         assert_eq!(color, LinearRgba::new(3.0, 1.5, 0.0, 0.4));
+    }
+
+    #[test]
+    fn high_quality_toggles_ssao_ssr_fxaa_and_msaa_on_3d_cameras() {
+        use bevy::anti_alias::fxaa::Fxaa;
+        use bevy::pbr::{
+            DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections,
+        };
+
+        use crate::camera::GameplayCamera;
+
+        let mut app = App::new();
+        app.init_resource::<DefaultOpaqueRendererMethod>();
+        app.add_plugins(LightingPlugin);
+        let cam = app
+            .world_mut()
+            .spawn((GameplayCamera, Camera3d::default()))
+            .id();
+
+        // Off by default.
+        app.update();
+        assert!(
+            app.world()
+                .get::<ScreenSpaceAmbientOcclusion>(cam)
+                .is_none()
+        );
+        assert!(app.world().get::<ScreenSpaceReflections>(cam).is_none());
+        assert!(app.world().get::<Fxaa>(cam).is_none());
+
+        // Turn High Quality on.
+        app.insert_resource(DisplaySettings {
+            high_quality: true,
+            ..default()
+        });
+        app.update();
+        assert!(
+            app.world()
+                .get::<ScreenSpaceAmbientOcclusion>(cam)
+                .is_some()
+        );
+        assert!(app.world().get::<ScreenSpaceReflections>(cam).is_some());
+        assert!(app.world().get::<Fxaa>(cam).is_some());
+        assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::Off);
+
+        // Turn High Quality back off.
+        app.insert_resource(DisplaySettings {
+            high_quality: false,
+            ..default()
+        });
+        app.update();
+        assert!(
+            app.world()
+                .get::<ScreenSpaceAmbientOcclusion>(cam)
+                .is_none()
+        );
+        assert!(app.world().get::<ScreenSpaceReflections>(cam).is_none());
+        assert!(app.world().get::<Fxaa>(cam).is_none());
+        assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::default());
     }
 }

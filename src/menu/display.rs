@@ -142,6 +142,7 @@ impl Command for OpenDisplay {
 
                 spawn_toggle_row(screen, DisplayToggle::Shadows, false);
                 spawn_toggle_row(screen, DisplayToggle::Glow, false);
+                spawn_toggle_row(screen, DisplayToggle::HighQuality, false);
 
                 screen.spawn(label(HINT, 16.0, HINT_COLOR));
                 screen
@@ -328,6 +329,7 @@ mod tests {
             fov_degrees: MIN_FOV_DEGREES,
             shadows: false,
             glow: true,
+            high_quality: true,
         });
         world.commands().queue(OpenDisplay);
         world.flush();
@@ -347,6 +349,7 @@ mod tests {
         assert_eq!(toggle_text(&mut world, DisplayToggle::Vsync), "Off");
         assert_eq!(toggle_text(&mut world, DisplayToggle::Shadows), "Off");
         assert_eq!(toggle_text(&mut world, DisplayToggle::Glow), "On");
+        assert_eq!(toggle_text(&mut world, DisplayToggle::HighQuality), "On");
 
         let fov = world
             .query_filtered::<&Text, With<FovValueText>>()

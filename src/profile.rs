@@ -327,6 +327,7 @@ mod tests {
                 fov_degrees: 75,
                 shadows: false,
                 glow: false,
+                high_quality: true,
             },
             volume: VolumeSettings {
                 master: 7,

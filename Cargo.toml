@@ -35,6 +35,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "bevy_pbr",
     "bevy_light",
     "bevy_gltf",
+    "bevy_anti_alias",
     "tonemapping_luts",
     "zstd_rust",
     "ui",
