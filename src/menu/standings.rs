@@ -15,7 +15,7 @@ use crate::app_state::AppState;
 use crate::config::session::STANDINGS_DURATION;
 use crate::minigames::Minigame;
 use crate::minigames::outcome::ordinal;
-use crate::party::Party;
+use crate::party::{BoardStanding, BoardState, Party, board_standings};
 use crate::players::{Player, local_peer_id};
 use crate::session::SessionPhase;
 use crate::standings::{Points, Standing, standings};
@@ -69,12 +69,13 @@ pub fn standings_captions(party: Option<&Party>) -> (String, &'static str) {
         Some(party) if party.is_over() => ("After the final round".into(), "The winner in"),
         Some(party) => (
             format!("After round {} of {}", party.played, party.rounds),
-            "Next round in",
+            "Back to the board in",
         ),
     }
 }
 
 pub(super) fn update_standings_screen(
+    board: Option<Single<&BoardState>>,
     players: Query<(&Player, &Points)>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     list: Single<Entity, With<StandingsList>>,
@@ -82,15 +83,55 @@ pub(super) fn update_standings_screen(
     mut commands: Commands,
 ) {
     let you = local_peer_id(&clients);
-    let rows = standings(
-        players
+    let rows = if let Some(board) = board {
+        board_standings(&board)
             .iter()
-            .map(|(player, points)| (player.clone(), *points)),
-    )
-    .iter()
-    .map(|standing| (standing_label(standing, you), standing.player.color))
-    .collect();
+            .map(|standing| {
+                (
+                    board_standing_label(standing, you, true),
+                    standing.player.color,
+                )
+            })
+            .collect()
+    } else {
+        standings(
+            players
+                .iter()
+                .map(|(player, points)| (player.clone(), *points)),
+        )
+        .iter()
+        .map(|standing| (standing_label(standing, you), standing.player.color))
+        .collect()
+    };
     show_rows(*list, rows, &mut shown, &mut commands);
+}
+
+/// A board-party standings row, marking `you`:
+/// `"1st Ada (you): 1 battery, 14 bolts (+8)"`.
+pub fn board_standing_label(
+    standing: &BoardStanding,
+    you: Option<PeerId>,
+    show_gained: bool,
+) -> String {
+    let BoardStanding { place, player } = standing;
+    let mut line = format!("{} {}", ordinal(*place), player.name);
+    if Some(player.id) == you {
+        line.push_str(" (you)");
+    }
+    let battery_unit = if player.batteries == 1 {
+        "battery"
+    } else {
+        "batteries"
+    };
+    let bolt_unit = if player.bolts == 1 { "bolt" } else { "bolts" };
+    line.push_str(&format!(
+        ": {} {battery_unit}, {} {bolt_unit}",
+        player.batteries, player.bolts
+    ));
+    if show_gained && player.last_bolts_gained > 0 {
+        line.push_str(&format!(" (+{})", player.last_bolts_gained));
+    }
+    line
 }
 
 /// A standings row, marking `you`: "1st Ada (you): 4 points (+1)", "2nd Bo: 1 point".
@@ -216,7 +257,7 @@ pub(super) fn update_standings_overlay(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
     phase: Option<Res<State<SessionPhase>>>,
-    party: Option<Single<&Party>>,
+    (party, board): (Option<Single<&Party>>, Option<Single<&BoardState>>),
     players: Query<(&Player, &Points)>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     (mut ui, mut shown, mut commands): (OverlayUi, Local<ShownRows>, Commands),
@@ -251,14 +292,26 @@ pub(super) fn update_standings_overlay(
     }
 
     let you = local_peer_id(&clients);
-    let rows = standings(
-        players
+    let rows = if let Some(board) = board {
+        board_standings(&board)
             .iter()
-            .map(|(player, points)| (player.clone(), *points)),
-    )
-    .iter()
-    .map(|standing| (overlay_standing_label(standing, you), standing.player.color))
-    .collect();
+            .map(|standing| {
+                (
+                    board_standing_label(standing, you, false),
+                    standing.player.color,
+                )
+            })
+            .collect()
+    } else {
+        standings(
+            players
+                .iter()
+                .map(|(player, points)| (player.clone(), *points)),
+        )
+        .iter()
+        .map(|standing| (overlay_standing_label(standing, you), standing.player.color))
+        .collect()
+    };
     show_rows(*ui.list, rows, &mut shown, &mut commands);
 }
 
@@ -269,12 +322,12 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        StandingsOverlay, StandingsOverlayList, overlay_allowed, overlay_caption,
-        overlay_standing_label, spawn_standings_overlay, standing_label, standings_captions,
-        update_standings_overlay,
+        StandingsOverlay, StandingsOverlayList, board_standing_label, overlay_allowed,
+        overlay_caption, overlay_standing_label, spawn_standings_overlay, standing_label,
+        standings_captions, update_standings_overlay,
     };
     use crate::minigames::Minigame;
-    use crate::party::Party;
+    use crate::party::{BoardPlayer, BoardStanding, MAX_HP, Party};
     use crate::players::Player;
     use crate::session::SessionPhase;
     use crate::standings::{Points, Standing};
@@ -302,7 +355,7 @@ mod tests {
         party.played = 1;
         assert_eq!(
             standings_captions(Some(&party)),
-            ("After round 1 of 3".into(), "Next round in")
+            ("After round 1 of 3".into(), "Back to the board in")
         );
         party.played = 3;
         assert_eq!(
@@ -326,6 +379,39 @@ mod tests {
         assert_eq!(
             overlay_standing_label(&standing(4, 1), Some(PeerId::Netcode(1))),
             "1st Ada (you): 4 points"
+        );
+    }
+
+    #[test]
+    fn board_standings_show_batteries_bolts_and_optional_gain() {
+        let row = BoardStanding {
+            place: 1,
+            player: BoardPlayer {
+                id: PeerId::Netcode(1),
+                number: 1,
+                name: "Ada".into(),
+                color: 0,
+                tile: 0,
+                prev_tile: 0,
+                batteries: 1,
+                bolts: 14,
+                hp: MAX_HP,
+                items: Vec::new(),
+                last_bolts_gained: 8,
+                overclocked: false,
+                used_item: false,
+                locked_dice: None,
+                pending_steps: 0,
+                branch_choice: None,
+            },
+        };
+        assert_eq!(
+            board_standing_label(&row, Some(PeerId::Netcode(1)), true),
+            "1st Ada (you): 1 battery, 14 bolts (+8)"
+        );
+        assert_eq!(
+            board_standing_label(&row, None, false),
+            "1st Ada: 1 battery, 14 bolts"
         );
     }
 

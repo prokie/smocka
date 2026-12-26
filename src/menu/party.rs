@@ -6,7 +6,9 @@ use super::notices::NOTICE_BACKGROUND;
 use super::standings::StandingsList;
 use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows_with, skip_hint};
 use crate::config::party::{NEXT_ROUND_DURATION, WINNER_DURATION};
-use crate::party::{Party, PartyAward, party_winners, winners_line};
+use crate::party::{
+    BoardState, Party, PartyAward, board_party_winners, party_winners, winners_line,
+};
 use crate::players::{Player, player_color};
 use crate::session::SessionPhase;
 use crate::standings::Points;
@@ -173,22 +175,37 @@ fn award_card(award: &PartyAward) -> impl Bundle {
 /// award cards once [`Party::awards`] arrives from the host.
 pub(super) fn update_party_over_screen(
     players: Query<(&Player, &Points)>,
-    party: Option<Single<&Party>>,
+    (party, board): (Option<Single<&Party>>, Option<Single<&BoardState>>),
     line: Single<(&mut Text, &mut TextColor), With<WinnerLine>>,
     mut section: Single<&mut Node, With<PartyAwardsSection>>,
     list: Single<Entity, With<PartyAwardsList>>,
     mut shown_awards: Local<ShownRows<PartyAward>>,
     mut commands: Commands,
 ) {
-    let winners = party_winners(
-        players
-            .iter()
-            .map(|(player, points)| (player.clone(), *points)),
-    );
-    let shown = winners_line(&winners);
-    let color = match winners.as_slice() {
-        [one] => one.color(),
-        _ => Color::WHITE,
+    let (shown, color) = if let Some(board) = board {
+        let winners = board_party_winners(&board);
+        let names: Vec<&str> = winners.iter().map(|p| p.name.as_str()).collect();
+        let text = match names.as_slice() {
+            [] => "Nobody wins the party.".into(),
+            [one] => format!("{one} wins the party!"),
+            [rest @ .., last] => format!("{} and {last} win the party!", rest.join(", ")),
+        };
+        let color = match winners.as_slice() {
+            [one] => player_color(one.color),
+            _ => Color::WHITE,
+        };
+        (text, color)
+    } else {
+        let winners = party_winners(
+            players
+                .iter()
+                .map(|(player, points)| (player.clone(), *points)),
+        );
+        let color = match winners.as_slice() {
+            [one] => one.color(),
+            _ => Color::WHITE,
+        };
+        (winners_line(&winners), color)
     };
     let (mut text, mut text_color) = line.into_inner();
     if text.0 != shown {

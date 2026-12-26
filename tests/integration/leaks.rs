@@ -28,6 +28,7 @@ use smocka::minigames::skiing::run::RunRules;
 use smocka::minigames::sumo::round::SumoRules;
 use smocka::minigames::two_player_pong::PongRules;
 use smocka::minigames::{EffectMaterials, Minigame, MinigameVisualsPlugin};
+use smocka::party::{BoardRules, BoardVisualsPlugin, StartParty};
 use smocka::session::{ReturnToLobby, SessionPhase};
 
 use crate::common::{TestApp, connected_pair, update_until};
@@ -108,7 +109,7 @@ fn visual_app() -> TestApp {
     app.init_asset::<AudioSource>();
     app.init_asset::<Font>();
     app.init_resource::<DisplaySettings>();
-    app.add_plugins((SmockaPlugin, MinigameVisualsPlugin));
+    app.add_plugins((SmockaPlugin, MinigameVisualsPlugin, BoardVisualsPlugin));
     app.insert_resource(PongRules {
         countdown: Duration::ZERO,
     });
@@ -343,4 +344,90 @@ fn mimic_cleans_up_entities_across_rounds() {
         client_r2 <= client_r1,
         "Mimic (client): entity leak across rounds (r1={client_r1}, r2={client_r2})"
     );
+}
+
+#[test]
+fn board_visuals_stay_steady_and_clean_up_across_rounds() {
+    let (mut host, mut client) = connected_visual_pair();
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(60),
+        ..default()
+    });
+
+    // Round 1: warm up one-time board sound handles and settle initial spawns.
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter()
+            .all(|app| app.phase() == Some(SessionPhase::Board))
+    });
+    step_both(&mut host, &mut client, 30);
+
+    ReturnToLobby.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter()
+            .all(|app| app.phase() == Some(SessionPhase::Lobby))
+    });
+    step_both(&mut host, &mut client, 15);
+    let host_r1 = LeakSnapshot::take(&host);
+    let client_r1 = LeakSnapshot::take(&client);
+
+    // Round 2: check steady-state growth on the board, then strict teardown back in lobby.
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter()
+            .all(|app| app.phase() == Some(SessionPhase::Board))
+    });
+    step_both(&mut host, &mut client, 20);
+    let host_start = LeakSnapshot::take(&host);
+    let client_start = LeakSnapshot::take(&client);
+
+    step_both(&mut host, &mut client, 60);
+    assert_eq!(host.phase(), Some(SessionPhase::Board));
+    assert_eq!(client.phase(), Some(SessionPhase::Board));
+    let host_end = LeakSnapshot::take(&host);
+    let client_end = LeakSnapshot::take(&client);
+
+    for (role, start, end) in [
+        ("host", host_start, host_end),
+        ("client", client_start, client_end),
+    ] {
+        assert!(
+            end.uncached_materials
+                .saturating_sub(start.uncached_materials)
+                <= MAX_STEADY_UNCACHED_MATERIALS,
+            "Board ({role}): uncached material growth (start={start:?}, end={end:?})"
+        );
+        assert!(
+            end.meshes.saturating_sub(start.meshes) <= MAX_STEADY_MESHES,
+            "Board ({role}): mesh growth (start={start:?}, end={end:?})"
+        );
+        assert!(
+            end.entities.saturating_sub(start.entities) <= MAX_STEADY_ENTITIES,
+            "Board ({role}): entity growth (start={start:?}, end={end:?})"
+        );
+    }
+
+    ReturnToLobby.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter()
+            .all(|app| app.phase() == Some(SessionPhase::Lobby))
+    });
+    step_both(&mut host, &mut client, 15);
+    let host_r2 = LeakSnapshot::take(&host);
+    let client_r2 = LeakSnapshot::take(&client);
+
+    for (role, r1, r2) in [("host", host_r1, host_r2), ("client", client_r1, client_r2)] {
+        assert!(
+            r2.entities <= r1.entities,
+            "Board ({role}): entity leak across rounds (r1={r1:?}, r2={r2:?})"
+        );
+        assert!(
+            r2.meshes <= r1.meshes,
+            "Board ({role}): mesh leak across rounds (r1={r1:?}, r2={r2:?})"
+        );
+        assert!(
+            r2.uncached_materials <= r1.uncached_materials,
+            "Board ({role}): material leak across rounds (r1={r1:?}, r2={r2:?})"
+        );
+    }
 }

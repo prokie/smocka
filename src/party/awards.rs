@@ -53,6 +53,11 @@ pub struct PlayerStats {
     pub hazard_hits: u32,
     pub emotes_sent: u32,
     pub salt_emotes: u32,
+    pub batteries_claimed: u32,
+    pub bolts_earned: u32,
+    pub board_knockouts: u32,
+    pub items_used: u32,
+    pub total_dice_rolled: u32,
 }
 
 /// Host only: stats accumulated across the current party's rounds. Exists from [`StartParty`](super::StartParty)
@@ -142,6 +147,31 @@ impl PartyStats {
         if emote == Emote::Salt {
             stats.salt_emotes += 1;
         }
+    }
+
+    /// Record a Power Battery claimed on the party board.
+    pub fn record_battery(&mut self, player: PeerId) {
+        self.entry(player).batteries_claimed += 1;
+    }
+
+    /// Record bolts earned on the board or from a minigame.
+    pub fn record_bolts_earned(&mut self, player: PeerId, amount: u32) {
+        self.entry(player).bolts_earned += amount;
+    }
+
+    /// Record knocking out a rival on the party board (via item or land mine).
+    pub fn record_board_knockout(&mut self, killer: PeerId) {
+        self.entry(killer).board_knockouts += 1;
+    }
+
+    /// Record using a board item during a party turn.
+    pub fn record_item_used(&mut self, player: PeerId) {
+        self.entry(player).items_used += 1;
+    }
+
+    /// Record a dice roll total on the party board.
+    pub fn record_dice_roll(&mut self, player: PeerId, roll: u8) {
+        self.entry(player).total_dice_rolled += u32::from(roll);
     }
 
     /// Pick up to [`MAX_AWARDS`] superlatives for the present `players`.
@@ -284,6 +314,47 @@ impl PartyStats {
         // 15. Dominator: most round wins (at least 2).
         if let Some((player, wins)) = best_by(&sorted, |p| stats_of(p).rounds_won, 2) {
             candidates.push(award("Dominator", format!("Won {wins} rounds"), player));
+        }
+
+        // 16. Fully Charged: most batteries claimed on the board (at least 2).
+        if let Some((player, batteries)) = best_by(&sorted, |p| stats_of(p).batteries_claimed, 2) {
+            candidates.push(award(
+                "Fully Charged",
+                format!("Claimed {batteries} batteries"),
+                player,
+            ));
+        }
+
+        // 17. Bolt Baron: most bolts earned across the party (at least 25).
+        if let Some((player, bolts)) = best_by(&sorted, |p| stats_of(p).bolts_earned, 25) {
+            candidates.push(award("Bolt Baron", format!("Earned {bolts} bolts"), player));
+        }
+
+        // 18. Board Menace: most knockouts on the party board (at least 2).
+        if let Some((player, kos)) = best_by(&sorted, |p| stats_of(p).board_knockouts, 2) {
+            candidates.push(award(
+                "Board Menace",
+                format!("Knocked out {kos} rivals"),
+                player,
+            ));
+        }
+
+        // 19. Gadgeteer: most board items used (at least 3).
+        if let Some((player, used)) = best_by(&sorted, |p| stats_of(p).items_used, 3) {
+            candidates.push(award(
+                "Gadgeteer",
+                format!("Used {used} board items"),
+                player,
+            ));
+        }
+
+        // 20. High Roller: highest combined dice roll total across the party (at least 15).
+        if let Some((player, total)) = best_by(&sorted, |p| stats_of(p).total_dice_rolled, 15) {
+            candidates.push(award(
+                "High Roller",
+                format!("Rolled {total} total"),
+                player,
+            ));
         }
 
         // Pass 1: prefer distinct players so more people get a shoutout.

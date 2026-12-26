@@ -7,7 +7,14 @@ use bevy::prelude::*;
 use smocka::config::party::ROUNDS;
 use smocka::minigames::Minigame;
 use smocka::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
-use smocka::party::{ChangeRounds, Party, PartyRounds, PartyRules, PartyStats, StartParty};
+use smocka::party::board::{
+    BATTERY_COST, BUMP_CLASH_DAMAGE, EMP_MINE_DAMAGE, KO_BOLT_DROP, MAX_HP, STARTING_BOLTS,
+    STORM_TILE_DAMAGE, minigame_bolts_for_place,
+};
+use smocka::party::{
+    BoardItem, BoardPhase, BoardRules, BoardState, ChangeRounds, Party, PartyRounds, PartyRules,
+    PartyStats, PickBranch, RollDice, StartParty, UseItem,
+};
 use smocka::players::Player;
 use smocka::session::{ReturnToLobby, SessionPhase, SessionRules};
 use smocka::standings::Points;
@@ -35,6 +42,7 @@ fn quick_party(
         winner,
         games: games.to_vec(),
     });
+    world.insert_resource(BoardRules::instant());
     world.insert_resource(TournamentRules {
         next_match: Duration::ZERO,
     });
@@ -52,6 +60,11 @@ fn pair() -> (TestApp, TestApp) {
 fn party(app: &mut TestApp) -> Option<Party> {
     let world = app.0.world_mut();
     world.query::<&Party>().iter(world).next().cloned()
+}
+
+fn board(app: &mut TestApp) -> Option<BoardState> {
+    let world = app.0.world_mut();
+    world.query::<&BoardState>().iter(world).next().cloned()
 }
 
 fn tournaments(app: &mut TestApp) -> usize {
@@ -358,4 +371,355 @@ fn party_over_awards_track_stats_and_replicate_to_joiners() {
     assert!(titles.contains(&"Bully"), "{titles:?}");
     assert!(titles.contains(&"Opera Star"), "{titles:?}");
     assert!(titles.contains(&"Clutch Finisher"), "{titles:?}");
+}
+
+#[test]
+fn board_round_lets_host_and_joiner_roll_simultaneously_with_skill_meter_then_launches_minigame() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        2,
+        &[Minigame::TwoPlayerPong],
+        Duration::ZERO,
+        Duration::from_millis(300),
+    );
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(30),
+        branch_timeout: Duration::from_secs(30),
+        ..BoardRules::instant()
+    });
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Board)
+                && board(app).is_some_and(|b| b.phase == BoardPhase::Planning)
+        })
+    });
+
+    // Host locks in edge of meter (1), joiner locks in dead center (6) -> both move simultaneously.
+    RollDice::new(0.0).apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            board(app).is_some_and(|b| {
+                b.phase == BoardPhase::Planning && b.players[0].locked_roll_total() == Some(1)
+            })
+        })
+    });
+
+    // Joiner rolls 2 (meter 0.10) so neither hits junction 3, and both finish the round.
+    RollDice::new(0.10).apply(client.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        playing_round(apps[0], 1) && apps[1].phase().is_some_and(SessionPhase::is_minigame)
+    });
+
+    let b = board(&mut host).unwrap();
+    assert_eq!(b.players[0].tile, 1);
+    assert_eq!(b.players[1].tile, 2);
+
+    // Finishing the minigame awards bolts and returns to the board for round 2.
+    win(&mut host);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Board)
+                && board(app).is_some_and(|b| {
+                    b.players[0].bolts >= STARTING_BOLTS + minigame_bolts_for_place(1)
+                })
+        })
+    });
+}
+
+#[test]
+fn board_junction_lets_player_pick_the_shortcut_while_simultaneous() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        1,
+        &[Minigame::TwoPlayerPong],
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(30),
+        branch_timeout: Duration::from_secs(30),
+        ..BoardRules::instant()
+    });
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Board)
+                && board(app).is_some_and(|b| b.phase == BoardPhase::Planning)
+        })
+    });
+
+    // Host rolls 4 (meter 0.30 -> hits junction 3 with 1 step left); joiner rolls 1 (meter 0.0).
+    RollDice::new(0.30).apply(host.0.world_mut());
+    RollDice::new(0.0).apply(client.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            board(app).is_some_and(|b| {
+                b.phase == BoardPhase::ChoosingBranches && b.players[0].needs_branch()
+            })
+        })
+    });
+
+    // Pick branch 1 (Shortcut -> tile 18), then board finishes into the minigame.
+    PickBranch(1).apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| board(app).is_some_and(|b| b.players[0].tile == 18))
+    });
+}
+
+#[test]
+fn passing_the_battery_station_with_enough_bolts_claims_a_battery_and_relocates() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        1,
+        &[Minigame::TwoPlayerPong],
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(30),
+        branch_timeout: Duration::from_secs(30),
+        fixed_roll: Some(2),
+        ..BoardRules::instant()
+    });
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Board) && board(app).is_some())
+    });
+
+    // Place the Power Battery Station on tile 5 and put host on tile 4 with enough bolts.
+    {
+        let world = host.0.world_mut();
+        let mut state = world.query::<&mut BoardState>().single_mut(world).unwrap();
+        state.battery_tile = 5;
+        state.players[0].tile = 4;
+        state.players[0].bolts = BATTERY_COST + 2;
+    }
+
+    RollDice::default().apply(host.0.world_mut());
+    RollDice::default().apply(client.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            board(app).is_some_and(|b| b.players[0].batteries == 1 && b.battery_tile != 5)
+        })
+    });
+}
+
+#[test]
+fn a_player_leaving_during_planning_does_not_stall_the_round() {
+    let (mut host, mut first, addr) = connected_pair();
+    let mut second = TestApp::join(addr);
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps.iter_mut().all(|app| app.players() == 3)
+    });
+    quick_party(
+        &mut host,
+        1,
+        &[Minigame::TwoPlayerPong],
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(30),
+        branch_timeout: Duration::from_secs(30),
+        fixed_roll: Some(1),
+        ..BoardRules::instant()
+    });
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Board)
+                && board(app).is_some_and(|b| b.phase == BoardPhase::Planning)
+        })
+    });
+
+    // Host and second joiner lock in; first joiner leaves without rolling -> round advances!
+    RollDice::default().apply(host.0.world_mut());
+    RollDice::default().apply(second.0.world_mut());
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        board(apps[0])
+            .is_some_and(|b| b.players.iter().filter(|p| p.locked_dice.is_some()).count() == 2)
+    });
+
+    first.leave();
+    update_until(&mut [&mut host, &mut second], |apps| {
+        playing_round(apps[0], 1) && apps[1].phase().is_some_and(SessionPhase::is_minigame)
+    });
+}
+
+#[test]
+fn board_items_let_players_overclock_and_shock_rivals_for_a_ko() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        1,
+        &[Minigame::TwoPlayerPong],
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(30),
+        branch_timeout: Duration::from_secs(30),
+        fixed_roll: Some(1),
+        ..BoardRules::instant()
+    });
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Board)
+                && board(app).is_some_and(|b| b.phase == BoardPhase::Planning)
+        })
+    });
+
+    // Give host OverclockDice (with 15 HP left) and joiner a ShockGlove.
+    let host_id = {
+        let world = host.0.world_mut();
+        let mut state = world.query::<&mut BoardState>().single_mut(world).unwrap();
+        state.players[0].items = vec![BoardItem::OverclockDice];
+        state.players[0].tile = 4;
+        state.players[0].hp = 15;
+        state.players[1].items = vec![BoardItem::ShockGlove];
+        state.players[0].id
+    };
+
+    // Host activates OverclockDice and joiner shocks host for 15 HP -> KO! Host respawns at 0.
+    let joiner_bolts_before = board(&mut host).unwrap().players[1].bolts;
+    UseItem {
+        slot: 0,
+        target: None,
+    }
+    .apply(host.0.world_mut());
+    UseItem {
+        slot: 0,
+        target: Some(host_id),
+    }
+    .apply(client.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            board(app).is_some_and(|b| {
+                b.players[0].overclocked
+                    && b.players[0].tile == 0
+                    && b.players[0].hp == MAX_HP
+                    && b.players[1].bolts == joiner_bolts_before + KO_BOLT_DROP
+            })
+        })
+    });
+
+    // Both lock in rolls: host gets 1*2 = 2 (tile 2), joiner gets 1 (tile 1).
+    RollDice::default().apply(host.0.world_mut());
+    RollDice::default().apply(client.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        playing_round(apps[0], 1)
+    });
+    let b = board(&mut host).unwrap();
+    assert_eq!(b.players[0].tile, 2);
+    assert_eq!(b.players[1].tile, 1);
+}
+
+#[test]
+fn planting_an_emp_mine_damages_the_rival_who_steps_on_it() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        1,
+        &[Minigame::TwoPlayerPong],
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(30),
+        branch_timeout: Duration::from_secs(30),
+        fixed_roll: Some(1),
+        ..BoardRules::instant()
+    });
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Board)
+                && board(app).is_some_and(|b| b.phase == BoardPhase::Planning)
+        })
+    });
+
+    // Put host on tile 1 with an EMP Mine, plant it, then both roll 1 (host -> 2, joiner -> 1).
+    {
+        let world = host.0.world_mut();
+        let mut state = world.query::<&mut BoardState>().single_mut(world).unwrap();
+        state.players[0].tile = 1;
+        state.players[0].items = vec![BoardItem::EmpMine];
+    }
+    UseItem {
+        slot: 0,
+        target: None,
+    }
+    .apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| board(app).is_some_and(|b| b.mines.len() == 1 && b.mines[0].tile == 1))
+    });
+
+    RollDice::default().apply(host.0.world_mut());
+    RollDice::default().apply(client.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            board(app)
+                .is_some_and(|b| b.mines.is_empty() && b.players[1].hp == MAX_HP - EMP_MINE_DAMAGE)
+        })
+    });
+}
+
+#[test]
+fn simultaneous_tile_clash_and_shrine_storm_damage_players() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        1,
+        &[Minigame::TwoPlayerPong],
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(30),
+        branch_timeout: Duration::from_secs(30),
+        fixed_roll: Some(2),
+        ..BoardRules::instant()
+    });
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Board)
+                && board(app).is_some_and(|b| b.phase == BoardPhase::Planning)
+        })
+    });
+
+    // Charge tile 2 with a Shrine Storm; both host and joiner roll 2 onto tile 2:
+    // both take BUMP_CLASH_DAMAGE, and host (priority 0) also triggers and clears the Storm.
+    {
+        let world = host.0.world_mut();
+        let mut state = world.query::<&mut BoardState>().single_mut(world).unwrap();
+        state.hazard_tiles = vec![2];
+    }
+
+    RollDice::default().apply(host.0.world_mut());
+    RollDice::default().apply(client.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            board(app).is_some_and(|b| {
+                b.hazard_tiles.is_empty()
+                    && b.players[0].hp == MAX_HP - BUMP_CLASH_DAMAGE - STORM_TILE_DAMAGE
+                    && b.players[1].hp == MAX_HP - BUMP_CLASH_DAMAGE
+            })
+        })
+    });
 }

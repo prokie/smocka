@@ -2,19 +2,19 @@
 //! (`config.rs`), a [`MinigameInfo`] called `INFO` (with the [`settings`] the host can
 //! pick), and the [`SessionPhase`](crate::session::SessionPhase) it's played in, called `PHASE`.
 
-mod bursts;
+pub(crate) mod bursts;
 pub mod countdown;
 pub mod curvefever;
 pub mod dodge;
 mod effect_materials;
 pub use effect_materials::EffectMaterials;
-mod gltf_models;
+pub(crate) mod gltf_models;
 pub mod impact;
-mod lighting;
+pub(crate) mod lighting;
 pub mod melee;
 pub mod mimic;
 mod mipmaps;
-mod model;
+pub(crate) mod model;
 pub mod outcome;
 mod paddle_model;
 pub mod paddle_skin;

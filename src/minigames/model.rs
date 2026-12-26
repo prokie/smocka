@@ -13,7 +13,7 @@ const DEEPEST_SHADE: f32 = 0.35;
 
 /// Shapes in any colours, to draw as one mesh.
 #[derive(Default, Clone)]
-pub(super) struct Model {
+pub(crate) struct Model {
     pub(super) positions: Vec<Vec3>,
     pub(super) normals: Vec<Vec3>,
     colors: Vec<LinearRgba>,
@@ -22,7 +22,7 @@ pub(super) struct Model {
 
 impl Model {
     /// Add `shape`, all in `color`, moved to `at`. `at` can stretch it, but not mirror it.
-    pub(super) fn add(
+    pub(crate) fn add(
         &mut self,
         shape: impl Into<Mesh>,
         color: impl Into<LinearRgba>,
@@ -53,7 +53,7 @@ impl Model {
     }
 
     /// Add `shape` with every triangle flat, for things with hard edges.
-    pub(super) fn add_flat(
+    pub(crate) fn add_flat(
         &mut self,
         shape: impl Into<Mesh>,
         color: impl Into<LinearRgba>,
@@ -68,7 +68,7 @@ impl Model {
     }
 
     /// Add a stick from `from` to `to`.
-    pub(super) fn add_stick(
+    pub(crate) fn add_stick(
         &mut self,
         from: Vec3,
         to: Vec3,
@@ -93,7 +93,7 @@ impl Model {
     /// Add `shape`, all in `color` whatever its own colours are, moved to `at` as in [`add`].
     ///
     /// [`add`]: Self::add
-    pub(super) fn add_model(&mut self, shape: &Model, color: LinearRgba, at: Transform) {
+    pub(crate) fn add_model(&mut self, shape: &Model, color: LinearRgba, at: Transform) {
         let first = self.positions.len() as u32;
         self.positions
             .extend(shape.positions.iter().map(|&p| at.transform_point(p)));
@@ -110,7 +110,7 @@ impl Model {
     }
 
     /// Add everything in `other`.
-    pub(super) fn append(&mut self, other: Model) {
+    pub(crate) fn append(&mut self, other: Model) {
         let first = self.positions.len() as u32;
         self.positions.extend(other.positions);
         self.normals.extend(other.normals);
@@ -141,7 +141,7 @@ impl Model {
 
     /// Darken it towards the bottom, where less light would reach: fully at height `bottom`, not at
     /// all from `top` up.
-    pub(super) fn shade(&mut self, bottom: f32, top: f32) {
+    pub(crate) fn shade(&mut self, bottom: f32, top: f32) {
         for (position, color) in self.positions.iter().zip(&mut self.colors) {
             let height = ((position.y - bottom) / (top - bottom)).clamp(0.0, 1.0);
             *color = (*color * (1.0 - DEEPEST_SHADE * (1.0 - height))).with_alpha(1.0);
@@ -159,7 +159,7 @@ impl Model {
         thick
     }
 
-    pub(super) fn build(self) -> Mesh {
+    pub(crate) fn build(self) -> Mesh {
         let colors: Vec<[f32; 4]> = self
             .colors
             .iter()

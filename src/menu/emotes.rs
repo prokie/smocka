@@ -395,9 +395,12 @@ impl EmoteBlockers<'_, '_> {
     }
 
     fn dpad_navigates_menu(&self) -> bool {
-        self.phase
-            .as_deref()
-            .is_some_and(|p| matches!(p.get(), SessionPhase::Lobby | SessionPhase::Setup(_)))
+        self.phase.as_deref().is_some_and(|p| {
+            matches!(
+                p.get(),
+                SessionPhase::Lobby | SessionPhase::Setup(_) | SessionPhase::Board
+            )
+        })
     }
 }
 

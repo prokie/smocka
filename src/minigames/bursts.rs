@@ -62,14 +62,14 @@ struct Shard {
 
 /// How [`Bursts::shards`] throws them.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Throw {
-    pub(super) count: usize,
+pub(crate) struct Throw {
+    pub(crate) count: usize,
     /// How fast the fastest go, in metres per second.
-    pub(super) speed: f32,
+    pub(crate) speed: f32,
     /// The way they mostly go, as a direction in the simulation, or zero for every way.
-    pub(super) towards: Vec2,
+    pub(crate) towards: Vec2,
     /// How long they last, in seconds.
-    pub(super) lasts: f32,
+    pub(crate) lasts: f32,
 }
 
 /// Animates what [`Bursts`] shows.
@@ -81,7 +81,7 @@ impl Plugin for BurstsPlugin {
         app.add_systems(
             Update,
             (animate_fading, animate_shards)
-                .run_if(in_state_any_minigame)
+                .run_if(in_state_any_minigame.or_else(in_state(SessionPhase::Board)))
                 .run_if(unfrozen),
         );
     }
@@ -137,7 +137,7 @@ fn load_meshes(mut commands: Commands, mut meshes: ResMut<Assets<Mesh>>) {
 /// Shows effects in the minigame being played. Give it a colour [`brighter`](super::lighting::brighter)
 /// than white for it to glow.
 #[derive(SystemParam)]
-pub(super) struct Bursts<'w, 's> {
+pub(crate) struct Bursts<'w, 's> {
     commands: Commands<'w, 's>,
     phase: Option<Res<'w, State<SessionPhase>>>,
     meshes: Option<Res<'w, BurstMeshes>>,
@@ -147,7 +147,7 @@ pub(super) struct Bursts<'w, 's> {
 
 impl Bursts<'_, '_> {
     /// A soft light at `at` that goes from the first `radius` to the second as it fades.
-    pub(super) fn light(&mut self, at: Vec3, color: Color, radius: (f32, f32), lasts: f32) {
+    pub(crate) fn light(&mut self, at: Vec3, color: Color, radius: (f32, f32), lasts: f32) {
         let Some(light) = self.meshes.as_ref().map(|meshes| meshes.light.clone()) else {
             return;
         };
@@ -156,7 +156,7 @@ impl Bursts<'_, '_> {
     }
 
     /// A ring lying at `at` that spreads from the first `radius` to the second as it fades.
-    pub(super) fn ring(&mut self, at: Vec3, color: Color, radius: (f32, f32), lasts: f32) {
+    pub(crate) fn ring(&mut self, at: Vec3, color: Color, radius: (f32, f32), lasts: f32) {
         let Some(ring) = self.meshes.as_ref().map(|meshes| meshes.ring.clone()) else {
             return;
         };
@@ -202,7 +202,7 @@ impl Bursts<'_, '_> {
     }
 
     /// Bits of `color` thrown from `at`.
-    pub(super) fn shards(&mut self, at: Vec3, color: Color, throw: Throw) {
+    pub(crate) fn shards(&mut self, at: Vec3, color: Color, throw: Throw) {
         let (Some(phase), Some(meshes)) = (&self.phase, &self.meshes) else {
             return;
         };

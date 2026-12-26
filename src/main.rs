@@ -158,6 +158,7 @@ fn main() {
             }),
         camera::CameraPlugin,
         minigames::MinigameVisualsPlugin,
+        smocka::party::BoardVisualsPlugin,
         // Loads saved settings, so before `SoundPlugin` and `DisplayPlugin`, which only add
         // defaults.
         MenuPlugin,

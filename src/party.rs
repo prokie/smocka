@@ -1,15 +1,22 @@
-//! Parties: a set number of rounds, each a minigame the game picks, with points adding up to one
-//! winner at the end.
+//! Parties: a set number of rounds alternating between a 3D island board game and minigames,
+//! with Power Batteries (bought with Bolts at moving stations) deciding the winner at the end.
 //!
-//! The host starts a party from the lobby with [`StartParty`]. Each round goes: a screen shows
-//! the round and the minigame picked for it ([`SessionPhase::NextRound`]), the minigame, its results,
-//! the standings, then the next round. After the last round, [`SessionPhase::PartyOver`] shows who
-//! won, and everyone goes back to the lobby. A minigame that can't go on (a player left) is played
-//! again with a new pick; with fewer than two players left, the party ends.
+//! The host starts a party from the lobby with [`StartParty`]. Each round goes: simultaneous
+//! turns on the board ([`SessionPhase::Board`]), the round's minigame announcement
+//! ([`SessionPhase::NextRound`]), the minigame, its results, the standings, then back to the
+//! board. After the last round, [`SessionPhase::PartyOver`] shows who won, and everyone goes back
+//! to the lobby. A minigame that can't go on (a player left) is played again with a new pick;
+//! with fewer than two players left, the party ends.
 
 pub mod awards;
+pub mod board;
 
 pub use awards::{PartyAward, PartyStats};
+pub use board::{
+    BoardEvent, BoardItem, BoardMine, BoardPhase, BoardPlayer, BoardRules, BoardStanding,
+    BoardState, BoardVisualsPlugin, MAX_HP, PickBranch, RollDice, UseItem, board_party_winners,
+    board_standings, skill_die_value,
+};
 
 use std::time::Duration;
 
@@ -141,7 +148,8 @@ impl Command for StartParty {
             warn!("Only the host can start a party");
             return;
         }
-        let players = world.query::<&Player>().iter(world).len();
+        let present: Vec<Player> = world.query::<&Player>().iter(world).cloned().collect();
+        let players = present.len();
         if !can_start(players) {
             warn!("A party needs at least {MIN_PLAYERS} players, have {players}");
             return;
@@ -153,16 +161,24 @@ impl Command for StartParty {
             warn!("Can't start a party outside the lobby");
             return;
         }
-        phase.0 = SessionPhase::NextRound;
+        phase.0 = SessionPhase::Board;
         for mut points in world.query::<&mut Points>().iter_mut(world) {
             *points = Points::default();
         }
         let rounds = world.resource::<PartyRules>().rounds;
-        info!("Starting a party of {rounds} rounds for {players} players");
+        info!("Starting a board party of {rounds} rounds for {players} players");
         world.insert_resource(PartyStats::default());
         world.spawn((
             Name::from("Party"),
             Party::new(rounds),
+            DespawnOnEnter(SessionPhase::Lobby),
+            DespawnOnEnter(AppState::MainMenu),
+            Replicate::to_clients(NetworkTarget::All),
+        ));
+        let board = BoardState::new(&present, &mut rand::rng());
+        world.spawn((
+            Name::from("BoardState"),
+            board,
             DespawnOnEnter(SessionPhase::Lobby),
             DespawnOnEnter(AppState::MainMenu),
             Replicate::to_clients(NetworkTarget::All),
@@ -217,6 +233,7 @@ pub struct PartyPlugin;
 
 impl Plugin for PartyPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(board::BoardPlugin);
         app.component::<Party>().replicate();
         app.component::<PartyRounds>().replicate();
         app.init_resource::<PartyRules>();
@@ -290,10 +307,11 @@ fn start_round(
     });
 }
 
-/// Host only: a minigame was played to the end, so its round counts and its placements feed into
-/// [`PartyStats`].
+/// Host only: a minigame was played to the end, so its round counts, its placements award board
+/// bolts, and its highlights feed into [`PartyStats`].
 fn count_round(
     party: Option<Single<&mut Party>>,
+    mut board: Option<Single<&mut BoardState>>,
     result: Option<Single<&MinigameResult>>,
     mut stats: Option<ResMut<PartyStats>>,
 ) {
@@ -302,8 +320,13 @@ fn count_round(
     };
     party.played += 1;
     party.last = party.next.take();
-    if let (Some(result), Some(stats)) = (result, stats.as_deref_mut()) {
-        stats.record_round(&result, party.is_over());
+    if let Some(result) = result {
+        if let Some(board) = board.as_deref_mut() {
+            board::award_minigame_bolts(board, &result, stats.as_deref_mut());
+        }
+        if let Some(stats) = stats.as_deref_mut() {
+            stats.record_round(&result, party.is_over());
+        }
     }
     info!("Party round {} of {} played", party.played, party.rounds);
 }
@@ -326,20 +349,11 @@ fn end_party(
     rules: Res<PartyRules>,
     players: Query<(&Player, &Points)>,
     party: Option<Single<&mut Party>>,
+    board: Option<Single<&BoardState>>,
     stats: Option<Res<PartyStats>>,
     mut commands: Commands,
 ) {
     let all_players: Vec<Player> = players.iter().map(|(player, _)| player.clone()).collect();
-    let winners = party_winners(
-        players
-            .iter()
-            .map(|(player, points)| (player.clone(), *points)),
-    );
-    let points = players
-        .iter()
-        .map(|(_, points)| points.total)
-        .max()
-        .unwrap_or(0);
     if let (Some(mut party), Some(stats)) = (party.map(Single::into_inner), stats) {
         let awards = stats.pick_awards(&all_players);
         if !awards.is_empty() {
@@ -351,7 +365,29 @@ fn end_party(
         }
         party.awards = awards;
     }
-    info!("Party over: {} ({points} points)", winners_line(&winners));
+    if let Some(board) = board {
+        let winners = board_party_winners(&board);
+        let names: Vec<&str> = winners.iter().map(|p| p.name.as_str()).collect();
+        let top = winners.first().map_or((0, 0), |p| (p.batteries, p.bolts));
+        info!(
+            "Party over: {} ({} batteries, {} bolts)",
+            names.join(", "),
+            top.0,
+            top.1
+        );
+    } else {
+        let winners = party_winners(
+            players
+                .iter()
+                .map(|(player, points)| (player.clone(), *points)),
+        );
+        let points = players
+            .iter()
+            .map(|(_, points)| points.total)
+            .max()
+            .unwrap_or(0);
+        info!("Party over: {} ({points} points)", winners_line(&winners));
+    }
     commands.queue(MoveOnAfter {
         during: SessionPhase::PartyOver,
         wait: rules.winner,

@@ -28,6 +28,9 @@ pub enum SessionPhase {
     /// Pre-game setup screen for a chosen minigame: the host adjusts settings and starts the game,
     /// while players pick game-specific options (such as paddle shapes in Pong and Pong Royale).
     Setup(Minigame),
+    /// In a [`Party`], players take turns rolling dice and moving around the 3D island board
+    /// between minigames.
+    Board,
     /// In a [`Party`], before each round: which round it is, and the minigame picked for it.
     NextRound,
     /// Playing a minigame. Each minigame's module has its own as `PHASE`, for example
@@ -552,7 +555,7 @@ fn start_standings_timer(
     let then = match party {
         None => SessionPhase::Lobby,
         Some(party) if party.is_over() => SessionPhase::PartyOver,
-        Some(_) => SessionPhase::NextRound,
+        Some(_) => SessionPhase::Board,
     };
     commands.queue(MoveOnAfter {
         during: SessionPhase::Standings,
@@ -689,6 +692,7 @@ mod tests {
     #[test]
     fn waiting_phases_are_the_timed_screens_between_minigames() {
         assert!(!SessionPhase::Lobby.is_waiting());
+        assert!(!SessionPhase::Board.is_waiting());
         assert!(!SessionPhase::Playing(Minigame::Shootout).is_waiting());
         assert!(SessionPhase::Results.is_waiting());
         assert!(SessionPhase::Standings.is_waiting());
@@ -732,6 +736,7 @@ mod tests {
             assert!(SessionPhase::Playing(game).is_minigame(), "{game:?}");
         }
         assert!(!SessionPhase::Lobby.is_minigame());
+        assert!(!SessionPhase::Board.is_minigame());
         assert!(!SessionPhase::Results.is_minigame());
         assert!(!SessionPhase::Standings.is_minigame());
         assert!(!SessionPhase::NextMatch.is_minigame());
