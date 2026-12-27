@@ -26,6 +26,7 @@ use super::controls::ControlsScreen;
 use super::display::DisplayScreen;
 use super::minigame_settings::MinigameSettingsScreen;
 use super::notices::NOTICE_BACKGROUND;
+use super::party_games::PartyGamesScreen;
 use super::session_menu::SessionMenuScreen;
 use super::sound::SoundScreen;
 use super::widgets::{BUTTON_COLOR, HINT_COLOR, HiddenUnderSettings, label};
@@ -389,6 +390,7 @@ pub(super) struct EmoteBlockers<'w, 's> {
     display: Query<'w, 's, (), With<DisplayScreen>>,
     sound: Query<'w, 's, (), With<SoundScreen>>,
     settings: Query<'w, 's, (), With<MinigameSettingsScreen>>,
+    party_games: Query<'w, 's, (), With<PartyGamesScreen>>,
     text_fields: Query<'w, 's, (), With<EditableText>>,
     focus: Option<Res<'w, InputFocus>>,
 }
@@ -400,6 +402,7 @@ impl EmoteBlockers<'_, '_> {
             || !self.display.is_empty()
             || !self.sound.is_empty()
             || !self.settings.is_empty()
+            || !self.party_games.is_empty()
             || self
                 .focus
                 .as_ref()

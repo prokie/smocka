@@ -20,7 +20,7 @@ use crate::controls::InputDevice;
 use crate::minigames::Minigame;
 use crate::minigames::settings::PublishedSettings;
 use crate::network::{Hosting, RelayRoomStatus, SessionRoomCode};
-use crate::party::PartyRounds;
+use crate::party::{PartyGames, PartyRounds, PartyRules, has_playable_party_game};
 use crate::players::{
     PLAYER_COLORS, PickColor, Player, color_is_free, local_peer_id, player_color,
 };
@@ -44,6 +44,7 @@ impl Plugin for LobbyMenuPlugin {
                 dim_disabled_thumbnails,
                 update_thumbnails,
                 update_round_picker,
+                update_party_games_button,
             )
                 .run_if(in_state(SessionPhase::Lobby)),
         );
@@ -176,6 +177,7 @@ impl LobbyNav<'_, '_> {
         find(MenuButton::StartParty)
             .or_else(|| find(MenuButton::ChangeRounds(-1)))
             .or_else(|| find(MenuButton::ChangeRounds(1)))
+            .or_else(|| find(MenuButton::PartyGames))
     }
 
     fn last_swatch(&self) -> Option<Entity> {
@@ -239,7 +241,10 @@ impl LobbyNav<'_, '_> {
 
         if dir == NavDir::Down
             && let Ok((_, button)) = self.party_controls.get(focused)
-            && matches!(button, MenuButton::StartParty | MenuButton::ChangeRounds(_))
+            && matches!(
+                button,
+                MenuButton::StartParty | MenuButton::ChangeRounds(_) | MenuButton::PartyGames
+            )
         {
             return self.first_tile();
         }
@@ -260,6 +265,15 @@ impl LobbyNav<'_, '_> {
 /// The host's pick of how many rounds the next party has.
 #[derive(Component)]
 pub struct RoundsText;
+
+/// Lobby button opening the Party Games picker and displaying how many minigames are included.
+#[derive(Component)]
+pub struct PartyGamesButton;
+
+/// Caption for [`PartyGamesButton`] (e.g. `"Games: 13/13"`).
+pub fn party_games_button_label(selected: usize, total: usize) -> String {
+    format!("Games: {selected}/{total}")
+}
 
 /// A clickable swatch that picks colour `.0` from [`PLAYER_COLORS`].
 #[derive(Component, Debug, Clone, Copy)]
@@ -348,7 +362,7 @@ pub(super) fn spawn_lobby_screen(
     let play = commands.spawn(column()).id();
     let party = commands
         .spawn(Node {
-            column_gap: px(24),
+            column_gap: px(14),
             align_items: AlignItems::Center,
             ..default()
         })
@@ -364,7 +378,7 @@ pub(super) fn spawn_lobby_screen(
         .len()
         .max(MAX_ROUNDS.to_string().len());
     let rounds = picker(
-        "Party rounds",
+        "Rounds",
         None,
         RoundsText,
         ("-", "+"),
@@ -373,6 +387,11 @@ pub(super) fn spawn_lobby_screen(
         &mut commands,
     );
     commands.entity(party).add_child(rounds);
+    let full_games_label = party_games_button_label(Minigame::ALL.len(), Minigame::ALL.len());
+    commands.entity(party).with_child((
+        PartyGamesButton,
+        fitted_button(MenuButton::PartyGames, &full_games_label, &full_games_label),
+    ));
     commands.entity(play).add_child(party);
     spawn_games(
         play,
@@ -915,25 +934,63 @@ fn update_lobby_preview(
     }
 }
 
-/// Keep the hint and the start buttons up to date with how many players are here.
+/// Keep the hint and the start buttons up to date with how many players are here and which
+/// party games are selected.
 pub(super) fn update_lobby_hint(
     players: Query<&Player>,
     hosting: Hosting,
+    party_games: Option<Single<&PartyGames>>,
+    party_rules: Option<Res<PartyRules>>,
     mut hint: Single<&mut Text, With<LobbyHint>>,
     buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
     mut commands: Commands,
 ) {
-    let startable = can_start(players.iter().len());
-    let shown = lobby_hint(hosting.is_hosting(), startable);
+    let selected: &[Minigame] = if let Some(games) = party_games.as_deref() {
+        &games.0
+    } else if let Some(rules) = party_rules.as_deref() {
+        &rules.games
+    } else {
+        &Minigame::ALL
+    };
+    apply_lobby_hint(
+        hosting.is_hosting(),
+        players.iter().len(),
+        selected,
+        &mut hint,
+        &buttons,
+        &mut commands,
+    );
+}
+
+fn apply_lobby_hint(
+    hosting: bool,
+    player_count: usize,
+    selected: &[Minigame],
+    hint: &mut Text,
+    buttons: &Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
+    commands: &mut Commands,
+) {
+    let startable = can_start(player_count);
+    let party_playable = has_playable_party_game(selected, player_count);
+    let party_startable = startable && party_playable;
+    let shown = if hosting && startable && !party_playable {
+        if selected.is_empty() {
+            "Pick at least one game for the party."
+        } else {
+            "No selected party game fits this player count."
+        }
+    } else {
+        lobby_hint(hosting, startable)
+    };
     if hint.0 != shown {
         hint.0 = shown.to_string();
     }
-    for (button, action, disabled) in &buttons {
+    for (button, action, disabled) in buttons {
         let startable = match action {
             MenuButton::OpenSetup(game) | MenuButton::Start(game) => {
-                players.iter().len() >= game.info().min_players
+                player_count >= game.info().min_players
             }
-            MenuButton::StartParty => startable,
+            MenuButton::StartParty => party_startable,
             _ => continue,
         };
         match (startable, disabled) {
@@ -944,6 +1001,32 @@ pub(super) fn update_lobby_hint(
                 commands.entity(button).insert(InteractionDisabled);
             }
             _ => {}
+        }
+    }
+}
+
+/// Keep [`PartyGamesButton`] synced with how many minigames the host has selected for parties.
+fn update_party_games_button(
+    party_games: Option<Single<&PartyGames>>,
+    party_rules: Option<Res<PartyRules>>,
+    buttons: Query<&Children, With<PartyGamesButton>>,
+    mut texts: Query<&mut Text>,
+) {
+    let selected = if let Some(games) = party_games.as_deref() {
+        games.0.len()
+    } else if let Some(rules) = party_rules.as_deref() {
+        rules.games.len()
+    } else {
+        Minigame::ALL.len()
+    };
+    let caption = party_games_button_label(selected, Minigame::ALL.len());
+    for children in &buttons {
+        for child in children.iter() {
+            if let Ok(mut text) = texts.get_mut(child)
+                && text.0 != caption
+            {
+                text.0.clone_from(&caption);
+            }
         }
     }
 }
@@ -1455,5 +1538,38 @@ mod tests {
 
         let pad = lobby_preview_text(Minigame::Racing, 2, true, InputDevice::Gamepad);
         assert!(pad.contains("Y: settings"), "{pad}");
+        assert_eq!(super::party_games_button_label(5, 13), "Games: 5/13");
+    }
+
+    #[test]
+    fn start_party_disables_when_no_party_games_are_selected() {
+        use super::{LobbyHint, apply_lobby_hint};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        let hint = world.spawn((LobbyHint, Text::new(""))).id();
+        let start = world.spawn(MenuButton::StartParty).id();
+
+        let run = |world: &mut World, games: Vec<Minigame>| {
+            world
+                .run_system_once(
+                    move |mut hint: Single<&mut Text, With<LobbyHint>>,
+                          buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
+                          mut commands: Commands| {
+                        apply_lobby_hint(true, 2, &games, &mut hint, &buttons, &mut commands);
+                    },
+                )
+                .unwrap();
+        };
+
+        run(&mut world, Vec::new());
+        assert!(world.get::<InteractionDisabled>(start).is_some());
+        assert_eq!(
+            world.get::<Text>(hint).unwrap().0,
+            "Pick at least one game for the party."
+        );
+
+        run(&mut world, vec![Minigame::Racing]);
+        assert!(world.get::<InteractionDisabled>(start).is_none());
     }
 }

@@ -108,6 +108,64 @@ impl Default for PartyRules {
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PartyRounds(pub u32);
 
+/// Which minigames the next party picks from: the host's [`PartyRules::games`], so joiners see
+/// the selection in the lobby. One per session, spawned by the host and replicated.
+#[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PartyGames(pub Vec<Minigame>);
+
+/// Whether at least one game in `games` can be played with `players` players.
+pub fn has_playable_party_game(games: &[Minigame], players: usize) -> bool {
+    games.iter().any(|game| players >= game.info().min_players)
+}
+
+/// Command: include or exclude `.0` from the next party's minigame pool, keeping [`PartyRules::games`]
+/// in canonical [`Minigame::ALL`] order. Only means something on the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TogglePartyGame(pub Minigame);
+
+impl Command for TogglePartyGame {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Some(mut rules) = world.get_resource_mut::<PartyRules>() else {
+            error!("Can't toggle a party minigame: there are no party rules");
+            return;
+        };
+        if let Some(pos) = rules.games.iter().position(|&g| g == self.0) {
+            rules.games.remove(pos);
+            info!("Removed {} from party games", self.0.info().name);
+        } else {
+            rules.games.push(self.0);
+            rules
+                .games
+                .sort_by_key(|game| Minigame::ALL.iter().position(|other| other == game));
+            info!("Added {} to party games", self.0.info().name);
+        }
+    }
+}
+
+/// Command: include every minigame (`true`) or clear the party pool (`false`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetAllPartyGames(pub bool);
+
+impl Command for SetAllPartyGames {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Some(mut rules) = world.get_resource_mut::<PartyRules>() else {
+            error!("Can't update party minigames: there are no party rules");
+            return;
+        };
+        if self.0 {
+            rules.games = Minigame::ALL.to_vec();
+            info!("Selected all {} party games", rules.games.len());
+        } else {
+            rules.games.clear();
+            info!("Cleared all party games");
+        }
+    }
+}
+
 /// Command: change how many rounds the next party has by `.0`, keeping it from [`MIN_ROUNDS`] to
 /// [`MAX_ROUNDS`]. Only means something on the host; the lobby only offers it there.
 #[derive(Debug, Clone, Copy)]
@@ -152,6 +210,10 @@ impl Command for StartParty {
         let players = present.len();
         if !can_start(players) {
             warn!("A party needs at least {MIN_PLAYERS} players, have {players}");
+            return;
+        }
+        if !has_playable_party_game(&world.resource::<PartyRules>().games, players) {
+            warn!("No selected party minigame can be played by {players} players");
             return;
         }
         let Ok(mut phase) = world.query::<&mut CurrentPhase>().single_mut(world) else {
@@ -236,10 +298,15 @@ impl Plugin for PartyPlugin {
         app.add_plugins(board::BoardPlugin);
         app.component::<Party>().replicate();
         app.component::<PartyRounds>().replicate();
+        app.component::<PartyGames>().replicate();
         app.init_resource::<PartyRules>();
         app.add_observer(spawn_party_rounds);
+        app.add_observer(spawn_party_games);
         app.add_observer(record_party_emote);
-        app.add_systems(Update, publish_party_rounds.run_if(is_host));
+        app.add_systems(
+            Update,
+            (publish_party_rounds, publish_party_games).run_if(is_host),
+        );
         app.add_systems(
             OnEnter(SessionPhase::NextRound),
             start_round.run_if(is_host),
@@ -264,6 +331,21 @@ fn spawn_party_rounds(_trigger: On<Add<Started>>, rules: Res<PartyRules>, mut co
 /// Host only: keep [`PartyRounds`] up to date with the host's pick.
 fn publish_party_rounds(rules: Res<PartyRules>, mut rounds: Single<&mut PartyRounds>) {
     rounds.set_if_neq(PartyRounds(rules.rounds));
+}
+
+/// Host only: when the session starts, spawn the [`PartyGames`] everyone sees.
+fn spawn_party_games(_trigger: On<Add<Started>>, rules: Res<PartyRules>, mut commands: Commands) {
+    commands.spawn((
+        Name::from("PartyGames"),
+        PartyGames(rules.games.clone()),
+        DespawnOnEnter(AppState::MainMenu),
+        Replicate::to_clients(NetworkTarget::All),
+    ));
+}
+
+/// Host only: keep [`PartyGames`] up to date with the host's selection.
+fn publish_party_games(rules: Res<PartyRules>, mut games: Single<&mut PartyGames>) {
+    games.set_if_neq(PartyGames(rules.games.clone()));
 }
 
 /// Host only: as a round starts, pick its minigame and start it after a moment. With fewer
@@ -397,11 +479,72 @@ fn end_party(
 
 #[cfg(test)]
 mod tests {
-    use super::{Party, party_winners, pick_minigame, winners_line};
+    use super::{
+        Party, PartyRules, SetAllPartyGames, TogglePartyGame, has_playable_party_game,
+        party_winners, pick_minigame, winners_line,
+    };
     use crate::minigames::Minigame;
     use crate::players::Player;
     use crate::standings::Points;
+    use bevy::prelude::*;
     use lightyear::prelude::PeerId;
+
+    #[test]
+    fn toggle_and_set_all_party_games_maintain_canonical_order() {
+        let mut world = World::new();
+        world.init_resource::<PartyRules>();
+
+        world.commands().queue(TogglePartyGame(Minigame::Racing));
+        world.flush();
+        assert!(
+            !world
+                .resource::<PartyRules>()
+                .games
+                .contains(&Minigame::Racing)
+        );
+        assert_eq!(
+            world.resource::<PartyRules>().games.len(),
+            Minigame::ALL.len() - 1
+        );
+
+        // Re-adding puts it back in Minigame::ALL order.
+        world.commands().queue(TogglePartyGame(Minigame::Racing));
+        world.flush();
+        assert_eq!(world.resource::<PartyRules>().games, Minigame::ALL);
+
+        // Clearing and selecting a subset preserves canonical order.
+        world.commands().queue(SetAllPartyGames(false));
+        world.flush();
+        assert!(world.resource::<PartyRules>().games.is_empty());
+        assert!(!has_playable_party_game(
+            &world.resource::<PartyRules>().games,
+            4
+        ));
+
+        world
+            .commands()
+            .queue(TogglePartyGame(Minigame::ObstacleCourse));
+        world
+            .commands()
+            .queue(TogglePartyGame(Minigame::TwoPlayerPong));
+        world.flush();
+        assert_eq!(
+            world.resource::<PartyRules>().games,
+            vec![Minigame::TwoPlayerPong, Minigame::ObstacleCourse]
+        );
+        assert!(has_playable_party_game(
+            &world.resource::<PartyRules>().games,
+            2
+        ));
+        assert!(!has_playable_party_game(
+            &world.resource::<PartyRules>().games,
+            1
+        ));
+
+        world.commands().queue(SetAllPartyGames(true));
+        world.flush();
+        assert_eq!(world.resource::<PartyRules>().games, Minigame::ALL);
+    }
 
     fn player(number: u32, name: &str) -> Player {
         Player {

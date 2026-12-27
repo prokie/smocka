@@ -12,8 +12,9 @@ use smocka::party::board::{
     STORM_TILE_DAMAGE, minigame_bolts_for_place,
 };
 use smocka::party::{
-    BoardItem, BoardPhase, BoardRules, BoardState, ChangeRounds, Party, PartyRounds, PartyRules,
-    PartyStats, PickBranch, RollDice, StartParty, UseItem,
+    BoardItem, BoardPhase, BoardRules, BoardState, ChangeRounds, Party, PartyGames, PartyRounds,
+    PartyRules, PartyStats, PickBranch, RollDice, SetAllPartyGames, StartParty, TogglePartyGame,
+    UseItem,
 };
 use smocka::players::Player;
 use smocka::session::{ReturnToLobby, SessionPhase, SessionRules};
@@ -318,6 +319,61 @@ fn only_the_host_starts_a_party_and_joiners_see_its_rounds() {
     });
     assert!(party(&mut host).is_none());
     assert_eq!(host.phase(), Some(SessionPhase::Lobby));
+}
+
+#[test]
+fn host_can_choose_which_minigames_a_party_uses_and_joiners_see_the_selection() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        2,
+        &Minigame::ALL,
+        Duration::ZERO,
+        Duration::from_millis(300),
+    );
+
+    // Clearing all party games replicates to joiners and prevents starting a party.
+    SetAllPartyGames(false).apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        let world = apps[1].0.world_mut();
+        world
+            .query::<&PartyGames>()
+            .iter(world)
+            .next()
+            .is_some_and(|games| games.0.is_empty())
+    });
+    StartParty.apply(host.0.world_mut());
+    assert!(party(&mut host).is_none());
+    assert_eq!(host.phase(), Some(SessionPhase::Lobby));
+
+    // Selecting two specific games replicates to joiners and restricts party rounds to them.
+    let chosen = [Minigame::Racing, Minigame::Minigolf];
+    for game in chosen {
+        TogglePartyGame(game).apply(host.0.world_mut());
+    }
+    update_until(&mut [&mut host, &mut client], |apps| {
+        let world = apps[1].0.world_mut();
+        world
+            .query::<&PartyGames>()
+            .iter(world)
+            .next()
+            .is_some_and(|games| games.0 == chosen)
+    });
+
+    StartParty.apply(host.0.world_mut());
+    let mut played = Vec::new();
+    for round in 1..=2 {
+        update_until(&mut [&mut host, &mut client], |apps| {
+            playing_round(apps[0], round)
+        });
+        let Some(SessionPhase::Playing(game)) = host.phase() else {
+            panic!("expected to be playing a minigame");
+        };
+        assert!(chosen.contains(&game), "unexpected game {game:?}");
+        played.push(game);
+        win(&mut host);
+    }
+    assert_ne!(played[0], played[1]);
 }
 
 #[test]

@@ -13,6 +13,7 @@ mod minigame_settings;
 mod next_match;
 mod notices;
 mod party;
+mod party_games;
 mod results;
 mod session_menu;
 mod setup;
@@ -32,6 +33,7 @@ pub type MenuOverlay = Or<(
     With<display::DisplayScreen>,
     With<sound::SoundScreen>,
     With<minigame_settings::MinigameSettingsScreen>,
+    With<party_games::PartyGamesScreen>,
 )>;
 
 /// Query filter matching the settings screens that cover whichever menu opened them.
@@ -40,6 +42,7 @@ type SettingsScreen = Or<(
     With<display::DisplayScreen>,
     With<sound::SoundScreen>,
     With<minigame_settings::MinigameSettingsScreen>,
+    With<party_games::PartyGamesScreen>,
 )>;
 
 use std::net::SocketAddr;
@@ -73,7 +76,7 @@ use crate::minigames::settings::{ChangeSetting, ResetMinigameSettings, SettingId
 use crate::minigames::shooter3d::team::PickShooter3dTeam;
 use crate::minigames::shootout::team::{PickShootoutTeam, TeamPick};
 use crate::network::{HostSession, JoinSession, LeaveSession, close_session};
-use crate::party::{ChangeRounds, StartParty};
+use crate::party::{ChangeRounds, SetAllPartyGames, StartParty, TogglePartyGame};
 use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
 use crate::sound::{ChangeVolume, ResetVolumeSettings, VolumeControl, VolumeSettings};
@@ -115,6 +118,14 @@ pub enum MenuButton {
     StartParty,
     /// Change how many rounds the next party has by this many.
     ChangeRounds(i32),
+    /// Open the Party Games picker overlay from the lobby.
+    PartyGames,
+    /// Close the Party Games picker overlay.
+    ClosePartyGames,
+    /// Host only: include or exclude this minigame from the party pool.
+    TogglePartyGame(Minigame),
+    /// Host only: select all (`true`) or clear (`false`) the party minigame pool.
+    SetAllPartyGames(bool),
     /// Open the Controls screen.
     Controls,
     /// Close the Controls screen.
@@ -203,6 +214,7 @@ impl Plugin for MenuPlugin {
             fps::FpsOverlayPlugin,
             sound::SoundMenuPlugin,
             minigame_settings::MinigameSettingsMenuPlugin,
+            party_games::PartyGamesMenuPlugin,
             gamepad_nav::GamepadNavPlugin,
             emotes::EmotesMenuPlugin,
             lobby::LobbyMenuPlugin,
@@ -267,7 +279,8 @@ impl Plugin for MenuPlugin {
                             .and_then(not(any_with_component::<sound::SoundScreen>))
                             .and_then(not(any_with_component::<
                                 minigame_settings::MinigameSettingsScreen,
-                            >)),
+                            >))
+                            .and_then(not(any_with_component::<party_games::PartyGamesScreen>)),
                     ),
                     widgets::update_skip_hints,
                 )
@@ -398,6 +411,10 @@ fn on_menu_button(
         MenuButton::PickMeleeTeam(pick) => commands.queue(PickMeleeTeam(*pick)),
         MenuButton::StartParty => commands.queue(StartParty),
         MenuButton::ChangeRounds(change) => commands.queue(ChangeRounds(*change)),
+        MenuButton::PartyGames => commands.queue(party_games::OpenPartyGames),
+        MenuButton::ClosePartyGames => commands.queue(party_games::ClosePartyGames),
+        MenuButton::TogglePartyGame(game) => commands.queue(TogglePartyGame(*game)),
+        MenuButton::SetAllPartyGames(all) => commands.queue(SetAllPartyGames(*all)),
         MenuButton::Controls => {
             commands.queue(session_menu::ClearSessionConfirm);
             commands.queue(controls::OpenControls);
