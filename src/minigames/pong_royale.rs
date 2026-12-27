@@ -14,6 +14,8 @@ pub mod sounds;
 mod visuals;
 
 pub use royale_input::RoyaleInput;
+#[cfg(test)]
+pub(crate) use visuals::VIEW_HALF_HEIGHT;
 pub use visuals::{RoyaleVisualsPlugin, ViewerView};
 
 use std::time::Duration;

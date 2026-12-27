@@ -119,21 +119,26 @@ cargo run -- join --relay=off      # disable room codes (or --relay=host:port fo
 
 `tools/dev.sh` builds once and launches a host on the left half of the secondary monitor and a
 joiner on the right (`SMOCKA_MONITOR=primary tools/dev.sh` uses the primary monitor); closing the
-joiner closes both. The layout uses `--left` / `--right` and `--secondary`, which also work
-standalone. Because Wayland doesn't let apps position windows, the script runs on X11 (XWayland).
+joiner closes both. On Windows PowerShell, use `tools/dev.ps1` instead (e.g. `.\tools\dev.ps1`,
+`.\tools\dev.ps1 -Monitor primary`, `.\tools\dev.ps1 -Players 4 -Windows 1`,
+`.\tools\dev.ps1 -Lag average`); the `SMOCKA_*` environment variables work in both. `tools/dev.sh`
+also runs under Git Bash / MSYS2 on Windows. The layout uses `--left` / `--right` and
+`--secondary`, which also work standalone. Because Wayland doesn't let apps position windows,
+`tools/dev.sh` runs on X11 (XWayland) on Linux.
 Debug logs from both clients appear inline with `[host]` / `[join]` prefixes (unless `RUST_LOG` is
 set) and are saved in `logs/host.log` and `logs/join.log` until the next run. The joiner starts
 with `--mute` so audio plays once.
 
-Set `SMOCKA_PLAYERS=N` to add headless joiners (no window) up to `N` players in total, and
-`SMOCKA_WINDOWS=1` to make every joiner headless so only the host has a window, e.g.
-`SMOCKA_WINDOWS=1 SMOCKA_PLAYERS=4 tools/dev.sh`. Closing the host then closes the joiners. Headless
+Set `SMOCKA_PLAYERS=N` (or `-Players N`) to add headless joiners (no window) up to `N` players in
+total, and `SMOCKA_WINDOWS=1` (or `-Windows 1`) to make every joiner headless so only the host has
+a window, e.g. `SMOCKA_WINDOWS=1 SMOCKA_PLAYERS=4 tools/dev.sh` or
+`.\tools\dev.ps1 -Windows 1 -Players 4`. Closing the host then closes the joiners. Headless
 players don't act on their own: they only move on when a timer runs out.
 
 ### Simulating internet lag
 
-Pass `--lag` (`good`, `average` [default], or `poor`), or run `SMOCKA_LAG=average tools/dev.sh` to
-apply it to both windows. Incoming packets are delayed, jittered and occasionally dropped. Each
+Pass `--lag` (`good`, `average` [default], or `poor`), or run `SMOCKA_LAG=average tools/dev.sh`
+(`.\tools\dev.ps1 -Lag average` on Windows PowerShell) to apply it to both windows. Incoming packets are delayed, jittered and occasionally dropped. Each
 side adds half the delay, so with `--lag` on both ends the round trip is roughly 40 ms (`good`),
 100 ms (`average`), or 200 ms (`poor`), with 0.2%, 2% or 10% packet loss. The host's local player
 never lags.

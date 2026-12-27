@@ -27,8 +27,6 @@ use crate::minigames::pong_paddle::{
 
 /// Solid side wall normals for the 2-player square arena (right and left).
 const TWO_PLAYER_WALLS: [Vec2; 2] = [Vec2::X, Vec2::NEG_X];
-/// Circumradius of the largest arena (8-player octagon).
-const MAX_CIRCUMRADIUS: f32 = 240.0;
 
 /// The geometry of a Pong Royale arena for `players` active players (`2..=8`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -62,11 +60,12 @@ impl ArenaLayout {
     /// Distance from the centre of the arena to each polygon vertex (where a corner post sits).
     pub fn circumradius(self) -> f32 {
         match self.polygon_sides() {
-            3 => 205.0,
-            4 | 5 => 215.0,
-            6 => 222.0,
-            7 => 230.0,
-            _ => MAX_CIRCUMRADIUS,
+            3 => 330.0,
+            4 => 295.0,
+            5 => 285.0,
+            6 => 292.0,
+            7 => 300.0,
+            _ => 310.0,
         }
     }
 
@@ -74,10 +73,11 @@ impl ArenaLayout {
     /// neighbouring paddles at full travel never overlap, even in a triangle.
     pub fn post_radius(self) -> f32 {
         match self.polygon_sides() {
-            3 => 30.0,
-            4 => 20.0,
-            5 | 6 => 16.0,
-            _ => 15.0,
+            3 => 54.0,
+            4 => 28.0,
+            5 => 22.0,
+            6 => 20.0,
+            _ => 19.0,
         }
     }
 
@@ -186,11 +186,11 @@ impl ArenaLayout {
     /// Target camera zoom for this arena size, so smaller polygons still fill the screen cleanly.
     pub fn camera_zoom(self) -> f32 {
         match self.polygon_sides() {
-            3 => 0.83,
-            4 => 0.71,
-            5 => 0.84,
-            6 => 0.88,
-            7 => 0.94,
+            3 => 0.93,
+            4 => 0.75,
+            5 => 0.82,
+            6 => 0.89,
+            7 => 0.95,
             _ => 1.0,
         }
     }
@@ -540,6 +540,17 @@ mod tests {
                     "{layout:?} {seat}: tangent={tangent} screen_right={screen_right}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn every_polygon_gives_room_between_the_centre_and_every_paddle() {
+        for layout in all_layouts() {
+            assert!(
+                layout.paddle_distance() >= 150.0,
+                "{layout:?}: paddle_distance={}",
+                layout.paddle_distance()
+            );
         }
     }
 

@@ -1193,7 +1193,7 @@ mod tests {
                 );
 
                 let to_cam = camera.to_matrix().inverse();
-                let half_height = 0.375 * layout.camera_zoom();
+                let half_height = pong_royale::VIEW_HALF_HEIGHT * layout.camera_zoom();
                 let half_extent = HEAD_BUBBLE_SIZE * 0.5 * bubble_tf.scale.y;
                 let up = camera.rotation * Vec3::Y;
                 for sign in [-1.0, 1.0] {

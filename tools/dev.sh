@@ -38,17 +38,36 @@ lag=()
 cargo build "$@"
 profile=debug
 [[ " $* " == *" --release "* ]] && profile=release
-game="$root/target/$profile/smocka"
-# Started directly, not through cargo, the game wouldn't find Bevy's and Rust's shared libraries.
-export LD_LIBRARY_PATH="$root/target/$profile:$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*) is_windows=1 ;;
+    *) is_windows=0 ;;
+esac
 
 # The game's `debug!` logs too; the graphics libraries only when something's wrong (see README).
 export RUST_LOG="${RUST_LOG:-info,smocka=debug,wgpu=error,naga=warn}"
-# Started directly, not through cargo, the game would look for `assets/` next to the binary.
-export BEVY_ASSET_ROOT="$root"
-# Wayland doesn't let apps place their own windows, so run on X11 (XWayland) where it's available.
-if [[ -n "${WAYLAND_DISPLAY:-}" && -n "${DISPLAY:-}" ]]; then
-    unset WAYLAND_DISPLAY
+
+if (( is_windows )); then
+    game="$root/target/$profile/smocka.exe"
+    target_libdir="$(rustc --print target-libdir)"
+    if command -v cygpath >/dev/null 2>&1; then
+        target_libdir="$(cygpath -u "$target_libdir")"
+        export BEVY_ASSET_ROOT="$(cygpath -w "$root")"
+    else
+        export BEVY_ASSET_ROOT="$(pwd -W 2>/dev/null || printf '%s' "$root")"
+    fi
+    # Started directly, not through cargo, Windows finds Bevy's and Rust's DLLs via PATH.
+    export PATH="$root/target/$profile:$target_libdir${PATH:+:$PATH}"
+else
+    game="$root/target/$profile/smocka"
+    # Started directly, not through cargo, the game wouldn't find Bevy's and Rust's shared libraries.
+    export LD_LIBRARY_PATH="$root/target/$profile:$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    # Started directly, not through cargo, the game would look for `assets/` next to the binary.
+    export BEVY_ASSET_ROOT="$root"
+    # Wayland doesn't let apps place their own windows, so run on X11 (XWayland) where it's available.
+    if [[ -n "${WAYLAND_DISPLAY:-}" && -n "${DISPLAY:-}" ]]; then
+        unset WAYLAND_DISPLAY
+    fi
 fi
 
 logs="$root/logs"

@@ -79,7 +79,7 @@ const DEPTHS_THICKNESS: f32 = 0.08;
 /// around the polygon reads clearly.
 const CAMERA_EYE: Vec3 = Vec3::new(0.0, 19.0, 9.6);
 const CAMERA_TARGET: Vec3 = Vec3::new(0.0, 0.0, 0.45);
-pub(super) const VIEW_HALF_HEIGHT: f32 = 0.375;
+pub(crate) const VIEW_HALF_HEIGHT: f32 = 0.49;
 const VIEW: TableView = TableView::new(VIEW_HALF_HEIGHT);
 
 /// A ball further than this from where the tick before left it was served again from the
