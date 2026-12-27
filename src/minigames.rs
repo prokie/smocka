@@ -30,6 +30,7 @@ pub mod skiing;
 pub mod smoothing;
 pub mod sounds;
 pub mod sumo;
+mod surroundings;
 mod tabletop;
 pub mod teams;
 pub mod two_player_pong;
@@ -222,6 +223,7 @@ impl Plugin for MinigameVisualsPlugin {
             sounds::MinigameSoundsPlugin,
             impact::ImpactPlugin,
             lighting::LightingPlugin,
+            surroundings::SurroundingsPlugin,
             gltf_models::GltfModelsPlugin,
             tabletop::TabletopPlugin,
             bursts::BurstsPlugin,

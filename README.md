@@ -188,7 +188,10 @@ used by Shootout).
   models with procedural mesh fallback. Dodge uses `dodge/heart.png` (white) for the HUD
   and the hearts to pick up; Skiing and Sumo only use their thumbnails.
 - **Medieval Melee:** arenas are built in code; knights, weapons, shields and arena props use Blender
-  `.glb` models with procedural mesh fallback (banners are left out without theirs).
+  `.glb` models with procedural mesh fallback (banners are left out without theirs). With **3D High
+  quality** on, they're lit by the sky, walls and ground around them, which metal reflects
+  (`src/minigames/surroundings.rs`); each arena's colours are its `*_SURROUNDINGS` in
+  `melee/visuals.rs`.
 
 ### Blender `.glb` models
 

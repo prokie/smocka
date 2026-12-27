@@ -16,7 +16,7 @@ use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId};
 
 use super::PHASE;
-use super::arena::MeleeLayer;
+use super::arena::{ArenaId, MeleeLayer};
 use super::body::{Fighter, FighterState, Health, look_rotation};
 use super::config::{ARENA_HALF_X, ARENA_HALF_Z};
 use super::melee_input::{LookAngles, MeleeInput};
@@ -27,6 +27,7 @@ use crate::display::DisplaySettings;
 use crate::menu::MenuOverlay;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
 use crate::minigames::lighting::{Glow, arena_shadows, fill_light, sunlight};
+use crate::minigames::surroundings::{Surroundings, SurroundingsSystems};
 use crate::players::local_peer_id;
 use arena_mesh::ArenaVisualsPlugin;
 use effects::EffectsPlugin;
@@ -40,6 +41,24 @@ const SUN_ILLUMINANCE: f32 = 12_000.0;
 const FILL_COLOR: Color = Color::srgb(0.52, 0.62, 0.82);
 const FILL_ILLUMINANCE: f32 = 2_400.0;
 const AMBIENT_BRIGHTNESS: f32 = 420.0;
+const TOWARD_SUN: Vec3 = Vec3::new(16.0, 26.0, 12.0);
+
+/// What the armour in the Castle Yard reflects: hazy evening sky over dark walls and sunlit stone.
+const CASTLE_YARD_SURROUNDINGS: Surroundings = Surroundings {
+    sky: Color::srgb(0.40, 0.55, 0.80),
+    horizon: Color::srgb(0.88, 0.80, 0.72),
+    walls: Color::srgb(0.36, 0.31, 0.28),
+    ground: Color::srgb(0.64, 0.56, 0.47),
+    // The walls as seen from the middle of the yard.
+    wall_height: 0.28,
+    sun_glow: Color::linear_rgb(1.4, 1.1, 0.7),
+    toward_sun: TOWARD_SUN,
+};
+/// The same around the Colosseum, which has sand for a floor.
+const COLOSSEUM_SURROUNDINGS: Surroundings = Surroundings {
+    ground: Color::srgb(0.80, 0.68, 0.47),
+    ..CASTLE_YARD_SURROUNDINGS
+};
 
 const GLOW: Glow = Glow {
     above: 2.2,
@@ -69,7 +88,12 @@ impl Plugin for MeleeVisualsPlugin {
         app.add_systems(OnExit(PHASE), release_cursor);
         app.add_systems(
             Update,
-            (apply_camera_fov, update_cursor_grab).run_if(in_state(PHASE)),
+            (
+                apply_camera_fov,
+                update_cursor_grab,
+                surround_camera.before(SurroundingsSystems),
+            )
+                .run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
@@ -114,18 +138,35 @@ fn spawn_camera(display: Option<Res<DisplaySettings>>, mut commands: Commands) {
         Transform::from_translation(WAITING_VIEW).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     commands.spawn((
-        sunlight(
-            SUN_COLOR,
-            SUN_ILLUMINANCE,
-            Vec3::new(16.0, 26.0, 12.0),
-            arena_shadows(),
-        ),
+        sunlight(SUN_COLOR, SUN_ILLUMINANCE, TOWARD_SUN, arena_shadows()),
         DespawnOnExit(PHASE),
     ));
     commands.spawn((
         fill_light(FILL_COLOR, FILL_ILLUMINANCE, Vec3::new(-14.0, 12.0, -10.0)),
         DespawnOnExit(PHASE),
     ));
+}
+
+const fn surroundings(arena: ArenaId) -> Surroundings {
+    match arena {
+        ArenaId::CastleYard => CASTLE_YARD_SURROUNDINGS,
+        ArenaId::Colosseum => COLOSSEUM_SURROUNDINGS,
+    }
+}
+
+/// Give the camera the [`Surroundings`] of the arena being played. The host knows it before the
+/// camera first draws, but joiners may only hear of it some frames later.
+fn surround_camera(
+    arena: Single<&ArenaId>,
+    cameras: Query<(Entity, Option<&Surroundings>), With<GameplayCamera>>,
+    mut commands: Commands,
+) {
+    let wanted = surroundings(**arena);
+    for (camera, current) in &cameras {
+        if current != Some(&wanted) {
+            commands.entity(camera).insert(wanted);
+        }
+    }
 }
 
 fn apply_camera_fov(
@@ -265,6 +306,32 @@ mod tests {
         let (min_clamped, _) = third_person_camera_pose(fighter, 0.0, pitch, Some(0.2));
         let min_dist = (min_clamped - pivot).length();
         assert!((min_dist - CAMERA_MIN_DISTANCE).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_arena_being_played_surrounds_the_camera() {
+        let mut world = World::new();
+        let camera = world.spawn(GameplayCamera).id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(surround_camera);
+
+        // The arena isn't known yet.
+        schedule.run(&mut world);
+        assert!(world.get::<Surroundings>(camera).is_none());
+
+        let arena = world.spawn(ArenaId::CastleYard).id();
+        schedule.run(&mut world);
+        assert_eq!(
+            world.get::<Surroundings>(camera),
+            Some(&CASTLE_YARD_SURROUNDINGS)
+        );
+
+        world.entity_mut(arena).insert(ArenaId::Colosseum);
+        schedule.run(&mut world);
+        assert_eq!(
+            world.get::<Surroundings>(camera),
+            Some(&COLOSSEUM_SURROUNDINGS)
+        );
     }
 
     fn run_grab(focused: bool, fighter_health: Option<Health>) -> CursorOptions {

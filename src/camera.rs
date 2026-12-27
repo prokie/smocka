@@ -89,12 +89,12 @@ pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
 }
 
 /// With a minigame on screen the UI is drawn over it, so the [`UiCamera`] mustn't clear the
-/// window. Without one, it's the only camera, and has to.
+/// window. Without one, or while its camera doesn't draw yet, it's the only camera, and has to.
 fn clear_only_without_gameplay(
     mut ui: Single<&mut Camera, With<UiCamera>>,
-    gameplay: Query<(), With<GameplayCamera>>,
+    gameplay: Query<&Camera, (With<GameplayCamera>, Without<UiCamera>)>,
 ) {
-    let alone = gameplay.is_empty();
+    let alone = !gameplay.iter().any(|camera| camera.is_active);
     if alone != matches!(ui.clear_color, ClearColorConfig::Default) {
         ui.clear_color = if alone {
             ClearColorConfig::Default
@@ -163,8 +163,14 @@ mod tests {
         world.spawn((UiCamera, Camera::default()));
         assert!(ui_clears(&mut world), "menus only");
 
-        let gameplay = world.spawn(GameplayCamera).id();
+        let gameplay = world.spawn((GameplayCamera, Camera::default())).id();
         assert!(!ui_clears(&mut world), "drawn over a minigame");
+
+        world.get_mut::<Camera>(gameplay).unwrap().is_active = false;
+        assert!(ui_clears(&mut world), "the minigame isn't drawn yet");
+
+        world.get_mut::<Camera>(gameplay).unwrap().is_active = true;
+        assert!(!ui_clears(&mut world), "drawn over it again");
 
         world.despawn(gameplay);
         assert!(ui_clears(&mut world), "back in the menus");
