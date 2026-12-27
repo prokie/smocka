@@ -22,7 +22,8 @@ use super::config::{ARENA_HALF_X, ARENA_HALF_Z};
 use super::melee_input::{LookAngles, MeleeInput};
 use super::sounds::MeleeSoundsPlugin;
 use super::spectate::Watched;
-use crate::camera::{GameplayCamera, gameplay_camera_3d};
+use super::zone::FireRing;
+use crate::camera::{BASE_VIGNETTE_INTENSITY, GameplayCamera, VignetteBase, gameplay_camera_3d};
 use crate::display::DisplaySettings;
 use crate::menu::MenuOverlay;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
@@ -71,6 +72,11 @@ const CAMERA_SHOULDER_X: f32 = 0.35;
 const CAMERA_WALL_MARGIN: f32 = 0.35;
 const CAMERA_MIN_DISTANCE: f32 = 0.85;
 const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X + 2.0, 8.5, -ARENA_HALF_Z + 2.0);
+/// Health fraction below which the screen edges pulse crimson.
+const LOW_HEALTH_VIGNETTE_SHARE: f32 = 0.35;
+/// Deep sRGB tint values for danger vignettes (converted directly into linear HDR space).
+const LOW_HEALTH_VIGNETTE_COLOR: (f32, f32, f32) = (0.18, 0.01, 0.01);
+const FIRE_RING_VIGNETTE_COLOR: Color = Color::srgb(0.28, 0.05, 0.005);
 
 /// Local-only visuals, sound and HUD for Medieval Melee.
 pub struct MeleeVisualsPlugin;
@@ -91,6 +97,7 @@ impl Plugin for MeleeVisualsPlugin {
             (
                 apply_camera_fov,
                 update_cursor_grab,
+                update_danger_vignette,
                 surround_camera.before(SurroundingsSystems),
             )
                 .run_if(in_state(PHASE)),
@@ -165,6 +172,58 @@ fn surround_camera(
     for (camera, current) in &cameras {
         if current != Some(&wanted) {
             commands.entity(camera).insert(wanted);
+        }
+    }
+}
+
+/// Desired resting [`VignetteBase`] for the local fighter's health and fire-ring state.
+fn melee_danger_vignette(
+    health: Option<Health>,
+    outside_ring: bool,
+    elapsed_secs: f32,
+) -> VignetteBase {
+    let Some(health) = health else {
+        return VignetteBase::DEFAULT;
+    };
+    if !health.is_alive() || health.max == 0 {
+        return VignetteBase::DEFAULT;
+    }
+    let pulse = 0.5 + 0.5 * (elapsed_secs * 5.0).sin();
+    if outside_ring {
+        return VignetteBase {
+            intensity: 0.56 + 0.14 * pulse,
+            color: FIRE_RING_VIGNETTE_COLOR,
+        };
+    }
+    let hp_ratio = health.remaining as f32 / health.max as f32;
+    if hp_ratio < LOW_HEALTH_VIGNETTE_SHARE {
+        let severity =
+            ((LOW_HEALTH_VIGNETTE_SHARE - hp_ratio) / LOW_HEALTH_VIGNETTE_SHARE).clamp(0.0, 1.0);
+        let (r, g, b) = LOW_HEALTH_VIGNETTE_COLOR;
+        return VignetteBase {
+            intensity: BASE_VIGNETTE_INTENSITY + severity * (0.24 + 0.10 * pulse),
+            color: Color::srgb(r * severity, g * severity, b * severity),
+        };
+    }
+    VignetteBase::DEFAULT
+}
+
+fn update_danger_vignette(
+    time: Res<Time>,
+    ring: Option<Single<&FireRing>>,
+    own_player: Query<(&Health, &Transform), With<InputMarker<MeleeInput>>>,
+    mut cameras: Query<&mut VignetteBase, With<GameplayCamera>>,
+) {
+    let local = own_player.iter().next();
+    let health = local.map(|(h, _)| *h);
+    let outside_ring = local.is_some_and(|(_, tf)| {
+        ring.as_ref()
+            .is_some_and(|r| r.active && !r.contains(tf.translation))
+    });
+    let wanted = melee_danger_vignette(health, outside_ring, time.elapsed_secs());
+    for mut base in &mut cameras {
+        if (base.intensity - wanted.intensity).abs() > 1e-5 || base.color != wanted.color {
+            *base = wanted;
         }
     }
 }
@@ -378,5 +437,48 @@ mod tests {
         let no_fighter = run_grab(true, None);
         assert_eq!(no_fighter.grab_mode, CursorGrabMode::None);
         assert!(no_fighter.visible);
+    }
+
+    #[test]
+    fn danger_vignette_reacts_to_low_health_and_fire_ring() {
+        assert_eq!(melee_danger_vignette(None, false, 0.0), VignetteBase::DEFAULT);
+        assert_eq!(
+            melee_danger_vignette(
+                Some(Health {
+                    remaining: 0,
+                    max: 100,
+                }),
+                true,
+                0.0,
+            ),
+            VignetteBase::DEFAULT
+        );
+        assert_eq!(
+            melee_danger_vignette(
+                Some(Health {
+                    remaining: 80,
+                    max: 100,
+                }),
+                false,
+                0.0,
+            ),
+            VignetteBase::DEFAULT
+        );
+
+        let low = melee_danger_vignette(
+            Some(Health {
+                remaining: 15,
+                max: 100,
+            }),
+            false,
+            0.0,
+        );
+        assert!(low.intensity > BASE_VIGNETTE_INTENSITY);
+        let low_rgb = low.color.to_srgba();
+        assert!(low_rgb.red > low_rgb.green);
+
+        let fire = melee_danger_vignette(Some(Health::full(100)), true, 0.0);
+        assert_eq!(fire.color, FIRE_RING_VIGNETTE_COLOR);
+        assert!(fire.intensity >= 0.56);
     }
 }

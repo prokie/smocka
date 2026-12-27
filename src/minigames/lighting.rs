@@ -2,11 +2,14 @@
 //! what's in the shade, and a [`Glow`] around bright things. [`DisplaySettings`] turns shadows and
 //! glow on and off, also while playing.
 
-use bevy::anti_alias::fxaa::Fxaa;
+use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, NormalPrepass};
 use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
-use bevy::pbr::{DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections};
+use bevy::pbr::{
+    ContactShadows, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion,
+    ScreenSpaceReflections,
+};
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
 
@@ -81,10 +84,14 @@ fn apply_shadows(
     display: Option<Res<DisplaySettings>>,
     mut suns: Query<&mut DirectionalLight, With<Sun>>,
 ) {
-    let wanted = display.map(|display| *display).unwrap_or_default().shadows;
+    let display = display.map(|display| *display).unwrap_or_default();
+    let contact = display.shadows && display.high_quality;
     for mut sun in &mut suns {
-        if sun.shadow_maps_enabled != wanted {
-            sun.shadow_maps_enabled = wanted;
+        if sun.shadow_maps_enabled != display.shadows {
+            sun.shadow_maps_enabled = display.shadows;
+        }
+        if sun.contact_shadows_enabled != contact {
+            sun.contact_shadows_enabled = contact;
         }
     }
 }
@@ -92,8 +99,8 @@ fn apply_shadows(
 type HighQualityCameras<'w, 's> =
     Query<'w, 's, (Entity, Has<HighQualityApplied>), (With<GameplayCamera>, With<Camera3d>)>;
 
-/// Toggle SSAO, screen-space reflections, FXAA, and deferred opaque rendering on 3D gameplay
-/// cameras according to [`DisplaySettings::high_quality`].
+/// Toggle SSAO, contact shadows, screen-space reflections, SMAA, and deferred opaque rendering on
+/// 3D gameplay cameras according to [`DisplaySettings::high_quality`].
 fn apply_high_quality(
     display: Option<Res<DisplaySettings>>,
     mut opaque_method: Option<ResMut<DefaultOpaqueRendererMethod>>,
@@ -116,18 +123,20 @@ fn apply_high_quality(
             commands.entity(camera).insert((
                 HighQualityApplied,
                 Msaa::Off,
-                Fxaa::default(),
+                Smaa::default(),
                 ScreenSpaceAmbientOcclusion::default(),
                 ScreenSpaceReflections::default(),
+                ContactShadows::default(),
             ));
         } else if applied && !wanted {
             commands
                 .entity(camera)
                 .remove::<(
                     HighQualityApplied,
-                    Fxaa,
+                    Smaa,
                     ScreenSpaceAmbientOcclusion,
                     ScreenSpaceReflections,
+                    ContactShadows,
                     DepthPrepass,
                     NormalPrepass,
                     DeferredPrepass,
@@ -263,10 +272,11 @@ mod tests {
     }
 
     #[test]
-    fn high_quality_toggles_ssao_ssr_fxaa_and_msaa_on_3d_cameras() {
-        use bevy::anti_alias::fxaa::Fxaa;
+    fn high_quality_toggles_ssao_ssr_contact_shadows_smaa_and_msaa_on_3d_cameras() {
+        use bevy::anti_alias::smaa::Smaa;
         use bevy::pbr::{
-            DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion, ScreenSpaceReflections,
+            ContactShadows, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion,
+            ScreenSpaceReflections,
         };
 
         use crate::camera::GameplayCamera;
@@ -274,10 +284,24 @@ mod tests {
         let mut app = App::new();
         app.init_resource::<DefaultOpaqueRendererMethod>();
         app.add_plugins(LightingPlugin);
-        let cam = app
-            .world_mut()
-            .spawn((GameplayCamera, Camera3d::default()))
+        let world = app.world_mut();
+        let cam = world.spawn((GameplayCamera, Camera3d::default())).id();
+        let sun = world
+            .spawn(sunlight(Color::WHITE, 1.0, Vec3::Y, arena_shadows()))
             .id();
+        let fill = world.spawn(fill_light(Color::WHITE, 1.0, Vec3::ONE)).id();
+        let casts_shadow = |app: &App, light| {
+            app.world()
+                .get::<DirectionalLight>(light)
+                .unwrap()
+                .shadow_maps_enabled
+        };
+        let casts_contact = |app: &App, light| {
+            app.world()
+                .get::<DirectionalLight>(light)
+                .unwrap()
+                .contact_shadows_enabled
+        };
 
         // Off by default.
         app.update();
@@ -287,9 +311,12 @@ mod tests {
                 .is_none()
         );
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_none());
-        assert!(app.world().get::<Fxaa>(cam).is_none());
+        assert!(app.world().get::<ContactShadows>(cam).is_none());
+        assert!(app.world().get::<Smaa>(cam).is_none());
+        assert!(!casts_contact(&app, sun));
+        assert!(!casts_contact(&app, fill));
 
-        // Turn High Quality on.
+        // Turn High Quality on (with shadows enabled by default).
         app.insert_resource(DisplaySettings {
             high_quality: true,
             ..default()
@@ -301,12 +328,26 @@ mod tests {
                 .is_some()
         );
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_some());
-        assert!(app.world().get::<Fxaa>(cam).is_some());
+        assert!(app.world().get::<ContactShadows>(cam).is_some());
+        assert!(app.world().get::<Smaa>(cam).is_some());
         assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::Off);
+        assert!(casts_contact(&app, sun));
+        assert!(!casts_contact(&app, fill));
 
-        // Turn High Quality back off.
+        // Turn shadows off while High Quality stays on.
+        app.insert_resource(DisplaySettings {
+            high_quality: true,
+            shadows: false,
+            ..default()
+        });
+        app.update();
+        assert!(!casts_shadow(&app, sun));
+        assert!(!casts_contact(&app, sun));
+
+        // Turn High Quality back off with shadows enabled again.
         app.insert_resource(DisplaySettings {
             high_quality: false,
+            shadows: true,
             ..default()
         });
         app.update();
@@ -316,7 +357,10 @@ mod tests {
                 .is_none()
         );
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_none());
-        assert!(app.world().get::<Fxaa>(cam).is_none());
+        assert!(app.world().get::<ContactShadows>(cam).is_none());
+        assert!(app.world().get::<Smaa>(cam).is_none());
         assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::default());
+        assert!(casts_shadow(&app, sun));
+        assert!(!casts_contact(&app, sun));
     }
 }

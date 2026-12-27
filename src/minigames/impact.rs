@@ -11,10 +11,11 @@
 use std::time::Duration;
 
 use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
-use bevy::post_process::effect_stack::ChromaticAberration;
+use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
 use bevy::time::TimeSystems;
 
+use crate::camera::VignetteBase;
 use crate::controls::InputDevice;
 
 /// How long a knockout holds the picture, in seconds: 3 frames at 60 Hz.
@@ -24,6 +25,8 @@ const SHAKE_DECAY: f32 = 3.0;
 /// Peak RGB-split chromatic aberration intensity on a knockout, and how fast it decays per second.
 const KNOCKOUT_CHROMATIC: f32 = 0.018;
 const CHROMATIC_DECAY: f32 = 4.5;
+/// Extra [`Vignette`] intensity layered over [`VignetteBase`] at peak knockout impact.
+const IMPACT_VIGNETTE_BOOST: f32 = 0.25;
 /// Shake intensity above which a heavy hit also triggers a subtle chromatic aberration pulse.
 const HEAVY_SHAKE_THRESHOLD: f32 = 0.5;
 
@@ -252,6 +255,7 @@ impl Plugin for ImpactPlugin {
                     .in_set(ShakeCameras)
                     .before(TransformSystems::Propagate),
                 apply_chromatic_aberration,
+                apply_vignette,
                 send_impact_rumble,
             ),
         );
@@ -323,6 +327,25 @@ fn apply_chromatic_aberration(impact: Res<Impact>, mut cameras: Query<&mut Chrom
     for mut aberration in &mut cameras {
         if (aberration.intensity - target).abs() > 1e-5 {
             aberration.intensity = target;
+        }
+    }
+}
+
+/// Drive [`Vignette`] on 3D gameplay cameras from each camera's [`VignetteBase`] plus any
+/// temporary [`Impact`] pulse.
+fn apply_vignette(
+    impact: Res<Impact>,
+    mut cameras: Query<(&mut Vignette, Option<&VignetteBase>)>,
+) {
+    let boost = (impact.chromatic_intensity() / KNOCKOUT_CHROMATIC) * IMPACT_VIGNETTE_BOOST;
+    for (mut vignette, base) in &mut cameras {
+        let base = base.copied().unwrap_or_default();
+        let target = (base.intensity + boost).clamp(0.0, 1.0);
+        if (vignette.intensity - target).abs() > 1e-5 {
+            vignette.intensity = target;
+        }
+        if vignette.color != base.color {
+            vignette.color = base.color;
         }
     }
 }
@@ -573,5 +596,62 @@ mod tests {
                 .intensity
                 < 1e-6
         );
+    }
+
+    #[test]
+    fn vignette_pulses_above_base_on_impacts_and_preserves_custom_tint() {
+        use bevy::post_process::effect_stack::Vignette;
+
+        use super::IMPACT_VIGNETTE_BOOST;
+        use crate::camera::{BASE_VIGNETTE_INTENSITY, VignetteBase, default_vignette};
+
+        let (mut app, camera) = app_with_camera();
+        app.world_mut()
+            .entity_mut(camera)
+            .insert((default_vignette(), VignetteBase::DEFAULT));
+
+        // Rest state keeps default intensity and black tint.
+        app.update();
+        let rest = app.world().get::<Vignette>(camera).unwrap();
+        assert!((rest.intensity - BASE_VIGNETTE_INTENSITY).abs() < 1e-5);
+        assert_eq!(rest.color, Color::BLACK);
+
+        // Custom base tint and intensity are copied onto Vignette.
+        let custom_color = Color::srgb(0.2, 0.02, 0.01);
+        let custom_base = VignetteBase {
+            intensity: 0.45,
+            color: custom_color,
+        };
+        app.world_mut().entity_mut(camera).insert(custom_base);
+        app.update();
+        let tinted = app.world().get::<Vignette>(camera).unwrap();
+        assert!((tinted.intensity - custom_base.intensity).abs() < 1e-5);
+        assert_eq!(tinted.color, custom_color);
+
+        // Knockout holds at base intensity during hitstop freeze, then boosts and decays back.
+        app.world_mut().resource_mut::<Impact>().knockout(0.6);
+        app.update();
+        let frozen = app.world().get::<Vignette>(camera).unwrap();
+        assert!((frozen.intensity - custom_base.intensity).abs() < 1e-5);
+        assert_eq!(frozen.color, custom_color);
+
+        for _ in 0..3 {
+            app.update();
+        }
+        let ko = app.world().get::<Vignette>(camera).unwrap();
+        assert!(
+            ko.intensity > custom_base.intensity + 0.05
+                && ko.intensity <= custom_base.intensity + IMPACT_VIGNETTE_BOOST + 1e-5,
+            "expected boosted intensity, got {}",
+            ko.intensity
+        );
+        assert_eq!(ko.color, custom_color);
+
+        for _ in 0..30 {
+            app.update();
+        }
+        let recovered = app.world().get::<Vignette>(camera).unwrap();
+        assert!((recovered.intensity - custom_base.intensity).abs() < 1e-5);
+        assert_eq!(recovered.color, custom_color);
     }
 }

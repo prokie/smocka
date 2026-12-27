@@ -6,7 +6,7 @@
 use bevy::camera::visibility::RenderLayers;
 use bevy::camera::{Hdr, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::post_process::effect_stack::ChromaticAberration;
+use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
 
@@ -70,6 +70,40 @@ pub fn gameplay_camera_2d<S: States>(phase: S, min_width: f32, min_height: f32) 
     )
 }
 
+/// Subtle default corner darkening applied to 3D gameplay cameras via [`Vignette`].
+pub const BASE_VIGNETTE_INTENSITY: f32 = 0.30;
+
+/// Resting [`Vignette`] state on a 3D gameplay camera. Impact pulses layer on top of this without
+/// overwriting a minigame's own tint or danger intensity.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct VignetteBase {
+    pub intensity: f32,
+    pub color: Color,
+}
+
+impl VignetteBase {
+    pub const DEFAULT: Self = Self {
+        intensity: BASE_VIGNETTE_INTENSITY,
+        color: Color::BLACK,
+    };
+}
+
+impl Default for VignetteBase {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Default [`Vignette`] for 3D gameplay cameras: gentle corner framing with a clear center.
+pub fn default_vignette() -> Vignette {
+    Vignette {
+        intensity: BASE_VIGNETTE_INTENSITY,
+        radius: 0.95,
+        smoothness: 2.0,
+        ..default()
+    }
+}
+
 /// A 3D gameplay camera for the minigame played in `phase`, despawned when it ends. Uses Bevy's
 /// default perspective projection and MSAA, which must match the [`UiCamera`]'s, as it draws menus
 /// and HUD over it. A minigame can add [`Hdr`] (or something that needs it, such as `Bloom`): the
@@ -85,6 +119,8 @@ pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
             max_samples: 6,
             ..default()
         },
+        default_vignette(),
+        VignetteBase::DEFAULT,
     )
 }
 
@@ -248,6 +284,14 @@ mod tests {
         assert_eq!(
             world.get::<Hdr>(cam_3d).is_some(),
             world.get::<Hdr>(ui_entity).is_some()
+        );
+        let vignette = world
+            .get::<super::Vignette>(cam_3d)
+            .expect("3D camera has Vignette");
+        assert!((vignette.intensity - super::BASE_VIGNETTE_INTENSITY).abs() < 1e-5);
+        assert_eq!(
+            world.get::<super::VignetteBase>(cam_3d),
+            Some(&super::VignetteBase::DEFAULT)
         );
     }
 }
