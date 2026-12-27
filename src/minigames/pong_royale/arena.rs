@@ -116,7 +116,7 @@ impl ArenaLayout {
     /// Angle in radians of `seat`'s outward normal. Seat 0 is always at `-π/2` (bottom).
     pub fn seat_angle(self, seat: u8) -> f32 {
         if self.players == 2 {
-            if seat % 2 == 0 { -FRAC_PI_2 } else { FRAC_PI_2 }
+            if seat.is_multiple_of(2) { -FRAC_PI_2 } else { FRAC_PI_2 }
         } else {
             -FRAC_PI_2 + TAU * f32::from(seat % self.players) / f32::from(self.players)
         }
