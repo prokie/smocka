@@ -168,7 +168,7 @@ fn vary(rng: &mut StdRng, color: Color, by: f32) -> LinearRgba {
 
 /// Rolling hills right round the arena.
 fn add_hills(rng: &mut StdRng, model: &mut Model, count: usize, height: f32, color: Color) {
-    for place in around(rng, count, 72.0, 98.0) {
+    for place in around(rng, count, 88.0, 118.0) {
         let height = height * rng.random_range(0.6..=1.0);
         let width = rng.random_range(23.0..=33.0);
         let mut hill = Model::default();
@@ -222,31 +222,41 @@ fn hills(rng: &mut StdRng) -> Backdrop {
     let grass = Color::srgb(0.42, 0.66, 0.34);
     let mut backdrop = Backdrop::new(grass);
     let lit = &mut backdrop.lit;
-    add_hills(rng, lit, 13, 27.0, Color::srgb(0.36, 0.62, 0.34));
-    for place in around(rng, 34, 27.0, 62.0) {
+    add_hills(rng, lit, 15, 29.0, Color::srgb(0.36, 0.62, 0.34));
+    for place in around(rng, 44, 42.0, 78.0) {
         add_tree(rng, lit, place);
     }
     let cream = Color::srgb(0.98, 0.93, 0.82);
     for (place, main, band) in [
         (
-            Vec3::new(-34.0, 25.0, -44.0),
+            Vec3::new(-44.0, 26.0, -54.0),
             Color::srgb(0.90, 0.32, 0.28),
             cream,
         ),
         (
-            Vec3::new(52.0, 30.0, -24.0),
+            Vec3::new(62.0, 32.0, -32.0),
             cream,
             Color::srgb(0.95, 0.62, 0.18),
         ),
         (
-            Vec3::new(20.0, 22.0, 54.0),
+            Vec3::new(26.0, 24.0, 64.0),
             Color::srgb(0.28, 0.50, 0.82),
             cream,
         ),
         (
-            Vec3::new(-58.0, 33.0, 26.0),
+            Vec3::new(-68.0, 34.0, 34.0),
             Color::srgb(0.96, 0.74, 0.22),
             Color::srgb(0.72, 0.28, 0.42),
+        ),
+        (
+            Vec3::new(8.0, 38.0, -72.0),
+            Color::srgb(0.30, 0.72, 0.60),
+            cream,
+        ),
+        (
+            Vec3::new(56.0, 28.0, 48.0),
+            Color::srgb(0.84, 0.38, 0.68),
+            cream,
         ),
     ] {
         add_balloon(lit, place, main, band);
@@ -321,10 +331,10 @@ fn bay(rng: &mut StdRng) -> Backdrop {
     let mut backdrop = Backdrop::new(Color::srgb(0.30, 0.27, 0.46));
     let lit = &mut backdrop.lit;
     for (count, near, height, color) in [
-        (17, 104.0, 50.0, Color::srgb(0.38, 0.27, 0.50)),
-        (15, 74.0, 25.0, Color::srgb(0.27, 0.18, 0.36)),
+        (17, 118.0, 56.0, Color::srgb(0.38, 0.27, 0.50)),
+        (15, 86.0, 30.0, Color::srgb(0.27, 0.18, 0.36)),
     ] {
-        for place in around(rng, count, near, near + 14.0) {
+        for place in around(rng, count, near, near + 16.0) {
             let height = height * rng.random_range(0.6..=1.0);
             let width = height * rng.random_range(0.75..=1.05);
             let peak = Cone::new(width, height).mesh().resolution(7);
@@ -337,7 +347,7 @@ fn bay(rng: &mut StdRng) -> Backdrop {
         }
     }
     // Islands with pines on them.
-    for place in around(rng, 11, 40.0, 54.0) {
+    for place in around(rng, 13, 52.0, 68.0) {
         let size = rng.random_range(6.0..=9.0);
         let rock = Color::srgb(0.34, 0.25, 0.34);
         lit.add(blob(), rock, at(place, Vec3::new(size, size * 0.35, size)));
@@ -347,7 +357,7 @@ fn bay(rng: &mut StdRng) -> Backdrop {
             add_pine(rng, lit, place + aside + Vec3::Y * size * 0.2);
         }
     }
-    add_bridge(lit);
+    add_bridge(lit, &mut backdrop.shining);
     let (light, dark) = (Color::srgb(1.0, 0.74, 0.62), Color::srgb(0.72, 0.42, 0.56));
     add_clouds(rng, &mut backdrop.clouds, 15, 2.6, light, dark);
     backdrop
@@ -370,11 +380,11 @@ fn add_pine(rng: &mut StdRng, model: &mut Model, place: Vec3) {
 }
 
 /// A suspension bridge running along X, north of the arena.
-fn add_bridge(model: &mut Model) {
-    const TOWERS: [f32; 2] = [-50.0, 14.0];
-    const Z: f32 = -60.0;
+fn add_bridge(model: &mut Model, shining: &mut Model) {
+    const TOWERS: [f32; 2] = [-54.0, 18.0];
+    const Z: f32 = -76.0;
     const DECK: f32 = 10.0;
-    const TOP: f32 = 34.0;
+    const TOP: f32 = 36.0;
     const HALF_WIDTH: f32 = 2.2;
     /// How many straight pieces the cable is made of between two towers.
     const PIECES: i32 = 16;
@@ -386,6 +396,8 @@ fn add_bridge(model: &mut Model) {
         paint,
         Transform::from_xyz(between, DECK, Z),
     );
+    let lamp_glow = LinearRgba::rgb(3.2, 2.0, 0.9);
+    let beacon_glow = LinearRgba::rgb(3.8, 0.5, 0.4);
     for tower in TOWERS {
         for side in [-HALF_WIDTH, HALF_WIDTH] {
             let leg = Vec3::new(1.7, TOP - GROUND, 1.1);
@@ -394,14 +406,30 @@ fn add_bridge(model: &mut Model) {
                 paint,
                 Transform::from_xyz(tower, (TOP + GROUND) / 2.0, Z + side),
             );
+            shining.add(
+                blob(),
+                beacon_glow,
+                at(Vec3::new(tower, TOP + 0.7, Z + side), Vec3::splat(0.55)),
+            );
         }
-        for beam in [17.0, 25.0, TOP - 0.7] {
+        for beam in [17.0, 26.0, TOP - 0.7] {
             model.add(
                 Cuboid::new(1.2, 1.3, HALF_WIDTH * 2.0),
                 paint,
                 Transform::from_xyz(tower, beam, Z),
             );
         }
+    }
+    for i in -8..=8 {
+        let lx = between + i as f32 * 8.0;
+        shining.add(
+            blob(),
+            lamp_glow,
+            at(
+                Vec3::new(lx, DECK + 1.1, Z + HALF_WIDTH + 0.2),
+                Vec3::splat(0.35),
+            ),
+        );
     }
     // The cables hang lowest half way between the towers, and end half a span beyond them.
     let cable = |x: f32, side: f32| {
@@ -427,7 +455,7 @@ fn add_bridge(model: &mut Model) {
 /// A city at night, with its windows lit and stars above.
 fn city(rng: &mut StdRng) -> Backdrop {
     let mut backdrop = Backdrop::new(Color::srgb(0.10, 0.10, 0.18));
-    for (count, near, far, tallest) in [(17, 42.0, 58.0, 30.0), (24, 78.0, 112.0, 62.0)] {
+    for (count, near, far, tallest) in [(18, 56.0, 74.0, 34.0), (26, 90.0, 126.0, 68.0)] {
         for place in around(rng, count, near, far) {
             add_building(rng, &mut backdrop, place, tallest);
         }
@@ -524,12 +552,12 @@ fn desert(rng: &mut StdRng) -> Backdrop {
     let sand = Color::srgb(0.86, 0.70, 0.46);
     let mut backdrop = Backdrop::new(sand);
     let lit = &mut backdrop.lit;
-    add_hills(rng, lit, 12, 12.0, Color::srgb(0.84, 0.66, 0.43));
+    add_hills(rng, lit, 12, 14.0, Color::srgb(0.84, 0.66, 0.43));
     for (place, height) in [
-        (Vec3::new(-40.0, GROUND, -62.0), 41.0),
-        (Vec3::new(6.0, GROUND, -76.0), 32.0),
-        (Vec3::new(66.0, GROUND, 36.0), 38.0),
-        (Vec3::new(-30.0, GROUND, 74.0), 30.0),
+        (Vec3::new(-52.0, GROUND, -78.0), 48.0),
+        (Vec3::new(10.0, GROUND, -90.0), 38.0),
+        (Vec3::new(80.0, GROUND, 46.0), 44.0),
+        (Vec3::new(-42.0, GROUND, 88.0), 36.0),
     ] {
         // Four corners make a cone a pyramid.
         let pyramid = Cone::new(height * 0.98, height).mesh().resolution(4);
@@ -540,9 +568,9 @@ fn desert(rng: &mut StdRng) -> Backdrop {
                 .with_rotation(Quat::from_rotation_y(rng.random_range(0.2..=0.6))),
         );
     }
-    for place in around(rng, 7, 84.0, 104.0) {
-        let height = rng.random_range(17.0..=29.0);
-        let wide = rng.random_range(8.0..=13.0);
+    for place in around(rng, 8, 98.0, 120.0) {
+        let height = rng.random_range(19.0..=32.0);
+        let wide = rng.random_range(9.0..=14.0);
         let rock = vary(rng, Color::srgb(0.70, 0.40, 0.26), 0.1);
         for (up, width) in [(0.0, 1.35), (0.45, 1.0)] {
             let layer = Rounded::new(
@@ -557,7 +585,7 @@ fn desert(rng: &mut StdRng) -> Backdrop {
             );
         }
     }
-    for place in around(rng, 22, 26.0, 52.0) {
+    for place in around(rng, 22, 42.0, 68.0) {
         add_palm(rng, lit, place);
     }
     let (light, dark) = (Color::srgb(1.0, 0.95, 0.88), Color::srgb(0.90, 0.76, 0.66));

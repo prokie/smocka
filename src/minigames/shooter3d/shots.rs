@@ -720,7 +720,7 @@ mod tests {
     use crate::minigames::shooter3d::body::{
         body_center_from_feet, player_collider, player_collision_layers,
     };
-    use crate::minigames::shooter3d::config::{PAINT_BALL_RADIUS, PAINT_BALL_SPEED};
+    use crate::minigames::shooter3d::config::{ARENA_HALF_X, PAINT_BALL_RADIUS, PAINT_BALL_SPEED};
     use crate::network::NetworkPlugin;
     use crate::physics::PhysicsPlugin;
 
@@ -830,8 +830,8 @@ mod tests {
         assert!(vel.y < 0.0);
         assert!(ticks_left < 384);
 
-        // Shot aimed straight into the nearby east wall (x = 16) splats during catch-up.
-        let near_wall = Vec3::new(14.0, 1.5, -9.0);
+        // Shot aimed straight into the nearby east wall (x = ARENA_HALF_X) splats during catch-up.
+        let near_wall = Vec3::new(ARENA_HALF_X - 2.0, 1.5, -9.0);
         let splatted = catch_up_shot(&query, near_wall, velocity, Tick(100), Tick(132), dt);
         assert!(splatted.is_none(), "should stop at the east wall");
     }

@@ -13,6 +13,7 @@ use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
+use super::details::spawn_arena_details;
 use super::tiles::{Tile, Tiles, TilesPlugin, tiles_ready};
 use crate::camera::GameplayCamera;
 use crate::minigames::lighting::{fill_light, shadows, sunlight};
@@ -31,9 +32,9 @@ const TRIM_GLOW: f32 = 2.2;
 /// How dark sides are at the bottom, where less light would reach. 1 is as light as the top.
 const BASE_SHADE: f32 = 0.62;
 
-/// How much haze there is: this per metre away, squared. Across the whole arena (40 m) that hides
+/// How much haze there is: this per metre away, squared. Across the whole arena (60 m) that hides
 /// about an eighth, so it never helps anyone hide.
-const HAZE_DENSITY: f32 = 0.009;
+const HAZE_DENSITY: f32 = 0.0075;
 /// How bright the sky and the haze are, as a multiple of their colours: drawing them on the screen
 /// dulls them.
 pub(super) const SKY_BRIGHTNESS: f32 = 1.7;
@@ -46,8 +47,8 @@ const SKY_STACKS: u32 = 48;
 /// How bright the sun's disc is. Past 1 it's white in the middle and glows.
 const SUN_BRIGHTNESS: f32 = 8.0;
 /// Shadows reach right across the arena, and are sharpest this near the camera (metres).
-const SHADOW_DISTANCE: f32 = 45.0;
-const SHARP_SHADOW_DISTANCE: f32 = 9.0;
+const SHADOW_DISTANCE: f32 = 68.0;
+const SHARP_SHADOW_DISTANCE: f32 = 12.0;
 /// How brightly the light opposite the sun shines, in lux for each unit of the light in the shade.
 /// It gives what's in the shade its shape.
 const FILL: f32 = 1.5;
@@ -70,13 +71,13 @@ pub(super) struct ArenaLook {
     shade: Color,
     shade_brightness: f32,
     floor: Color,
-    wall: Color,
+    pub(super) wall: Color,
     cover: Color,
     stripes: Color,
     platform: Color,
     ramp: Color,
     /// The glowing lines along the tops of walls and platforms.
-    trim: Color,
+    pub(super) trim: Color,
 }
 
 /// A bright midday.
@@ -231,6 +232,7 @@ fn build_scenery(
             DespawnOnExit(PHASE),
         ));
     }
+    spawn_arena_details(&mut commands, &mut meshes, &mut materials, **arena, look);
 
     commands.spawn((
         sunlight(

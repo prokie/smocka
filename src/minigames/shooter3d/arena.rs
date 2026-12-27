@@ -310,173 +310,301 @@ const SHELL: [Block; 5] = [
 /// Spawn points round the outside, for arenas with their high ground in the middle: the corners,
 /// then half way along each wall.
 const OUTER_SPAWNS: [Vec3; 8] = [
-    Vec3::new(-14.0, 0.0, -10.0),
-    Vec3::new(14.0, 0.0, 10.0),
-    Vec3::new(14.0, 0.0, -10.0),
-    Vec3::new(-14.0, 0.0, 10.0),
-    Vec3::new(0.0, 0.0, -10.5),
-    Vec3::new(0.0, 0.0, 10.5),
-    Vec3::new(-14.5, 0.0, 0.0),
-    Vec3::new(14.5, 0.0, 0.0),
+    Vec3::new(-21.5, 0.0, -15.5),
+    Vec3::new(21.5, 0.0, 15.5),
+    Vec3::new(21.5, 0.0, -15.5),
+    Vec3::new(-21.5, 0.0, 15.5),
+    Vec3::new(0.0, 0.0, -16.5),
+    Vec3::new(0.0, 0.0, 16.5),
+    Vec3::new(-22.0, 0.0, 0.0),
+    Vec3::new(22.0, 0.0, 0.0),
 ];
 
-/// Two raised end platforms with walkable ramps, facing each other over five cover blocks.
+/// Two raised end forts with parapets and two side lookout balconies facing each other over a
+/// cover-filled courtyard.
 pub const COURTYARD: ArenaLayout = ArenaLayout {
     thumbnail: "minigames/shooter3d/courtyard_thumbnail.png",
     inner: &[
-        platform(-12.0, 0.0, 4.0, 8.0, 2.0),
-        platform(12.0, 0.0, 4.0, 8.0, 2.0),
+        // Raised west and east forts.
+        platform(-18.0, 0.0, 6.0, 12.0, 2.0),
+        platform(18.0, 0.0, 6.0, 12.0, 2.0),
+        // Chest-high fort parapets on the wings.
+        block(BlockKind::Cover, (-15.5, -4.5), (1.0, 3.0), (2.0, 3.0)),
+        block(BlockKind::Cover, (-15.5, 4.5), (1.0, 3.0), (2.0, 3.0)),
+        block(BlockKind::Cover, (15.5, -4.5), (1.0, 3.0), (2.0, 3.0)),
+        block(BlockKind::Cover, (15.5, 4.5), (1.0, 3.0), (2.0, 3.0)),
+        // North and south lookout balconies.
+        platform(0.0, -13.5, 10.0, 4.0, 1.6),
+        platform(0.0, 13.5, 10.0, 4.0, 1.6),
         // Central sightline breaker.
         cover(0.0, 0.0, 3.0, 5.0, 2.2),
-        // Four quadrant cover blocks.
-        cover(-5.5, -7.5, 3.0, 2.0, 1.8),
-        cover(5.5, -7.5, 3.0, 2.0, 1.8),
-        cover(-5.5, 7.5, 3.0, 2.0, 1.8),
-        cover(5.5, 7.5, 3.0, 2.0, 1.8),
+        // Four inner tactical bunkers.
+        cover(-6.5, -5.5, 3.0, 2.0, 1.8),
+        cover(6.5, -5.5, 3.0, 2.0, 1.8),
+        cover(-6.5, 5.5, 3.0, 2.0, 1.8),
+        cover(6.5, 5.5, 3.0, 2.0, 1.8),
+        // Four outer flank walls.
+        cover(-14.0, -10.5, 4.0, 1.5, 2.2),
+        cover(14.0, -10.5, 4.0, 1.5, 2.2),
+        cover(-14.0, 10.5, 4.0, 1.5, 2.2),
+        cover(14.0, 10.5, 4.0, 1.5, 2.2),
+        // Four low mid-flank crates.
+        cover(-12.0, -6.5, 2.0, 2.0, 1.2),
+        cover(12.0, -6.5, 2.0, 2.0, 1.2),
+        cover(-12.0, 6.5, 2.0, 2.0, 1.2),
+        cover(12.0, 6.5, 2.0, 2.0, 1.2),
     ],
     ramps: &[
-        // Up to the west platform.
+        // Up to the west and east forts.
         Ramp::new(
-            Vec3::new(-10.0, 0.0, -2.0),
-            Vec3::new(-5.5, 2.0, 2.0),
+            Vec3::new(-15.0, 0.0, -2.0),
+            Vec3::new(-10.0, 2.0, 2.0),
             RampDirection::NegX,
         ),
-        // Up to the east platform.
         Ramp::new(
-            Vec3::new(5.5, 0.0, -2.0),
-            Vec3::new(10.0, 2.0, 2.0),
+            Vec3::new(10.0, 0.0, -2.0),
+            Vec3::new(15.0, 2.0, 2.0),
             RampDirection::PosX,
+        ),
+        // Up to the north and south lookout balconies.
+        Ramp::new(
+            Vec3::new(-9.0, 0.0, -15.0),
+            Vec3::new(-5.0, 1.6, -12.0),
+            RampDirection::PosX,
+        ),
+        Ramp::new(
+            Vec3::new(5.0, 0.0, 12.0),
+            Vec3::new(9.0, 1.6, 15.0),
+            RampDirection::NegX,
         ),
     ],
     spawns: &[
-        Vec3::new(-13.0, 0.0, -9.0),
-        Vec3::new(13.0, 0.0, 9.0),
-        Vec3::new(13.0, 0.0, -9.0),
-        Vec3::new(-13.0, 0.0, 9.0),
-        Vec3::new(0.0, 0.0, -9.5),
-        Vec3::new(0.0, 0.0, 9.5),
-        Vec3::new(-12.0, 2.0, 0.0),
-        Vec3::new(12.0, 2.0, 0.0),
+        Vec3::new(-20.5, 0.0, -14.5),
+        Vec3::new(20.5, 0.0, 14.5),
+        Vec3::new(20.5, 0.0, -14.5),
+        Vec3::new(-20.5, 0.0, 14.5),
+        Vec3::new(-5.5, 0.0, -16.5),
+        Vec3::new(5.5, 0.0, 16.5),
+        Vec3::new(-18.5, 2.0, 0.0),
+        Vec3::new(18.5, 2.0, 0.0),
     ],
-    // Either side of the middle, in view of both platforms.
-    weapon_pads: &[Vec3::new(0.0, 0.0, -4.5), Vec3::new(0.0, 0.0, 4.5)],
+    // Two midfield flanks and two high-ground balconies.
+    weapon_pads: &[
+        Vec3::new(0.0, 0.0, -5.5),
+        Vec3::new(0.0, 0.0, 5.5),
+        Vec3::new(0.0, 1.6, -13.5),
+        Vec3::new(0.0, 1.6, 13.5),
+    ],
 };
 
-/// A bridge across the middle, the only high ground, with two ways through under it.
+/// A three-arch viaduct across the middle with side overlooks and plenty of underpass cover.
 pub const BRIDGE: ArenaLayout = ArenaLayout {
     thumbnail: "minigames/shooter3d/bridge_thumbnail.png",
     inner: &[
-        // The deck, and the pillar holding it up.
-        block(BlockKind::Platform, (0.0, 0.0), (12.0, 3.0), (2.1, 2.4)),
-        cover(0.0, 0.0, 1.6, 3.0, 2.1),
-        // Low walls to hop over, either side of the bridge.
-        cover(0.0, -6.0, 5.0, 1.0, 1.2),
-        cover(0.0, 6.0, 5.0, 1.0, 1.2),
-        // Tall walls hiding the corners from the bridge.
-        cover(-9.5, -5.5, 4.0, 1.0, 2.2),
-        cover(9.5, -5.5, 4.0, 1.0, 2.2),
-        cover(-9.5, 5.5, 4.0, 1.0, 2.2),
-        cover(9.5, 5.5, 4.0, 1.0, 2.2),
-        // Tall walls breaking up the long lanes by the outer walls.
-        cover(-5.0, -9.0, 1.0, 3.0, 2.2),
-        cover(5.0, -9.0, 1.0, 3.0, 2.2),
-        cover(-5.0, 9.0, 1.0, 3.0, 2.2),
-        cover(5.0, 9.0, 1.0, 3.0, 2.2),
+        // The bridge deck and two support piers (forming three open arches underneath).
+        block(BlockKind::Platform, (0.0, 0.0), (18.0, 4.0), (2.1, 2.4)),
+        cover(-4.0, 0.0, 1.6, 4.0, 2.1),
+        cover(4.0, 0.0, 1.6, 4.0, 2.1),
+        // Low parapet curbs along the bridge wings.
+        block(BlockKind::Cover, (-6.5, -1.75), (3.0, 0.5), (2.4, 3.0)),
+        block(BlockKind::Cover, (6.5, -1.75), (3.0, 0.5), (2.4, 3.0)),
+        block(BlockKind::Cover, (-6.5, 1.75), (3.0, 0.5), (2.4, 3.0)),
+        block(BlockKind::Cover, (6.5, 1.75), (3.0, 0.5), (2.4, 3.0)),
+        // North and south side overlooks.
+        platform(0.0, -11.5, 8.0, 4.0, 1.6),
+        platform(0.0, 11.5, 8.0, 4.0, 1.6),
+        // Low hop-walls flanking the bridge underpass.
+        cover(0.0, -6.0, 6.0, 1.0, 1.2),
+        cover(0.0, 6.0, 6.0, 1.0, 1.2),
+        // Mid-field L-bunkers hiding the corners from the bridge.
+        cover(-13.5, -7.5, 5.0, 1.2, 2.2),
+        cover(13.5, -7.5, 5.0, 1.2, 2.2),
+        cover(-13.5, 7.5, 5.0, 1.2, 2.2),
+        cover(13.5, 7.5, 5.0, 1.2, 2.2),
+        cover(-16.0, -11.0, 1.2, 4.0, 2.2),
+        cover(16.0, -11.0, 1.2, 4.0, 2.2),
+        cover(-16.0, 11.0, 1.2, 4.0, 2.2),
+        cover(16.0, 11.0, 1.2, 4.0, 2.2),
+        // Outer lane dividers.
+        cover(-9.0, -14.5, 1.2, 4.0, 2.2),
+        cover(9.0, -14.5, 1.2, 4.0, 2.2),
+        cover(-9.0, 14.5, 1.2, 4.0, 2.2),
+        cover(9.0, 14.5, 1.2, 4.0, 2.2),
+        // Low crates near the bridge ends.
+        cover(-19.5, -5.0, 2.5, 2.5, 1.4),
+        cover(19.5, -5.0, 2.5, 2.5, 1.4),
+        cover(-19.5, 5.0, 2.5, 2.5, 1.4),
+        cover(19.5, 5.0, 2.5, 2.5, 1.4),
     ],
     ramps: &[
         Ramp::new(
-            Vec3::new(-12.0, 0.0, -1.5),
-            Vec3::new(-6.0, 2.4, 1.5),
+            Vec3::new(-16.0, 0.0, -2.0),
+            Vec3::new(-9.0, 2.4, 2.0),
             RampDirection::PosX,
         ),
         Ramp::new(
-            Vec3::new(6.0, 0.0, -1.5),
-            Vec3::new(12.0, 2.4, 1.5),
+            Vec3::new(9.0, 0.0, -2.0),
+            Vec3::new(16.0, 2.4, 2.0),
+            RampDirection::NegX,
+        ),
+        Ramp::new(
+            Vec3::new(-8.0, 0.0, -13.0),
+            Vec3::new(-4.0, 1.6, -10.0),
+            RampDirection::PosX,
+        ),
+        Ramp::new(
+            Vec3::new(4.0, 0.0, 10.0),
+            Vec3::new(8.0, 1.6, 13.0),
             RampDirection::NegX,
         ),
     ],
     spawns: &OUTER_SPAWNS,
-    // Half way across the bridge.
-    weapon_pads: &[Vec3::new(0.0, 2.4, 0.0)],
+    // Half way across the bridge and atop both side overlooks.
+    weapon_pads: &[
+        Vec3::new(0.0, 2.4, 0.0),
+        Vec3::new(0.0, 1.6, -11.5),
+        Vec3::new(0.0, 1.6, 11.5),
+    ],
 };
 
 /// How wide each of [`PILLARS`]' pillars is.
-const PILLAR: f32 = 1.6;
+const PILLAR: f32 = 1.8;
 
-/// A flat arena of staggered pillars as tall as the walls, so nobody has high ground for long: only
-/// the low stage in the middle.
+/// A grand hypostyle hall of staggered full-height pillars around a ramped central stage and two
+/// side alcoves.
 pub const PILLARS: ArenaLayout = ArenaLayout {
     thumbnail: "minigames/shooter3d/pillars_thumbnail.png",
     inner: &[
-        platform(0.0, 0.0, 4.0, 4.0, 1.2),
-        cover(-8.0, -8.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(0.0, -8.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(8.0, -8.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(-12.0, -4.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(-4.0, -4.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(4.0, -4.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(12.0, -4.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(-8.0, 0.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(8.0, 0.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(-12.0, 4.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(-4.0, 4.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(4.0, 4.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(12.0, 4.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(-8.0, 8.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(0.0, 8.0, PILLAR, PILLAR, WALL_HEIGHT),
-        cover(8.0, 8.0, PILLAR, PILLAR, WALL_HEIGHT),
-    ],
-    ramps: &[],
-    spawns: &OUTER_SPAWNS,
-    // On the stage.
-    weapon_pads: &[Vec3::new(0.0, 1.2, 0.0)],
-};
-
-/// A hill of two steps in the middle: each can be jumped onto from the one below, or walked up by
-/// its ramps.
-pub const PYRAMID: ArenaLayout = ArenaLayout {
-    thumbnail: "minigames/shooter3d/pyramid_thumbnail.png",
-    inner: &[
-        platform(0.0, 0.0, 14.0, 10.0, 1.2),
-        block(BlockKind::Platform, (0.0, 0.0), (6.0, 4.0), (1.2, 2.4)),
-        // Shelter on two corners of the lower step.
-        block(BlockKind::Cover, (-5.5, 3.5), (2.0, 1.0), (1.2, 2.4)),
-        block(BlockKind::Cover, (5.5, -3.5), (2.0, 1.0), (1.2, 2.4)),
-        // Shelter on the floor: the corners and the lanes along the sides.
-        cover(-11.0, -7.0, 2.5, 2.5, 1.9),
-        cover(11.0, -7.0, 2.5, 2.5, 1.9),
-        cover(-11.0, 7.0, 2.5, 2.5, 1.9),
-        cover(11.0, 7.0, 2.5, 2.5, 1.9),
-        cover(-11.5, 0.0, 1.0, 4.0, 2.2),
-        cover(11.5, 0.0, 1.0, 4.0, 2.2),
+        platform(0.0, 0.0, 6.0, 6.0, 1.2),
+        platform(-14.0, 0.0, 4.0, 6.0, 1.2),
+        platform(14.0, 0.0, 4.0, 6.0, 1.2),
+        // North and south outer rows.
+        cover(-16.0, -12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(-8.0, -12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(0.0, -12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(8.0, -12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(16.0, -12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(-16.0, 12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(-8.0, 12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(0.0, 12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(8.0, 12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(16.0, 12.0, PILLAR, PILLAR, WALL_HEIGHT),
+        // Inner colonnade rows.
+        cover(-19.0, -6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(-10.0, -6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(-4.0, -6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(4.0, -6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(10.0, -6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(19.0, -6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(-19.0, 6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(-10.0, 6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(-4.0, 6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(4.0, 6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(10.0, 6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(19.0, 6.0, PILLAR, PILLAR, WALL_HEIGHT),
+        // Centre-axis pillars framing the approach.
+        cover(-9.0, 0.0, PILLAR, PILLAR, WALL_HEIGHT),
+        cover(9.0, 0.0, PILLAR, PILLAR, WALL_HEIGHT),
+        // Waist-high cover plinths between outer pillars.
+        cover(-12.0, -12.0, 3.0, 1.0, 1.2),
+        cover(12.0, -12.0, 3.0, 1.0, 1.2),
+        cover(-12.0, 12.0, 3.0, 1.0, 1.2),
+        cover(12.0, 12.0, 3.0, 1.0, 1.2),
     ],
     ramps: &[
-        // From the floor onto the lower step.
         Ramp::new(
-            Vec3::new(-6.0, 0.0, -9.0),
-            Vec3::new(-3.0, 1.2, -5.0),
-            RampDirection::PosZ,
-        ),
-        Ramp::new(
-            Vec3::new(3.0, 0.0, 5.0),
-            Vec3::new(6.0, 1.2, 9.0),
-            RampDirection::NegZ,
-        ),
-        // From the lower step to the top.
-        Ramp::new(
-            Vec3::new(-6.0, 1.2, -1.0),
-            Vec3::new(-3.0, 2.4, 1.0),
+            Vec3::new(-5.5, 0.0, -1.5),
+            Vec3::new(-3.0, 1.2, 1.5),
             RampDirection::PosX,
         ),
         Ramp::new(
-            Vec3::new(3.0, 1.2, -1.0),
-            Vec3::new(6.0, 2.4, 1.0),
+            Vec3::new(3.0, 0.0, -1.5),
+            Vec3::new(5.5, 1.2, 1.5),
             RampDirection::NegX,
         ),
     ],
     spawns: &OUTER_SPAWNS,
-    // At the very top.
-    weapon_pads: &[Vec3::new(0.0, 2.4, 0.0)],
+    // On the central stage and both side alcoves.
+    weapon_pads: &[
+        Vec3::new(0.0, 1.2, 0.0),
+        Vec3::new(-14.0, 1.2, 0.0),
+        Vec3::new(14.0, 1.2, 0.0),
+    ],
+};
+
+/// A grand stepped ziggurat in the middle with six walkable ramps, summit cover and perimeter
+/// sanctuary walls.
+pub const PYRAMID: ArenaLayout = ArenaLayout {
+    thumbnail: "minigames/shooter3d/pyramid_thumbnail.png",
+    inner: &[
+        // Lower and upper ziggurat tiers.
+        platform(0.0, 0.0, 20.0, 14.0, 1.2),
+        block(BlockKind::Platform, (0.0, 0.0), (10.0, 6.0), (1.2, 2.4)),
+        // Shelter on the four corners of the lower step.
+        block(BlockKind::Cover, (-8.0, -5.0), (2.4, 1.2), (1.2, 2.4)),
+        block(BlockKind::Cover, (8.0, -5.0), (2.4, 1.2), (1.2, 2.4)),
+        block(BlockKind::Cover, (-8.0, 5.0), (2.4, 1.2), (1.2, 2.4)),
+        block(BlockKind::Cover, (8.0, 5.0), (2.4, 1.2), (1.2, 2.4)),
+        // Low cover altars on the summit.
+        block(BlockKind::Cover, (0.0, -2.5), (3.0, 0.8), (2.4, 3.2)),
+        block(BlockKind::Cover, (0.0, 2.5), (3.0, 0.8), (2.4, 3.2)),
+        // Four corner obelisk bunkers.
+        cover(-16.5, -11.0, 3.2, 3.2, 2.2),
+        cover(16.5, -11.0, 3.2, 3.2, 2.2),
+        cover(-16.5, 11.0, 3.2, 3.2, 2.2),
+        cover(16.5, 11.0, 3.2, 3.2, 2.2),
+        // West and east flank walls.
+        cover(-17.5, -4.5, 1.2, 3.5, 2.2),
+        cover(-17.5, 4.5, 1.2, 3.5, 2.2),
+        cover(17.5, -4.5, 1.2, 3.5, 2.2),
+        cover(17.5, 4.5, 1.2, 3.5, 2.2),
+        // North and south sanctuary walls.
+        cover(5.5, -12.5, 5.0, 1.2, 2.0),
+        cover(-5.5, 12.5, 5.0, 1.2, 2.0),
+        cover(-10.0, -13.0, 3.0, 1.2, 1.5),
+        cover(10.0, 13.0, 3.0, 1.2, 1.5),
+    ],
+    ramps: &[
+        // From the floor onto the lower step (four sides).
+        Ramp::new(
+            Vec3::new(-4.5, 0.0, -11.0),
+            Vec3::new(-1.5, 1.2, -7.0),
+            RampDirection::PosZ,
+        ),
+        Ramp::new(
+            Vec3::new(1.5, 0.0, 7.0),
+            Vec3::new(4.5, 1.2, 11.0),
+            RampDirection::NegZ,
+        ),
+        Ramp::new(
+            Vec3::new(-14.0, 0.0, -1.5),
+            Vec3::new(-10.0, 1.2, 1.5),
+            RampDirection::PosX,
+        ),
+        Ramp::new(
+            Vec3::new(10.0, 0.0, -1.5),
+            Vec3::new(14.0, 1.2, 1.5),
+            RampDirection::NegX,
+        ),
+        // From the lower step to the summit.
+        Ramp::new(
+            Vec3::new(-9.0, 1.2, -1.5),
+            Vec3::new(-5.0, 2.4, 1.5),
+            RampDirection::PosX,
+        ),
+        Ramp::new(
+            Vec3::new(5.0, 1.2, -1.5),
+            Vec3::new(9.0, 2.4, 1.5),
+            RampDirection::NegX,
+        ),
+    ],
+    spawns: &OUTER_SPAWNS,
+    // At the summit and in both forecourts.
+    weapon_pads: &[
+        Vec3::new(0.0, 2.4, 0.0),
+        Vec3::new(-16.0, 0.0, 0.0),
+        Vec3::new(16.0, 0.0, 0.0),
+    ],
 };
 
 /// Avian3d collision layers separating static arena geometry from player capsules.

@@ -530,10 +530,10 @@ mod tests {
     #[test]
     fn walking_up_a_ramp_climbs_onto_the_raised_platform() {
         let mut app = arena_app();
-        // East ramp starts at x = 5.5, climbs to y = 2.0 at x = 10.0 (platform x in 10..14).
+        // East ramp starts at x = 10.0, climbs to y = 2.0 at x = 15.0 (platform x in 15..21).
         // Facing +X is yaw = -pi/2.
         let yaw = -FRAC_PI_2;
-        let start = body_center_from_feet(Vec3::new(4.5, 0.0, 0.0));
+        let start = body_center_from_feet(Vec3::new(9.0, 0.0, 0.0));
         let state = ShooterState {
             yaw,
             pitch: 0.0,
@@ -541,10 +541,10 @@ mod tests {
             life: 0,
         };
         let input = ShooterInput::from_actions(true, false, false, false, yaw, 0.0, false, false);
-        // 1.0 second at 7.5 m/s carries the player cleanly up the 4.5 m ramp onto the platform.
-        let (pos, _, end_state) = simulate(&mut app, start, Vec3::ZERO, state, input, 128);
+        // 1.1 seconds at 7.5 m/s carries the player cleanly up the 5.0 m ramp onto the platform.
+        let (pos, _, end_state) = simulate(&mut app, start, Vec3::ZERO, state, input, 140);
 
-        assert!(pos.x > 10.0, "reached east platform: x = {}", pos.x);
+        assert!(pos.x > 15.0, "reached east platform: x = {}", pos.x);
         let expected_y = 2.0 + PLAYER_HEIGHT * 0.5;
         assert!(
             (pos.y - expected_y).abs() < 0.08,
@@ -571,15 +571,15 @@ mod tests {
     #[test]
     fn the_bridge_can_be_walked_over_and_under() {
         let mut app = app_with(&BRIDGE);
-        // Facing +X, up the west ramp and out onto the deck: 1.6 s at 7.5 m/s is 12 m.
-        let over = walk(&mut app, Vec3::new(-13.0, 0.0, 0.0), -FRAC_PI_2, false, 205);
-        assert!(over.x > -4.0, "reached the deck: {over}");
+        // Facing +X, up the west ramp (-16..-9) and out onto the deck (-9..9).
+        let over = walk(&mut app, Vec3::new(-17.0, 0.0, 0.0), -FRAC_PI_2, false, 220);
+        assert!(over.x > -7.0, "reached the deck: {over}");
         assert!((over.y - 2.4).abs() < 0.08, "on top of the deck: {over}");
 
-        // Facing -Z, through the gap between the pillar and the ramp, then jumping under the deck,
-        // which only bumps a head.
+        // Facing -Z, through the centre arch between the two piers (x = ±4.0), then jumping under
+        // the deck, which only bumps a head.
         for (from, jump) in [(4.0, false), (1.0, true)] {
-            let under = walk(&mut app, Vec3::new(-3.0, 0.0, from), 0.0, jump, 128);
+            let under = walk(&mut app, Vec3::new(0.0, 0.0, from), 0.0, jump, 128);
             assert!(under.z < -2.0, "came out the other side: {under}");
             assert!(under.y < 1.5, "never went through the deck: {under}");
         }
@@ -588,18 +588,18 @@ mod tests {
     #[test]
     fn the_pyramids_ramps_lead_from_the_floor_to_the_top() {
         let mut app = app_with(&PYRAMID);
-        // Facing +Z up the north ramp, then +X up the west one.
-        let step = walk(&mut app, Vec3::new(-4.5, 0.0, -10.0), PI, false, 100);
+        // Facing +Z up the north ramp (z = -11..-7), then +X up the upper west ramp (x = -9..-5).
+        let step = walk(&mut app, Vec3::new(-3.0, 0.0, -12.0), PI, false, 110);
         assert!((step.y - 1.2).abs() < 0.08, "on the lower step: {step}");
-        let top = walk(&mut app, Vec3::new(-6.4, 1.2, 0.0), -FRAC_PI_2, false, 100);
+        let top = walk(&mut app, Vec3::new(-9.5, 1.2, 0.0), -FRAC_PI_2, false, 110);
         assert!((top.y - 2.4).abs() < 0.08, "on the top step: {top}");
     }
 
     #[test]
     fn landing_on_a_platform_stops_the_fall_and_mid_air_jump_is_ignored() {
         let mut app = arena_app();
-        // Drop from 2 m above the east platform (top at y = 2.0).
-        let start = body_center_from_feet(Vec3::new(12.0, 4.0, 0.0));
+        // Drop from 2 m above the east platform (top at y = 2.0, x in 15..21).
+        let start = body_center_from_feet(Vec3::new(18.0, 4.0, 0.0));
         let airborne = ShooterState {
             yaw: 0.0,
             pitch: 0.0,

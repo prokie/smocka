@@ -1352,9 +1352,9 @@ def draw_mimic_thumbnail() -> None:
 
 # 3D Shooter
 
-SHOOTER3D_HALF_X: Final[float] = 16.0  # minigames::shooter3d::config::ARENA_HALF_X
-SHOOTER3D_HALF_Z: Final[float] = 12.0  # ARENA_HALF_Z
-SHOOTER3D_WALL_HEIGHT: Final[float] = 4.0  # WALL_HEIGHT
+SHOOTER3D_HALF_X: Final[float] = 24.0  # minigames::shooter3d::config::ARENA_HALF_X
+SHOOTER3D_HALF_Z: Final[float] = 18.0  # ARENA_HALF_Z
+SHOOTER3D_WALL_HEIGHT: Final[float] = 5.2  # WALL_HEIGHT
 SHOOTER3D_PLAYER_RADIUS: Final[float] = 0.4  # PLAYER_RADIUS
 SHOOTER3D_PLAYER_HEIGHT: Final[float] = 1.8  # PLAYER_HEIGHT
 
@@ -1430,10 +1430,10 @@ class Shooter3dArena:
 
 # OUTER_SPAWNS, the first four.
 SHOOTER3D_OUTER_SPAWNS: Final[list[Vec3]] = [
-    (-14.0, 0.0, -10.0),
-    (14.0, 0.0, 10.0),
-    (14.0, 0.0, -10.0),
-    (-14.0, 0.0, 10.0),
+    (-21.5, 0.0, -15.5),
+    (21.5, 0.0, 15.5),
+    (21.5, 0.0, -15.5),
+    (-21.5, 0.0, 15.5),
 ]
 
 SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
@@ -1448,17 +1448,33 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
             ramp=(126, 188, 156, 255),
         ),
         solids=[
-            shooter3d_platform(-12.0, 0.0, 4.0, 8.0, 2.0),
-            shooter3d_platform(12.0, 0.0, 4.0, 8.0, 2.0),
+            shooter3d_platform(-18.0, 0.0, 6.0, 12.0, 2.0),
+            shooter3d_platform(18.0, 0.0, 6.0, 12.0, 2.0),
+            shooter3d_block("cover", -15.5, -4.5, 1.0, 3.0, 2.0, 3.0),
+            shooter3d_block("cover", -15.5, 4.5, 1.0, 3.0, 2.0, 3.0),
+            shooter3d_block("cover", 15.5, -4.5, 1.0, 3.0, 2.0, 3.0),
+            shooter3d_block("cover", 15.5, 4.5, 1.0, 3.0, 2.0, 3.0),
+            shooter3d_platform(0.0, -13.5, 10.0, 4.0, 1.6),
+            shooter3d_platform(0.0, 13.5, 10.0, 4.0, 1.6),
             shooter3d_cover(0.0, 0.0, 3.0, 5.0, 2.2),
-            shooter3d_cover(-5.5, -7.5, 3.0, 2.0, 1.8),
-            shooter3d_cover(5.5, -7.5, 3.0, 2.0, 1.8),
-            shooter3d_cover(-5.5, 7.5, 3.0, 2.0, 1.8),
-            shooter3d_cover(5.5, 7.5, 3.0, 2.0, 1.8),
-            Shooter3dSolid("NegX", (-10.0, 0.0, -2.0), (-5.5, 2.0, 2.0)),
-            Shooter3dSolid("PosX", (5.5, 0.0, -2.0), (10.0, 2.0, 2.0)),
+            shooter3d_cover(-6.5, -5.5, 3.0, 2.0, 1.8),
+            shooter3d_cover(6.5, -5.5, 3.0, 2.0, 1.8),
+            shooter3d_cover(-6.5, 5.5, 3.0, 2.0, 1.8),
+            shooter3d_cover(6.5, 5.5, 3.0, 2.0, 1.8),
+            shooter3d_cover(-14.0, -10.5, 4.0, 1.5, 2.2),
+            shooter3d_cover(14.0, -10.5, 4.0, 1.5, 2.2),
+            shooter3d_cover(-14.0, 10.5, 4.0, 1.5, 2.2),
+            shooter3d_cover(14.0, 10.5, 4.0, 1.5, 2.2),
+            shooter3d_cover(-12.0, -6.5, 2.0, 2.0, 1.2),
+            shooter3d_cover(12.0, -6.5, 2.0, 2.0, 1.2),
+            shooter3d_cover(-12.0, 6.5, 2.0, 2.0, 1.2),
+            shooter3d_cover(12.0, 6.5, 2.0, 2.0, 1.2),
+            Shooter3dSolid("NegX", (-15.0, 0.0, -2.0), (-10.0, 2.0, 2.0)),
+            Shooter3dSolid("PosX", (10.0, 0.0, -2.0), (15.0, 2.0, 2.0)),
+            Shooter3dSolid("PosX", (-9.0, 0.0, -15.0), (-5.0, 1.6, -12.0)),
+            Shooter3dSolid("NegX", (5.0, 0.0, 12.0), (9.0, 1.6, 15.0)),
         ],
-        spawns=[(-13.0, 0.0, -9.0), (13.0, 0.0, 9.0), (13.0, 0.0, -9.0), (-13.0, 0.0, 9.0)],
+        spawns=[(-20.5, 0.0, -14.5), (20.5, 0.0, 14.5), (20.5, 0.0, -14.5), (-20.5, 0.0, 14.5)],
     ),
     Shooter3dArena(
         name="bridge",
@@ -1471,20 +1487,37 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
             ramp=(142, 124, 166, 255),
         ),
         solids=[
-            shooter3d_block("platform", 0.0, 0.0, 12.0, 3.0, 2.1, 2.4),
-            shooter3d_cover(0.0, 0.0, 1.6, 3.0, 2.1),
-            shooter3d_cover(0.0, -6.0, 5.0, 1.0, 1.2),
-            shooter3d_cover(0.0, 6.0, 5.0, 1.0, 1.2),
-            shooter3d_cover(-9.5, -5.5, 4.0, 1.0, 2.2),
-            shooter3d_cover(9.5, -5.5, 4.0, 1.0, 2.2),
-            shooter3d_cover(-9.5, 5.5, 4.0, 1.0, 2.2),
-            shooter3d_cover(9.5, 5.5, 4.0, 1.0, 2.2),
-            shooter3d_cover(-5.0, -9.0, 1.0, 3.0, 2.2),
-            shooter3d_cover(5.0, -9.0, 1.0, 3.0, 2.2),
-            shooter3d_cover(-5.0, 9.0, 1.0, 3.0, 2.2),
-            shooter3d_cover(5.0, 9.0, 1.0, 3.0, 2.2),
-            Shooter3dSolid("PosX", (-12.0, 0.0, -1.5), (-6.0, 2.4, 1.5)),
-            Shooter3dSolid("NegX", (6.0, 0.0, -1.5), (12.0, 2.4, 1.5)),
+            shooter3d_block("platform", 0.0, 0.0, 18.0, 4.0, 2.1, 2.4),
+            shooter3d_cover(-4.0, 0.0, 1.6, 4.0, 2.1),
+            shooter3d_cover(4.0, 0.0, 1.6, 4.0, 2.1),
+            shooter3d_block("cover", -6.5, -1.75, 3.0, 0.5, 2.4, 3.0),
+            shooter3d_block("cover", 6.5, -1.75, 3.0, 0.5, 2.4, 3.0),
+            shooter3d_block("cover", -6.5, 1.75, 3.0, 0.5, 2.4, 3.0),
+            shooter3d_block("cover", 6.5, 1.75, 3.0, 0.5, 2.4, 3.0),
+            shooter3d_platform(0.0, -11.5, 8.0, 4.0, 1.6),
+            shooter3d_platform(0.0, 11.5, 8.0, 4.0, 1.6),
+            shooter3d_cover(0.0, -6.0, 6.0, 1.0, 1.2),
+            shooter3d_cover(0.0, 6.0, 6.0, 1.0, 1.2),
+            shooter3d_cover(-13.5, -7.5, 5.0, 1.2, 2.2),
+            shooter3d_cover(13.5, -7.5, 5.0, 1.2, 2.2),
+            shooter3d_cover(-13.5, 7.5, 5.0, 1.2, 2.2),
+            shooter3d_cover(13.5, 7.5, 5.0, 1.2, 2.2),
+            shooter3d_cover(-16.0, -11.0, 1.2, 4.0, 2.2),
+            shooter3d_cover(16.0, -11.0, 1.2, 4.0, 2.2),
+            shooter3d_cover(-16.0, 11.0, 1.2, 4.0, 2.2),
+            shooter3d_cover(16.0, 11.0, 1.2, 4.0, 2.2),
+            shooter3d_cover(-9.0, -14.5, 1.2, 4.0, 2.2),
+            shooter3d_cover(9.0, -14.5, 1.2, 4.0, 2.2),
+            shooter3d_cover(-9.0, 14.5, 1.2, 4.0, 2.2),
+            shooter3d_cover(9.0, 14.5, 1.2, 4.0, 2.2),
+            shooter3d_cover(-19.5, -5.0, 2.5, 2.5, 1.4),
+            shooter3d_cover(19.5, -5.0, 2.5, 2.5, 1.4),
+            shooter3d_cover(-19.5, 5.0, 2.5, 2.5, 1.4),
+            shooter3d_cover(19.5, 5.0, 2.5, 2.5, 1.4),
+            Shooter3dSolid("PosX", (-16.0, 0.0, -2.0), (-9.0, 2.4, 2.0)),
+            Shooter3dSolid("NegX", (9.0, 0.0, -2.0), (16.0, 2.4, 2.0)),
+            Shooter3dSolid("PosX", (-8.0, 0.0, -13.0), (-4.0, 1.6, -10.0)),
+            Shooter3dSolid("NegX", (4.0, 0.0, 10.0), (8.0, 1.6, 13.0)),
         ],
         spawns=SHOOTER3D_OUTER_SPAWNS,
     ),
@@ -1499,18 +1532,26 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
             ramp=(128, 116, 182, 255),
         ),
         solids=[
-            shooter3d_platform(0.0, 0.0, 4.0, 4.0, 1.2),
+            shooter3d_platform(0.0, 0.0, 6.0, 6.0, 1.2),
+            shooter3d_platform(-14.0, 0.0, 4.0, 6.0, 1.2),
+            shooter3d_platform(14.0, 0.0, 4.0, 6.0, 1.2),
             *(
-                shooter3d_cover(x, z, 1.6, 1.6, SHOOTER3D_WALL_HEIGHT)
+                shooter3d_cover(x, z, 1.8, 1.8, SHOOTER3D_WALL_HEIGHT)
                 for z, row in (
-                    (-8.0, (-8.0, 0.0, 8.0)),
-                    (-4.0, (-12.0, -4.0, 4.0, 12.0)),
-                    (0.0, (-8.0, 8.0)),
-                    (4.0, (-12.0, -4.0, 4.0, 12.0)),
-                    (8.0, (-8.0, 0.0, 8.0)),
+                    (-12.0, (-16.0, -8.0, 0.0, 8.0, 16.0)),
+                    (-6.0, (-19.0, -10.0, -4.0, 4.0, 10.0, 19.0)),
+                    (0.0, (-9.0, 9.0)),
+                    (6.0, (-19.0, -10.0, -4.0, 4.0, 10.0, 19.0)),
+                    (12.0, (-16.0, -8.0, 0.0, 8.0, 16.0)),
                 )
                 for x in row
             ),
+            shooter3d_cover(-12.0, -12.0, 3.0, 1.0, 1.2),
+            shooter3d_cover(12.0, -12.0, 3.0, 1.0, 1.2),
+            shooter3d_cover(-12.0, 12.0, 3.0, 1.0, 1.2),
+            shooter3d_cover(12.0, 12.0, 3.0, 1.0, 1.2),
+            Shooter3dSolid("PosX", (-5.5, 0.0, -1.5), (-3.0, 1.2, 1.5)),
+            Shooter3dSolid("NegX", (3.0, 0.0, -1.5), (5.5, 1.2, 1.5)),
         ],
         spawns=SHOOTER3D_OUTER_SPAWNS,
     ),
@@ -1525,20 +1566,32 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
             ramp=(228, 184, 124, 255),
         ),
         solids=[
-            shooter3d_platform(0.0, 0.0, 14.0, 10.0, 1.2),
-            shooter3d_block("platform", 0.0, 0.0, 6.0, 4.0, 1.2, 2.4),
-            shooter3d_block("cover", -5.5, 3.5, 2.0, 1.0, 1.2, 2.4),
-            shooter3d_block("cover", 5.5, -3.5, 2.0, 1.0, 1.2, 2.4),
-            shooter3d_cover(-11.0, -7.0, 2.5, 2.5, 1.9),
-            shooter3d_cover(11.0, -7.0, 2.5, 2.5, 1.9),
-            shooter3d_cover(-11.0, 7.0, 2.5, 2.5, 1.9),
-            shooter3d_cover(11.0, 7.0, 2.5, 2.5, 1.9),
-            shooter3d_cover(-11.5, 0.0, 1.0, 4.0, 2.2),
-            shooter3d_cover(11.5, 0.0, 1.0, 4.0, 2.2),
-            Shooter3dSolid("PosZ", (-6.0, 0.0, -9.0), (-3.0, 1.2, -5.0)),
-            Shooter3dSolid("NegZ", (3.0, 0.0, 5.0), (6.0, 1.2, 9.0)),
-            Shooter3dSolid("PosX", (-6.0, 1.2, -1.0), (-3.0, 2.4, 1.0)),
-            Shooter3dSolid("NegX", (3.0, 1.2, -1.0), (6.0, 2.4, 1.0)),
+            shooter3d_platform(0.0, 0.0, 20.0, 14.0, 1.2),
+            shooter3d_block("platform", 0.0, 0.0, 10.0, 6.0, 1.2, 2.4),
+            shooter3d_block("cover", -8.0, -5.0, 2.4, 1.2, 1.2, 2.4),
+            shooter3d_block("cover", 8.0, -5.0, 2.4, 1.2, 1.2, 2.4),
+            shooter3d_block("cover", -8.0, 5.0, 2.4, 1.2, 1.2, 2.4),
+            shooter3d_block("cover", 8.0, 5.0, 2.4, 1.2, 1.2, 2.4),
+            shooter3d_block("cover", 0.0, -2.5, 3.0, 0.8, 2.4, 3.2),
+            shooter3d_block("cover", 0.0, 2.5, 3.0, 0.8, 2.4, 3.2),
+            shooter3d_cover(-16.5, -11.0, 3.2, 3.2, 2.2),
+            shooter3d_cover(16.5, -11.0, 3.2, 3.2, 2.2),
+            shooter3d_cover(-16.5, 11.0, 3.2, 3.2, 2.2),
+            shooter3d_cover(16.5, 11.0, 3.2, 3.2, 2.2),
+            shooter3d_cover(-17.5, -4.5, 1.2, 3.5, 2.2),
+            shooter3d_cover(-17.5, 4.5, 1.2, 3.5, 2.2),
+            shooter3d_cover(17.5, -4.5, 1.2, 3.5, 2.2),
+            shooter3d_cover(17.5, 4.5, 1.2, 3.5, 2.2),
+            shooter3d_cover(5.5, -12.5, 5.0, 1.2, 2.0),
+            shooter3d_cover(-5.5, 12.5, 5.0, 1.2, 2.0),
+            shooter3d_cover(-10.0, -13.0, 3.0, 1.2, 1.5),
+            shooter3d_cover(10.0, 13.0, 3.0, 1.2, 1.5),
+            Shooter3dSolid("PosZ", (-4.5, 0.0, -11.0), (-1.5, 1.2, -7.0)),
+            Shooter3dSolid("NegZ", (1.5, 0.0, 7.0), (4.5, 1.2, 11.0)),
+            Shooter3dSolid("PosX", (-14.0, 0.0, -1.5), (-10.0, 1.2, 1.5)),
+            Shooter3dSolid("NegX", (10.0, 0.0, -1.5), (14.0, 1.2, 1.5)),
+            Shooter3dSolid("PosX", (-9.0, 1.2, -1.5), (-5.0, 2.4, 1.5)),
+            Shooter3dSolid("NegX", (5.0, 1.2, -1.5), (9.0, 2.4, 1.5)),
         ],
         spawns=SHOOTER3D_OUTER_SPAWNS,
     ),
@@ -1547,7 +1600,7 @@ SHOOTER3D_ARENAS: Final[list[Shooter3dArena]] = [
 SHOOTER3D_VISOR: Final[RGBA] = (36, 42, 54, 255)
 
 # Where the thumbnails are seen from, and the point in the middle of the picture (metres).
-SHOOTER3D_EYE: Final[Vec3] = (-13.0, 40.0, 42.0)
+SHOOTER3D_EYE: Final[Vec3] = (-19.5, 60.0, 63.0)
 SHOOTER3D_LOOK_AT: Final[Vec3] = (0.2, 0.0, 0.4)
 SHOOTER3D_ZOOM: Final[float] = 1010.0
 
@@ -1723,8 +1776,8 @@ def draw_shooter3d_thumbnails() -> None:
             canvas.polygon([shooter3d_project(point)[:2] for point in points], fill, OUTLINE, 1.8)
 
         flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, 0.0, hz), (-hx, 0.0, hz)], palette.floor)
-        lines = [((x, 0.0, -hz), (x, 0.0, hz)) for x in range(-12, 16, 4)]
-        lines += [((-hx, 0.0, z), (hx, 0.0, z)) for z in range(-8, 12, 4)]
+        lines = [((x, 0.0, -hz), (x, 0.0, hz)) for x in range(-int(hx) + 4, int(hx), 4)]
+        lines += [((-hx, 0.0, z), (hx, 0.0, z)) for z in range(-int(hz) + 4, int(hz), 4)]
         for start, end in lines:
             line = shaded(palette.floor, 0.9)
             canvas.line(*shooter3d_project(start)[:2], *shooter3d_project(end)[:2], line, 1.2)

@@ -9,6 +9,7 @@
 
 mod backdrop;
 mod characters;
+mod details;
 mod feel;
 mod gun;
 mod kill_feed;
@@ -77,7 +78,7 @@ const EYE_OFFSET_Y: f32 = EYE_HEIGHT - PLAYER_HEIGHT * 0.5;
 const NAME_TAG_HEIGHT: f32 = PLAYER_HEIGHT * 0.5 + 0.35;
 /// Where the camera waits until there's a player to see through: up in a corner, over every
 /// arena's walls and blocks.
-const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X, 9.0, -ARENA_HALF_Z);
+const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X, 13.0, -ARENA_HALF_Z);
 /// How long the HUD hit marker flashes after a confirmed hit (seconds).
 const HIT_MARKER_DURATION: f32 = 0.18;
 
@@ -1316,13 +1317,13 @@ mod tests {
             "central cover block must hide name tag"
         );
 
-        // Quadrant 1.8 m cover block sits at x in [-7.0, -4.0], z in [-8.5, -6.5].
-        let cam_near_quad = eye_position(body_center_from_feet(Vec3::new(-5.5, 0.0, -4.0)));
+        // Inner 1.8 m bunker sits at x in [-8.0, -5.0], z in [-6.5, -4.5].
+        let cam_near_quad = eye_position(body_center_from_feet(Vec3::new(-6.5, 0.0, -3.0)));
         assert!(
             !has_line_of_sight(
                 &query,
                 cam_near_quad,
-                body_center_from_feet(Vec3::new(-5.5, 0.0, -10.0))
+                body_center_from_feet(Vec3::new(-6.5, 0.0, -8.5))
             ),
             "1.8 m quadrant cover must hide name tag even though the tag floats above 1.8 m"
         );

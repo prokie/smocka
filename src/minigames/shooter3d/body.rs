@@ -699,15 +699,15 @@ mod tests {
         // With nobody alive, picks the first spawn.
         assert_eq!(pick_respawn_point(spawns, &[]), spawns[0]);
 
-        // Opponent standing at the NW corner (-13, 0, -9) -> opposite SE corner (13, 0, 9) wins.
-        let nw = body_center_from_feet(Vec3::new(-13.0, 0.0, -9.0));
-        assert_eq!(pick_respawn_point(spawns, &[nw]), Vec3::new(13.0, 0.0, 9.0));
+        // Opponent standing at the NW corner -> opposite SE corner wins.
+        let nw = body_center_from_feet(spawns[0]);
+        assert_eq!(pick_respawn_point(spawns, &[nw]), spawns[1]);
 
-        // Opponents at both NW (-13, 0, -9) and SE (13, 0, 9) -> NE or SW corner wins (distance > 18 m).
-        let se = body_center_from_feet(Vec3::new(13.0, 0.0, 9.0));
+        // Opponents at both NW and SE -> NE or SW corner wins.
+        let se = body_center_from_feet(spawns[1]);
         let picked = pick_respawn_point(spawns, &[nw, se]);
         assert!(
-            picked == Vec3::new(13.0, 0.0, -9.0) || picked == Vec3::new(-13.0, 0.0, 9.0),
+            picked == spawns[2] || picked == spawns[3],
             "expected NE or SW corner, got {picked}"
         );
     }
