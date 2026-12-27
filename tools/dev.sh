@@ -39,6 +39,8 @@ cargo build "$@"
 profile=debug
 [[ " $* " == *" --release "* ]] && profile=release
 game="$root/target/$profile/smocka"
+# Started directly, not through cargo, the game wouldn't find Bevy's and Rust's shared libraries.
+export LD_LIBRARY_PATH="$root/target/$profile:$(rustc --print target-libdir)${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # The game's `debug!` logs too; the graphics libraries only when something's wrong (see README).
 export RUST_LOG="${RUST_LOG:-info,smocka=debug,wgpu=error,naga=warn}"
