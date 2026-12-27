@@ -4,9 +4,12 @@
 # Set SMOCKA_PLAYERS=N (default 2, e.g. `SMOCKA_PLAYERS=8 tools/dev.sh`) to also spawn N-2
 # headless joiners (`P3`..`PN`) with no window or GPU rendering, for testing 3–8 player games on
 # one machine. Closing the joiner (or Ctrl+C) closes the host and every headless joiner.
+# Set SMOCKA_WINDOWS=1 (default 2) to only open the host's window and make every joiner headless
+# (`P2`..`PN`), e.g. `SMOCKA_WINDOWS=1 SMOCKA_PLAYERS=4 tools/dev.sh`. Closing the host (or Ctrl+C)
+# then closes every joiner.
 # Extra arguments go to `cargo build`, e.g. `tools/dev.sh --release`.
 # Shows the game's debug logs (set RUST_LOG to override), each line marked [host], [join], or
-# [p3].., and keeps each player's log in logs/<peer>.log.
+# [p2].., and keeps each player's log in logs/<peer>.log.
 # Only the host plays sound: the joiner is muted, so nothing is heard twice.
 # Set SMOCKA_LAG=good, average or poor to play as if over the internet: all peers get `--lag` (see
 # the README), e.g. `SMOCKA_LAG=average tools/dev.sh`.
@@ -18,6 +21,12 @@ cd "$root"
 players="${SMOCKA_PLAYERS:-2}"
 if ! [[ "$players" =~ ^[0-9]+$ ]] || (( players < 2 )); then
     echo "SMOCKA_PLAYERS must be an integer >= 2 (got: $players)" >&2
+    exit 2
+fi
+
+windows="${SMOCKA_WINDOWS:-2}"
+if [[ "$windows" != 1 && "$windows" != 2 ]]; then
+    echo "SMOCKA_WINDOWS must be 1 or 2 (got: $windows)" >&2
     exit 2
 fi
 
@@ -54,14 +63,20 @@ pids=()
 trap 'kill "${pids[@]}" 2>/dev/null || true' EXIT
 
 "$game" host --left --name=Host "${monitor[@]}" "${lag[@]}" > >(log_as host) 2>&1 &
-pids+=("$!")
+host=$!
+pids+=("$host")
 
 # Give the host a moment to start listening before joiners knock.
 sleep 1
 
-for ((i = 3; i <= players; i++)); do
+# The host is player 1, and the joiner's window (if there is one) is player 2.
+for ((i = windows + 1; i <= players; i++)); do
     "$game" join --headless --name="P$i" "${lag[@]}" > >(log_as "p$i") 2>&1 &
     pids+=("$!")
 done
 
-"$game" join --right --name=Joiner --mute "${monitor[@]}" "${lag[@]}" > >(log_as join) 2>&1
+if (( windows == 1 )); then
+    wait "$host"
+else
+    "$game" join --right --name=Joiner --mute "${monitor[@]}" "${lag[@]}" > >(log_as join) 2>&1
+fi

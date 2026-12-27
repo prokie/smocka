@@ -125,6 +125,11 @@ Debug logs from both clients appear inline with `[host]` / `[join]` prefixes (un
 set) and are saved in `logs/host.log` and `logs/join.log` until the next run. The joiner starts
 with `--mute` so audio plays once.
 
+Set `SMOCKA_PLAYERS=N` to add headless joiners (no window) up to `N` players in total, and
+`SMOCKA_WINDOWS=1` to make every joiner headless so only the host has a window, e.g.
+`SMOCKA_WINDOWS=1 SMOCKA_PLAYERS=4 tools/dev.sh`. Closing the host then closes the joiners. Headless
+players don't act on their own: they only move on when a timer runs out.
+
 ### Simulating internet lag
 
 Pass `--lag` (`good`, `average` [default], or `poor`), or run `SMOCKA_LAG=average tools/dev.sh` to
