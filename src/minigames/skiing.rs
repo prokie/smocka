@@ -35,6 +35,8 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Skiing);
 /// What the session and the menus need to know about skiing.
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Skiing",
+    summary: "Carve downhill through the forest ahead of an avalanche — first down wins.",
+    controls_hint: "A / D carve · W tuck · S brake · Space jump",
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/skiing/thumbnail.png",

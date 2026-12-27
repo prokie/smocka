@@ -34,6 +34,8 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Racing);
 /// starting grid's [`GRID_SLOTS`].
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Racing",
+    summary: "Drift around the track and finish all laps first.",
+    controls_hint: "W / S accelerate & brake · A / D steer",
     min_players: 2,
     max_players: GRID_SLOTS,
     // The default track's: see `thumbnail`.

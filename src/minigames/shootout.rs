@@ -38,6 +38,8 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Shootout);
 /// player per spawn point.
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Shootout",
+    summary: "Top-down arena firefight — dodge cover and be the last standing.",
+    controls_hint: "WASD move · Mouse aim · Left Click shoot",
     min_players: 2,
     max_players: SPAWNS.len(),
     // The default arena's: see `thumbnail`.

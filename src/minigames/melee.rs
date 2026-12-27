@@ -37,6 +37,8 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Melee);
 /// fighter per spawn point.
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Medieval Melee",
+    summary: "Third-person sword, axe, and shield combat — last fighter standing wins.",
+    controls_hint: "WASD move · Left Click attack · Right Click block · E pickup",
     min_players: 2,
     max_players: arena::CASTLE_YARD.spawns.len(),
     // The default arena's: see `thumbnail`.

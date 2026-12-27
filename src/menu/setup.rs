@@ -164,7 +164,21 @@ fn spawn_setup_screen_for(
     let root = commands
         .spawn((
             screen(SessionPhase::Setup(game)),
-            children![label(info.name, 48.0, Color::WHITE)],
+            children![
+                label(info.name, 48.0, Color::WHITE),
+                (
+                    Node {
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        row_gap: px(4),
+                        ..default()
+                    },
+                    children![
+                        label(info.summary, 18.0, Color::srgb(0.86, 0.88, 0.94)),
+                        label(info.controls_hint, 15.0, HINT_COLOR),
+                    ],
+                ),
+            ],
         ))
         .id();
 

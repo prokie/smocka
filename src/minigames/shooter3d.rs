@@ -38,6 +38,8 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Shooter3d);
 /// per spawn point.
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "3D Shooter",
+    summary: "First-person 3D paintball arena — first to the knockout goal wins.",
+    controls_hint: "WASD move · Space jump · Mouse aim & shoot",
     min_players: 2,
     max_players: arena::COURTYARD.spawns.len(),
     // The default arena's: see `thumbnail`.

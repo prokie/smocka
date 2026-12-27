@@ -83,6 +83,10 @@ pub enum Minigame {
 pub struct MinigameInfo {
     /// The name shown to players, for example on the lobby's start buttons.
     pub name: &'static str,
+    /// One-line objective shown in the lobby preview, setup screen, and next-round screen.
+    pub summary: &'static str,
+    /// Concise default controls summary shown on the setup and next-round screens.
+    pub controls_hint: &'static str,
     /// The fewest players it can be started with.
     pub min_players: usize,
     /// The most players who can play it at once. With more in the session, the rest watch, or
@@ -248,6 +252,18 @@ mod tests {
 
     use super::racing::TRACK_SETTING;
     use super::racing::track::TrackId;
+
+    #[test]
+    fn every_minigame_has_non_empty_summary_and_controls_hint() {
+        for game in super::Minigame::ALL {
+            let info = game.info();
+            assert!(!info.summary.trim().is_empty(), "{game:?} summary");
+            assert!(
+                !info.controls_hint.trim().is_empty(),
+                "{game:?} controls_hint"
+            );
+        }
+    }
     use super::settings::SettingValues;
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;

@@ -1,6 +1,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{InputFocus, InputFocusVisible};
+use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
@@ -11,10 +12,11 @@ use super::gamepad_nav::NavDir;
 use super::widgets::{
     BUTTON_COLOR, HINT_COLOR, ShownRows, column_scrollbar, fitted_button, icon_button,
     icon_button_node, label, primary_button, screen, scroll_fade, show_rows, small_button,
-    text_slot_width,
+    status_line, text_slot_width,
 };
 use super::{MenuButton, MenuOverlay};
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
+use crate::controls::InputDevice;
 use crate::minigames::Minigame;
 use crate::minigames::settings::PublishedSettings;
 use crate::network::{Hosting, RelayRoomStatus, SessionRoomCode};
@@ -37,6 +39,7 @@ impl Plugin for LobbyMenuPlugin {
                 update_player_list,
                 update_swatches,
                 update_lobby_hint,
+                update_lobby_preview,
                 update_room_code_bar,
                 dim_disabled_thumbnails,
                 update_thumbnails,
@@ -59,6 +62,14 @@ pub struct PlayerList;
 /// The line under the player list saying what happens next.
 #[derive(Component)]
 pub struct LobbyHint;
+
+/// Fixed-height preview line showing the hovered or focused minigame's objective.
+#[derive(Component)]
+pub struct LobbyPreview;
+
+/// Marks a lobby minigame tile face so hovering or focusing it updates [`LobbyPreview`].
+#[derive(Component, Debug, Clone, Copy)]
+struct TilePreview(Minigame);
 
 /// Row showing the relay room code (e.g. `Room code: K7QM`) and `[Copy]` button when online.
 #[derive(Component)]
@@ -373,6 +384,7 @@ pub(super) fn spawn_lobby_screen(
     commands.entity(columns).add_children(&[players, play]);
     commands
         .entity(root)
+        .with_child((LobbyPreview, status_line("", HINT_COLOR)))
         .with_child((LobbyHint, label("", 20.0, HINT_COLOR)));
 }
 
@@ -447,6 +459,15 @@ fn spawn_games(
     commands.entity(parent).add_child(frame);
 }
 
+/// Compact player-count badge shown on a lobby minigame tile (e.g. `"2P"` or `"2-8P"`).
+pub fn player_count_badge(min_players: usize, max_players: usize) -> String {
+    if min_players == max_players {
+        format!("{min_players}P")
+    } else {
+        format!("{min_players}-{max_players}P")
+    }
+}
+
 /// `game`'s tile in the lobby's grid (see [`spawn_games`]).
 fn spawn_tile(
     game: Minigame,
@@ -456,7 +477,10 @@ fn spawn_tile(
     commands: &mut Commands,
 ) -> Entity {
     let info = game.info();
+    let badge = player_count_badge(info.min_players, info.max_players);
     let look = (
+        TilePreview(game),
+        Hovered::default(),
         Node {
             width: px(TILE_WIDTH),
             height: px(TILE_HEIGHT),
@@ -486,6 +510,22 @@ fn spawn_tile(
                 },
             ));
             face.spawn((
+                Pickable::IGNORE,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(TILE_PADDING + 4.0),
+                    left: px(TILE_PADDING + 4.0),
+                    padding: UiRect::axes(px(6), px(2)),
+                    border_radius: BorderRadius::all(px(4)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.82)),
+                children![(
+                    Pickable::IGNORE,
+                    label(badge, 12.0, Color::srgb(0.90, 0.93, 0.98)),
+                )],
+            ));
+            face.spawn((
                 Node {
                     flex_grow: 1.0,
                     align_items: AlignItems::Center,
@@ -509,7 +549,6 @@ fn spawn_tile(
             game,
         },
         Button,
-        Hovered::default(),
         TabIndex(0),
         InteractionDisabled,
     ));
@@ -823,6 +862,56 @@ pub(super) fn update_room_code_bar(
                 text.0 = caption.to_string();
             }
         }
+    }
+}
+
+/// Text shown in [`LobbyPreview`] when `game` is hovered or focused in the lobby.
+pub fn lobby_preview_text(
+    game: Minigame,
+    player_count: usize,
+    hosting: bool,
+    device: InputDevice,
+) -> String {
+    let info = game.info();
+    let mut line = format!("{} — {}", info.name, info.summary);
+    if player_count < info.min_players {
+        line.push_str(&format!(" (needs {}+ players)", info.min_players));
+    } else if hosting && device == InputDevice::Gamepad && !info.settings.is_empty() {
+        line.push_str(" · Y: settings");
+    }
+    line
+}
+
+/// Keep [`LobbyPreview`] in sync with whichever minigame tile is hovered or focused.
+fn update_lobby_preview(
+    players: Query<&Player>,
+    hosting: Hosting,
+    device: Option<Res<InputDevice>>,
+    focus: Option<Res<InputFocus>>,
+    focus_visible: Option<Res<InputFocusVisible>>,
+    tiles: Query<(Entity, &TilePreview, &Hovered)>,
+    mut preview: Single<&mut Text, With<LobbyPreview>>,
+) {
+    let focused = focus_visible
+        .as_deref()
+        .is_some_and(|v| v.0)
+        .then(|| focus.as_deref().and_then(InputFocus::get))
+        .flatten();
+    let active_game = tiles
+        .iter()
+        .find(|(_, _, hovered)| hovered.get())
+        .or_else(|| focused.and_then(|f| tiles.iter().find(|(e, _, _)| *e == f)))
+        .map(|(_, TilePreview(game), _)| *game);
+    let shown = active_game.map_or_else(String::new, |game| {
+        lobby_preview_text(
+            game,
+            players.iter().len(),
+            hosting.is_hosting(),
+            device.as_deref().copied().unwrap_or_default(),
+        )
+    });
+    if preview.0 != shown {
+        preview.0 = shown;
     }
 }
 
@@ -1350,5 +1439,21 @@ mod tests {
             .run_system_once(move |nav: LobbyNav| nav.focused_tile_game(Some(racing_tile)))
             .unwrap();
         assert_eq!(y_game, Some(Minigame::Racing));
+    }
+
+    #[test]
+    fn player_count_badge_and_preview_text_format_cleanly() {
+        use super::{lobby_preview_text, player_count_badge};
+        use crate::controls::InputDevice;
+
+        assert_eq!(player_count_badge(2, 2), "2P");
+        assert_eq!(player_count_badge(2, 8), "2-8P");
+
+        let short = lobby_preview_text(Minigame::Racing, 1, true, InputDevice::KeyboardMouse);
+        assert!(short.contains("Racing — "), "{short}");
+        assert!(short.contains("needs 2+ players"), "{short}");
+
+        let pad = lobby_preview_text(Minigame::Racing, 2, true, InputDevice::Gamepad);
+        assert!(pad.contains("Y: settings"), "{pad}");
     }
 }

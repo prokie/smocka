@@ -29,6 +29,8 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Minigolf);
 /// What the session and the menus need to know about Adventure Minigolf.
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Adventure Minigolf",
+    summary: "Simultaneous 3D minigolf across handcrafted courses — fewest strokes wins.",
+    controls_hint: "Mouse aim · Hold Left Click to putt · Space overview",
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/minigolf/thumbnail.png",

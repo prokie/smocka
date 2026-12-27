@@ -31,6 +31,8 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::TwoPlayerPong);
 /// here, it's played as a [`Tournament`](crate::tournament::Tournament).
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Pong",
+    summary: "Classic 1v1 paddle duel — first to reach the goal limit wins.",
+    controls_hint: "W / S or Up / Down move paddle",
     min_players: 2,
     max_players: 2,
     thumbnail: "minigames/two_player_pong/thumbnail.png",

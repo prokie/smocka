@@ -6,6 +6,8 @@ use super::notices::NOTICE_BACKGROUND;
 use super::standings::StandingsList;
 use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows_with, skip_hint};
 use crate::config::party::{NEXT_ROUND_DURATION, WINNER_DURATION};
+use crate::minigames::Minigame;
+use crate::minigames::settings::{PublishedSettings, SettingValues};
 use crate::party::{
     BoardState, Party, PartyAward, board_party_winners, party_winners, winners_line,
 };
@@ -49,12 +51,77 @@ fn standings_list() -> impl Bundle {
     )
 }
 
+/// Preview card on [`SessionPhase::NextRound`] showing the upcoming minigame's thumbnail,
+/// summary, and controls hint once picked.
+#[derive(Component)]
+pub struct NextRoundPreview;
+
+#[derive(Component)]
+pub(super) struct NextRoundThumbnail(Option<(&'static str, Minigame)>);
+
+#[derive(Component)]
+pub(super) struct NextRoundSummary;
+
+#[derive(Component)]
+pub(super) struct NextRoundControls;
+
+pub(super) type NextRoundSummaryQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<NextRoundSummary>,
+        Without<NextRoundLine>,
+        Without<NextRoundControls>,
+    ),
+>;
+
+pub(super) type NextRoundControlsQuery<'w, 's> = Query<
+    'w,
+    's,
+    &'static mut Text,
+    (
+        With<NextRoundControls>,
+        Without<NextRoundLine>,
+        Without<NextRoundSummary>,
+    ),
+>;
+
+const NEXT_ROUND_THUMB_WIDTH: f32 = 240.0;
+
 pub(super) fn spawn_next_round_screen(mut commands: Commands) {
     commands.spawn((
         screen(SessionPhase::NextRound),
         children![
             (NextRoundLine::Round, label("", 48.0, Color::WHITE)),
             (NextRoundLine::NextUp, label("", 32.0, Color::WHITE)),
+            (
+                NextRoundPreview,
+                Node {
+                    display: Display::None,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(6),
+                    ..default()
+                },
+                children![
+                    (
+                        NextRoundThumbnail(None),
+                        ImageNode::default(),
+                        Node {
+                            width: px(NEXT_ROUND_THUMB_WIDTH),
+                            height: px(NEXT_ROUND_THUMB_WIDTH * 9.0 / 16.0),
+                            border_radius: BorderRadius::all(px(8)),
+                            ..default()
+                        },
+                    ),
+                    (
+                        NextRoundSummary,
+                        label("", 18.0, Color::srgb(0.86, 0.88, 0.94))
+                    ),
+                    (NextRoundControls, label("", 15.0, HINT_COLOR)),
+                ],
+            ),
             standings_list(),
             countdown(NEXT_ROUND_DURATION, "Starting in"),
             skip_hint(),
@@ -64,9 +131,16 @@ pub(super) fn spawn_next_round_screen(mut commands: Commands) {
 
 /// The [`Party`] arrives from the host, possibly after this screen appears, so it's filled in when
 /// it does.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_next_round_screen(
     party: Option<Single<&Party>>,
+    settings: Option<Single<&PublishedSettings>>,
+    assets: Option<Res<AssetServer>>,
     mut lines: Query<(&NextRoundLine, &mut Text)>,
+    mut preview: Query<&mut Node, With<NextRoundPreview>>,
+    mut thumb: Query<(&mut NextRoundThumbnail, &mut ImageNode)>,
+    mut summary: NextRoundSummaryQuery,
+    mut controls: NextRoundControlsQuery,
 ) {
     let Some(party) = party else {
         return;
@@ -75,6 +149,40 @@ pub(super) fn update_next_round_screen(
         let shown = next_round_line(*line, &party);
         if text.0 != shown {
             text.0 = shown;
+        }
+    }
+    let expected_display = if party.next.is_some() {
+        Display::Flex
+    } else {
+        Display::None
+    };
+    for mut node in &mut preview {
+        if node.display != expected_display {
+            node.display = expected_display;
+        }
+    }
+    if let Some(game) = party.next {
+        let info = game.info();
+        let default_settings = SettingValues::default();
+        let active_settings = settings.as_deref().map_or(&default_settings, |s| &s.0);
+        let thumb_path = game.thumbnail(active_settings);
+        if let Some(assets) = assets {
+            for (mut shown, mut image) in &mut thumb {
+                if shown.0 != Some((thumb_path, game)) {
+                    shown.0 = Some((thumb_path, game));
+                    image.image = assets.load(thumb_path);
+                }
+            }
+        }
+        for mut text in &mut summary {
+            if text.0 != info.summary {
+                text.0 = info.summary.into();
+            }
+        }
+        for mut text in &mut controls {
+            if text.0 != info.controls_hint {
+                text.0 = info.controls_hint.into();
+            }
         }
     }
 }
