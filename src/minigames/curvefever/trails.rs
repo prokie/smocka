@@ -520,13 +520,9 @@ fn check_collisions_and_record_trails(
             detail = Some(CrashDetail::Wall);
         } else if !a.ghost {
             let seg_from = if a.wrapped { a.pos } else { a.prev };
-            if let Some(hit) = trail_map.hits_trail_detail(
-                a.head.owner,
-                seg_from,
-                a.pos,
-                HEAD_RADIUS,
-                a.distance,
-            ) {
+            if let Some(hit) =
+                trail_map.hits_trail_detail(a.head.owner, seg_from, a.pos, HEAD_RADIUS, a.distance)
+            {
                 detail = Some(CrashDetail::Trail(hit));
             } else {
                 for (j, b) in snapshots.iter().enumerate() {

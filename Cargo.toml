@@ -90,11 +90,11 @@ cpal = "0.17.3"
 winit = { version = "0.30", default-features = false }
 log = { version = "0.4", features = [
     "max_level_debug",
-    "release_max_level_warn",
+    "release_max_level_info",
 ] }
 tracing = { version = "0.1", features = [
     "max_level_debug",
-    "release_max_level_warn",
+    "release_max_level_info",
 ] }
 
 

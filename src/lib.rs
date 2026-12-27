@@ -7,6 +7,7 @@ pub mod display;
 #[cfg(not(feature = "dev"))]
 pub mod embedded_assets;
 pub mod emotes;
+pub mod logging;
 pub mod menu;
 pub mod minigames;
 pub mod music;

@@ -247,7 +247,7 @@ impl SavedSettings {
 
 /// Where settings are saved: a `smocka` folder in the system's settings folder (for example
 /// `~/.config` on Linux, `%APPDATA%` on Windows).
-fn settings_dir() -> Option<PathBuf> {
+pub fn settings_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("smocka"))
 }
 

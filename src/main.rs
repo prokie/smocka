@@ -7,7 +7,6 @@ use std::time::Duration;
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::audio::Volume;
 use bevy::ecs::error::warn;
-use bevy::log::LogPlugin;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition};
 use smocka::config::network::{DEFAULT_RELAY_ADDR, HOST_ADDR, SERVER_ADDR};
@@ -18,7 +17,7 @@ use smocka::network::{
     RelayConfig, SimulatedLag, parse_join_target,
 };
 use smocka::profile::{LastAddress, LocalProfile, clean_name};
-use smocka::{SmockaPlugin, camera, display, minigames, music, sound, window_icon};
+use smocka::{SmockaPlugin, camera, display, logging, minigames, music, sound, window_icon};
 
 /// What to do at startup, from the command line.
 enum Launch {
@@ -121,7 +120,7 @@ fn main() {
             MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(Duration::from_secs_f64(
                 1.0 / 60.0,
             ))),
-            LogPlugin::default(),
+            logging::log_plugin(),
             bevy::input::InputPlugin,
             bevy::state::app::StatesPlugin,
             SmockaPlugin,
@@ -134,6 +133,7 @@ fn main() {
         smocka::embedded_assets::register_default_source(&mut app);
         app.add_plugins((
             DefaultPlugins
+                .set(logging::log_plugin())
                 // Smooth filtering for the 1080p art (see `config::display::ART_SCALE`).
                 .set(ImagePlugin::default_linear())
                 .set(WindowPlugin {
@@ -156,6 +156,11 @@ fn main() {
             window_icon::WindowIconPlugin,
             SmockaPlugin,
         ));
+    }
+
+    logging::install_panic_log_hook();
+    if let Some(log) = app.world().get_resource::<logging::ActiveLogFile>() {
+        info!("Logging to {}", log.0.display());
     }
 
     let relay_config = RelayConfig::from_endpoint(&relay_spec);
