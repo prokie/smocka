@@ -307,7 +307,7 @@ fn end_or_advance_round(
         .collect();
 
     if director.award_crash_points(&survivors) {
-        round.1.scores = director.scores.clone();
+        round.1.scores.clone_from(&director.scores);
     }
 
     if survivors.len() >= 2 {
@@ -334,7 +334,7 @@ fn end_or_advance_round(
 
     director.record_round_win(&survivors);
     director.rounds_finished += 1;
-    round.1.scores = director.scores.clone();
+    round.1.scores.clone_from(&director.scores);
 
     if round.1.total_rounds == 1 {
         director.over = true;
@@ -581,10 +581,8 @@ mod tests {
         let b = head(2, "Bo");
         let c = head(3, "Cy");
 
-        let single = single_round_placements(
-            std::slice::from_ref(&a),
-            &[(b.clone(), Tick(15)), (c.clone(), Tick(15))],
-        );
+        let single =
+            single_round_placements(std::slice::from_ref(&a), &[(b, Tick(15)), (c, Tick(15))]);
         assert_eq!(single[0].place, 1);
         assert_eq!(single[1].place, 2);
         assert_eq!(single[2].place, 2);

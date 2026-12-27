@@ -213,7 +213,6 @@ fn apply_team_color(
                     mat.depth_bias = tint.depth_bias;
                 }
                 match tint.finish {
-                    MaterialFinish::Default => {}
                     MaterialFinish::GlossyPaint if should_tint => {
                         mat.clearcoat = 0.75;
                         mat.clearcoat_perceptual_roughness = 0.14;
@@ -303,7 +302,7 @@ mod tests {
             .spawn((
                 Mesh3d::default(),
                 GltfMaterialName("Steel".into()),
-                MeshMaterial3d(steel_mat.clone()),
+                MeshMaterial3d(steel_mat),
             ))
             .id();
         world
@@ -406,7 +405,11 @@ mod tests {
                 let after = &rest[start + 1..];
                 if let Some(end) = after.find('"') {
                     let lit = &after[..end];
-                    if lit.ends_with(".glb") && lit != "minigames/melee/does_not_exist.glb" {
+                    if Path::new(lit)
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"))
+                        && lit != "minigames/melee/does_not_exist.glb"
+                    {
                         referenced.insert(lit.to_owned());
                     }
                     rest = &after[end + 1..];

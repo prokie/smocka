@@ -24,7 +24,9 @@ use crate::menu::MenuOverlay;
 use crate::minigames::bursts::{Bursts, Throw};
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{Impact, ShakyCamera};
-use crate::minigames::lighting::{Glow, arena_shadows, brighter, color_grading, fill_light, sunlight};
+use crate::minigames::lighting::{
+    Glow, arena_shadows, brighter, color_grading, fill_light, sunlight,
+};
 use crate::minigames::model::Model;
 use crate::minigames::surroundings::Surroundings;
 use crate::party::Party;
@@ -845,7 +847,7 @@ fn spawn_board_scene(
     let (solid_island, neon_island) = build_island_models(tree_glb.is_none(), rock_glb.is_none());
     commands.spawn((
         Mesh3d(meshes.add(solid_island.build())),
-        MeshMaterial3d(solid_material.clone()),
+        MeshMaterial3d(solid_material),
         Transform::default(),
         DespawnOnExit(SessionPhase::Board),
     ));

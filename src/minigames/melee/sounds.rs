@@ -91,6 +91,11 @@ fn on_pickup(
     mut commands: Commands,
 ) {
     if let Some(sounds) = sounds {
-        play_spatial_sound(&mut commands, &sounds.pickup, 0.45, trigger.event().0.position);
+        play_spatial_sound(
+            &mut commands,
+            &sounds.pickup,
+            0.45,
+            trigger.event().0.position,
+        );
     }
 }

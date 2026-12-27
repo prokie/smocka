@@ -26,7 +26,9 @@ use crate::config::network::TICK_RATE;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
-use crate::minigames::lighting::{Glow, arena_shadows, brighter, color_grading, fill_light, sunlight};
+use crate::minigames::lighting::{
+    Glow, arena_shadows, brighter, color_grading, fill_light, sunlight,
+};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::minigames::surroundings::Surroundings;
 use crate::players::{local_peer_id, player_color};

@@ -238,7 +238,7 @@ fn spawn_missing_knights(
                     shown_shield: gear.shield,
                     pace: 0.0,
                     block_blend: 0.0,
-                    fallback_mat: mat.clone(),
+                    fallback_mat: mat,
                 },
                 Transform::default(),
                 Visibility::default(),

@@ -672,7 +672,7 @@ fn spawn_scenery(
         } else if let Some(tire_mesh) = &tire_mesh {
             commands.spawn((
                 Mesh3d(tire_mesh.clone()),
-                MeshMaterial3d(mat.clone()),
+                MeshMaterial3d(mat),
                 Transform::from_xyz(base.x, 0.08, base.z),
                 DespawnOnExit(PHASE),
             ));

@@ -118,7 +118,7 @@ fn step_fire_ring(
     let progress = if zone.shrink.is_zero() {
         1.0
     } else {
-        (zone.elapsed - zone.delay).as_secs_f32() / zone.shrink.as_secs_f32()
+        zone.elapsed.saturating_sub(zone.delay).as_secs_f32() / zone.shrink.as_secs_f32()
     };
     **ring = FireRing::at_progress(progress);
     if !was_active {

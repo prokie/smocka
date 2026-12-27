@@ -437,7 +437,7 @@ fn update_power_and_hints(
                 None => "Waiting for next hole...".into(),
             };
         }
-        _ => {
+        BallPhase::Aiming { .. } => {
             frame_vis.set_if_neq(Visibility::Hidden);
             stroke_text.0 = String::new();
             hint_text.0 = String::new();

@@ -133,7 +133,8 @@ fn step_safe_zone(
     let progress = if state.shrink.is_zero() {
         1.0
     } else {
-        ((state.elapsed - state.delay).as_secs_f32() / state.shrink.as_secs_f32()).clamp(0.0, 1.0)
+        (state.elapsed.saturating_sub(state.delay).as_secs_f32() / state.shrink.as_secs_f32())
+            .clamp(0.0, 1.0)
     };
     let next = SafeZone::at_progress(progress);
     if !zone.active

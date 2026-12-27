@@ -536,13 +536,13 @@ mod tests {
             protocol,
             &AnnouncePayload {
                 game_port: 0,
-                ..payload.clone()
+                ..payload
             },
         );
         assert_eq!(decode_announce(&zero_port, protocol), None);
 
         // Wrong magic is rejected.
-        let mut bad_magic = encoded.clone();
+        let mut bad_magic = encoded;
         bad_magic[0] = b'X';
         assert_eq!(decode_announce(&bad_magic, protocol), None);
 

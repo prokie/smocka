@@ -580,7 +580,7 @@ mod tests {
         let hiss = noise(1.2, 0.4);
         let other_hiss = VoiceClip {
             samples: noise(1.3, 0.3).samples.into_iter().rev().collect(),
-            ..hiss.clone()
+            rate: hiss.rate,
         };
         let hum = tune(&[(200.0, 1.2)]);
         let hissed = score(&hiss, &other_hiss);

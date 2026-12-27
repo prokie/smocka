@@ -346,7 +346,7 @@ fn update_hud(
     };
     for mut text in &mut top_q {
         if text.0 != top_label {
-            text.0 = top_label.clone();
+            text.0.clone_from(&top_label);
         }
     }
 
@@ -386,7 +386,7 @@ fn update_hud(
         };
         for mut text in &mut status_q {
             if text.0 != status {
-                text.0 = status.clone();
+                text.0.clone_from(&status);
             }
         }
         let gear_str = match gear.shield {
@@ -400,7 +400,7 @@ fn update_hud(
         };
         for mut text in &mut gear_q {
             if text.0 != gear_str {
-                text.0 = gear_str.clone();
+                text.0.clone_from(&gear_str);
             }
         }
         let prompt = if own_alive {
@@ -412,7 +412,7 @@ fn update_hud(
         };
         for mut text in &mut prompt_q {
             if text.0 != prompt {
-                text.0 = prompt.clone();
+                text.0.clone_from(&prompt);
             }
         }
     }

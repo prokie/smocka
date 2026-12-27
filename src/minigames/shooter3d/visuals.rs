@@ -690,7 +690,6 @@ fn update_round_hud(
             let ranked = scoreboard.ranked();
             texts.leader.0 = match ranked.as_slice() {
                 [] => String::new(),
-                [first] => format!("Leader: {} {}", first.name, first.knockouts),
                 [first, second, ..] if first.knockouts == second.knockouts => {
                     format!("Tied: {}", first.knockouts)
                 }
@@ -887,7 +886,7 @@ fn update_scoreboard_overlay(
     if *last_rendered == rows && children.is_some_and(|c| !c.is_empty()) {
         return;
     }
-    *last_rendered = rows.clone();
+    (*last_rendered).clone_from(&rows);
     commands.entity(rows_entity).despawn_children();
     commands.entity(rows_entity).with_children(|list| {
         for (line, color) in rows {

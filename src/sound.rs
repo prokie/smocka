@@ -596,10 +596,7 @@ mod tests {
         let scale = playback.spatial_scale.expect("spatial scale is set");
         assert!((scale.0.x - super::SPATIAL_AUDIO_SCALE).abs() < 1e-6);
         assert!((playback.speed - 1.1).abs() < 1e-6);
-        assert_eq!(
-            world.get::<Transform>(entity).unwrap().translation,
-            pos
-        );
+        assert_eq!(world.get::<Transform>(entity).unwrap().translation, pos);
         assert_eq!(*world.get::<Sound>(entity).unwrap(), Sound::effect(0.5));
     }
 }

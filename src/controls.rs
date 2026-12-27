@@ -1426,10 +1426,7 @@ mod tests {
                     [Chess]\nup = []\n";
         let controls: Controls = toml::from_str(text).unwrap();
         assert_eq!(controls.get(THROTTLE), [K]);
-        let racing: Vec<Verb> = ControlAction::of(Minigame::Racing)
-            .map(|action| action.verb)
-            .collect();
-        assert!(!racing.contains(&Verb::Fire));
+        assert!(ControlAction::of(Minigame::Racing).all(|action| action.verb != Verb::Fire));
         let mut expected = Controls::default();
         *expected.get_mut(THROTTLE) = vec![K];
         assert_eq!(controls, expected);

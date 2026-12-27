@@ -1234,7 +1234,7 @@ fn advance_board(
             }
             begin_rolling_phase(board, &rules, timer);
         }
-        BoardPhase::Rolling => {
+        BoardPhase::Rolling | BoardPhase::CelebratingBattery => {
             board.phase = BoardPhase::Stepping;
             timer.set(rules.step_duration);
         }
@@ -1260,10 +1260,6 @@ fn advance_board(
             }
             board.phase = BoardPhase::Stepping;
             timer.set(Duration::ZERO);
-        }
-        BoardPhase::CelebratingBattery => {
-            board.phase = BoardPhase::Stepping;
-            timer.set(rules.step_duration);
         }
         BoardPhase::Resolving => {
             board.phase = BoardPhase::RoundComplete;

@@ -14,7 +14,9 @@ use super::visuals::{from_world, sync_car_transform, to_world};
 use crate::camera::gameplay_camera_3d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
-use crate::minigames::lighting::{Glow, OpenSky, SpeedBlur, color_grading, fill_light, shadows, sunlight};
+use crate::minigames::lighting::{
+    Glow, OpenSky, SpeedBlur, color_grading, fill_light, shadows, sunlight,
+};
 use crate::minigames::surroundings::Surroundings;
 
 /// How far ahead (in seconds of current velocity) the camera looks.

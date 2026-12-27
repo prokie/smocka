@@ -5,7 +5,9 @@
 use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
-use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass};
+use bevy::core_pipeline::prepass::{
+    DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass,
+};
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::{Atmosphere, CascadeShadowConfig, CascadeShadowConfigBuilder, SunDisk};
 use bevy::pbr::{
@@ -244,7 +246,9 @@ fn apply_atmosphere(
     if wanted && !open_sky_cameras.is_empty() {
         for (camera, has_atmo) in &open_sky_cameras {
             if !has_atmo {
-                commands.entity(camera).insert(AtmosphereSettings::default());
+                commands
+                    .entity(camera)
+                    .insert(AtmosphereSettings::default());
             }
         }
         if atmospheres.is_empty() {
@@ -499,11 +503,7 @@ mod tests {
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_none());
         assert!(app.world().get::<ContactShadows>(cam).is_none());
         assert!(app.world().get::<Smaa>(cam).is_none());
-        assert!(
-            app.world()
-                .get::<ContrastAdaptiveSharpening>(cam)
-                .is_none()
-        );
+        assert!(app.world().get::<ContrastAdaptiveSharpening>(cam).is_none());
         assert!(!casts_contact(&app, sun));
         assert!(!casts_contact(&app, fill));
 
@@ -521,11 +521,7 @@ mod tests {
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_some());
         assert!(app.world().get::<ContactShadows>(cam).is_some());
         assert!(app.world().get::<Smaa>(cam).is_some());
-        assert!(
-            app.world()
-                .get::<ContrastAdaptiveSharpening>(cam)
-                .is_some()
-        );
+        assert!(app.world().get::<ContrastAdaptiveSharpening>(cam).is_some());
         assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::Off);
         assert!(casts_contact(&app, sun));
         assert!(!casts_contact(&app, fill));
@@ -555,11 +551,7 @@ mod tests {
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_none());
         assert!(app.world().get::<ContactShadows>(cam).is_none());
         assert!(app.world().get::<Smaa>(cam).is_none());
-        assert!(
-            app.world()
-                .get::<ContrastAdaptiveSharpening>(cam)
-                .is_none()
-        );
+        assert!(app.world().get::<ContrastAdaptiveSharpening>(cam).is_none());
         assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::default());
         assert!(casts_shadow(&app, sun));
         assert!(!casts_contact(&app, sun));
