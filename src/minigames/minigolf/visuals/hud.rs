@@ -156,64 +156,74 @@ fn spawn_hud(mut commands: Commands) {
         DespawnOnExit(PHASE),
     ));
 
-    // Bottom-center: Power meter, stroke counter, and hints.
+    // Bottom-center: Power meter, stroke counter, and hints inside a dark translucent pill.
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(20),
+            bottom: px(16),
             width: percent(100),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(8),
+            justify_content: JustifyContent::Center,
             ..default()
         },
         Pickable::IGNORE,
         DespawnOnExit(PHASE),
-        children![
-            (
-                PowerBarFrame,
-                Node {
-                    width: px(POWER_BAR_WIDTH),
-                    height: px(POWER_BAR_HEIGHT),
-                    padding: UiRect::all(px(2)),
-                    border_radius: BorderRadius::all(px(6)),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.04, 0.06, 0.09, 0.85)),
-                Pickable::IGNORE,
-                children![(
-                    PowerBarFill,
+        children![(
+            Node {
+                padding: UiRect::axes(px(16), px(8)),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(6),
+                border_radius: BorderRadius::all(px(8)),
+                ..default()
+            },
+            BackgroundColor(PANEL_BG),
+            Pickable::IGNORE,
+            children![
+                (
+                    PowerBarFrame,
                     Node {
-                        width: percent(0),
-                        height: percent(100),
-                        border_radius: BorderRadius::all(px(4)),
+                        width: px(POWER_BAR_WIDTH),
+                        height: px(POWER_BAR_HEIGHT),
+                        padding: UiRect::all(px(2)),
+                        border_radius: BorderRadius::all(px(6)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.20, 0.92, 0.36)),
+                    BackgroundColor(Color::srgba(0.04, 0.06, 0.09, 0.85)),
                     Pickable::IGNORE,
-                )],
-            ),
-            (
-                StrokeText,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(18.0),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                Pickable::IGNORE,
-            ),
-            (
-                HintText,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(14.0),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.88, 0.92, 0.96, 0.85)),
-                Pickable::IGNORE,
-            ),
-        ],
+                    children![(
+                        PowerBarFill,
+                        Node {
+                            width: percent(0),
+                            height: percent(100),
+                            border_radius: BorderRadius::all(px(4)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.20, 0.92, 0.36)),
+                        Pickable::IGNORE,
+                    )],
+                ),
+                (
+                    StrokeText,
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(18.0),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                    Pickable::IGNORE,
+                ),
+                (
+                    HintText,
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgba(0.92, 0.95, 0.98, 0.95)),
+                    Pickable::IGNORE,
+                ),
+            ],
+        )],
     ));
 
     // Center banner for sink callouts & between-hole announcements.
@@ -236,6 +246,10 @@ fn spawn_hud(mut commands: Commands) {
                 ..default()
             },
             TextColor(Color::srgb(1.0, 0.92, 0.38)),
+            TextShadow {
+                offset: Vec2::splat(2.0),
+                color: Color::srgba(0.0, 0.0, 0.0, 0.65),
+            },
             Pickable::IGNORE,
         )],
     ));

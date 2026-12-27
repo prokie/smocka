@@ -6,14 +6,16 @@
 
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{AutoFocus, InputFocus};
+use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use super::MenuButton;
 use super::controls::ControlsScreen;
 use super::display::DisplayScreen;
 use super::minigame_settings::MinigameSettingsScreen;
+use super::notices::NOTICE_BACKGROUND;
 use super::sound::SoundScreen;
-use super::widgets::{HINT_COLOR, HiddenUnderSettings, label, wide_menu_button};
+use super::widgets::{HiddenUnderSettings, label, wide_menu_button};
 use crate::app_state::AppState;
 use crate::controls::InputDevice;
 use crate::network::{Hosting, is_host};
@@ -57,15 +59,24 @@ fn spawn_menu_hint(mut commands: Commands) {
     commands.spawn((
         DespawnOnExit(AppState::InSession),
         HiddenUnderSettings,
+        Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
             left: px(12),
             bottom: px(8),
+            padding: UiRect::axes(px(10), px(4)),
+            border_radius: BorderRadius::all(px(6)),
             ..default()
         },
+        BackgroundColor(NOTICE_BACKGROUND),
         children![(
             MenuHintText,
-            label(menu_hint_label(InputDevice::default()), 16.0, HINT_COLOR)
+            Pickable::IGNORE,
+            label(
+                menu_hint_label(InputDevice::default()),
+                16.0,
+                Color::srgb(0.88, 0.90, 0.95)
+            )
         )],
     ));
 }
