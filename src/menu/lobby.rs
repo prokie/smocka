@@ -1,3 +1,4 @@
+use bevy::ecs::system::SystemParam;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{InputFocus, InputFocusVisible};
 use bevy::picking::hover::Hovered;
@@ -6,12 +7,13 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, ScrollArea};
 use lightyear::prelude::*;
 
-use super::MenuButton;
+use super::gamepad_nav::NavDir;
 use super::widgets::{
     BUTTON_COLOR, HINT_COLOR, ShownRows, column_scrollbar, fitted_button, icon_button,
     icon_button_node, label, primary_button, screen, scroll_fade, show_rows, small_button,
     text_slot_width,
 };
+use super::{MenuButton, MenuOverlay};
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
 use crate::minigames::Minigame;
 use crate::minigames::settings::PublishedSettings;
@@ -112,6 +114,137 @@ const PICKER_NAME_FONT_SIZE: f32 = 20.0;
 const PICKER_VALUE_FONT_SIZE: f32 = 24.0;
 /// Minimum width reserved for a [`picker`]'s value slot, in pixels.
 const MIN_PICKER_VALUE_WIDTH: f32 = 40.0;
+
+/// Grid coordinates on each host minigame tile for 2D gamepad navigation.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct LobbyTileSlot {
+    pub row: usize,
+    pub col: usize,
+    pub game: Minigame,
+}
+
+/// 2D gamepad navigation for the lobby's minigame grid, plus `Y`-button settings shortcut.
+#[derive(SystemParam)]
+pub(super) struct LobbyNav<'w, 's> {
+    phase: Option<Res<'w, State<SessionPhase>>>,
+    overlays: Query<'w, 's, (), MenuOverlay>,
+    tiles: Query<'w, 's, (Entity, &'static LobbyTileSlot), Without<InteractionDisabled>>,
+    swatches: Query<'w, 's, (Entity, &'static ColorSwatch), Without<InteractionDisabled>>,
+    party_controls: Query<'w, 's, (Entity, &'static MenuButton), Without<InteractionDisabled>>,
+}
+
+impl LobbyNav<'_, '_> {
+    /// Whether the lobby is active and uncovered by any modal overlay.
+    pub(super) fn is_open(&self) -> bool {
+        self.phase
+            .as_deref()
+            .is_some_and(|phase| *phase.get() == SessionPhase::Lobby)
+            && self.overlays.is_empty()
+    }
+
+    /// Minigame of the focused lobby tile if it has configurable settings (for the `Y` shortcut).
+    pub(super) fn focused_tile_game(&self, focus: Option<Entity>) -> Option<Minigame> {
+        let (_, slot) = self.tiles.get(focus?).ok()?;
+        (!slot.game.info().settings.is_empty()).then_some(slot.game)
+    }
+
+    fn first_tile(&self) -> Option<Entity> {
+        self.tiles
+            .iter()
+            .min_by_key(|(_, slot)| (slot.row, slot.col))
+            .map(|(entity, _)| entity)
+    }
+
+    fn party_entry(&self) -> Option<Entity> {
+        let find = |target: MenuButton| {
+            self.party_controls
+                .iter()
+                .find(|(_, button)| **button == target)
+                .map(|(entity, _)| entity)
+        };
+        find(MenuButton::StartParty)
+            .or_else(|| find(MenuButton::ChangeRounds(-1)))
+            .or_else(|| find(MenuButton::ChangeRounds(1)))
+    }
+
+    fn last_swatch(&self) -> Option<Entity> {
+        self.swatches
+            .iter()
+            .max_by_key(|(_, swatch)| swatch.0)
+            .map(|(entity, _)| entity)
+    }
+
+    /// 2D directional step within the lobby grid and between adjacent lobby sections.
+    /// Returns `None` to fall back to default linear `TabNavigation`.
+    pub(super) fn step(&self, focus: Option<Entity>, dir: NavDir) -> Option<Entity> {
+        let focused = focus?;
+        if let Ok((_, slot)) = self.tiles.get(focused) {
+            return match dir {
+                NavDir::Right => self
+                    .tiles
+                    .iter()
+                    .filter(|(_, other)| other.row == slot.row && other.col > slot.col)
+                    .min_by_key(|(_, other)| other.col)
+                    .map(|(entity, _)| entity),
+                NavDir::Left => self
+                    .tiles
+                    .iter()
+                    .filter(|(_, other)| other.row == slot.row && other.col < slot.col)
+                    .max_by_key(|(_, other)| other.col)
+                    .map(|(entity, _)| entity)
+                    .or_else(|| self.last_swatch()),
+                NavDir::Down => {
+                    let target_row = self
+                        .tiles
+                        .iter()
+                        .filter(|(_, other)| other.row > slot.row)
+                        .map(|(_, other)| other.row)
+                        .min()?;
+                    self.tiles
+                        .iter()
+                        .filter(|(_, other)| other.row == target_row)
+                        .min_by_key(|(_, other)| (other.col.abs_diff(slot.col), other.col))
+                        .map(|(entity, _)| entity)
+                }
+                NavDir::Up => {
+                    if let Some(target_row) = self
+                        .tiles
+                        .iter()
+                        .filter(|(_, other)| other.row < slot.row)
+                        .map(|(_, other)| other.row)
+                        .max()
+                    {
+                        self.tiles
+                            .iter()
+                            .filter(|(_, other)| other.row == target_row)
+                            .min_by_key(|(_, other)| (other.col.abs_diff(slot.col), other.col))
+                            .map(|(entity, _)| entity)
+                    } else {
+                        self.party_entry()
+                    }
+                }
+            };
+        }
+
+        if dir == NavDir::Down
+            && let Ok((_, button)) = self.party_controls.get(focused)
+            && matches!(button, MenuButton::StartParty | MenuButton::ChangeRounds(_))
+        {
+            return self.first_tile();
+        }
+
+        if dir == NavDir::Right
+            && let Ok((_, swatch)) = self.swatches.get(focused)
+        {
+            let has_further = self.swatches.iter().any(|(_, other)| other.0 > swatch.0);
+            if !has_further {
+                return self.party_entry().or_else(|| self.first_tile());
+            }
+        }
+
+        None
+    }
+}
 
 /// The host's pick of how many rounds the next party has.
 #[derive(Component)]
@@ -284,8 +417,8 @@ fn spawn_games(
             ..default()
         })
         .id();
-    for game in Minigame::ALL {
-        let tile = spawn_tile(game, hosting, image, commands);
+    for (index, game) in Minigame::ALL.into_iter().enumerate() {
+        let tile = spawn_tile(game, index, hosting, image, commands);
         commands.entity(grid).add_child(tile);
     }
     let scroll = commands
@@ -317,6 +450,7 @@ fn spawn_games(
 /// `game`'s tile in the lobby's grid (see [`spawn_games`]).
 fn spawn_tile(
     game: Minigame,
+    index: usize,
     hosting: bool,
     image: &impl Fn(&'static str) -> Handle<Image>,
     commands: &mut Commands,
@@ -369,6 +503,11 @@ fn spawn_tile(
     // inside it, so clicking the gear is never also a click on the tile.
     commands.entity(face).insert((
         MenuButton::OpenSetup(game),
+        LobbyTileSlot {
+            row: index / GRID_COLUMNS,
+            col: index % GRID_COLUMNS,
+            game,
+        },
         Button,
         Hovered::default(),
         TabIndex(0),
@@ -383,15 +522,21 @@ fn spawn_tile(
         .add_child(face)
         .id();
     if !info.settings.is_empty() {
-        commands.entity(tile).with_child((
-            icon_button(MenuButton::MinigameSettings(game), image(GEAR_ICON)),
-            Node {
-                position_type: PositionType::Absolute,
-                top: px(TILE_PADDING + 4.0),
-                right: px(TILE_PADDING + 4.0),
-                ..icon_button_node()
-            },
-        ));
+        let gear = commands
+            .spawn((
+                icon_button(MenuButton::MinigameSettings(game), image(GEAR_ICON)),
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(TILE_PADDING + 4.0),
+                    right: px(TILE_PADDING + 4.0),
+                    ..icon_button_node()
+                },
+            ))
+            // Keep gear buttons out of linear Tab/gamepad order; gamepad users press Y on a tile
+            // and keyboard users can edit settings on the Setup screen or click the gear directly.
+            .remove::<TabIndex>()
+            .id();
+        commands.entity(tile).add_child(gear);
     }
     tile
 }
@@ -1140,5 +1285,70 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn lobby_nav_moves_in_2d_across_the_minigame_grid() {
+        use super::{ColorSwatch, LobbyNav, LobbyTileSlot};
+        use crate::menu::gamepad_nav::NavDir;
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.insert_resource(State::new(crate::session::SessionPhase::Lobby));
+        let swatch = world.spawn(ColorSwatch(0)).id();
+        let start_party = world.spawn(MenuButton::StartParty).id();
+        let root = world.spawn(Node::default()).id();
+        spawn_games(root, true, &|_| Handle::default(), &mut world.commands());
+        world.flush();
+        // Enable all tiles as when 2+ players are in the lobby.
+        let tile_entities: Vec<Entity> = world
+            .query_filtered::<Entity, With<LobbyTileSlot>>()
+            .iter(&world)
+            .collect();
+        for entity in &tile_entities {
+            world.entity_mut(*entity).remove::<InteractionDisabled>();
+        }
+
+        let tile_at = |world: &mut World, row: usize, col: usize| -> Entity {
+            world
+                .query::<(Entity, &LobbyTileSlot)>()
+                .iter(world)
+                .find(|(_, s)| s.row == row && s.col == col)
+                .map(|(e, _)| e)
+                .unwrap()
+        };
+        let step = |world: &mut World, from: Entity, dir: NavDir| -> Option<Entity> {
+            world
+                .run_system_once(move |nav: LobbyNav| nav.step(Some(from), dir))
+                .unwrap()
+        };
+
+        let t00 = tile_at(&mut world, 0, 0);
+        let t01 = tile_at(&mut world, 0, 1);
+        let t10 = tile_at(&mut world, 1, 0);
+        let t32 = tile_at(&mut world, 3, 2);
+        let t40 = tile_at(&mut world, 4, 0);
+
+        assert_eq!(step(&mut world, start_party, NavDir::Down), Some(t00));
+        assert_eq!(step(&mut world, t00, NavDir::Right), Some(t01));
+        assert_eq!(step(&mut world, t00, NavDir::Down), Some(t10));
+        assert_eq!(step(&mut world, t10, NavDir::Up), Some(t00));
+        assert_eq!(step(&mut world, t00, NavDir::Up), Some(start_party));
+        assert_eq!(step(&mut world, t00, NavDir::Left), Some(swatch));
+        assert_eq!(step(&mut world, swatch, NavDir::Right), Some(start_party));
+        // Partial bottom row (13th minigame at (4, 0)): Down from (3, 2) lands on (4, 0).
+        assert_eq!(step(&mut world, t32, NavDir::Down), Some(t40));
+
+        // Focused tile with settings reports its game for the Y shortcut.
+        let racing_tile = world
+            .query::<(Entity, &LobbyTileSlot)>()
+            .iter(&world)
+            .find(|(_, s)| s.game == Minigame::Racing)
+            .map(|(e, _)| e)
+            .unwrap();
+        let y_game = world
+            .run_system_once(move |nav: LobbyNav| nav.focused_tile_game(Some(racing_tile)))
+            .unwrap();
+        assert_eq!(y_game, Some(Minigame::Racing));
     }
 }

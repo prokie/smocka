@@ -13,6 +13,8 @@ use bevy::ui_widgets::{Activate, Button};
 
 use super::MenuOverlay;
 use super::controls::{ControlsNav, ControlsStep, Rebinding};
+use super::lobby::LobbyNav;
+use super::minigame_settings::OpenMinigameSettings;
 use crate::app_state::AppState;
 use crate::session::{ReturnToLobby, SessionPhase};
 
@@ -139,6 +141,7 @@ struct NavContext<'w, 's> {
     overlays: Query<'w, 's, (), MenuOverlay>,
     buttons: Query<'w, 's, (), (With<Button>, Without<InteractionDisabled>)>,
     controls: ControlsNav<'w, 's>,
+    lobby: LobbyNav<'w, 's>,
 }
 
 impl NavContext<'_, '_> {
@@ -168,6 +171,11 @@ fn navigate_menus_with_gamepad(
     if let Some(dir) = repeat.step(held_nav_dir(&gamepads), ctx.time.delta_secs()) {
         let step = if ctx.controls.is_open() {
             ctx.controls.step(focus.get(), dir)
+        } else if ctx.lobby.is_open() {
+            ctx.lobby
+                .step(focus.get(), dir)
+                .or_else(|| nav.navigate(&focus, dir.action()).ok())
+                .map(ControlsStep::Focus)
         } else {
             nav.navigate(&focus, dir.action())
                 .ok()
@@ -184,6 +192,15 @@ fn navigate_menus_with_gamepad(
             }
             None => {}
         }
+    }
+
+    if ctx.lobby.is_open()
+        && gamepads
+            .iter()
+            .any(|gamepad| gamepad.just_pressed(GamepadButton::North))
+        && let Some(game) = ctx.lobby.focused_tile_game(focus.get())
+    {
+        commands.queue(OpenMinigameSettings(game));
     }
 
     if gamepads
