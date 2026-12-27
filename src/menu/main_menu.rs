@@ -55,10 +55,10 @@ impl Plugin for MainMenuPlugin {
                     sync_lan_games_ui,
                     sync_update_ui,
                     follow_name_input,
+                    updater::poll_update_install,
                 )
                     .run_if(in_state(AppState::MainMenu)),
                 updater::poll_update_check,
-                updater::poll_update_install,
                 save_update_settings.run_if(
                     resource_changed::<UpdateSettings>
                         .and_then(not(resource_added::<UpdateSettings>)),

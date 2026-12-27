@@ -41,8 +41,14 @@ struct BurstMeshes {
     shard: Handle<Mesh>,
 }
 
+/// Marks everything `Bursts` shows. It despawns by itself within about a second, so how many there
+/// are goes up and down with what just happened in the game.
+#[derive(Component, Default)]
+pub struct BurstEffect;
+
 /// Something that changes size as it fades away.
 #[derive(Component)]
+#[require(BurstEffect)]
 struct Fading {
     age: f32,
     lasts: f32,
@@ -53,6 +59,7 @@ struct Fading {
 
 /// A bit that flies off and falls.
 #[derive(Component)]
+#[require(BurstEffect)]
 struct Shard {
     age: f32,
     lasts: f32,
@@ -62,6 +69,7 @@ struct Shard {
 
 /// A short-lived dynamic [`PointLight`] that fades quadratically and despawns.
 #[derive(Component)]
+#[require(BurstEffect)]
 struct FadingLight {
     age: f32,
     lasts: f32,
@@ -362,8 +370,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        Bursts, Fading, FadingLight, Shard, Throw, animate_fading, animate_fading_lights,
-        animate_shards, load_meshes,
+        BurstEffect, Bursts, Fading, FadingLight, Shard, Throw, animate_fading,
+        animate_fading_lights, animate_shards, load_meshes,
     };
     use crate::minigames::Minigame;
     use crate::minigames::effect_materials::EffectMaterials;
@@ -397,6 +405,7 @@ mod tests {
         assert_eq!(world.query::<&Fading>().iter(&world).count(), 15);
         assert_eq!(world.query::<&Shard>().iter(&world).count(), 12);
         assert_eq!(world.query::<&FadingLight>().iter(&world).count(), 1);
+        assert_eq!(world.query::<&BurstEffect>().iter(&world).count(), 28);
         assert_eq!(world.resource::<Assets<StandardMaterial>>().len(), 2);
 
         for _ in 0..6 {
@@ -410,5 +419,6 @@ mod tests {
         assert_eq!(world.query::<&Fading>().iter(&world).count(), 0);
         assert_eq!(world.query::<&Shard>().iter(&world).count(), 0);
         assert_eq!(world.query::<&FadingLight>().iter(&world).count(), 0);
+        assert_eq!(world.query::<&BurstEffect>().iter(&world).count(), 0);
     }
 }

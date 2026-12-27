@@ -1,13 +1,16 @@
 //! Checking GitHub Releases for newer versions of Smocka, downloading this platform's single-file
 //! executable, replacing the running binary in place, and restarting into the new build.
 //!
-//! All network and disk work runs on Bevy's [`IoTaskPool`] so the main menu never stalls. Headless
-//! tests never add [`MenuPlugin`](crate::menu::MenuPlugin), so they never contact GitHub.
+//! All network and disk work runs in the background so the main menu never stalls: the check on
+//! Bevy's [`IoTaskPool`], and the install on a thread of its own, because it can take many minutes
+//! and that pool may have only one thread, which loading assets needs too. Headless tests never add
+//! [`MenuPlugin`](crate::menu::MenuPlugin), so they never contact GitHub.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use bevy::prelude::*;
@@ -22,10 +25,17 @@ const GITHUB_REPO: &str = "prokie/smocka";
 const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/prokie/smocka/releases/latest";
 /// Timeout for the background "is there a newer release?" check.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
-/// Timeout for downloading a release binary once the player clicks Update.
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(120);
-/// Maximum release binary size accepted before aborting the download (200 MiB).
-const MAX_BINARY_BYTES: u64 = 200 * 1024 * 1024;
+/// Longest a release download may take in total once the player clicks Update. Generous, because a
+/// release is well over 100 MiB and slow connections need many minutes; [`STALL_TIMEOUT`] is what
+/// catches a dead connection.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// How long a release download may take to connect, or go without receiving anything, before it's
+/// given up on.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// Maximum release binary size accepted before aborting the download (1 GiB). Installed games keep
+/// the limit they shipped with, so leave plenty of room for releases to grow: one over the limit
+/// can't be installed by any older version.
+const MAX_BINARY_BYTES: u64 = 1024 * 1024 * 1024;
 /// Maximum JSON response size accepted from GitHub's releases API (2 MiB).
 const MAX_METADATA_BYTES: u64 = 2 * 1024 * 1024;
 /// Temporary filename next to the executable where the downloaded binary is staged before swap.
@@ -178,11 +188,12 @@ impl UpdateState {
 #[derive(Resource)]
 pub(crate) struct UpdateCheckTask(Task<Result<Option<ReleaseInfo>, String>>);
 
-/// Background task downloading, unpacking, and swapping the release files.
+/// Background thread downloading, unpacking, and swapping the release files.
 #[derive(Resource)]
-pub(crate) struct UpdateInstallTask {
+pub(crate) struct UpdateInstallThread {
     release: ReleaseInfo,
-    task: Task<Result<PathBuf, String>>,
+    /// `None` once its result has been taken.
+    thread: Option<JoinHandle<Result<PathBuf, String>>>,
 }
 
 /// Start a one-time background update check when entering the main menu, if enabled.
@@ -206,7 +217,7 @@ impl Command for CheckForUpdate {
 
     fn apply(self, world: &mut World) {
         if world.contains_resource::<UpdateCheckTask>()
-            || world.contains_resource::<UpdateInstallTask>()
+            || world.contains_resource::<UpdateInstallThread>()
         {
             return;
         }
@@ -229,7 +240,7 @@ impl Command for CheckForUpdate {
     }
 }
 
-/// Command: download and install the currently available release on [`IoTaskPool`].
+/// Command: download and install the currently available release on its own thread.
 #[derive(Debug, Clone, Copy)]
 pub struct StartUpdate;
 
@@ -237,7 +248,7 @@ impl Command for StartUpdate {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        if world.contains_resource::<UpdateInstallTask>() {
+        if world.contains_resource::<UpdateInstallThread>() {
             return;
         }
         let release = world
@@ -260,12 +271,24 @@ impl Command for StartUpdate {
             "Starting update from {VERSION} to {} ({})",
             release.tag, release.download_url
         );
-        if let Some(mut state) = world.get_resource_mut::<UpdateState>() {
-            *state = UpdateState::Installing(release.clone());
-        }
         let target = release.clone();
-        let task = IoTaskPool::get().spawn(async move { install_release(&target) });
-        world.insert_resource(UpdateInstallTask { release, task });
+        let thread = thread::Builder::new()
+            .name("update".into())
+            .spawn(move || install_release(&target));
+        let state = match thread {
+            Ok(thread) => {
+                world.insert_resource(UpdateInstallThread {
+                    release: release.clone(),
+                    thread: Some(thread),
+                });
+                UpdateState::Installing(release)
+            }
+            Err(error) => UpdateState::Failed {
+                release,
+                error: format!("couldn't start the download: {error}"),
+            },
+        };
+        world.insert_resource(state);
     }
 }
 
@@ -338,9 +361,10 @@ pub(crate) fn poll_update_check(
     }
 }
 
-/// Poll the background update install, then launch the updated binary and exit.
+/// Once the background update install finishes, launch the updated binary and exit. Only run this in
+/// the main menu, so an update that finishes during a game doesn't end it for everyone.
 pub(crate) fn poll_update_install(
-    install: Option<ResMut<UpdateInstallTask>>,
+    install: Option<ResMut<UpdateInstallThread>>,
     mut state: ResMut<UpdateState>,
     mut exit: MessageWriter<AppExit>,
     mut commands: Commands,
@@ -348,11 +372,14 @@ pub(crate) fn poll_update_install(
     let Some(mut install) = install else {
         return;
     };
-    let Some(result) = block_on(poll_once(&mut install.task)) else {
+    let Some(thread) = install.thread.take_if(|thread| thread.is_finished()) else {
         return;
     };
+    let result = thread
+        .join()
+        .unwrap_or_else(|_| Err("the update stopped unexpectedly".into()));
     let release = install.release.clone();
-    commands.remove_resource::<UpdateInstallTask>();
+    commands.remove_resource::<UpdateInstallThread>();
     match result {
         Ok(exe_path) => {
             info!(
@@ -457,6 +484,19 @@ fn http_agent(timeout: Duration) -> ureq::Agent {
         .into()
 }
 
+/// An agent for downloads that may take up to [`DOWNLOAD_TIMEOUT`] as long as data keeps coming:
+/// it gives up once nothing has for `stall`.
+fn download_agent(stall: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(DOWNLOAD_TIMEOUT))
+        // Reads don't include looking up the address and connecting.
+        .timeout_resolve(Some(stall))
+        .timeout_connect(Some(stall))
+        .timeout_per_read(Some(stall))
+        .build()
+        .into()
+}
+
 fn user_agent() -> String {
     format!("smocka/{VERSION}")
 }
@@ -484,7 +524,10 @@ fn download_binary(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("refusing non-HTTPS download URL".into());
     }
-    let agent = http_agent(DOWNLOAD_TIMEOUT);
+    fetch_binary(&download_agent(STALL_TIMEOUT), url)
+}
+
+fn fetch_binary(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
     agent
         .get(url)
         .header("User-Agent", &user_agent())
@@ -567,14 +610,20 @@ fn ensure_executable(_path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
     use std::path::PathBuf;
-    use std::time::Duration;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
+    use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
 
     use super::{
-        Platform, ReleaseInfo, STAGING_FILE_NAME, ToggleUpdateChecks, UpdateSettings, UpdateState,
-        Version, asset_name, http_agent, install_release_binary, parse_latest_release,
+        Platform, ReleaseInfo, STAGING_FILE_NAME, ToggleUpdateChecks, UpdateInstallThread,
+        UpdateSettings, UpdateState, Version, asset_name, download_agent, fetch_binary, http_agent,
+        install_release_binary, parse_latest_release, poll_update_install,
     };
 
     const LINUX: Platform = Platform {
@@ -731,6 +780,85 @@ mod tests {
     #[test]
     fn http_agent_initialises_tls_cleanly() {
         let _agent = http_agent(Duration::from_secs(5));
+    }
+
+    /// A local server that promises `promised` bytes to the first request, then sends `sent` of
+    /// them one at a time, `gap` apart, and holds the connection open for `hold`.
+    fn slow_server(promised: usize, sent: usize, gap: Duration, hold: Duration) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/smocka", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _request = stream.read(&mut [0; 4096]).unwrap();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {promised}\r\n\r\n"
+            )
+            .unwrap();
+            for _ in 0..sent {
+                thread::sleep(gap);
+                stream.write_all(b"x").unwrap();
+            }
+            thread::sleep(hold);
+        });
+        url
+    }
+
+    #[test]
+    fn a_slow_download_that_keeps_going_outlasts_the_stall_timeout() {
+        let stall = Duration::from_secs(1);
+        let url = slow_server(15, 15, Duration::from_millis(100), Duration::ZERO);
+        let started = Instant::now();
+        let binary = fetch_binary(&download_agent(stall), &url).unwrap();
+        assert_eq!(binary, b"x".repeat(15));
+        assert!(started.elapsed() > stall);
+    }
+
+    #[test]
+    fn a_stalled_download_is_given_up_on() {
+        let url = slow_server(15, 3, Duration::ZERO, Duration::from_secs(20));
+        let started = Instant::now();
+        assert!(fetch_binary(&download_agent(Duration::from_millis(300)), &url).is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn an_install_is_waited_for_without_blocking_and_can_be_retried_if_it_fails() {
+        let release = ReleaseInfo {
+            tag: "v0.3.0".into(),
+            version: Version::parse("0.3.0").unwrap(),
+            download_url: "https://example.com/smocka".into(),
+        };
+        let (finish, finished) = mpsc::channel();
+        let mut world = World::new();
+        world.init_resource::<Messages<AppExit>>();
+        world.insert_resource(UpdateState::Installing(release.clone()));
+        world.insert_resource(UpdateInstallThread {
+            release: release.clone(),
+            thread: Some(thread::spawn(move || finished.recv().unwrap())),
+        });
+
+        world.run_system_once(poll_update_install).unwrap();
+        assert_eq!(
+            *world.resource::<UpdateState>(),
+            UpdateState::Installing(release.clone())
+        );
+
+        finish.send(Err("download failed".into())).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while world.contains_resource::<UpdateInstallThread>() {
+            assert!(Instant::now() < deadline, "the install never finished");
+            thread::sleep(Duration::from_millis(1));
+            world.run_system_once(poll_update_install).unwrap();
+        }
+        assert_eq!(
+            *world.resource::<UpdateState>(),
+            UpdateState::Failed {
+                release,
+                error: "download failed".into()
+            }
+        );
+        assert!(world.resource::<Messages<AppExit>>().is_empty());
     }
 
     #[test]

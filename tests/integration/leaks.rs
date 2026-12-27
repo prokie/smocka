@@ -29,7 +29,7 @@ use smocka::minigames::shootout::round::ShootoutRules;
 use smocka::minigames::skiing::run::RunRules;
 use smocka::minigames::sumo::round::SumoRules;
 use smocka::minigames::two_player_pong::PongRules;
-use smocka::minigames::{EffectMaterials, Minigame, MinigameVisualsPlugin};
+use smocka::minigames::{BurstEffect, EffectMaterials, Minigame, MinigameVisualsPlugin};
 use smocka::party::{BoardRules, BoardVisualsPlugin, StartParty};
 use smocka::session::{ReturnToLobby, SessionPhase};
 
@@ -63,6 +63,8 @@ fn has_3d_visuals(game: Minigame) -> bool {
 #[derive(Debug, Clone, Copy)]
 struct LeakSnapshot {
     entities: u32,
+    /// How many of `entities` are [`BurstEffect`]s.
+    burst_effects: u32,
     meshes: usize,
     effect_materials: usize,
     uncached_materials: usize,
@@ -73,12 +75,24 @@ impl LeakSnapshot {
         let world = app.0.world();
         let effect_materials = world.resource::<EffectMaterials>().len();
         let total_materials = world.resource::<Assets<StandardMaterial>>().len();
+        // No query means none have been shown yet.
+        let burst_effects = world
+            .try_query_filtered::<(), With<BurstEffect>>()
+            .map_or(0, |mut effects| effects.iter(world).count());
         Self {
             entities: world.entities().count_spawned(),
+            burst_effects: burst_effects as u32,
             meshes: world.resource::<Assets<Mesh>>().len(),
             effect_materials,
             uncached_materials: total_materials.saturating_sub(effect_materials),
         }
+    }
+
+    /// Entities other than [`BurstEffect`]s, for comparing two moments in the same round: a single
+    /// burst is dozens of entities, so one that happens to be showing at the end looks like a leak.
+    /// That they go away by themselves is tested where they're made, in `minigames::bursts`.
+    fn lasting_entities(&self) -> u32 {
+        self.entities - self.burst_effects
     }
 }
 
@@ -200,7 +214,9 @@ fn assert_steady_growth(game: Minigame, role: &str, start: LeakSnapshot, end: Le
         .uncached_materials
         .saturating_sub(start.uncached_materials);
     let mesh_growth = end.meshes.saturating_sub(start.meshes);
-    let entity_growth = end.entities.saturating_sub(start.entities);
+    let entity_growth = end
+        .lasting_entities()
+        .saturating_sub(start.lasting_entities());
     let effect_growth = end.effect_materials.saturating_sub(start.effect_materials);
 
     assert!(
@@ -416,7 +432,9 @@ fn board_visuals_stay_steady_and_clean_up_across_rounds() {
             "Board ({role}): mesh growth (start={start:?}, end={end:?})"
         );
         assert!(
-            end.entities.saturating_sub(start.entities) <= MAX_STEADY_ENTITIES,
+            end.lasting_entities()
+                .saturating_sub(start.lasting_entities())
+                <= MAX_STEADY_ENTITIES,
             "Board ({role}): entity growth (start={start:?}, end={end:?})"
         );
     }

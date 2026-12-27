@@ -27,7 +27,7 @@ match_same_arms = "warn"
 
 [package]
 name = "smocka"
-version = "0.3.1"
+version = "0.3.2"
 edition.workspace = true
 license.workspace = true
 

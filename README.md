@@ -12,9 +12,10 @@ are built in, with nothing to unzip.
 
 - **Everyone needs the same version.** The main menu shows the version under the title and checks
   GitHub Releases in the background for a newer build. When one is available, an **Update to vX**
-  button downloads this system's build, replaces the executable in place, and restarts. Turn off
-  automatic checks with the **Update check** toggle in the bottom-right corner of the main menu. A
-  player on another version can't join: their join times out.
+  button downloads this system's build, replaces the executable in place, and restarts (if you
+  started playing meanwhile, once you're back in the main menu). Turn off automatic checks with the
+  **Update check** toggle in the bottom-right corner of the main menu. A player on another version
+  can't join: their join times out.
 - **First launch (unsigned builds):** on **Windows**, click *More info → Run anyway*. On **Linux**,
   mark the file executable (`chmod +x smocka-*`). On **macOS** (Apple Silicon), mark it executable
   and right-click → *Open*, or run `xattr -dr com.apple.quarantine smocka-*`.

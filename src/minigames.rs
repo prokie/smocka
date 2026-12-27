@@ -7,6 +7,7 @@ pub mod countdown;
 pub mod curvefever;
 pub mod dodge;
 mod effect_materials;
+pub use bursts::BurstEffect;
 pub use effect_materials::EffectMaterials;
 pub(crate) mod gltf_models;
 pub mod impact;
