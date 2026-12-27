@@ -6,9 +6,10 @@ use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, NormalPrepass};
-use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder};
+use bevy::light::atmosphere::ScatteringMedium;
+use bevy::light::{Atmosphere, CascadeShadowConfig, CascadeShadowConfigBuilder, SunDisk};
 use bevy::pbr::{
-    ContactShadows, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion,
+    AtmosphereSettings, ContactShadows, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion,
     ScreenSpaceReflections,
 };
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
@@ -57,6 +58,17 @@ struct Sun;
 #[derive(Component)]
 struct HighQualityApplied;
 
+/// Marker on an open-sky 3D [`GameplayCamera`] that should render a procedural [`Atmosphere`] when
+/// [`DisplaySettings::high_quality`] is enabled.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct OpenSky;
+
+#[derive(Component)]
+struct EarthAtmosphere;
+
+#[derive(Resource)]
+struct SharedEarthMedium(Handle<ScatteringMedium>);
+
 /// Applies [`DisplaySettings`] to every [`Glow`], all [`sunlight`], and 3D High Quality effects.
 pub struct LightingPlugin;
 
@@ -69,6 +81,7 @@ impl Plugin for LightingPlugin {
                 apply_glow,
                 apply_shadows,
                 apply_high_quality,
+                apply_atmosphere,
                 remake_materials,
             ),
         );
@@ -184,6 +197,58 @@ fn remake_materials(
     }
 }
 
+type OpenSkyCameras<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, Has<AtmosphereSettings>),
+    (With<GameplayCamera>, With<Camera3d>, With<OpenSky>),
+>;
+
+/// Attach procedural [`Atmosphere`] scattering to [`OpenSky`] 3D cameras while
+/// [`DisplaySettings::high_quality`] is enabled.
+fn apply_atmosphere(
+    display: Option<Res<DisplaySettings>>,
+    mediums: Option<ResMut<Assets<ScatteringMedium>>>,
+    shared: Option<Res<SharedEarthMedium>>,
+    open_sky_cameras: OpenSkyCameras,
+    any_atmo_cameras: Query<Entity, (With<GameplayCamera>, With<AtmosphereSettings>)>,
+    atmospheres: Query<Entity, With<EarthAtmosphere>>,
+    mut commands: Commands,
+) {
+    let wanted = display
+        .map(|display| *display)
+        .unwrap_or_default()
+        .high_quality;
+    if wanted && !open_sky_cameras.is_empty() {
+        for (camera, has_atmo) in &open_sky_cameras {
+            if !has_atmo {
+                commands.entity(camera).insert(AtmosphereSettings::default());
+            }
+        }
+        if atmospheres.is_empty() {
+            let medium = if let Some(shared) = shared {
+                Some(shared.0.clone())
+            } else if let Some(mut mediums) = mediums {
+                let handle = mediums.add(ScatteringMedium::earth(256, 256));
+                commands.insert_resource(SharedEarthMedium(handle.clone()));
+                Some(handle)
+            } else {
+                None
+            };
+            if let Some(medium) = medium {
+                commands.spawn((EarthAtmosphere, Atmosphere::earth(medium)));
+            }
+        }
+    } else {
+        for camera in &any_atmo_cameras {
+            commands.entity(camera).remove::<AtmosphereSettings>();
+        }
+        for atmosphere in &atmospheres {
+            commands.entity(atmosphere).despawn();
+        }
+    }
+}
+
 /// A minigame's main light, shining from `from` towards the middle. It casts `shadows`, unless
 /// [`DisplaySettings::shadows`] is off.
 pub fn sunlight(
@@ -199,6 +264,7 @@ pub fn sunlight(
             illuminance,
             ..default()
         },
+        SunDisk::EARTH,
         shadows,
         Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
     )
@@ -475,5 +541,55 @@ mod tests {
         assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::default());
         assert!(casts_shadow(&app, sun));
         assert!(!casts_contact(&app, sun));
+    }
+
+    #[test]
+    fn open_sky_cameras_get_atmosphere_only_in_high_quality() {
+        use bevy::light::atmosphere::ScatteringMedium;
+        use bevy::pbr::AtmosphereSettings;
+
+        use super::{EarthAtmosphere, OpenSky};
+        use crate::camera::GameplayCamera;
+
+        let mut app = App::new();
+        app.init_resource::<Assets<ScatteringMedium>>();
+        app.add_plugins(LightingPlugin);
+        let world = app.world_mut();
+        let sky_cam = world
+            .spawn((GameplayCamera, Camera3d::default(), OpenSky))
+            .id();
+        let plain_cam = world.spawn((GameplayCamera, Camera3d::default())).id();
+        let atmo_count = |app: &mut App| {
+            app.world_mut()
+                .query_filtered::<(), With<EarthAtmosphere>>()
+                .iter(app.world())
+                .count()
+        };
+
+        // Off by default.
+        app.update();
+        assert!(app.world().get::<AtmosphereSettings>(sky_cam).is_none());
+        assert!(app.world().get::<AtmosphereSettings>(plain_cam).is_none());
+        assert_eq!(atmo_count(&mut app), 0);
+
+        // Enabled in high quality for OpenSky cameras only.
+        app.insert_resource(DisplaySettings {
+            high_quality: true,
+            ..default()
+        });
+        app.update();
+        assert!(app.world().get::<AtmosphereSettings>(sky_cam).is_some());
+        assert!(app.world().get::<AtmosphereSettings>(plain_cam).is_none());
+        assert_eq!(atmo_count(&mut app), 1);
+
+        // Removed again when high quality is disabled.
+        app.insert_resource(DisplaySettings {
+            high_quality: false,
+            ..default()
+        });
+        app.update();
+        assert!(app.world().get::<AtmosphereSettings>(sky_cam).is_none());
+        assert!(app.world().get::<AtmosphereSettings>(plain_cam).is_none());
+        assert_eq!(atmo_count(&mut app), 0);
     }
 }

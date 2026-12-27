@@ -23,7 +23,7 @@ use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::display::DisplaySettings;
 use crate::menu::MenuOverlay;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
-use crate::minigames::lighting::{Glow, color_grading, fill_light, shadows, sunlight};
+use crate::minigames::lighting::{Glow, OpenSky, color_grading, fill_light, shadows, sunlight};
 use crate::minigames::model::Model;
 use crate::minigames::surroundings::Surroundings;
 use crate::players::local_peer_id;
@@ -99,6 +99,7 @@ fn spawn_camera_and_park(
         gameplay_camera_3d(PHASE),
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
+        OpenSky,
         color_grading(0.025, 1.08, 1.04),
         Projection::Perspective(PerspectiveProjection {
             fov: (fov as f32).to_radians(),

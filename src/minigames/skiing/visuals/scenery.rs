@@ -18,6 +18,7 @@ use rand::{RngExt, SeedableRng};
 use super::FollowSkiers;
 use super::props::{LoadingProps, PropAssets, Props, in_color, is_lamplight, load_props, pine_at};
 use crate::camera::GameplayCamera;
+use crate::display::DisplaySettings;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::lighting::{brighter, fill_light, shadows, sunlight};
 use crate::minigames::mipmaps::add_mipmaps;
@@ -118,6 +119,10 @@ struct Mountain;
 #[derive(Component)]
 struct Sky;
 
+/// Marker on the procedural sky dome mesh, hidden when high-quality [`Atmosphere`] draws the sky.
+#[derive(Component)]
+struct SkyDome;
+
 /// Draws the mountain, its light and its sky. Expects skiing's [`GameplayCamera`].
 pub(super) struct SceneryPlugin;
 
@@ -127,9 +132,13 @@ impl Plugin for SceneryPlugin {
         app.add_systems(OnExit(PHASE), forget_props);
         app.add_systems(
             Update,
-            build_mountain
-                .before(SurroundingsSystems)
-                .run_if(in_state(PHASE).and_then(not(any_with_component::<Mountain>))),
+            (
+                build_mountain
+                    .before(SurroundingsSystems)
+                    .run_if(not(any_with_component::<Mountain>)),
+                sync_sky_dome_visibility,
+            )
+                .run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
@@ -269,15 +278,42 @@ fn build_mountain(
         fog_enabled: false,
         ..default()
     });
-    for mesh in [sky_mesh(), peaks(&mut rng).build()] {
-        commands.spawn((
-            Sky,
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(sky.clone()),
-            Transform::default(),
-            NotShadowCaster,
-            DespawnOnExit(PHASE),
-        ));
+    commands.spawn((
+        Sky,
+        SkyDome,
+        Mesh3d(meshes.add(sky_mesh())),
+        MeshMaterial3d(sky.clone()),
+        Transform::default(),
+        NotShadowCaster,
+        DespawnOnExit(PHASE),
+    ));
+    commands.spawn((
+        Sky,
+        Mesh3d(meshes.add(peaks(&mut rng).build())),
+        MeshMaterial3d(sky),
+        Transform::default(),
+        NotShadowCaster,
+        DespawnOnExit(PHASE),
+    ));
+}
+
+fn sync_sky_dome_visibility(
+    display: Option<Res<DisplaySettings>>,
+    mut domes: Query<&mut Visibility, With<SkyDome>>,
+) {
+    let wanted = if display
+        .map(|display| *display)
+        .unwrap_or_default()
+        .high_quality
+    {
+        Visibility::Hidden
+    } else {
+        Visibility::Inherited
+    };
+    for mut visibility in &mut domes {
+        if *visibility != wanted {
+            *visibility = wanted;
+        }
     }
 }
 
