@@ -246,20 +246,41 @@ pub fn point_segment_distance_sq(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     p.distance_squared(a + ab * t)
 }
 
-fn cross_2d(a: Vec2, b: Vec2) -> f32 {
-    a.x * b.y - a.y * b.x
+fn cross_2d_f64(ax: f64, ay: f64, bx: f64, by: f64) -> f64 {
+    ax * by - ay * bx
 }
 
 fn segments_intersect(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> bool {
-    let ab = b - a;
-    let cd = d - c;
-    let denom = cross_2d(ab, cd);
-    if denom.abs() <= 1e-8 {
+    // Disjoint bounding boxes can never intersect; this also guards against floating-point noise
+    // on separated collinear segments (such as a curve travelling straight ahead of its own trail).
+    if a.x.max(b.x) < c.x.min(d.x)
+        || c.x.max(d.x) < a.x.min(b.x)
+        || a.y.max(b.y) < c.y.min(d.y)
+        || c.y.max(d.y) < a.y.min(b.y)
+    {
         return false;
     }
-    let ac = c - a;
-    let t = cross_2d(ac, cd) / denom;
-    let u = cross_2d(ac, ab) / denom;
+    let (abx, aby) = (
+        f64::from(b.x) - f64::from(a.x),
+        f64::from(b.y) - f64::from(a.y),
+    );
+    let (cdx, cdy) = (
+        f64::from(d.x) - f64::from(c.x),
+        f64::from(d.y) - f64::from(c.y),
+    );
+    let denom = cross_2d_f64(abx, aby, cdx, cdy);
+    let scale = (abx * abx + aby * aby).sqrt() * (cdx * cdx + cdy * cdy).sqrt();
+    // Nearly parallel segments are measured accurately by endpoint-to-segment distance rather
+    // than dividing near-zero rounding noise.
+    if scale <= 1e-12 || denom.abs() <= 1e-6 * scale {
+        return false;
+    }
+    let (acx, acy) = (
+        f64::from(c.x) - f64::from(a.x),
+        f64::from(c.y) - f64::from(a.y),
+    );
+    let t = cross_2d_f64(acx, acy, cdx, cdy) / denom;
+    let u = cross_2d_f64(acx, acy, abx, aby) / denom;
     (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u)
 }
 
@@ -863,7 +884,10 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{TrailMap, TrailSegment, point_segment_distance_sq, segment_segment_distance_sq};
-    use crate::minigames::curvefever::config::{HEAD_RADIUS, TRAIL_RADIUS};
+    use crate::config::network::TICK_RATE;
+    use crate::minigames::curvefever::config::{
+        BASE_SPEED, HEAD_RADIUS, TRAIL_RADIUS, TRAIL_SAMPLE_DIST,
+    };
 
     #[test]
     fn crossing_segments_have_zero_distance() {
@@ -1008,5 +1032,57 @@ mod tests {
         assert_eq!(hit.to, Vec2::new(20.0, 10.0));
         assert!((hit.distance - 3.0).abs() < 1e-4);
         assert!((hit.hit_dist - (HEAD_RADIUS + TRAIL_RADIUS)).abs() < 1e-4);
+    }
+
+    #[test]
+    fn straight_line_travel_never_falsely_self_collides() {
+        let owner = PeerId::Netcode(1);
+        let step_len = BASE_SPEED / TICK_RATE as f32;
+        let headings = [
+            -0.18_f32, 1.98, 0.13, 0.41, 0.77, 1.11, 1.49, 2.35, 2.89, -0.53, -0.97, -1.31, -1.87,
+            -2.41, -2.99, 0.01,
+        ];
+        let starts = [Vec2::new(-120.0, -145.0), Vec2::new(300.0, -100.0)];
+
+        for &start in &starts {
+            for &heading in &headings {
+                let mut map = TrailMap::default();
+                let dir = Vec2::from_angle(heading);
+                let mut pos = start;
+                let mut anchor = pos;
+                let mut dist = 0.0_f32;
+
+                for tick in 0..1500 {
+                    let prev = pos;
+                    pos += dir * step_len;
+                    dist += step_len;
+                    assert_eq!(
+                        map.hits_trail_detail(owner, prev, pos, HEAD_RADIUS, dist),
+                        None,
+                        "false self-hit at start={start} heading={heading} tick={tick} pos={pos}"
+                    );
+                    if pos.distance(anchor) >= TRAIL_SAMPLE_DIST {
+                        map.insert(TrailSegment {
+                            owner,
+                            color: 0,
+                            from: anchor,
+                            to: pos,
+                            radius: TRAIL_RADIUS,
+                            distance_at_end: dist,
+                        });
+                        anchor = pos;
+                    }
+                }
+            }
+        }
+
+        // Overlapping collinear segments still report zero distance via endpoint-to-segment checks.
+        let d = segment_segment_distance_sq(
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(5.0, 0.0),
+            Vec2::new(15.0, 0.0),
+        );
+        assert!(d < 1e-6, "expected zero distance, got {d}");
     }
 }
