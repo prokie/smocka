@@ -2,6 +2,7 @@
 //! what's in the shade, and a [`Glow`] around bright things. [`DisplaySettings`] turns shadows and
 //! glow on and off, also while playing.
 
+use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, NormalPrepass};
@@ -107,8 +108,9 @@ fn apply_shadows(
 type HighQualityCameras<'w, 's> =
     Query<'w, 's, (Entity, Has<HighQualityApplied>), (With<GameplayCamera>, With<Camera3d>)>;
 
-/// Toggle SSAO, contact shadows, screen-space reflections, SMAA, and deferred opaque rendering on
-/// 3D gameplay cameras according to [`DisplaySettings::high_quality`].
+/// Toggle SSAO, contact shadows, screen-space reflections, SMAA, CAS
+/// (`ContrastAdaptiveSharpening`), and deferred opaque rendering on 3D gameplay cameras according
+/// to [`DisplaySettings::high_quality`].
 fn apply_high_quality(
     display: Option<Res<DisplaySettings>>,
     mut opaque_method: Option<ResMut<DefaultOpaqueRendererMethod>>,
@@ -132,6 +134,10 @@ fn apply_high_quality(
                 HighQualityApplied,
                 Msaa::Off,
                 Smaa::default(),
+                ContrastAdaptiveSharpening {
+                    sharpening_strength: 0.35,
+                    ..default()
+                },
                 ScreenSpaceAmbientOcclusion::default(),
                 ScreenSpaceReflections::default(),
                 ContactShadows::default(),
@@ -142,6 +148,7 @@ fn apply_high_quality(
                 .remove::<(
                     HighQualityApplied,
                     Smaa,
+                    ContrastAdaptiveSharpening,
                     ScreenSpaceAmbientOcclusion,
                     ScreenSpaceReflections,
                     ContactShadows,
@@ -331,6 +338,7 @@ mod tests {
 
     #[test]
     fn high_quality_toggles_ssao_ssr_contact_shadows_smaa_and_msaa_on_3d_cameras() {
+        use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
         use bevy::anti_alias::smaa::Smaa;
         use bevy::pbr::{
             ContactShadows, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion,
@@ -371,6 +379,11 @@ mod tests {
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_none());
         assert!(app.world().get::<ContactShadows>(cam).is_none());
         assert!(app.world().get::<Smaa>(cam).is_none());
+        assert!(
+            app.world()
+                .get::<ContrastAdaptiveSharpening>(cam)
+                .is_none()
+        );
         assert!(!casts_contact(&app, sun));
         assert!(!casts_contact(&app, fill));
 
@@ -388,6 +401,11 @@ mod tests {
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_some());
         assert!(app.world().get::<ContactShadows>(cam).is_some());
         assert!(app.world().get::<Smaa>(cam).is_some());
+        assert!(
+            app.world()
+                .get::<ContrastAdaptiveSharpening>(cam)
+                .is_some()
+        );
         assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::Off);
         assert!(casts_contact(&app, sun));
         assert!(!casts_contact(&app, fill));
@@ -417,6 +435,11 @@ mod tests {
         assert!(app.world().get::<ScreenSpaceReflections>(cam).is_none());
         assert!(app.world().get::<ContactShadows>(cam).is_none());
         assert!(app.world().get::<Smaa>(cam).is_none());
+        assert!(
+            app.world()
+                .get::<ContrastAdaptiveSharpening>(cam)
+                .is_none()
+        );
         assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::default());
         assert!(casts_shadow(&app, sun));
         assert!(!casts_contact(&app, sun));

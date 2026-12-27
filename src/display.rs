@@ -31,7 +31,7 @@ pub enum DisplayToggle {
     Shadows,
     /// Let bright things glow in 3D minigames.
     Glow,
-    /// Enable SSAO, contact shadows, screen-space reflections, and SMAA in 3D minigames.
+    /// Enable SSAO, contact shadows, screen-space reflections, SMAA, and CAS in 3D minigames.
     HighQuality,
 }
 
@@ -65,8 +65,8 @@ pub struct DisplaySettings {
     pub shadows: bool,
     /// Blur light around bright things (bloom) in 3D minigames.
     pub glow: bool,
-    /// Enable high-quality 3D effects (SSAO, contact shadows, screen-space reflections, SMAA). Off
-    /// by default so laptops stay fast.
+    /// Enable high-quality 3D effects (SSAO, contact shadows, screen-space reflections, SMAA, CAS).
+    /// Off by default so laptops stay fast.
     pub high_quality: bool,
 }
 
