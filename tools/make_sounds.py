@@ -582,6 +582,48 @@ def minigolf_sounds() -> dict[str, Signal]:
     }
 
 
+def obstacle_course_sounds() -> dict[str, Signal]:
+    return {
+        # Crisp springy parkour jump.
+        "jump": mix(
+            scaled(0.75, tone(310.0, 0.14, 0.05, SOFT, glide=1.75)),
+            scaled(0.35, noise(0.06, 0.02, smoothing=0.55, seed=101)),
+        ),
+        # Air-dive whoosh lunge.
+        "dive": mix(
+            scaled(0.70, noise(0.18, 0.06, smoothing=0.48, seed=102)),
+            scaled(0.50, tone(420.0, 0.16, 0.05, BRIGHT, glide=0.65)),
+        ),
+        # High trampoline boing!
+        "bounce": mix(
+            scaled(0.85, tone(240.0, 0.28, 0.10, BRIGHT, glide=2.6, bright_decay=0.08)),
+            scaled(0.55, tone(480.0, 0.22, 0.08, SOFT, glide=2.0)),
+        ),
+        # Padded Wipeout hazard bonk.
+        "hit": mix(
+            scaled(0.95, tone(155.0, 0.18, 0.05, SOFT, glide=0.52)),
+            scaled(0.65, noise(0.12, 0.035, smoothing=0.65, seed=103)),
+        ),
+        # Bright two-note checkpoint chime.
+        "checkpoint": mix(
+            scaled(0.70, tone(E5, 0.14, 0.05, BRIGHT, bright_decay=0.04)),
+            at(0.08, scaled(0.80, tone(A5, 0.24, 0.10, BRIGHT, bright_decay=0.07))),
+        ),
+        # Soft cloud respawn pop.
+        "respawn": mix(
+            scaled(0.65, noise(0.20, 0.07, smoothing=0.62, seed=104)),
+            scaled(0.55, tone(380.0, 0.18, 0.06, SOFT, glide=1.35)),
+        ),
+        # Celebratory finish line fanfare.
+        "finish": mix(
+            scaled(0.75, tone(C5, 0.15, 0.06, BRIGHT, bright_decay=0.04)),
+            at(0.08, scaled(0.80, tone(E5, 0.16, 0.06, BRIGHT, bright_decay=0.05))),
+            at(0.16, scaled(0.85, tone(G5, 0.18, 0.07, BRIGHT, bright_decay=0.06))),
+            at(0.24, scaled(0.92, tone(C6, 0.38, 0.16, BRIGHT, bright_decay=0.10))),
+        ),
+    }
+
+
 SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "two_player_pong": pong_sounds,
     ASSETS / "racing": racing_sounds,
@@ -592,6 +634,7 @@ SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "skiing": skiing_sounds,
     ASSETS / "melee": melee_sounds,
     ASSETS / "minigolf": minigolf_sounds,
+    ASSETS / "obstacle_course": obstacle_course_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

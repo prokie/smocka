@@ -2,7 +2,7 @@
 
 A multiplayer party game, built with [Bevy](https://bevyengine.org/) and
 [Lightyear](https://github.com/cBournhonesque/lightyear). Players gather in a shared session and
-play 12 short minigames over LAN or internet room codes.
+play 13 short minigames over LAN or internet room codes.
 
 ## Download and play
 
@@ -79,6 +79,11 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
   Simultaneous 3D miniature golf across up to 9 handcrafted adventure holes with ramps, spinning
   windmills, water jumps, sliding gates, pinball bumpers, sand traps, and optional ball bumps.
   Fewest total strokes wins.
+- **Obstacle Course:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump,
+  `E` / gamepad `X` dive. Race across a floating 3D sky-parkour gauntlet of sweeper bars, wall
+  pistons, moving stepping stones, swinging pendulum hammers, conveyor/boost lanes, spinning
+  turntables, and trampoline bounce pads, with checkpoints along the way. First across the finish
+  line wins.
 
 ### Session controls
 

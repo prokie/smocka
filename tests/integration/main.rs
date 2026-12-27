@@ -12,6 +12,7 @@ mod melee;
 mod mimic;
 mod minigolf;
 mod network;
+mod obstacle_course;
 mod party;
 mod pong;
 mod pong_royale;

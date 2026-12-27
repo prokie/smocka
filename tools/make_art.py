@@ -3092,6 +3092,68 @@ def draw_minigolf_thumbnail() -> None:
     save_thumbnail(canvas.image, folder / "thumbnail.png")
 
 
+def draw_obstacle_course_thumbnail() -> None:
+    folder = ASSETS / "obstacle_course"
+    folder.mkdir(parents=True, exist_ok=True)
+    hw, hh = VIEW_W / 2, VIEW_H / 2
+    sky = (108, 190, 250, 255)
+    canvas = Canvas(VIEW_W, VIEW_H, sky)
+
+    # Fluffy clouds below the suspended parkour gauntlet.
+    cloud = (244, 248, 255, 255)
+    for cx, cy, rx, ry in (
+        (-220, -105, 78, 34),
+        (-160, -88, 56, 26),
+        (205, -110, 86, 36),
+        (145, -90, 58, 28),
+        (-20, -142, 92, 32),
+    ):
+        canvas.ellipse(cx - rx, cy - ry, cx + rx, cy + ry, cloud, OUTLINE, 2.0)
+
+    # Floating colorful gauntlet deck receding toward a golden finish arch.
+    canvas.polygon(
+        [(-175, -hh), (175, -hh), (92, 36), (-92, 36)],
+        (64, 184, 240, 255),
+        outline=OUTLINE,
+        width=3.0,
+    )
+    # Sunny coral mid-deck band & white edge stripes.
+    canvas.polygon(
+        [(-130, -80), (130, -80), (108, -16), (-108, -16)],
+        (250, 142, 64, 255),
+        outline=OUTLINE,
+        width=2.5,
+    )
+    # Golden finish arch in the distance.
+    gold = (248, 198, 46, 255)
+    canvas.rect(-96, 26, -78, 128, gold, outline=OUTLINE, width=2.5)
+    canvas.rect(78, 26, 96, 128, gold, outline=OUTLINE, width=2.5)
+    canvas.rect(-104, 118, 104, 146, gold, radius=4.0, outline=OUTLINE, width=2.5)
+    # Checkered banner strip on arch.
+    for i in range(8):
+        x0 = -88 + i * 22
+        col = (28, 32, 42, 255) if i % 2 == 0 else WHITE
+        canvas.rect(x0, 124, x0 + 22, 140, col)
+
+    # Yellow/red spinning sweeper bar across the foreground deck.
+    canvas.line(-132, -52, 132, -24, OUTLINE, 22.0)
+    canvas.line(-132, -52, 132, -24, (250, 206, 44, 255), 14.0)
+    canvas.ellipse(-18, -56, 18, -20, (58, 64, 80, 255), OUTLINE, 2.5)
+
+    # Swinging red pendulum hammer hanging from above.
+    canvas.line(54, 148, 92, 12, OUTLINE, 8.0)
+    canvas.line(54, 148, 92, 12, (206, 214, 228, 255), 4.0)
+    canvas.ellipse(66, -12, 118, 36, (238, 52, 72, 255), OUTLINE, 3.0)
+    canvas.ellipse(80, 2, 104, 22, (255, 216, 60, 255), OUTLINE, 1.5)
+
+    # Two stylized runners mid-leap over the sweeper bar!
+    for rx, ry, body in ((-52, 2, (238, 72, 92, 255)), (38, -20, (74, 214, 118, 255))):
+        canvas.ellipse(rx - 18, ry - 26, rx + 18, ry + 24, body, OUTLINE, 3.0)
+        canvas.rect(rx - 12, ry + 2, rx + 12, ry + 14, (32, 38, 54, 255), radius=4.0)
+
+    save_thumbnail(canvas.image, folder / "thumbnail.png")
+
+
 # The app's icon
 
 
@@ -3217,6 +3279,7 @@ def main() -> None:
     draw_skiing_thumbnail()
     draw_melee_thumbnails()
     draw_minigolf_thumbnail()
+    draw_obstacle_course_thumbnail()
     draw_gear()
     draw_leaf()
     draw_frond()

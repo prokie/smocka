@@ -21,6 +21,7 @@ use smocka::minigames::curvefever::round::CurveFeverRules;
 use smocka::minigames::dodge::round::DodgeRules;
 use smocka::minigames::melee::round::MeleeRules;
 use smocka::minigames::minigolf::round::MinigolfRules;
+use smocka::minigames::obstacle_course::run::ObstacleRules;
 use smocka::minigames::pong_royale::RoyaleRules;
 use smocka::minigames::racing::race::RaceRules;
 use smocka::minigames::shooter3d::round::Shooter3dRules;
@@ -52,7 +53,8 @@ fn has_3d_visuals(game: Minigame) -> bool {
         | Minigame::Dodge
         | Minigame::Skiing
         | Minigame::Melee
-        | Minigame::Minigolf => true,
+        | Minigame::Minigolf
+        | Minigame::ObstacleCourse => true,
         // Mimic's visuals open the physical microphone through cpal, so test its simulation only.
         Minigame::Mimic => false,
     }
@@ -154,6 +156,11 @@ fn visual_app() -> TestApp {
     });
     app.insert_resource(MinigolfRules {
         countdown: Duration::ZERO,
+        ..default()
+    });
+    app.insert_resource(ObstacleRules {
+        countdown: Duration::ZERO,
+        seed: Some(1),
         ..default()
     });
     app.world_mut()

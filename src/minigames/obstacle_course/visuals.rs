@@ -1,0 +1,214 @@
+//! Local-only 3D visuals, sunny sky backdrop, forward chase camera, sounds, effects, and HUD for
+//! Obstacle Course.
+
+mod course_mesh;
+mod effects;
+mod hud;
+mod runners;
+
+use bevy::prelude::*;
+use lightyear::prelude::input::native::InputMarker;
+use lightyear::prelude::{Client, Connected, LocalId};
+
+use super::PHASE;
+use super::course_input::CourseInput;
+use super::run::RunStatus;
+use super::runner::{Runner, RunnerState};
+use super::sounds::ObstacleSoundsPlugin;
+use super::spectate::Watched;
+use crate::camera::{GameplayCamera, gameplay_camera_3d};
+use crate::display::DisplaySettings;
+use crate::minigames::impact::{ShakeCameras, ShakyCamera};
+use crate::minigames::lighting::{Glow, fill_light, shadows, sunlight};
+use crate::minigames::model::Model;
+use crate::players::local_peer_id;
+use course_mesh::CourseMeshPlugin;
+use effects::EffectsVisualsPlugin;
+use hud::HudVisualsPlugin;
+use runners::RunnersVisualsPlugin;
+
+const SKY_COLOR: Color = Color::srgb(0.42, 0.75, 0.98);
+const HAZE_COLOR: Color = Color::srgb(0.76, 0.90, 0.99);
+const SUN_COLOR: Color = Color::srgb(1.0, 0.96, 0.88);
+const SUN_ILLUMINANCE: f32 = 13_500.0;
+const FILL_COLOR: Color = Color::srgb(0.55, 0.74, 1.0);
+const FILL_ILLUMINANCE: f32 = 2_800.0;
+const AMBIENT_BRIGHTNESS: f32 = 460.0;
+
+const GLOW: Glow = Glow {
+    above: 3.0,
+    strength: 0.30,
+};
+const SHAKE_ANGLE: f32 = 2.0_f32.to_radians();
+const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 4.7, 7.8);
+const CAMERA_LOOK_AHEAD: Vec3 = Vec3::new(0.0, 1.1, -3.8);
+const CAMERA_SMOOTHING: f32 = 8.5;
+
+/// Local-only visuals, sound and HUD for Obstacle Course.
+pub struct ObstacleCourseVisualsPlugin;
+
+impl Plugin for ObstacleCourseVisualsPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((
+            ObstacleSoundsPlugin,
+            CourseMeshPlugin,
+            RunnersVisualsPlugin,
+            EffectsVisualsPlugin,
+            HudVisualsPlugin,
+        ));
+        app.add_systems(OnEnter(PHASE), spawn_camera_and_clouds);
+        app.add_systems(Update, apply_camera_fov.run_if(in_state(PHASE)));
+        app.add_systems(
+            PostUpdate,
+            sync_camera.before(ShakeCameras).run_if(in_state(PHASE)),
+        );
+    }
+}
+
+fn spawn_camera_and_clouds(
+    display: Option<Res<DisplaySettings>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+) {
+    let fov = display
+        .map_or(DisplaySettings::default().fov_degrees, |d| d.fov_degrees)
+        .clamp(60, 110);
+    commands.spawn((
+        gameplay_camera_3d(PHASE),
+        ShakyCamera::turning(SHAKE_ANGLE),
+        GLOW,
+        Projection::Perspective(PerspectiveProjection {
+            fov: (fov as f32).to_radians(),
+            near: 0.05,
+            ..default()
+        }),
+        Camera {
+            clear_color: ClearColorConfig::Custom(SKY_COLOR),
+            ..default()
+        },
+        DistanceFog {
+            color: HAZE_COLOR,
+            falloff: FogFalloff::Linear {
+                start: 55.0,
+                end: 175.0,
+            },
+            ..default()
+        },
+        AmbientLight {
+            color: Color::srgb(0.94, 0.97, 1.0),
+            brightness: AMBIENT_BRIGHTNESS,
+            ..default()
+        },
+        Transform::from_translation(CAMERA_OFFSET).looking_at(CAMERA_LOOK_AHEAD, Vec3::Y),
+    ));
+
+    commands.spawn((
+        sunlight(
+            SUN_COLOR,
+            SUN_ILLUMINANCE,
+            Vec3::new(22.0, 38.0, 18.0),
+            shadows(26.0, 85.0),
+        ),
+        DespawnOnExit(PHASE),
+    ));
+    commands.spawn((
+        fill_light(FILL_COLOR, FILL_ILLUMINANCE, Vec3::new(-18.0, 14.0, -14.0)),
+        DespawnOnExit(PHASE),
+    ));
+
+    // Fluffy low-poly sky clouds drifting far below and beside the suspended gauntlet.
+    let mut clouds = Model::default();
+    let cloud_white = Color::srgb(0.96, 0.98, 1.0);
+    for i in 0..24 {
+        let side = if i % 2 == 0 { -1.0 } else { 1.0 };
+        let x = side * (16.0 + (i % 4) as f32 * 8.5);
+        let y = -10.0 - (i % 3) as f32 * 4.5;
+        let z = 12.0 - i as f32 * 10.5;
+        let base_r = 4.2 + (i % 3) as f32 * 1.4;
+        clouds.add(
+            Sphere::new(base_r).mesh().ico(1).unwrap(),
+            cloud_white,
+            Transform::from_xyz(x, y, z).with_scale(Vec3::new(1.5, 0.55, 1.2)),
+        );
+        clouds.add(
+            Sphere::new(base_r * 0.72).mesh().ico(1).unwrap(),
+            cloud_white,
+            Transform::from_xyz(x + base_r * 0.9, y + 0.4, z - 0.8)
+                .with_scale(Vec3::new(1.3, 0.55, 1.1)),
+        );
+    }
+    let cloud_mat = materials.add(StandardMaterial {
+        perceptual_roughness: 0.95,
+        reflectance: 0.05,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(clouds.build())),
+        MeshMaterial3d(cloud_mat),
+        Transform::default(),
+        DespawnOnExit(PHASE),
+    ));
+}
+
+fn apply_camera_fov(
+    display: Option<Res<DisplaySettings>>,
+    mut proj: Query<&mut Projection, With<GameplayCamera>>,
+) {
+    let Some(display) = display else {
+        return;
+    };
+    let wanted = (display.fov_degrees.clamp(60, 110) as f32).to_radians();
+    for mut p in &mut proj {
+        if let Projection::Perspective(ref mut persp) = *p
+            && (persp.fov - wanted).abs() > 1e-4
+        {
+            persp.fov = wanted;
+        }
+    }
+}
+
+type CameraRunnerRow<'w> = (
+    &'w Runner,
+    &'w RunnerState,
+    &'w RunStatus,
+    Has<InputMarker<CourseInput>>,
+);
+
+fn sync_camera(
+    time: Res<Time>,
+    watched: Res<Watched>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    runners: Query<CameraRunnerRow>,
+    mut camera: Single<&mut Transform, With<GameplayCamera>>,
+) {
+    let you = local_peer_id(&local_client);
+    let own_running = you.is_some_and(|you| {
+        runners
+            .iter()
+            .any(|(r, _, s, _)| r.owner == you && *s == RunStatus::Running)
+    });
+
+    let target_state = runners
+        .iter()
+        .find(|(r, _, s, own)| **s == RunStatus::Running && watched.follows(r, *own, own_running))
+        .or_else(|| runners.iter().find(|(.., own)| *own))
+        .or_else(|| runners.iter().next());
+
+    let Some((_, state, ..)) = target_state else {
+        return;
+    };
+
+    let focus = Vec3::new(state.position.x * 0.65, state.position.y, state.position.z);
+    let desired_pos = focus + CAMERA_OFFSET;
+    let look_at = focus + CAMERA_LOOK_AHEAD;
+    let desired = Transform::from_translation(desired_pos).looking_at(look_at, Vec3::Y);
+
+    let alpha = 1.0 - (-CAMERA_SMOOTHING * time.delta_secs()).exp();
+    if camera.translation.distance_squared(desired.translation) > 144.0 {
+        **camera = desired;
+    } else {
+        camera.translation = camera.translation.lerp(desired.translation, alpha);
+        camera.rotation = camera.rotation.slerp(desired.rotation, alpha);
+    }
+}

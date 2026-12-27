@@ -16,6 +16,7 @@ pub mod mimic;
 pub mod minigolf;
 mod mipmaps;
 pub(crate) mod model;
+pub mod obstacle_course;
 pub mod outcome;
 mod paddle_model;
 pub mod paddle_skin;
@@ -72,6 +73,8 @@ pub enum Minigame {
     Melee,
     /// Simultaneous 3D adventure miniature golf across handcrafted courses: fewest strokes wins.
     Minigolf,
+    /// Simultaneous 3D floating sky-parkour obstacle gauntlet: first across the finish line wins.
+    ObstacleCourse,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's module has one,
@@ -101,7 +104,7 @@ pub struct MinigameInfo {
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 12] = [
+    pub const ALL: [Minigame; 13] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
@@ -114,6 +117,7 @@ impl Minigame {
         Minigame::Skiing,
         Minigame::Melee,
         Minigame::Minigolf,
+        Minigame::ObstacleCourse,
     ];
 
     /// What the session and the menus need to know about this minigame.
@@ -131,6 +135,7 @@ impl Minigame {
             Minigame::Skiing => skiing::INFO,
             Minigame::Melee => melee::INFO,
             Minigame::Minigolf => minigolf::INFO,
+            Minigame::ObstacleCourse => obstacle_course::INFO,
         }
     }
 
@@ -149,7 +154,8 @@ impl Minigame {
             | Minigame::CurveFever
             | Minigame::Dodge
             | Minigame::Skiing
-            | Minigame::Minigolf => self.info().thumbnail,
+            | Minigame::Minigolf
+            | Minigame::ObstacleCourse => self.info().thumbnail,
         }
     }
 }
@@ -196,6 +202,7 @@ impl Plugin for MinigamesPlugin {
             skiing::SkiingPlugin,
             melee::MeleePlugin,
             minigolf::MinigolfPlugin,
+            obstacle_course::ObstacleCoursePlugin,
         ));
     }
 }
@@ -230,6 +237,7 @@ impl Plugin for MinigameVisualsPlugin {
             skiing::SkiingVisualsPlugin,
             melee::MeleeVisualsPlugin,
             minigolf::MinigolfVisualsPlugin,
+            obstacle_course::ObstacleCourseVisualsPlugin,
         ));
     }
 }
@@ -244,8 +252,8 @@ mod tests {
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;
     use super::{
-        Minigame, curvefever, dodge, melee, mimic, minigolf, pong_royale, racing, shooter3d,
-        shootout, skiing, sumo, two_player_pong,
+        Minigame, curvefever, dodge, melee, mimic, minigolf, obstacle_course, pong_royale, racing,
+        shooter3d, shootout, skiing, sumo, two_player_pong,
     };
     use crate::session::SessionPhase;
 
@@ -367,6 +375,10 @@ mod tests {
         assert_eq!(skiing::PHASE, SessionPhase::Playing(Minigame::Skiing));
         assert_eq!(melee::PHASE, SessionPhase::Playing(Minigame::Melee));
         assert_eq!(minigolf::PHASE, SessionPhase::Playing(Minigame::Minigolf));
+        assert_eq!(
+            obstacle_course::PHASE,
+            SessionPhase::Playing(Minigame::ObstacleCourse)
+        );
     }
 
     #[test]
