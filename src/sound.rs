@@ -9,7 +9,7 @@
 
 use std::ops::RangeInclusive;
 
-use bevy::audio::Volume;
+use bevy::audio::{SpatialScale, Volume};
 use bevy::prelude::*;
 use rand::RngExt;
 use serde::{Deserialize, Serialize};
@@ -241,6 +241,51 @@ pub fn play_varied_sound(commands: &mut Commands, sound: &Handle<AudioSource>, v
     commands.spawn(sound_effect_at_speed(sound, volume, speed));
 }
 
+/// Attenuation scale applied to 3D spatial sound emitters, tuned for 25–45 m arenas.
+pub const SPATIAL_AUDIO_SCALE: f32 = 1.0 / 6.0;
+
+/// [`sound_effect_at_speed`] placed in 3D space so a camera's [`SpatialListener`] pans and
+/// attenuates it by position.
+pub fn spatial_sound_effect_at_speed(
+    sound: &Handle<AudioSource>,
+    volume: f32,
+    speed: f32,
+    position: Vec3,
+) -> impl Bundle {
+    (
+        Sound::effect(volume),
+        AudioPlayer::new(sound.clone()),
+        PlaybackSettings::DESPAWN
+            .with_speed(speed)
+            .with_spatial(true)
+            .with_spatial_scale(SpatialScale::new(SPATIAL_AUDIO_SCALE)),
+        Transform::from_translation(position),
+    )
+}
+
+/// Play `sound` once as a 3D spatial effect at `position`.
+pub fn play_spatial_sound(
+    commands: &mut Commands,
+    sound: &Handle<AudioSource>,
+    volume: f32,
+    position: Vec3,
+) {
+    commands.spawn(spatial_sound_effect_at_speed(sound, volume, 1.0, position));
+}
+
+/// Play `sound` once as a 3D spatial effect at `position` with a slight random pitch variation.
+pub fn play_varied_spatial_sound(
+    commands: &mut Commands,
+    sound: &Handle<AudioSource>,
+    volume: f32,
+    position: Vec3,
+) {
+    let speed = rand::rng().random_range(VARIED_SPEEDS);
+    commands.spawn(spatial_sound_effect_at_speed(
+        sound, volume, speed, position,
+    ));
+}
+
 /// The music playing. There's at most one: [`PlayMusic`] replaces it.
 #[derive(Component, Debug)]
 pub struct MusicTrack;
@@ -321,9 +366,18 @@ fn follow_volume_settings(
     settings: Res<VolumeSettings>,
     global: Option<Res<GlobalVolume>>,
     mut playing: Query<(Ref<Sound>, &mut AudioSink)>,
+    mut spatial_playing: Query<(Ref<Sound>, &mut SpatialAudioSink)>,
 ) {
     let global = global.map_or(1.0, |global| global.volume.to_linear());
     for (sound, mut sink) in &mut playing {
+        if !settings.is_changed() && !sound.is_changed() {
+            continue;
+        }
+        sink.set_volume(Volume::Linear(
+            sound.volume * settings.level(sound.kind) * global,
+        ));
+    }
+    for (sound, mut sink) in &mut spatial_playing {
         if !settings.is_changed() && !sound.is_changed() {
             continue;
         }
@@ -523,5 +577,29 @@ mod tests {
         app.world_mut().commands().queue(StopMusic);
         app.world_mut().flush();
         assert_eq!(tracks(&mut app), 0);
+    }
+
+    #[test]
+    fn spatial_sound_effect_sets_spatial_playback_and_position() {
+        let mut world = World::new();
+        let pos = Vec3::new(3.0, 1.0, -5.0);
+        let entity = world
+            .spawn(super::spatial_sound_effect_at_speed(
+                &Handle::default(),
+                0.5,
+                1.1,
+                pos,
+            ))
+            .id();
+        let playback = world.get::<PlaybackSettings>(entity).unwrap();
+        assert!(playback.spatial);
+        let scale = playback.spatial_scale.expect("spatial scale is set");
+        assert!((scale.0.x - super::SPATIAL_AUDIO_SCALE).abs() < 1e-6);
+        assert!((playback.speed - 1.1).abs() < 1e-6);
+        assert_eq!(
+            world.get::<Transform>(entity).unwrap().translation,
+            pos
+        );
+        assert_eq!(*world.get::<Sound>(entity).unwrap(), Sound::effect(0.5));
     }
 }

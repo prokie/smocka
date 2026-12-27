@@ -3,9 +3,10 @@
 
 use bevy::prelude::*;
 
+use super::body::Fighter;
 use super::combat::{HitKind, MeleeCombatFeedback, SwingStarted};
 use super::pickups::LocalPickupTaken;
-use crate::sound::play_sound;
+use crate::sound::{play_sound, play_spatial_sound, play_varied_spatial_sound};
 
 #[derive(Resource)]
 struct MeleeSounds {
@@ -42,8 +43,21 @@ fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
     });
 }
 
-fn on_swing(_: On<SwingStarted>, sounds: Option<Res<MeleeSounds>>, mut commands: Commands) {
-    if let Some(sounds) = sounds {
+fn on_swing(
+    trigger: On<SwingStarted>,
+    fighters: Query<(&Fighter, &Transform)>,
+    sounds: Option<Res<MeleeSounds>>,
+    mut commands: Commands,
+) {
+    let Some(sounds) = sounds else {
+        return;
+    };
+    if let Some((_, tf)) = fighters
+        .iter()
+        .find(|(fighter, _)| fighter.owner == trigger.fighter)
+    {
+        play_varied_spatial_sound(&mut commands, &sounds.swing, 0.35, tf.translation);
+    } else {
         play_sound(&mut commands, &sounds.swing, 0.35);
     }
 }
@@ -56,18 +70,27 @@ fn on_combat_feedback(
     let Some(sounds) = sounds else {
         return;
     };
-    let (handle, vol) = match trigger.event().0.kind {
+    let event = trigger.event().0;
+    let (handle, vol) = match event.kind {
         HitKind::Clean => (&sounds.hit, 0.55),
         HitKind::Blocked => (&sounds.block, 0.50),
         HitKind::Parried => (&sounds.parry, 0.65),
         HitKind::ShieldBroken => (&sounds.shield_break, 0.70),
         HitKind::KnockedOut => (&sounds.knockout, 0.75),
     };
-    play_sound(&mut commands, handle, vol);
+    if event.kind == HitKind::KnockedOut {
+        play_spatial_sound(&mut commands, handle, vol, event.position);
+    } else {
+        play_varied_spatial_sound(&mut commands, handle, vol, event.position);
+    }
 }
 
-fn on_pickup(_: On<LocalPickupTaken>, sounds: Option<Res<MeleeSounds>>, mut commands: Commands) {
+fn on_pickup(
+    trigger: On<LocalPickupTaken>,
+    sounds: Option<Res<MeleeSounds>>,
+    mut commands: Commands,
+) {
     if let Some(sounds) = sounds {
-        play_sound(&mut commands, &sounds.pickup, 0.45);
+        play_spatial_sound(&mut commands, &sounds.pickup, 0.45, trigger.event().0.position);
     }
 }

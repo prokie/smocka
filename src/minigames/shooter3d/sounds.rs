@@ -18,8 +18,10 @@ use super::shots::{
     LocalHitConfirmed, PaintBall, PaintBallPlayerHit, PaintBallPosition, PaintBallWallHit,
 };
 use super::spectate::Viewpoint;
-use crate::camera::GameplayCamera;
-use crate::sound::{play_sound, play_varied_sound, sound_effect_at_speed};
+use crate::sound::{
+    play_sound, play_spatial_sound, play_varied_sound, play_varied_spatial_sound,
+    sound_effect_at_speed, spatial_sound_effect_at_speed,
+};
 
 const SHOT_SOUND: &str = "minigames/shootout/shot.wav";
 const SPLAT_SOUND: &str = "minigames/shootout/wall_hit.wav";
@@ -85,27 +87,18 @@ fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
     });
 }
 
-/// Where this peer hears from.
+/// Where emitters are located for spatial sounds.
 #[derive(SystemParam)]
 struct Ears<'w, 's> {
-    camera: Query<'w, 's, &'static Transform, With<GameplayCamera>>,
     shooters: Query<'w, 's, (&'static Shooter, &'static Position)>,
 }
 
 impl Ears<'_, '_> {
-    /// [`volume_at`] the distance from the camera to `position`.
-    fn volume_at(&self, position: Vec3) -> f32 {
-        self.camera.iter().next().map_or(1.0, |camera| {
-            volume_at(camera.translation.distance(position))
-        })
-    }
-
-    /// [`volume_at`] the distance from the camera to `player`. Full if they're gone.
-    fn volume_of(&self, player: PeerId) -> f32 {
+    fn position_of(&self, player: PeerId) -> Option<Vec3> {
         self.shooters
             .iter()
             .find(|(shooter, _)| shooter.owner == player)
-            .map_or(1.0, |(_, position)| self.volume_at(position.0))
+            .map(|(_, position)| position.0)
     }
 }
 
@@ -114,7 +107,6 @@ fn play_shot_sound(
     fired: On<Add<PaintBall>>,
     time: Res<Time<Real>>,
     balls: Query<(&PaintBall, &PaintBallPosition)>,
-    ears: Ears,
     sounds: Option<Res<Shooter3dSounds>>,
     mut last: Local<Option<(PeerId, Duration)>>,
     mut commands: Commands,
@@ -125,32 +117,27 @@ fn play_shot_sound(
             return;
         }
         *last = shot;
-        let volume = SHOT_VOLUME * ears.volume_at(position.0);
-        play_varied_sound(&mut commands, &sounds.shot, volume);
+        play_varied_spatial_sound(&mut commands, &sounds.shot, SHOT_VOLUME, position.0);
     }
 }
 
 fn play_wall_splat_sound(
     hit: On<PaintBallWallHit>,
-    ears: Ears,
     sounds: Option<Res<Shooter3dSounds>>,
     mut commands: Commands,
 ) {
     if let Some(sounds) = sounds {
-        let volume = SPLAT_VOLUME * ears.volume_at(hit.position);
-        play_varied_sound(&mut commands, &sounds.splat, volume);
+        play_varied_spatial_sound(&mut commands, &sounds.splat, SPLAT_VOLUME, hit.position);
     }
 }
 
 fn play_player_splat_sound(
     hit: On<PaintBallPlayerHit>,
-    ears: Ears,
     sounds: Option<Res<Shooter3dSounds>>,
     mut commands: Commands,
 ) {
     if let Some(sounds) = sounds {
-        let volume = SPLAT_VOLUME * ears.volume_at(hit.position);
-        play_varied_sound(&mut commands, &sounds.splat, volume);
+        play_varied_spatial_sound(&mut commands, &sounds.splat, SPLAT_VOLUME, hit.position);
     }
 }
 
@@ -188,12 +175,13 @@ fn play_knockout_sound(
         return;
     };
     let viewed = viewpoint.player();
-    let loudness = if viewed == Some(knockout.shooter) || viewed == Some(knockout.victim) {
-        1.0
+    if viewed == Some(knockout.shooter) || viewed == Some(knockout.victim) {
+        play_sound(&mut commands, &sounds.knockout, KNOCKOUT_VOLUME);
+    } else if let Some(pos) = ears.position_of(knockout.victim) {
+        play_spatial_sound(&mut commands, &sounds.knockout, KNOCKOUT_VOLUME, pos);
     } else {
-        ears.volume_of(knockout.victim)
-    };
-    play_sound(&mut commands, &sounds.knockout, KNOCKOUT_VOLUME * loudness);
+        play_sound(&mut commands, &sounds.knockout, KNOCKOUT_VOLUME);
+    }
 }
 
 fn play_respawn_sound(
@@ -217,14 +205,28 @@ fn play_weapon_sound(
     sounds: Option<Res<Shooter3dSounds>>,
     mut commands: Commands,
 ) {
-    if let Some(sounds) = sounds {
-        let loudness = if viewpoint.player() == Some(picked_up.owner) {
-            1.0
-        } else {
-            ears.volume_of(picked_up.owner)
-        };
-        let volume = WEAPON_VOLUME * loudness;
-        commands.spawn(sound_effect_at_speed(&sounds.pickup, volume, WEAPON_SPEED));
+    let Some(sounds) = sounds else {
+        return;
+    };
+    if viewpoint.player() == Some(picked_up.owner) {
+        commands.spawn(sound_effect_at_speed(
+            &sounds.pickup,
+            WEAPON_VOLUME,
+            WEAPON_SPEED,
+        ));
+    } else if let Some(pos) = ears.position_of(picked_up.owner) {
+        commands.spawn(spatial_sound_effect_at_speed(
+            &sounds.pickup,
+            WEAPON_VOLUME,
+            WEAPON_SPEED,
+            pos,
+        ));
+    } else {
+        commands.spawn(sound_effect_at_speed(
+            &sounds.pickup,
+            WEAPON_VOLUME,
+            WEAPON_SPEED,
+        ));
     }
 }
 

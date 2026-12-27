@@ -14,7 +14,8 @@ use super::bumps::CarsBumped;
 use super::car::CarState;
 use super::config::MAX_SPEED;
 use super::progress::RaceProgress;
-use crate::sound::{Sound, play_sound, play_varied_sound};
+use super::visuals::to_world;
+use crate::sound::{Sound, play_sound, play_varied_spatial_sound};
 
 const LAP_SOUND: &str = "minigames/racing/lap.wav";
 const FINISH_SOUND: &str = "minigames/racing/finish.wav";
@@ -167,7 +168,12 @@ fn play_bump_sound(
     mut commands: Commands,
 ) {
     if let (Some(sounds), Some(volume)) = (sounds, bump_volume(bumped.impact)) {
-        play_varied_sound(&mut commands, &sounds.bump, volume);
+        play_varied_spatial_sound(
+            &mut commands,
+            &sounds.bump,
+            volume,
+            to_world(bumped.position, 0.3),
+        );
     }
 }
 

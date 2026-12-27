@@ -121,6 +121,7 @@ pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
         },
         default_vignette(),
         VignetteBase::DEFAULT,
+        SpatialListener::new(1.0),
     )
 }
 
@@ -293,5 +294,6 @@ mod tests {
             world.get::<super::VignetteBase>(cam_3d),
             Some(&super::VignetteBase::DEFAULT)
         );
+        assert!(world.get::<SpatialListener>(cam_3d).is_some());
     }
 }
