@@ -9,7 +9,7 @@ use lightyear::prelude::*;
 use super::MenuButton;
 use super::widgets::{
     BUTTON_COLOR, HINT_COLOR, ShownRows, column_scrollbar, fitted_button, icon_button,
-    icon_button_node, label, menu_button, screen, scroll_fade, show_rows, small_button,
+    icon_button_node, label, primary_button, screen, scroll_fade, show_rows, small_button,
     text_slot_width,
 };
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
@@ -211,7 +211,7 @@ pub(super) fn spawn_lobby_screen(
         .id();
     if hosting.is_hosting() {
         commands.entity(party).with_child((
-            menu_button(MenuButton::StartParty, "Start party"),
+            primary_button(MenuButton::StartParty, "Start party"),
             InteractionDisabled,
         ));
     }

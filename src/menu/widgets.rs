@@ -27,6 +27,43 @@ pub const BUTTON_DISABLED_COLOR: Color = Color::srgb(0.1, 0.1, 0.1);
 pub const ERROR_COLOR: Color = Color::srgb(1.0, 0.45, 0.45);
 pub const HINT_COLOR: Color = Color::srgb(0.7, 0.7, 0.75);
 
+/// Visual emphasis for a [`MenuButton`].
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ButtonStyle {
+    /// Main call-to-action (e.g. Host game, Join, Start party, Start game, Resume).
+    Primary,
+    /// Standard action (default).
+    #[default]
+    Secondary,
+    /// Destructive or exit action (e.g. Quit, Back to lobby, Main menu).
+    Destructive,
+}
+
+impl ButtonStyle {
+    fn colors(self) -> (Color, Color, Color, Color) {
+        match self {
+            ButtonStyle::Primary => (
+                Color::srgb(0.18, 0.45, 0.78),
+                Color::srgb(0.24, 0.56, 0.92),
+                Color::srgb(0.34, 0.68, 1.0),
+                Color::srgb(0.13, 0.20, 0.30),
+            ),
+            ButtonStyle::Secondary => (
+                BUTTON_COLOR,
+                BUTTON_HOVERED_COLOR,
+                BUTTON_PRESSED_COLOR,
+                BUTTON_DISABLED_COLOR,
+            ),
+            ButtonStyle::Destructive => (
+                Color::srgb(0.42, 0.14, 0.16),
+                Color::srgb(0.58, 0.19, 0.22),
+                Color::srgb(0.72, 0.24, 0.26),
+                Color::srgb(0.22, 0.11, 0.12),
+            ),
+        }
+    }
+}
+
 /// An [`icon_button`]'s size, and its icon's, in pixels.
 const ICON_BUTTON_SIZE: f32 = 32.0;
 const ICON_SIZE: f32 = 22.0;
@@ -129,14 +166,30 @@ pub fn menu_button(action: MenuButton, text: &str) -> impl Bundle {
     button(action, text, 200.0, BUTTON_FONT_SIZE)
 }
 
-/// A wider [`menu_button`] for longer labels such as "Back to lobby".
-pub fn wide_menu_button(action: MenuButton, text: &str) -> impl Bundle {
-    button(action, text, 240.0, BUTTON_FONT_SIZE)
+/// A primary call-to-action [`menu_button`].
+pub fn primary_button(action: MenuButton, text: &str) -> impl Bundle {
+    styled_button(action, text, 200.0, BUTTON_FONT_SIZE, ButtonStyle::Primary)
+}
+
+/// A destructive [`menu_button`], such as `"Quit"`.
+pub fn destructive_button(action: MenuButton, text: &str) -> impl Bundle {
+    styled_button(
+        action,
+        text,
+        200.0,
+        BUTTON_FONT_SIZE,
+        ButtonStyle::Destructive,
+    )
+}
+
+/// A wider primary call-to-action [`menu_button`] for longer labels such as `"Start game"`.
+pub fn primary_wide_button(action: MenuButton, text: &str) -> impl Bundle {
+    styled_button(action, text, 240.0, BUTTON_FONT_SIZE, ButtonStyle::Primary)
 }
 
 /// A button sized for labels like `"Update to v0.2.0"` and `"Restarting..."`.
 pub fn update_menu_button(action: MenuButton, text: &str) -> impl Bundle {
-    button(action, text, 280.0, 22.0)
+    styled_button(action, text, 280.0, 22.0, ButtonStyle::Primary)
 }
 
 /// A subtle smaller button for secondary corner toggles, such as `"Update check: On"`, at least
@@ -234,9 +287,10 @@ fn button_node(min_width: f32, height: f32) -> Node {
     Node {
         min_width: px(min_width),
         height: px(height),
-        padding: UiRect::horizontal(px(BUTTON_PADDING)),
+        padding: UiRect::horizontal(px(BUTTON_PADDING - 2.0)),
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
+        border: px(2).all(),
         border_radius: BorderRadius::all(px(6)),
         ..default()
     }
@@ -245,14 +299,28 @@ fn button_node(min_width: f32, height: f32) -> Node {
 /// A button at least `min_width` wide, with text `text_size` pixels high. Prefer one of the sizes
 /// above where one fits.
 pub fn button(action: MenuButton, text: &str, min_width: f32, text_size: f32) -> impl Bundle {
+    styled_button(action, text, min_width, text_size, ButtonStyle::Secondary)
+}
+
+/// Like [`button`], with an explicit [`ButtonStyle`] emphasis variant.
+pub fn styled_button(
+    action: MenuButton,
+    text: &str,
+    min_width: f32,
+    text_size: f32,
+    style: ButtonStyle,
+) -> impl Bundle {
+    let (normal, ..) = style.colors();
     (
         action,
+        style,
         Button,
         Hovered::default(),
         // Reachable with `Tab`; `Enter` presses the focused button.
         TabIndex(0),
         button_node(min_width, 48.0),
-        BackgroundColor(BUTTON_COLOR),
+        BackgroundColor(normal),
+        BorderColor::all(Color::NONE),
         children![label(text, text_size, Color::WHITE)],
     )
 }
@@ -572,7 +640,9 @@ type ButtonLook = (
     &'static Hovered,
     Has<Pressed>,
     Has<InteractionDisabled>,
+    Option<&'static ButtonStyle>,
     &'static mut BackgroundColor,
+    Option<&'static mut BorderColor>,
 );
 
 /// Buttons light up when hovered, or when reached with `Tab` (focus from the keyboard is
@@ -785,15 +855,33 @@ pub(super) fn style_buttons(
     focus: Res<InputFocus>,
     focus_visible: Res<InputFocusVisible>,
 ) {
-    for (entity, hovered, pressed, disabled, mut background) in &mut buttons {
+    for (entity, hovered, pressed, disabled, style, mut background, border) in &mut buttons {
         let tabbed_to = focus_visible.0 && focus.get() == Some(entity);
+        let (normal, hovered_color, pressed_color, disabled_color) =
+            style.copied().unwrap_or_default().colors();
         let color = match (disabled, pressed, hovered.get() || tabbed_to) {
-            (true, _, _) => BUTTON_DISABLED_COLOR,
-            (false, true, _) => BUTTON_PRESSED_COLOR,
-            (false, false, true) => BUTTON_HOVERED_COLOR,
-            (false, false, false) => BUTTON_COLOR,
+            (true, _, _) => disabled_color,
+            (false, true, _) => pressed_color,
+            (false, false, true) => hovered_color,
+            (false, false, false) => normal,
         };
         background.set_if_neq(BackgroundColor(color));
+        // Only touch borders on buttons that opt into `ButtonStyle` so custom-bordered buttons
+        // (such as `list_button` on Controls or `BetCard` on NextMatch) keep their own outlines.
+        if style.is_some()
+            && let Some(mut border) = border
+        {
+            let outline = if disabled {
+                Color::NONE
+            } else if tabbed_to {
+                Color::WHITE
+            } else if hovered.get() {
+                Color::srgba(1.0, 1.0, 1.0, 0.35)
+            } else {
+                Color::NONE
+            };
+            border.set_if_neq(BorderColor::all(outline));
+        }
     }
 }
 
@@ -816,8 +904,9 @@ pub(super) mod tests {
 
     use super::{
         ColumnScrollbar, ScrollFade, ShownRows, can_scroll, control_button, corner_button,
-        fitted_button, menu_button, scroll_column, show_rows, show_scrollbars_when_needed,
-        skip_hint_label, small_button, update_menu_button, wide_menu_button,
+        destructive_button, fitted_button, menu_button, primary_button, primary_wide_button,
+        scroll_column, show_rows, show_scrollbars_when_needed, skip_hint_label, small_button,
+        update_menu_button,
     };
     use crate::menu::MenuButton;
 
@@ -963,7 +1052,9 @@ pub(super) mod tests {
             },
             children![
                 menu_button(action, LONG),
-                wide_menu_button(action, LONG),
+                primary_button(action, LONG),
+                destructive_button(action, LONG),
+                primary_wide_button(action, LONG),
                 update_menu_button(action, LONG),
                 corner_button(action, LONG, 100.0),
                 small_button(action, LONG),

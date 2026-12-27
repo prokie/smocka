@@ -34,8 +34,8 @@ use super::MenuButton;
 use super::lobby::{Thumbnail, picker, player_label, setting_name_width, show_pick};
 use super::widgets::{
     HINT_COLOR, ROW_FONT_SIZE, ShownRows, label, menu_button, player_row, player_row_ending,
-    player_row_ending_colored, screen, show_rows_with, status_line, text_slot_width,
-    wide_menu_button,
+    player_row_ending_colored, primary_wide_button, screen, show_rows_with, status_line,
+    text_slot_width,
 };
 use crate::minigames::Minigame;
 use crate::minigames::melee::loadout::{Loadout, PlayerMeleeLoadout, PlayerMeleeTeam};
@@ -269,7 +269,7 @@ fn spawn_setup_screen_for(
             children![
                 menu_button(MenuButton::ReturnToLobby, "Back"),
                 (
-                    wide_menu_button(MenuButton::Start(game), "Start game"),
+                    primary_wide_button(MenuButton::Start(game), "Start game"),
                     AutoFocus,
                 ),
             ],

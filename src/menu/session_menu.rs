@@ -15,11 +15,13 @@ use super::display::DisplayScreen;
 use super::minigame_settings::MinigameSettingsScreen;
 use super::notices::NOTICE_BACKGROUND;
 use super::sound::SoundScreen;
-use super::widgets::{HiddenUnderSettings, label, wide_menu_button};
+use super::widgets::{
+    ButtonStyle, ERROR_COLOR, HiddenUnderSettings, label, status_line, styled_button,
+};
 use crate::app_state::AppState;
 use crate::controls::InputDevice;
-use crate::network::{Hosting, is_host};
-use crate::session::SessionPhase;
+use crate::network::{Hosting, LeaveSession, is_host};
+use crate::session::{ReturnToLobby, SessionPhase};
 
 /// In-session Escape / Start overlay menu and its bottom-left hint.
 pub(super) struct SessionMenuPlugin;
@@ -96,14 +98,45 @@ fn update_menu_hint(
 /// Sits above the lobby, waiting screens, HUD and standings overlay, and below Controls/Sound.
 const SESSION_MENU_Z_INDEX: i32 = 10;
 const BACKDROP_COLOR: Color = Color::srgba(0.05, 0.07, 0.12, 0.80);
+/// Wide enough to hold confirmation captions like `"End for everyone?"` without shifting layout.
+const SESSION_MENU_BUTTON_WIDTH: f32 = 280.0;
+
+const BACK_TO_LOBBY_LABEL: &str = "Back to lobby";
+const BACK_TO_LOBBY_CONFIRM: &str = "Back to lobby?";
+const MAIN_MENU_LABEL: &str = "Main menu";
+const MAIN_MENU_HOST_CONFIRM: &str = "End for everyone?";
+const MAIN_MENU_JOINER_CONFIRM: &str = "Leave session?";
+
+/// Which destructive action is armed and awaiting a second press to confirm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PendingConfirm {
+    ReturnToLobby,
+    LeaveToMainMenu,
+}
 
 /// The in-session Escape menu overlay.
 #[derive(Component)]
 pub struct SessionMenuScreen;
 
+/// Tracks whether a destructive button inside [`SessionMenuScreen`] has been pressed once.
+#[derive(Component, Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SessionMenuConfirm(pub Option<PendingConfirm>);
+
 /// The host-only "Back to lobby" button inside [`SessionMenuScreen`].
 #[derive(Component)]
 pub(super) struct BackToLobbyButton;
+
+/// The "Main menu" button inside [`SessionMenuScreen`].
+#[derive(Component)]
+struct LeaveToMainMenuButton;
+
+/// Warning line shown under the buttons when a destructive exit is armed for confirmation.
+#[derive(Component)]
+struct ConfirmWarningText;
+
+fn session_button(action: MenuButton, text: &str, style: ButtonStyle) -> impl Bundle {
+    styled_button(action, text, SESSION_MENU_BUTTON_WIDTH, 24.0, style)
+}
 
 /// Whether the Escape menu should offer "Back to lobby" for a peer that is `hosting` (or not)
 /// while the session is in `phase`.
@@ -137,7 +170,11 @@ impl Command for OpenSessionMenu {
         let back_to_lobby = world
             .spawn((
                 BackToLobbyButton,
-                wide_menu_button(MenuButton::ReturnToLobby, "Back to lobby"),
+                session_button(
+                    MenuButton::ReturnToLobby,
+                    BACK_TO_LOBBY_LABEL,
+                    ButtonStyle::Destructive,
+                ),
             ))
             .id();
         if !show_back_to_lobby && let Some(mut node) = world.get_mut::<Node>(back_to_lobby) {
@@ -157,20 +194,33 @@ impl Command for OpenSessionMenu {
                 children![
                     label("Menu", 48.0, Color::WHITE),
                     (
-                        wide_menu_button(MenuButton::CloseSessionMenu, "Resume"),
+                        session_button(
+                            MenuButton::CloseSessionMenu,
+                            "Resume",
+                            ButtonStyle::Primary
+                        ),
                         AutoFocus,
                     ),
-                    wide_menu_button(MenuButton::Controls, "Controls"),
-                    wide_menu_button(MenuButton::Display, "Display"),
-                    wide_menu_button(MenuButton::Sound, "Sound"),
+                    session_button(MenuButton::Controls, "Controls", ButtonStyle::Secondary),
+                    session_button(MenuButton::Display, "Display", ButtonStyle::Secondary),
+                    session_button(MenuButton::Sound, "Sound", ButtonStyle::Secondary),
                 ],
             ))
             .add_child(back_to_lobby)
-            .with_child(wide_menu_button(MenuButton::LeaveToMainMenu, "Main menu"))
+            .with_child((
+                LeaveToMainMenuButton,
+                session_button(
+                    MenuButton::LeaveToMainMenu,
+                    MAIN_MENU_LABEL,
+                    ButtonStyle::Destructive,
+                ),
+            ))
+            .with_child((ConfirmWarningText, status_line("", ERROR_COLOR)))
             .id();
         world
             .spawn((
                 SessionMenuScreen,
+                SessionMenuConfirm::default(),
                 DespawnOnExit(AppState::InSession),
                 // `Tab` stays on this menu.
                 TabGroup::modal(),
@@ -186,6 +236,107 @@ impl Command for OpenSessionMenu {
                 BackgroundColor(BACKDROP_COLOR),
             ))
             .add_child(widgets);
+    }
+}
+
+/// Command: two-step confirmation for destructive actions in [`SessionMenuScreen`].
+///
+/// The first press arms the action and shows a warning; the second press of the same action
+/// carries it out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ConfirmSessionAction(pub PendingConfirm);
+
+impl Command for ConfirmSessionAction {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let already_armed = world
+            .query_filtered::<&SessionMenuConfirm, With<SessionMenuScreen>>()
+            .iter(world)
+            .next()
+            .is_some_and(|confirm| confirm.0 == Some(self.0));
+        if already_armed {
+            match self.0 {
+                PendingConfirm::ReturnToLobby => {
+                    CloseSessionMenu.apply(world);
+                    ReturnToLobby.apply(world);
+                }
+                PendingConfirm::LeaveToMainMenu => {
+                    LeaveSession.apply(world);
+                }
+            }
+            return;
+        }
+        let hosting = world.run_system_cached(is_host).unwrap_or(false);
+        set_confirm_state(world, Some(self.0), hosting);
+    }
+}
+
+/// Command: clear any armed destructive confirmation on [`SessionMenuScreen`].
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ClearSessionConfirm;
+
+impl Command for ClearSessionConfirm {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        set_confirm_state(world, None, false);
+    }
+}
+
+fn set_confirm_state(world: &mut World, pending: Option<PendingConfirm>, hosting: bool) {
+    for mut confirm in world
+        .query_filtered::<&mut SessionMenuConfirm, With<SessionMenuScreen>>()
+        .iter_mut(world)
+    {
+        confirm.0 = pending;
+    }
+    let back_label = if pending == Some(PendingConfirm::ReturnToLobby) {
+        BACK_TO_LOBBY_CONFIRM
+    } else {
+        BACK_TO_LOBBY_LABEL
+    };
+    let leave_label = if pending == Some(PendingConfirm::LeaveToMainMenu) {
+        if hosting {
+            MAIN_MENU_HOST_CONFIRM
+        } else {
+            MAIN_MENU_JOINER_CONFIRM
+        }
+    } else {
+        MAIN_MENU_LABEL
+    };
+    let warning = match pending {
+        Some(PendingConfirm::ReturnToLobby) => "Press again — ends the current match.",
+        Some(PendingConfirm::LeaveToMainMenu) if hosting => "Press again — disconnects everyone.",
+        Some(PendingConfirm::LeaveToMainMenu) => "Press again to leave.",
+        None => "",
+    };
+
+    let back_children: Vec<Entity> = world
+        .query_filtered::<&Children, With<BackToLobbyButton>>()
+        .iter(world)
+        .flat_map(|c| c.iter())
+        .collect();
+    for child in back_children {
+        if let Some(mut text) = world.get_mut::<Text>(child) {
+            text.0 = back_label.into();
+        }
+    }
+    let leave_children: Vec<Entity> = world
+        .query_filtered::<&Children, With<LeaveToMainMenuButton>>()
+        .iter(world)
+        .flat_map(|c| c.iter())
+        .collect();
+    for child in leave_children {
+        if let Some(mut text) = world.get_mut::<Text>(child) {
+            text.0 = leave_label.into();
+        }
+    }
+    for mut text in world
+        .query_filtered::<&mut Text, With<ConfirmWarningText>>()
+        .iter_mut(world)
+    {
+        text.0 = warning.into();
     }
 }
 
@@ -396,6 +547,85 @@ mod tests {
 
         // B does not open the menu when closed.
         world.run_system_once(toggle_on_escape).unwrap();
+        assert_eq!(open_count(&mut world), 0);
+    }
+
+    #[test]
+    fn destructive_actions_require_two_step_confirmation() {
+        use super::{
+            BACK_TO_LOBBY_CONFIRM, BACK_TO_LOBBY_LABEL, ClearSessionConfirm, ConfirmSessionAction,
+            ConfirmWarningText, LeaveToMainMenuButton, MAIN_MENU_JOINER_CONFIRM, MAIN_MENU_LABEL,
+            PendingConfirm, SessionMenuConfirm,
+        };
+
+        let mut world = World::new();
+        world.insert_resource(State::new(SessionPhase::Playing(Minigame::Racing)));
+        world.commands().queue(OpenSessionMenu);
+        world.flush();
+
+        let button_text = |world: &mut World, is_back: bool| -> String {
+            let child = if is_back {
+                world
+                    .query_filtered::<&Children, With<BackToLobbyButton>>()
+                    .single(world)
+                    .unwrap()[0]
+            } else {
+                world
+                    .query_filtered::<&Children, With<LeaveToMainMenuButton>>()
+                    .single(world)
+                    .unwrap()[0]
+            };
+            world.get::<Text>(child).unwrap().0.clone()
+        };
+        let warning_text = |world: &mut World| -> String {
+            world
+                .query_filtered::<&Text, With<ConfirmWarningText>>()
+                .single(world)
+                .unwrap()
+                .0
+                .clone()
+        };
+
+        // First press on Main menu arms confirmation without closing the menu.
+        world
+            .commands()
+            .queue(ConfirmSessionAction(PendingConfirm::LeaveToMainMenu));
+        world.flush();
+        assert_eq!(open_count(&mut world), 1);
+        assert_eq!(
+            world
+                .query::<&SessionMenuConfirm>()
+                .single(&world)
+                .unwrap()
+                .0,
+            Some(PendingConfirm::LeaveToMainMenu)
+        );
+        assert_eq!(button_text(&mut world, false), MAIN_MENU_JOINER_CONFIRM);
+        assert!(warning_text(&mut world).contains("Press again"));
+
+        // Switching to Back to lobby resets Main menu and arms Back to lobby.
+        world
+            .commands()
+            .queue(ConfirmSessionAction(PendingConfirm::ReturnToLobby));
+        world.flush();
+        assert_eq!(button_text(&mut world, false), MAIN_MENU_LABEL);
+        assert_eq!(button_text(&mut world, true), BACK_TO_LOBBY_CONFIRM);
+
+        // Clearing resets both buttons and the warning.
+        world.commands().queue(ClearSessionConfirm);
+        world.flush();
+        assert_eq!(button_text(&mut world, true), BACK_TO_LOBBY_LABEL);
+        assert_eq!(warning_text(&mut world), "");
+
+        // Arming Back to lobby and pressing it a second time closes the menu and returns.
+        world
+            .commands()
+            .queue(ConfirmSessionAction(PendingConfirm::ReturnToLobby));
+        world.flush();
+        world
+            .commands()
+            .queue(ConfirmSessionAction(PendingConfirm::ReturnToLobby));
+        world.flush();
         assert_eq!(open_count(&mut world), 0);
     }
 

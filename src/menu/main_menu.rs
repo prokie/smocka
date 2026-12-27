@@ -14,8 +14,8 @@ use bevy::ui_widgets::{Button, ScrollArea};
 
 use super::MenuButton;
 use super::widgets::{
-    BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, corner_button, label, menu_button, screen, status_line,
-    text_field, update_menu_button,
+    BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, corner_button, destructive_button, label, menu_button,
+    primary_button, screen, status_line, text_field, update_menu_button,
 };
 use crate::app_state::{AppState, CONNECT_FAILED_MESSAGE, SessionEndReason};
 use crate::config::network::VERSION;
@@ -181,7 +181,7 @@ pub(super) fn spawn_main_menu(
                 ),
             ],
         ));
-        screen.spawn(menu_button(MenuButton::Host, "Host game"));
+        screen.spawn(primary_button(MenuButton::Host, "Host game"));
         screen.spawn((
             Node {
                 column_gap: px(12),
@@ -217,7 +217,7 @@ pub(super) fn spawn_main_menu(
                         ),
                     ],
                 ),
-                menu_button(MenuButton::Join, "Join"),
+                primary_button(MenuButton::Join, "Join"),
             ],
         ));
         screen.spawn((
@@ -248,7 +248,7 @@ pub(super) fn spawn_main_menu(
         screen.spawn(menu_button(MenuButton::Controls, "Controls"));
         screen.spawn(menu_button(MenuButton::Display, "Display"));
         screen.spawn(menu_button(MenuButton::Sound, "Sound"));
-        screen.spawn(menu_button(MenuButton::Quit, "Quit"));
+        screen.spawn(destructive_button(MenuButton::Quit, "Quit"));
         let initial_color = message_color(&initial_message);
         screen.spawn((MenuMessage, status_line(initial_message, initial_color)));
     });

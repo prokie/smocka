@@ -345,9 +345,11 @@ struct RoomCopyFields<'w, 's> {
     copy_buttons: Query<'w, 's, &'static mut lobby::CopyRoomCodeButton>,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn on_menu_button(
     trigger: On<Activate>,
     buttons: Query<&MenuButton>,
+    session_menu_open: Query<(), With<session_menu::SessionMenuScreen>>,
     mut join_fields: JoinButtonFields,
     mut room_copy: RoomCopyFields,
     volume_check: Option<Res<sound::VolumeCheckSound>>,
@@ -395,7 +397,10 @@ fn on_menu_button(
         MenuButton::PickMeleeTeam(pick) => commands.queue(PickMeleeTeam(*pick)),
         MenuButton::StartParty => commands.queue(StartParty),
         MenuButton::ChangeRounds(change) => commands.queue(ChangeRounds(*change)),
-        MenuButton::Controls => commands.queue(controls::OpenControls),
+        MenuButton::Controls => {
+            commands.queue(session_menu::ClearSessionConfirm);
+            commands.queue(controls::OpenControls);
+        }
         MenuButton::CloseControls => commands.queue(controls::CloseControls),
         MenuButton::ShowControls(game) => commands.queue(controls::ShowControlsFor(*game)),
         MenuButton::ResetGameControls => commands.queue(controls::ResetGameControls),
@@ -410,7 +415,10 @@ fn on_menu_button(
             steps: *steps,
         }),
         MenuButton::ToggleInvertY => commands.queue(ToggleInvertY),
-        MenuButton::Display => commands.queue(display::OpenDisplay),
+        MenuButton::Display => {
+            commands.queue(session_menu::ClearSessionConfirm);
+            commands.queue(display::OpenDisplay);
+        }
         MenuButton::CloseDisplay => commands.queue(display::CloseDisplay),
         MenuButton::ToggleDisplay(toggle) => commands.queue(ToggleDisplay(*toggle)),
         MenuButton::ChangeFov(steps) => commands.queue(ChangeFov(*steps)),
@@ -428,7 +436,10 @@ fn on_menu_button(
         MenuButton::ResetMinigameSettings(game) => {
             commands.queue(ResetMinigameSettings(*game));
         }
-        MenuButton::Sound => commands.queue(sound::OpenSound),
+        MenuButton::Sound => {
+            commands.queue(session_menu::ClearSessionConfirm);
+            commands.queue(sound::OpenSound);
+        }
         MenuButton::CloseSound => commands.queue(sound::CloseSound),
         MenuButton::ChangeVolume(control, steps) => {
             commands.queue(ChangeVolume {
@@ -448,10 +459,19 @@ fn on_menu_button(
         }
         MenuButton::CloseSessionMenu => commands.queue(session_menu::CloseSessionMenu),
         MenuButton::ReturnToLobby => {
-            commands.queue(session_menu::CloseSessionMenu);
-            commands.queue(ReturnToLobby);
+            if !session_menu_open.is_empty() {
+                commands.queue(session_menu::ConfirmSessionAction(
+                    session_menu::PendingConfirm::ReturnToLobby,
+                ));
+            } else {
+                commands.queue(ReturnToLobby);
+            }
         }
-        MenuButton::LeaveToMainMenu => commands.queue(LeaveSession),
+        MenuButton::LeaveToMainMenu => {
+            commands.queue(session_menu::ConfirmSessionAction(
+                session_menu::PendingConfirm::LeaveToMainMenu,
+            ));
+        }
         MenuButton::UpdateGame => commands.queue(updater::StartUpdate),
         MenuButton::ToggleUpdateChecks => commands.queue(updater::ToggleUpdateChecks),
         MenuButton::CopyRoomCode => {
