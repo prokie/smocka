@@ -1,7 +1,7 @@
 //! Procedural world-space surface grain built on [`ExtendedMaterial`].
 //!
 //! Adds subtle albedo and roughness breakup to flat stone, wall, and sand surfaces while keeping
-//! full PBR lighting, shadows, and [`Surroundings`](super::surroundings::Surroundings) reflections
+//! full PBR lighting, shadows, and `Surroundings` reflections
 //! in both forward and deferred rendering.
 
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
