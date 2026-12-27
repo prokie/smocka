@@ -16,6 +16,7 @@ use super::config::{
 };
 use super::curve_input::CurveInput;
 use super::round::CurveFeverBoard;
+use super::trails::LocalTrailStore;
 use super::{CurveFeverSystems, PHASE};
 use crate::minigames::countdown::StartTick;
 use crate::minigames::outcome::Participants;
@@ -269,15 +270,31 @@ impl Plugin for CurvePlugin {
 type UntrackedCurve = (With<CurveHead>, Without<ObservedAlive>);
 
 fn detect_client_crashes(
-    mut tracked: Query<(&CurveHead, &CurveState, &CurveAlive, &mut ObservedAlive)>,
+    timeline: Option<Res<LocalTimeline>>,
+    local_trails: Option<Res<LocalTrailStore>>,
+    mut tracked: Query<(
+        &CurveHead,
+        &CurveState,
+        &CurveAlive,
+        &mut ObservedAlive,
+        Has<Predicted>,
+    )>,
     untracked: Query<(Entity, &CurveAlive), UntrackedCurve>,
     mut commands: Commands,
 ) {
     for (entity, alive) in &untracked {
         commands.entity(entity).insert(ObservedAlive(alive.0));
     }
-    for (head, state, alive, mut observed) in &mut tracked {
+    let tick = timeline.map_or(0, |t| t.tick().0);
+    let (trail_round, trail_count) = local_trails
+        .as_deref()
+        .map_or((0, 0), |t| (t.round, t.segments.len()));
+    for (head, state, alive, mut observed, predicted) in &mut tracked {
         if observed.0 && !alive.0 {
+            info!(
+                "Client saw {} ({:?}) crash in Curve Fever (predicted={predicted}, tick={tick}, local_pos=({:.1},{:.1}), local_dist={:.1}, local_trails=R{trail_round}:{trail_count})",
+                head.name, head.owner, state.position.x, state.position.y, state.distance,
+            );
             commands.trigger(CurveCrashed {
                 position: state.position,
                 color: head.color,
@@ -470,18 +487,31 @@ pub fn step_curve(
         let max_x = arena.right - HEAD_RADIUS;
         let min_y = arena.bottom + HEAD_RADIUS;
         let max_y = arena.top - HEAD_RADIUS;
-        if state.position.x < min_x {
-            state.position.x = max_x - (min_x - state.position.x).min(arena.width() * 0.5);
+        const WRAP_EPS: f32 = 0.05;
+        if state.position.x <= min_x {
+            let overshoot = (min_x - state.position.x)
+                .max(WRAP_EPS)
+                .min(arena.width() * 0.5);
+            state.position.x = max_x - overshoot;
             wrapped = true;
-        } else if state.position.x > max_x {
-            state.position.x = min_x + (state.position.x - max_x).min(arena.width() * 0.5);
+        } else if state.position.x >= max_x {
+            let overshoot = (state.position.x - max_x)
+                .max(WRAP_EPS)
+                .min(arena.width() * 0.5);
+            state.position.x = min_x + overshoot;
             wrapped = true;
         }
-        if state.position.y < min_y {
-            state.position.y = max_y - (min_y - state.position.y).min(arena.height() * 0.5);
+        if state.position.y <= min_y {
+            let overshoot = (min_y - state.position.y)
+                .max(WRAP_EPS)
+                .min(arena.height() * 0.5);
+            state.position.y = max_y - overshoot;
             wrapped = true;
-        } else if state.position.y > max_y {
-            state.position.y = min_y + (state.position.y - max_y).min(arena.height() * 0.5);
+        } else if state.position.y >= max_y {
+            let overshoot = (state.position.y - max_y)
+                .max(WRAP_EPS)
+                .min(arena.height() * 0.5);
+            state.position.y = min_y + overshoot;
             wrapped = true;
         }
     }
@@ -624,6 +654,30 @@ mod tests {
             assert!(next.position.x < arena.left + 30.0);
             assert!(!hits_wall(next.position, arena));
         }
+    }
+
+    #[test]
+    fn wall_wrap_on_exact_boundary_wraps_strictly_inside_arena() {
+        let arena = CurveArena::default();
+        let mut effects = CurveEffects::default();
+        effects.grant_wrap(Tick(10));
+        // Travelling straight up along the exact right wall boundary: x == arena.right - HEAD_RADIUS.
+        let on_edge = CurveState::spawned(
+            Vec2::new(arena.right - HEAD_RADIUS, 0.0),
+            std::f32::consts::FRAC_PI_2,
+            7,
+        );
+        let (next, wrapped) = step_curve(
+            on_edge,
+            CurveInput::default(),
+            effects,
+            1.0,
+            arena,
+            Tick(10),
+            1.0 / 128.0,
+        );
+        assert!(wrapped);
+        assert!(!hits_wall(next.position, arena));
     }
 
     #[test]

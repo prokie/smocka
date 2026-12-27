@@ -7,6 +7,7 @@
 //! into neon tubes.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use bevy::prelude::*;
 use lightyear::prelude::{server::ClientOf, *};
@@ -21,6 +22,7 @@ use super::round::{CurveFeverBoard, CurveFeverDirector};
 use super::{CurveFeverSystems, PHASE};
 use crate::minigames::countdown::StartTick;
 use crate::network::is_host;
+use crate::session::SessionPhase;
 
 /// Ordered, reliable server-to-client channel carrying trail batches, trail clears, and power-up
 /// pickup callouts so segments and clears can never reorder across frames.
@@ -64,6 +66,20 @@ pub struct TrailSegment {
     pub to: Vec2,
     pub radius: f32,
     pub distance_at_end: f32,
+}
+
+/// Detailed info about a trail segment collision, used for diagnostics and crash logging.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrailHit {
+    pub owner: PeerId,
+    pub from: Vec2,
+    pub to: Vec2,
+    pub radius: f32,
+    pub distance_at_end: f32,
+    pub distance: f32,
+    pub hit_dist: f32,
+    pub arc_diff: f32,
+    pub safe_arc: f32,
 }
 
 /// Host-only collision index of every solid trail segment in the current round.
@@ -145,6 +161,20 @@ impl TrailMap {
         head_radius: f32,
         current_distance: f32,
     ) -> Option<PeerId> {
+        self.hits_trail_detail(owner, from, to, head_radius, current_distance)
+            .map(|hit| hit.owner)
+    }
+
+    /// Detailed variant of [`hits_trail`](Self::hits_trail) returning the exact segment and
+    /// clearance numbers for crash diagnostics.
+    pub fn hits_trail_detail(
+        &self,
+        owner: PeerId,
+        from: Vec2,
+        to: Vec2,
+        head_radius: f32,
+        current_distance: f32,
+    ) -> Option<TrailHit> {
         let query_pad = head_radius + super::config::THICK_TRAIL_RADIUS;
         let (min_x, max_x, min_y, max_y) = segment_cell_bounds(from, to, query_pad);
         for cx in min_x..=max_x {
@@ -154,17 +184,25 @@ impl TrailMap {
                 };
                 for &idx in indices {
                     let seg = &self.segments[idx];
-                    if seg.owner == owner {
-                        let safe_arc = head_radius + seg.radius + SELF_SAFE_EXTRA_ARC;
-                        if current_distance - seg.distance_at_end < safe_arc {
-                            continue;
-                        }
+                    let safe_arc = head_radius + seg.radius + SELF_SAFE_EXTRA_ARC;
+                    let arc_diff = current_distance - seg.distance_at_end;
+                    if seg.owner == owner && arc_diff < safe_arc {
+                        continue;
                     }
                     let hit_dist = head_radius + seg.radius;
-                    if segment_segment_distance_sq(from, to, seg.from, seg.to)
-                        <= hit_dist * hit_dist
-                    {
-                        return Some(seg.owner);
+                    let dist_sq = segment_segment_distance_sq(from, to, seg.from, seg.to);
+                    if dist_sq <= hit_dist * hit_dist {
+                        return Some(TrailHit {
+                            owner: seg.owner,
+                            from: seg.from,
+                            to: seg.to,
+                            radius: seg.radius,
+                            distance_at_end: seg.distance_at_end,
+                            distance: dist_sq.sqrt(),
+                            hit_dist,
+                            arc_diff,
+                            safe_arc,
+                        });
                     }
                 }
             }
@@ -333,7 +371,10 @@ pub struct TrailsPlugin;
 impl Plugin for TrailsPlugin {
     fn build(&self, app: &mut App) {
         app.add_channel::<CurveChannel>(ChannelSettings {
-            mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
+            mode: ChannelMode::OrderedReliable(ReliableSettings {
+                rtt_resend_factor: 1.5,
+                rtt_resend_min_delay: Duration::from_millis(40),
+            }),
             ..default()
         })
         .add_direction(NetworkDirection::ServerToClient);
@@ -344,7 +385,7 @@ impl Plugin for TrailsPlugin {
         app.init_resource::<LocalTrailStore>();
         app.init_resource::<CurveOutbox>();
 
-        app.add_systems(OnEnter(PHASE), reset_trails);
+        app.add_systems(OnEnter(PHASE), reset_trails.run_if(is_host));
         app.add_systems(
             OnExit(PHASE),
             (reset_trails, clear_synced_trails.run_if(is_host)),
@@ -365,10 +406,7 @@ impl Plugin for TrailsPlugin {
                 .run_if(is_host)
                 .run_if(in_state(PHASE)),
         );
-        app.add_systems(
-            Update,
-            receive_curve_messages.run_if(in_state(PHASE).and_then(not(is_host))),
-        );
+        app.add_systems(Update, receive_curve_messages.run_if(not(is_host)));
     }
 }
 
@@ -429,7 +467,24 @@ fn check_collisions_and_record_trails(
         ghost: bool,
         can_wrap: bool,
         radius: f32,
+        effects: CurveEffects,
     }
+
+    enum CrashDetail {
+        Wall,
+        Trail(TrailHit),
+        HeadOn {
+            other_name: String,
+            other_owner: PeerId,
+            other_pos: Vec2,
+            dist: f32,
+        },
+    }
+
+    let owner_names: HashMap<PeerId, String> = curves
+        .iter()
+        .map(|(_, head, _, _, _, _)| (head.owner, head.name.clone()))
+        .collect();
 
     let snapshots: Vec<Snapshot> = curves
         .iter()
@@ -445,6 +500,7 @@ fn check_collisions_and_record_trails(
             ghost: effects.is_ghost(tick),
             can_wrap: effects.can_wrap(tick),
             radius: effects.trail_radius(tick),
+            effects: *effects,
         })
         .collect();
 
@@ -453,64 +509,141 @@ fn check_collisions_and_record_trails(
     }
 
     // Determine all crashes simultaneously so head-on collisions eliminate both curves fairly.
-    let mut crashed_entities: Vec<(Entity, CurveHead, Vec2, &'static str)> = Vec::new();
+    let mut crashed_entities: Vec<(usize, CrashDetail)> = Vec::new();
     let head_hit_sq = (2.0 * HEAD_RADIUS) * (2.0 * HEAD_RADIUS);
 
     let arena = board.arena();
     for (i, a) in snapshots.iter().enumerate() {
-        let mut reason: Option<&'static str> = None;
+        let mut detail: Option<CrashDetail> = None;
 
         if !a.can_wrap && hits_wall(a.pos, arena) {
-            reason = Some("wall");
+            detail = Some(CrashDetail::Wall);
         } else if !a.ghost {
             let seg_from = if a.wrapped { a.pos } else { a.prev };
-            if trail_map
-                .hits_trail(a.head.owner, seg_from, a.pos, HEAD_RADIUS, a.distance)
-                .is_some()
-            {
-                reason = Some("trail");
+            if let Some(hit) = trail_map.hits_trail_detail(
+                a.head.owner,
+                seg_from,
+                a.pos,
+                HEAD_RADIUS,
+                a.distance,
+            ) {
+                detail = Some(CrashDetail::Trail(hit));
             } else {
                 for (j, b) in snapshots.iter().enumerate() {
                     if i == j || b.ghost {
                         continue;
                     }
-                    if a.pos.distance_squared(b.pos) <= head_hit_sq {
-                        reason = Some("head-on");
+                    let dist_sq = a.pos.distance_squared(b.pos);
+                    if dist_sq <= head_hit_sq {
+                        detail = Some(CrashDetail::HeadOn {
+                            other_name: b.head.name.clone(),
+                            other_owner: b.head.owner,
+                            other_pos: b.pos,
+                            dist: dist_sq.sqrt(),
+                        });
                         break;
                     }
                 }
             }
         }
 
-        if let Some(cause) = reason {
-            crashed_entities.push((a.entity, a.head.clone(), a.pos, cause));
+        if let Some(detail) = detail {
+            crashed_entities.push((i, detail));
         }
     }
 
     // Apply eliminations first so crashed curves don't lay extra segments after dying.
-    for (entity, head, pos, cause) in &crashed_entities {
-        if let Ok((_, _, _, mut alive, _, _)) = curves.get_mut(*entity) {
+    let round = board.round;
+    let total_trails = trail_map.len();
+    for (snap_idx, detail) in &crashed_entities {
+        let snap = &snapshots[*snap_idx];
+        if let Ok((_, _, _, mut alive, _, _)) = curves.get_mut(snap.entity) {
             alive.0 = false;
         }
-        trail_map.break_anchor(head.owner);
-        info!(
-            "{} ({:?}) crashed ({cause}) in Curve Fever on tick {}",
-            head.name, head.owner, tick.0
-        );
-        director.record_crash(head.clone(), tick);
+        trail_map.break_anchor(snap.head.owner);
+        let fx = format_effects_summary(snap.effects, tick);
+        match detail {
+            CrashDetail::Wall => {
+                info!(
+                    "{} ({:?}) crashed (wall) in Curve Fever R{round} tick {}: pos=({:.1},{:.1}) prev=({:.1},{:.1}) dist={:.1} wrapped={} arena=({:.0}..{:.0},{:.0}..{:.0}) trails={total_trails} fx=[{fx}]",
+                    snap.head.name,
+                    snap.head.owner,
+                    tick.0,
+                    snap.pos.x,
+                    snap.pos.y,
+                    snap.prev.x,
+                    snap.prev.y,
+                    snap.distance,
+                    snap.wrapped,
+                    arena.left,
+                    arena.right,
+                    arena.bottom,
+                    arena.top,
+                );
+            }
+            CrashDetail::Trail(hit) => {
+                let whose = if hit.owner == snap.head.owner {
+                    format!(
+                        "self-trail arc_diff={:.2} safe_arc={:.2}",
+                        hit.arc_diff, hit.safe_arc
+                    )
+                } else {
+                    let owner_name = owner_names
+                        .get(&hit.owner)
+                        .map_or("unknown", String::as_str);
+                    format!("trail of {owner_name} ({:?})", hit.owner)
+                };
+                info!(
+                    "{} ({:?}) crashed ({whose}) in Curve Fever R{round} tick {}: pos=({:.1},{:.1}) prev=({:.1},{:.1}) dist={:.1} wrapped={} seg=({:.1},{:.1})->({:.1},{:.1}) seg_r={:.1} sep={:.2}<={:.2} trails={total_trails} fx=[{fx}]",
+                    snap.head.name,
+                    snap.head.owner,
+                    tick.0,
+                    snap.pos.x,
+                    snap.pos.y,
+                    snap.prev.x,
+                    snap.prev.y,
+                    snap.distance,
+                    snap.wrapped,
+                    hit.from.x,
+                    hit.from.y,
+                    hit.to.x,
+                    hit.to.y,
+                    hit.radius,
+                    hit.distance,
+                    hit.hit_dist,
+                );
+            }
+            CrashDetail::HeadOn {
+                other_name,
+                other_owner,
+                other_pos,
+                dist,
+            } => {
+                info!(
+                    "{} ({:?}) crashed (head-on with {other_name} ({other_owner:?})) in Curve Fever R{round} tick {}: pos=({:.1},{:.1}) other=({:.1},{:.1}) sep={dist:.2}<={:.2} dist={:.1} wrapped={} trails={total_trails} fx=[{fx}]",
+                    snap.head.name,
+                    snap.head.owner,
+                    tick.0,
+                    snap.pos.x,
+                    snap.pos.y,
+                    other_pos.x,
+                    other_pos.y,
+                    2.0 * HEAD_RADIUS,
+                    snap.distance,
+                    snap.wrapped,
+                );
+            }
+        }
+        director.record_crash(snap.head.clone(), tick);
         commands.trigger(CurveCrashed {
-            position: *pos,
-            color: head.color,
+            position: snap.pos,
+            color: snap.head.color,
         });
     }
 
     // Record trail segments for still-alive curves.
-    let round = board.round;
-    for snap in &snapshots {
-        if crashed_entities
-            .iter()
-            .any(|(e, _, _, _)| *e == snap.entity)
-        {
+    for (snap_idx, snap) in snapshots.iter().enumerate() {
+        if crashed_entities.iter().any(|(idx, _)| *idx == snap_idx) {
             continue;
         }
         let owner = snap.head.owner;
@@ -573,6 +706,30 @@ fn check_collisions_and_record_trails(
                 &mut outbox,
             );
         }
+    }
+}
+
+/// Format active and recently-expired [`CurveEffects`] timers relative to `tick` for crash logs.
+fn format_effects_summary(effects: CurveEffects, tick: Tick) -> String {
+    let entries = [
+        ("ghost", effects.ghost_until),
+        ("wrap", effects.wrap_until),
+        ("thick", effects.thick_until),
+        ("fast", effects.speed_up_until),
+        ("slow", effects.slow_down_until),
+        ("invert", effects.invert_until),
+    ];
+    let mut parts = Vec::new();
+    for (label, until) in entries {
+        if let Some(until) = until {
+            let delta = until - tick;
+            parts.push(format!("{label}={delta:+}t"));
+        }
+    }
+    if parts.is_empty() {
+        "none".into()
+    } else {
+        parts.join(",")
     }
 }
 
@@ -667,10 +824,12 @@ type RemoteCurveReceivers<'w, 's> =
     Query<'w, 's, &'static mut MessageReceiver<CurveNetMessage>, (With<Client>, Without<LinkOf>)>;
 
 pub(super) fn receive_curve_messages(
+    phase: Option<Res<State<SessionPhase>>>,
     mut receivers: RemoteCurveReceivers,
     mut local_trails: ResMut<LocalTrailStore>,
     mut commands: Commands,
 ) {
+    let in_curve_fever = phase.is_some_and(|p| *p.get() == PHASE);
     for mut receiver in &mut receivers {
         for msg in receiver.receive() {
             match msg {
@@ -689,7 +848,7 @@ pub(super) fn receive_curve_messages(
                     position,
                     color,
                 } => {
-                    if position.is_finite() {
+                    if in_curve_fever && position.is_finite() {
                         commands.trigger(PowerupPickedUp {
                             kind,
                             position,
@@ -823,5 +982,35 @@ mod tests {
         assert_eq!(net[0].to, Vec2::X * 5.0);
         assert_eq!(net[1].owner, bo);
         assert_eq!(net[1].color, 3);
+    }
+
+    #[test]
+    fn hits_trail_detail_reports_owner_segment_and_distances() {
+        let mut map = TrailMap::default();
+        let ada = PeerId::Netcode(1);
+        let bo = PeerId::Netcode(2);
+        map.insert(TrailSegment {
+            owner: bo,
+            color: 1,
+            from: Vec2::new(20.0, -10.0),
+            to: Vec2::new(20.0, 10.0),
+            radius: TRAIL_RADIUS,
+            distance_at_end: 15.0,
+        });
+
+        let hit = map
+            .hits_trail_detail(
+                ada,
+                Vec2::new(16.0, 0.0),
+                Vec2::new(17.0, 0.0),
+                HEAD_RADIUS,
+                50.0,
+            )
+            .expect("head 3 units away hits trail with hit_dist 5.0");
+        assert_eq!(hit.owner, bo);
+        assert_eq!(hit.from, Vec2::new(20.0, -10.0));
+        assert_eq!(hit.to, Vec2::new(20.0, 10.0));
+        assert!((hit.distance - 3.0).abs() < 1e-4);
+        assert!((hit.hit_dist - (HEAD_RADIUS + TRAIL_RADIUS)).abs() < 1e-4);
     }
 }
