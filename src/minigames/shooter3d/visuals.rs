@@ -46,7 +46,7 @@ use crate::menu::MenuOverlay;
 use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera, unfrozen};
-use crate::minigames::lighting::Glow;
+use crate::minigames::lighting::{Glow, color_grading};
 use crate::minigames::outcome::ordinal;
 use crate::players::{local_peer_id, player_color};
 use backdrop::BackdropPlugin;
@@ -259,6 +259,7 @@ fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
         gameplay_camera_3d(PHASE),
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
+        color_grading(0.0, 1.08, 1.06),
         Projection::Perspective(PerspectiveProjection {
             fov: display.fov_radians(),
             ..default()

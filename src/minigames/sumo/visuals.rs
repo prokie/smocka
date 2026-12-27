@@ -26,7 +26,7 @@ use crate::config::network::TICK_RATE;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
-use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
+use crate::minigames::lighting::{Glow, arena_shadows, brighter, color_grading, fill_light, sunlight};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::minigames::surroundings::Surroundings;
 use crate::players::{local_peer_id, player_color};
@@ -379,6 +379,7 @@ fn spawn_camera_and_sun(mut commands: Commands) {
     commands.spawn((
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(CAMERA_SHAKE_REACH),
+        color_grading(0.035, 1.06, 1.05),
         Projection::Perspective(PerspectiveProjection {
             fov: view_angle(VIEW_ASPECT),
             ..default()

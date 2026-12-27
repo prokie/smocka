@@ -9,7 +9,7 @@ use super::{Drawn, FollowSkiers, approach};
 use crate::camera::gameplay_camera_3d;
 use crate::display::{DEFAULT_FOV_DEGREES, DisplaySettings};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
-use crate::minigames::lighting::Glow;
+use crate::minigames::lighting::{Glow, color_grading};
 use crate::minigames::skiing::config::{BOOST_SPEED, CRUISE_SPEED, GRADE};
 use crate::minigames::skiing::run::{RunStatus, running_order};
 use crate::minigames::skiing::skier::SkierState;
@@ -90,6 +90,7 @@ fn spawn_camera(mut commands: Commands) {
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(SHAKE_REACH),
         GLOW,
+        color_grading(-0.045, 1.06, 1.05),
         Projection::Perspective(PerspectiveProjection {
             fov: f32::from(DEFAULT_FOV_DEGREES).to_radians(),
             ..default()

@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use bevy::ui::UiSystems;
 
 use super::impact::{ShakeCameras, ShakyCamera};
-use super::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
+use super::lighting::{Glow, arena_shadows, brighter, color_grading, fill_light, sunlight};
 use super::model::Model;
 use super::surroundings::Surroundings;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
@@ -154,6 +154,7 @@ pub(super) fn table_camera(
     (
         gameplay_camera_3d(phase),
         ShakyCamera::reaching(SHAKE_REACH),
+        color_grading(0.03, 1.08, 1.05),
         view,
         Projection::Perspective(PerspectiveProjection {
             fov: view.angle(VIEW_ASPECT),

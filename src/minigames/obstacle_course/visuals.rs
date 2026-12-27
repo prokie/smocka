@@ -19,7 +19,7 @@ use super::spectate::Watched;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::display::DisplaySettings;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
-use crate::minigames::lighting::{Glow, fill_light, shadows, sunlight};
+use crate::minigames::lighting::{Glow, color_grading, fill_light, shadows, sunlight};
 use crate::minigames::model::Model;
 use crate::minigames::surroundings::Surroundings;
 use crate::players::local_peer_id;
@@ -92,6 +92,7 @@ fn spawn_camera_and_clouds(
         gameplay_camera_3d(PHASE),
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
+        color_grading(0.01, 1.10, 1.05),
         Projection::Perspective(PerspectiveProjection {
             fov: (fov as f32).to_radians(),
             near: 0.05,

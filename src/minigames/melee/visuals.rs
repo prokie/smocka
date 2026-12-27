@@ -27,7 +27,7 @@ use crate::camera::{BASE_VIGNETTE_INTENSITY, GameplayCamera, VignetteBase, gamep
 use crate::display::DisplaySettings;
 use crate::menu::MenuOverlay;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
-use crate::minigames::lighting::{Glow, arena_shadows, fill_light, sunlight};
+use crate::minigames::lighting::{Glow, arena_shadows, color_grading, fill_light, sunlight};
 use crate::minigames::surroundings::{Surroundings, SurroundingsSystems};
 use crate::players::local_peer_id;
 use arena_mesh::ArenaVisualsPlugin;
@@ -120,6 +120,7 @@ fn spawn_camera(display: Option<Res<DisplaySettings>>, mut commands: Commands) {
         gameplay_camera_3d(PHASE),
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
+        color_grading(0.045, 1.06, 1.06),
         Projection::Perspective(PerspectiveProjection {
             fov: (fov as f32).to_radians(),
             near: 0.05,

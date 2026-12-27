@@ -13,6 +13,7 @@ use bevy::pbr::{
 };
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
 use bevy::prelude::*;
+use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 
 use crate::camera::GameplayCamera;
 use crate::display::DisplaySettings;
@@ -240,6 +241,23 @@ pub fn fill_light(color: Color, illuminance: f32, from: Vec3) -> impl Bundle {
     )
 }
 
+/// Subtle filmic [`ColorGrading`] for a 3D minigame camera: color `temperature` (`+` warm,
+/// `-` cool), `post_saturation` after tonemapping, and midtone `contrast`.
+pub fn color_grading(temperature: f32, post_saturation: f32, contrast: f32) -> ColorGrading {
+    ColorGrading {
+        global: ColorGradingGlobal {
+            temperature,
+            post_saturation,
+            ..default()
+        },
+        midtones: ColorGradingSection {
+            contrast,
+            ..default()
+        },
+        ..default()
+    }
+}
+
 /// `color`, `times` as bright: brighter than white, it [glows](Glow). Just as see-through as
 /// before.
 pub fn brighter(color: Color, times: f32) -> Color {
@@ -306,6 +324,20 @@ mod tests {
     fn brighter_keeps_how_see_through_a_color_is() {
         let color = brighter(Color::linear_rgba(0.5, 0.25, 0.0, 0.4), 6.0).to_linear();
         assert_eq!(color, LinearRgba::new(3.0, 1.5, 0.0, 0.4));
+    }
+
+    #[test]
+    fn color_grading_sets_temperature_saturation_and_midtone_contrast() {
+        use bevy::render::view::ColorGrading;
+
+        let graded = super::color_grading(0.04, 1.08, 1.06);
+        let default = ColorGrading::default();
+        assert!((graded.global.temperature - 0.04).abs() < 1e-6);
+        assert!((graded.global.post_saturation - 1.08).abs() < 1e-6);
+        assert!((graded.midtones.contrast - 1.06).abs() < 1e-6);
+        assert!((graded.global.exposure - default.global.exposure).abs() < 1e-6);
+        assert_eq!(graded.shadows, default.shadows);
+        assert_eq!(graded.highlights, default.highlights);
     }
 
     #[test]

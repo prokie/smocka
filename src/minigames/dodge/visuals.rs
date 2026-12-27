@@ -33,7 +33,7 @@ use super::sounds::DodgeSoundsPlugin;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
-use crate::minigames::lighting::{Glow, arena_shadows, fill_light, sunlight};
+use crate::minigames::lighting::{Glow, arena_shadows, color_grading, fill_light, sunlight};
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::minigames::surroundings::Surroundings;
 use crate::players::{local_peer_id, player_color};
@@ -195,6 +195,7 @@ fn spawn_camera_and_sun(mut commands: Commands) {
     commands.spawn((
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(CAMERA_SHAKE_REACH),
+        color_grading(-0.025, 1.08, 1.06),
         Projection::Perspective(PerspectiveProjection {
             fov: view_angle(VIEW_ASPECT),
             ..default()

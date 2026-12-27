@@ -24,7 +24,7 @@ use crate::menu::MenuOverlay;
 use crate::minigames::bursts::{Bursts, Throw};
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{Impact, ShakyCamera};
-use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
+use crate::minigames::lighting::{Glow, arena_shadows, brighter, color_grading, fill_light, sunlight};
 use crate::minigames::model::Model;
 use crate::minigames::surroundings::Surroundings;
 use crate::party::Party;
@@ -759,6 +759,7 @@ fn spawn_board_scene(
     commands.spawn((
         gameplay_camera_3d(SessionPhase::Board),
         ShakyCamera::reaching(0.28),
+        color_grading(0.03, 1.10, 1.05),
         BoardCamera {
             focus: start_focus,
             offset: CAMERA_OFFSET,

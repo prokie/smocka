@@ -14,7 +14,7 @@ use super::visuals::{from_world, sync_car_transform, to_world};
 use crate::camera::gameplay_camera_3d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
-use crate::minigames::lighting::{Glow, fill_light, shadows, sunlight};
+use crate::minigames::lighting::{Glow, color_grading, fill_light, shadows, sunlight};
 use crate::minigames::surroundings::Surroundings;
 
 /// How far ahead (in seconds of current velocity) the camera looks.
@@ -96,6 +96,7 @@ fn spawn_camera(mut commands: Commands) {
         RacingCamera::default(),
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(SHAKE_REACH),
+        color_grading(0.02, 1.10, 1.06),
         Projection::Perspective(PerspectiveProjection {
             fov: CAMERA_FOV_DEGREES.to_radians(),
             ..default()
