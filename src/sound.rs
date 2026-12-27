@@ -158,6 +158,24 @@ impl Command for ChangeVolume {
     }
 }
 
+/// Command: reset every volume back to its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResetVolumeSettings;
+
+impl Command for ResetVolumeSettings {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Some(mut settings) = world.get_resource_mut::<VolumeSettings>() else {
+            error!("Can't reset the volume: there are no volume settings");
+            return;
+        };
+        if settings.set_if_neq(VolumeSettings::default()) {
+            info!("Volume settings reset to defaults");
+        }
+    }
+}
+
 /// A sound playing (or about to), and how loud the game wants it, before the player's
 /// [`VolumeSettings`]. Spawn it with an [`AudioPlayer`] and [`PlaybackSettings`]: the volume set
 /// there is replaced.
@@ -320,8 +338,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        ChangeVolume, MusicTrack, PlayMusic, Sound, SoundKind, SoundPlugin, StopMusic,
-        VARIED_SPEEDS, VOLUME_STEPS, VolumeControl, VolumeSettings, play_varied_sound,
+        ChangeVolume, MusicTrack, PlayMusic, ResetVolumeSettings, Sound, SoundKind, SoundPlugin,
+        StopMusic, VARIED_SPEEDS, VOLUME_STEPS, VolumeControl, VolumeSettings, play_varied_sound,
         sound_effect, volume_label,
     };
 
@@ -405,6 +423,22 @@ mod tests {
         assert_eq!(change(VolumeControl::Music, -100).music, 0);
         assert_eq!(change(VolumeControl::Master, 100).master, VOLUME_STEPS);
         assert_eq!(change(VolumeControl::Master, 0).effects, VOLUME_STEPS - 2);
+    }
+
+    #[test]
+    fn reset_volume_settings_restores_defaults() {
+        let mut world = World::new();
+        world.insert_resource(VolumeSettings {
+            master: 3,
+            effects: 0,
+            music: 5,
+        });
+        world.commands().queue(ResetVolumeSettings);
+        world.flush();
+        assert_eq!(
+            *world.resource::<VolumeSettings>(),
+            VolumeSettings::default()
+        );
     }
 
     fn app(settings: VolumeSettings) -> App {

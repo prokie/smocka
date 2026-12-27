@@ -5,11 +5,12 @@ use bevy::app::OnAppExitSystems;
 use bevy::ecs::error::warn;
 use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::input_focus::{AutoFocus, InputFocus};
+use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Button;
+use bevy::ui_widgets::{Button, ScrollArea};
 
 use super::MenuButton;
 use super::widgets::{
@@ -49,6 +50,7 @@ impl Plugin for MainMenuPlugin {
             (
                 (
                     join_on_enter.run_if(address_input_focused),
+                    sync_address_placeholder,
                     show_session_end_reason,
                     sync_lan_games_ui,
                     sync_update_ui,
@@ -75,6 +77,10 @@ fn save_update_settings(settings: Res<UpdateSettings>) {
 /// The text field holding the address to join.
 #[derive(Component)]
 pub struct AddressInput;
+
+/// Faint placeholder shown over [`AddressInput`] while it is empty.
+#[derive(Component)]
+struct AddressPlaceholder;
 
 /// The text field holding this player's name, and the name it was last known to hold, to tell
 /// when the player edits it.
@@ -184,9 +190,32 @@ pub(super) fn spawn_main_menu(
             },
             children![
                 (
-                    AddressInput,
-                    text_field(last_address.0.clone(), 64, 14.0),
-                    AutoFocus,
+                    Node {
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    children![
+                        (
+                            AddressInput,
+                            text_field(last_address.0.clone(), 64, 14.0),
+                            AutoFocus,
+                        ),
+                        (
+                            AddressPlaceholder,
+                            Pickable::IGNORE,
+                            Node {
+                                position_type: PositionType::Absolute,
+                                left: px(12),
+                                ..default()
+                            },
+                            label("Code or host:port", 20.0, HINT_COLOR.with_alpha(0.55)),
+                            if last_address.0.is_empty() {
+                                Visibility::Inherited
+                            } else {
+                                Visibility::Hidden
+                            },
+                        ),
+                    ],
                 ),
                 menu_button(MenuButton::Join, "Join"),
             ],
@@ -204,7 +233,10 @@ pub(super) fn spawn_main_menu(
                 label("LAN games", 16.0, HINT_COLOR),
                 (
                     LanGamesList,
+                    ScrollArea,
                     Node {
+                        max_height: px(140),
+                        overflow: Overflow::scroll_y(),
                         flex_direction: FlexDirection::Column,
                         align_items: AlignItems::Center,
                         row_gap: px(8),
@@ -217,7 +249,8 @@ pub(super) fn spawn_main_menu(
         screen.spawn(menu_button(MenuButton::Display, "Display"));
         screen.spawn(menu_button(MenuButton::Sound, "Sound"));
         screen.spawn(menu_button(MenuButton::Quit, "Quit"));
-        screen.spawn((MenuMessage, status_line(initial_message, ERROR_COLOR)));
+        let initial_color = message_color(&initial_message);
+        screen.spawn((MenuMessage, status_line(initial_message, initial_color)));
     });
     commands.entity(root).add_child(toggle_button);
 }
@@ -424,11 +457,43 @@ pub(super) fn address_input_focused(
         .is_some_and(|entity| address.contains(entity))
 }
 
+/// Hide [`AddressPlaceholder`] whenever [`AddressInput`] has text.
+fn sync_address_placeholder(
+    address: Query<&EditableText, With<AddressInput>>,
+    mut placeholders: Query<&mut Visibility, With<AddressPlaceholder>>,
+) {
+    let Ok(address) = address.single() else {
+        return;
+    };
+    let expected = if address.value().to_string().is_empty() {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for mut vis in &mut placeholders {
+        vis.set_if_neq(expected);
+    }
+}
+
+/// Neutral informational messages (like a normal host-ended session) use [`HINT_COLOR`];
+/// failures and typos use [`ERROR_COLOR`].
+pub fn is_error_message(text: &str) -> bool {
+    !text.is_empty() && text != "The host ended the session."
+}
+
+fn message_color(text: &str) -> Color {
+    if is_error_message(text) {
+        ERROR_COLOR
+    } else {
+        HINT_COLOR
+    }
+}
+
 pub(super) fn join_on_enter(
     keys: Res<ButtonInput<KeyCode>>,
     address: Single<&EditableText, With<AddressInput>>,
     mut last_address: ResMut<LastAddress>,
-    mut message: Query<&mut Text, With<MenuMessage>>,
+    mut message: Query<(&mut Text, Option<&mut TextColor>), With<MenuMessage>>,
     mut commands: Commands,
 ) {
     if keys.just_pressed(KeyCode::Enter) {
@@ -449,7 +514,7 @@ pub(super) fn join(
     typed: &str,
     last_address: &mut LastAddress,
     commands: &mut Commands,
-    message: &mut Query<&mut Text, With<MenuMessage>>,
+    message: &mut Query<(&mut Text, Option<&mut TextColor>), With<MenuMessage>>,
 ) {
     match parse_join_target(typed) {
         Some(JoinTarget::RoomCode(code)) => {
@@ -462,11 +527,14 @@ pub(super) fn join(
         }
         None => {
             debug!("Not joining: {typed:?} isn't an address or room code");
-            for mut text in message.iter_mut() {
+            for (mut text, color) in message.iter_mut() {
                 text.0 = format!(
                     "\"{}\" isn't an address (192.168.1.10:5000) or 4-letter room code.",
                     typed.trim()
                 );
+                if let Some(mut color) = color {
+                    color.set_if_neq(TextColor(ERROR_COLOR));
+                }
             }
         }
     }
@@ -488,7 +556,7 @@ fn remember_address(typed: &str, last_address: &mut LastAddress) {
 pub(super) fn show_session_end_reason(
     reason: Res<SessionEndReason>,
     update: Option<Res<UpdateState>>,
-    mut message: Query<&mut Text, With<MenuMessage>>,
+    mut message: Query<(&mut Text, Option<&mut TextColor>), With<MenuMessage>>,
 ) {
     let update_changed = update.as_ref().is_some_and(|u| u.is_changed());
     if !reason.is_changed() && !update_changed {
@@ -504,9 +572,13 @@ pub(super) fn show_session_end_reason(
         || clear_previous_update_error
         || (reason.is_changed() && reason.0.is_some())
     {
-        for mut line in &mut message {
+        let desired_color = message_color(&shown);
+        for (mut line, color) in &mut message {
             if line.0 != shown {
                 line.0.clone_from(&shown);
+            }
+            if let Some(mut color) = color {
+                color.set_if_neq(TextColor(desired_color));
             }
         }
     }
@@ -534,7 +606,7 @@ mod tests {
             .run_system_cached(
                 |mut last: ResMut<LastAddress>,
                  mut commands: Commands,
-                 mut message: Query<&mut Text, With<MenuMessage>>| {
+                 mut message: Query<(&mut Text, Option<&mut TextColor>), With<MenuMessage>>| {
                     join("192.168.1.", &mut last, &mut commands, &mut message);
                 },
             )
@@ -625,6 +697,8 @@ mod tests {
         );
         assert_eq!(update_check_toggle_label(true), "Update check: On");
         assert_eq!(update_check_toggle_label(false), "Update check: Off");
+        assert!(!super::is_error_message("The host ended the session."));
+        assert!(super::is_error_message(CONNECT_FAILED_MESSAGE));
     }
 
     #[test]

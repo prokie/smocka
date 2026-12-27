@@ -18,6 +18,12 @@ pub enum AppState {
 #[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
 pub struct SessionEndReason(pub Option<String>);
 
+/// Human-readable description of what the client is currently connecting to (e.g.
+/// `"Joining room ABCD..."` or `"Connecting to 192.168.1.10:5000..."`), shown on the
+/// [`AppState::Connecting`] screen.
+#[derive(Resource, Default, Debug, Clone, PartialEq, Eq)]
+pub struct ConnectingTarget(pub Option<String>);
+
 /// Must be added before [`SessionPlugin`](crate::session::SessionPlugin), whose state is a
 /// sub-state of [`AppState`].
 pub struct AppStatePlugin;
@@ -26,6 +32,7 @@ impl Plugin for AppStatePlugin {
     fn build(&self, app: &mut App) {
         app.init_state::<AppState>();
         app.init_resource::<SessionEndReason>();
+        app.init_resource::<ConnectingTarget>();
         app.add_observer(enter_session_when_connected);
         app.add_observer(return_to_menu_when_disconnected);
     }

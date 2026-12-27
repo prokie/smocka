@@ -114,6 +114,19 @@ impl SettingValues {
         value
     }
 
+    /// Reset every setting of `game` back to its default. Returns whether anything changed.
+    pub fn reset_game(&mut self, game: Minigame) -> bool {
+        let mut changed = false;
+        for id in SettingId::all_of(game) {
+            if let Some(prev) = self.0.remove(&id)
+                && prev != id.setting().default
+            {
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// What the lobby shows for `game`'s settings, e.g. "Laps: 3 · Track: Oval". Empty if it
     /// has none.
     pub fn summary(&self, game: Minigame) -> String {
@@ -176,6 +189,24 @@ impl Command for ChangeSetting {
     }
 }
 
+/// Command: reset every setting of `.0` back to its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ResetMinigameSettings(pub Minigame);
+
+impl Command for ResetMinigameSettings {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Some(mut settings) = world.get_resource_mut::<MinigameSettings>() else {
+            error!("Can't reset minigame settings: there are no minigame settings");
+            return;
+        };
+        if settings.reset_game(self.0) {
+            info!("{} settings reset to defaults", self.0.info().name);
+        }
+    }
+}
+
 /// Registers [`PublishedSettings`] and keeps it up to date on the host.
 pub struct SettingsPlugin;
 
@@ -216,8 +247,28 @@ fn keep_settings_published(
 mod tests {
     use bevy::prelude::*;
 
-    use super::{ChangeSetting, MinigameSettings, SettingId, SettingValues};
+    use super::{ChangeSetting, MinigameSettings, ResetMinigameSettings, SettingId, SettingValues};
     use crate::minigames::Minigame;
+
+    #[test]
+    fn reset_minigame_settings_only_resets_the_target_game() {
+        let mut world = World::new();
+        let mut settings = MinigameSettings::default();
+        let racing_laps = SettingId::new(Minigame::Racing, 0);
+        let pong_goals = SettingId::new(Minigame::TwoPlayerPong, 0);
+        settings.set(racing_laps, racing_laps.setting().max);
+        settings.set(pong_goals, pong_goals.setting().max);
+        world.insert_resource(settings);
+
+        world
+            .commands()
+            .queue(ResetMinigameSettings(Minigame::Racing));
+        world.flush();
+
+        let after = world.resource::<MinigameSettings>();
+        assert_eq!(after.get(racing_laps), racing_laps.setting().default);
+        assert_eq!(after.get(pong_goals), pong_goals.setting().max);
+    }
 
     #[test]
     fn labelled_settings_name_every_value() {

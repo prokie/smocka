@@ -1,6 +1,6 @@
 use super::lag::{SimulatedLag, receive_conditioner};
 use super::relay::{RelayClientIo, RelayConfig, RelayRoomStatus, RelayServerIo, RoomCode};
-use crate::app_state::{AppState, SessionEndReason};
+use crate::app_state::{AppState, ConnectingTarget, SessionEndReason};
 use crate::config::network::{PRIVATE_KEY, PROTOCOL_ID, SERVER_ADDR};
 use crate::profile::{LocalProfile, name_to_user_data};
 use bevy::ecs::resource::IsResource;
@@ -88,6 +88,9 @@ impl Command for HostSession {
                 reason.0 = Some(describe_host_error(&error, addr));
             }
             return Err(format!("Not hosting: can't bind {addr}: {error}").into());
+        }
+        if let Some(mut target) = world.get_resource_mut::<ConnectingTarget>() {
+            target.0 = Some("Starting session...".into());
         }
         enter_connecting(world);
 
@@ -191,6 +194,9 @@ impl Command for JoinSession {
             }
         };
 
+        if let Some(mut target) = world.get_resource_mut::<ConnectingTarget>() {
+            target.0 = Some(format!("Connecting to {addr}..."));
+        }
         start_new_session(world);
 
         // Reuse the client from an earlier join, if there is one (see `start_new_session`).
@@ -282,6 +288,9 @@ impl Command for JoinRoomSession {
             }
         };
 
+        if let Some(mut target) = world.get_resource_mut::<ConnectingTarget>() {
+            target.0 = Some(format!("Joining room {code}..."));
+        }
         start_new_session(world);
 
         let earlier = world

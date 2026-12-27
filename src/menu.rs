@@ -38,6 +38,7 @@ type SettingsScreen = Or<(
     With<controls::ControlsScreen>,
     With<display::DisplayScreen>,
     With<sound::SoundScreen>,
+    With<minigame_settings::MinigameSettingsScreen>,
 )>;
 
 use std::net::SocketAddr;
@@ -46,13 +47,14 @@ use bevy::camera::visibility::VisibilitySystems;
 use bevy::clipboard::Clipboard;
 use bevy::ecs::error::warn;
 use bevy::ecs::system::SystemParam;
+use bevy::input_focus::AutoFocus;
 use bevy::input_focus::tab_navigation::TabNavigationPlugin;
 use bevy::prelude::*;
 use bevy::text::EditableText;
 use bevy::ui_widgets::Activate;
 use bevy::window::WindowCloseRequested;
 
-use crate::app_state::AppState;
+use crate::app_state::{AppState, ConnectingTarget};
 use crate::config::network::HOST_ADDR;
 use crate::controls::{
     AimControl, AimSettings, BindingColumn, ChangeAimSensitivity, ControlAction, Controls,
@@ -66,17 +68,17 @@ use crate::minigames::Minigame;
 use crate::minigames::melee::loadout::{Loadout, PickMeleeLoadout, PickMeleeTeam};
 use crate::minigames::paddle_skin::{PaddleSkin, PickPaddleSkin};
 use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
-use crate::minigames::settings::{ChangeSetting, SettingId};
+use crate::minigames::settings::{ChangeSetting, ResetMinigameSettings, SettingId};
 use crate::minigames::shooter3d::team::PickShooter3dTeam;
 use crate::minigames::shootout::team::{PickShootoutTeam, TeamPick};
 use crate::network::{HostSession, JoinSession, LeaveSession, close_session};
 use crate::party::{ChangeRounds, StartParty};
 use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
-use crate::sound::{ChangeVolume, VolumeControl, VolumeSettings};
+use crate::sound::{ChangeVolume, ResetVolumeSettings, VolumeControl, VolumeSettings};
 use crate::tournament::PlaceBet;
 use crate::updater::{self, UpdateSettings, UpdateState};
-use widgets::{HiddenUnderSettings, label, menu_button, screen};
+use widgets::{HINT_COLOR, HiddenUnderSettings, label, menu_button, screen};
 
 /// The font for all text.
 const UI_FONT: &[u8] = include_bytes!(concat!(
@@ -144,12 +146,16 @@ pub enum MenuButton {
     CloseSound,
     /// Change one of the volumes by this many steps.
     ChangeVolume(VolumeControl, i32),
+    /// Put every volume back to its default.
+    ResetSound,
     /// Open this minigame's settings screen (the host, in the lobby).
     MinigameSettings(Minigame),
     /// Close the minigame settings screen.
     CloseMinigameSettings,
     /// Change a minigame setting by this many.
     ChangeSetting(SettingId, i32),
+    /// Put this minigame's settings back to their defaults.
+    ResetMinigameSettings(Minigame),
     /// Close the in-session Escape menu and resume.
     CloseSessionMenu,
     /// Host only: take every player back to the lobby.
@@ -265,7 +271,8 @@ impl Plugin for MenuPlugin {
                     widgets::update_skip_hints,
                 )
                     .run_if(any_with_component::<widgets::SkipHint>),
-                cancel_connecting_on_escape.run_if(in_state(AppState::Connecting)),
+                (cancel_connecting_on_escape, update_connecting_elapsed)
+                    .run_if(in_state(AppState::Connecting)),
                 results::update_results_screen.run_if(in_state(SessionPhase::Results)),
                 standings::update_standings_screen.run_if(
                     in_state(SessionPhase::Standings)
@@ -326,7 +333,7 @@ fn hide_menus_under_settings(
 struct JoinButtonFields<'w, 's> {
     address: Query<'w, 's, &'static EditableText, With<AddressInput>>,
     last_address: ResMut<'w, LastAddress>,
-    message: Query<'w, 's, &'static mut Text, With<MenuMessage>>,
+    message: Query<'w, 's, (&'static mut Text, Option<&'static mut TextColor>), With<MenuMessage>>,
 }
 
 /// Optional lobby resources used when copying the relay room code.
@@ -418,6 +425,9 @@ fn on_menu_button(
             setting: *setting,
             by: *by,
         }),
+        MenuButton::ResetMinigameSettings(game) => {
+            commands.queue(ResetMinigameSettings(*game));
+        }
         MenuButton::Sound => commands.queue(sound::OpenSound),
         MenuButton::CloseSound => commands.queue(sound::CloseSound),
         MenuButton::ChangeVolume(control, steps) => {
@@ -427,6 +437,14 @@ fn on_menu_button(
             });
             // Queued after the change, so it plays at the new volume.
             sound::check_volume(*control, volume_check.as_deref(), &mut commands);
+        }
+        MenuButton::ResetSound => {
+            commands.queue(ResetVolumeSettings);
+            sound::check_volume(
+                VolumeControl::Master,
+                volume_check.as_deref(),
+                &mut commands,
+            );
         }
         MenuButton::CloseSessionMenu => commands.queue(session_menu::CloseSessionMenu),
         MenuButton::ReturnToLobby => {
@@ -461,14 +479,35 @@ fn on_menu_button(
     }
 }
 
-fn spawn_connecting_screen(mut commands: Commands) {
+/// Live elapsed seconds shown on the [`AppState::Connecting`] screen.
+#[derive(Component)]
+struct ConnectingElapsed(f32);
+
+fn spawn_connecting_screen(target: Option<Res<ConnectingTarget>>, mut commands: Commands) {
+    let headline = target
+        .and_then(|t| t.0.clone())
+        .unwrap_or_else(|| "Connecting...".into());
     commands.spawn((
         screen(AppState::Connecting),
         children![
-            label("Connecting...", 32.0, Color::WHITE),
-            menu_button(MenuButton::Cancel, "Cancel"),
+            label(headline, 32.0, Color::WHITE),
+            (ConnectingElapsed(0.0), label("0s", 18.0, HINT_COLOR)),
+            (menu_button(MenuButton::Cancel, "Cancel"), AutoFocus),
         ],
     ));
+}
+
+fn update_connecting_elapsed(
+    time: Res<Time>,
+    mut elapsed: Query<(&mut ConnectingElapsed, &mut Text)>,
+) {
+    for (mut timer, mut text) in &mut elapsed {
+        timer.0 += time.delta_secs();
+        let shown = format!("{}s", timer.0 as u32);
+        if text.0 != shown {
+            text.0 = shown;
+        }
+    }
 }
 
 fn cancel_connecting_on_escape(

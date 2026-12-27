@@ -52,19 +52,14 @@ impl Command for OpenMinigameSettings {
         }
         let game = self.0;
         debug!("Opening the {} settings screen", game.info().name);
-        // Hides the lobby behind it.
-        let background = world
-            .get_resource::<ClearColor>()
-            .cloned()
-            .unwrap_or_default()
-            .0;
         let screen = world
             .spawn((
                 MinigameSettingsScreen(game),
                 DespawnOnExit(SessionPhase::Lobby),
                 // `Tab` stays on this screen.
                 TabGroup::modal(),
-                GlobalZIndex(1),
+                // Matches Display, Sound, and Controls overlay backdrops.
+                GlobalZIndex(20),
                 Node {
                     position_type: PositionType::Absolute,
                     width: percent(100),
@@ -75,7 +70,7 @@ impl Command for OpenMinigameSettings {
                     row_gap: px(16),
                     ..default()
                 },
-                BackgroundColor(background),
+                BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.96)),
             ))
             .with_child(label(
                 format!("{} settings", game.info().name),
@@ -110,10 +105,16 @@ impl Command for OpenMinigameSettings {
             }
             commands.entity(rows).add_child(row);
         }
-        commands
-            .entity(screen)
-            .add_child(rows)
-            .with_child(menu_button(MenuButton::CloseMinigameSettings, "Back"));
+        commands.entity(screen).add_child(rows).with_child((
+            Node {
+                column_gap: px(12),
+                ..default()
+            },
+            children![
+                menu_button(MenuButton::ResetMinigameSettings(game), "Defaults"),
+                menu_button(MenuButton::CloseMinigameSettings, "Back"),
+            ],
+        ));
         world.flush();
     }
 }

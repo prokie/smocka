@@ -4,11 +4,12 @@
 use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
 use bevy::prelude::*;
+use bevy::ui::InteractionDisabled;
 
 use super::MenuButton;
 use super::widgets::{HINT_COLOR, label, menu_button, small_button};
 use crate::app_state::AppState;
-use crate::sound::{VolumeControl, VolumeSettings, play_sound, volume_label};
+use crate::sound::{VOLUME_STEPS, VolumeControl, VolumeSettings, play_sound, volume_label};
 
 /// Played at the new volume when the master or effects volume changes, so the player hears it.
 const VOLUME_CHECK_SOUND: &str = "menu/volume_check.wav";
@@ -149,7 +150,15 @@ impl Command for OpenSound {
                             row.spawn(small_button(MenuButton::ChangeVolume(control, 1), "+"));
                         });
                 }
-                screen.spawn(menu_button(MenuButton::CloseSound, "Back"));
+                screen
+                    .spawn(Node {
+                        column_gap: px(12),
+                        ..default()
+                    })
+                    .with_children(|buttons| {
+                        buttons.spawn(menu_button(MenuButton::ResetSound, "Defaults"));
+                        buttons.spawn(menu_button(MenuButton::CloseSound, "Back"));
+                    });
             });
     }
 }
@@ -184,15 +193,33 @@ impl Command for CloseSound {
     }
 }
 
-/// Show each volume as a percentage.
+/// Show each volume as a percentage and disable `-`/`+` at the 0%/100% limits.
 pub(super) fn update_volume_labels(
     settings: Res<VolumeSettings>,
     mut texts: Query<(&VolumeText, &mut Text)>,
+    buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
+    mut commands: Commands,
 ) {
     for (VolumeText(control), mut text) in &mut texts {
         let shown = volume_label(settings.get(*control));
         if text.0 != shown {
             text.0 = shown;
+        }
+    }
+    for (entity, button, disabled) in &buttons {
+        let MenuButton::ChangeVolume(control, steps) = *button else {
+            continue;
+        };
+        let value = settings.get(control);
+        let at_limit = (steps < 0 && value == 0) || (steps > 0 && value >= VOLUME_STEPS);
+        match (at_limit, disabled) {
+            (true, false) => {
+                commands.entity(entity).insert(InteractionDisabled);
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<InteractionDisabled>();
+            }
+            _ => {}
         }
     }
 }
@@ -264,5 +291,29 @@ mod tests {
                 (VolumeControl::Music, "0%".to_string()),
             ]
         );
+        let is_disabled = |world: &mut World, target: crate::menu::MenuButton| {
+            world
+                .query::<(&crate::menu::MenuButton, Has<bevy::ui::InteractionDisabled>)>()
+                .iter(world)
+                .find(|(b, _)| **b == target)
+                .map(|(_, d)| d)
+                .unwrap()
+        };
+        assert!(is_disabled(
+            &mut world,
+            crate::menu::MenuButton::ChangeVolume(VolumeControl::Master, 1)
+        ));
+        assert!(!is_disabled(
+            &mut world,
+            crate::menu::MenuButton::ChangeVolume(VolumeControl::Master, -1)
+        ));
+        assert!(is_disabled(
+            &mut world,
+            crate::menu::MenuButton::ChangeVolume(VolumeControl::Music, -1)
+        ));
+        assert!(!is_disabled(
+            &mut world,
+            crate::menu::MenuButton::ChangeVolume(VolumeControl::Music, 1)
+        ));
     }
 }
