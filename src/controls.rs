@@ -9,7 +9,9 @@
 //! [`SumoInput`](crate::minigames::sumo::SumoInput),
 //! [`CurveInput`](crate::minigames::curvefever::CurveInput),
 //! [`DodgeInput`](crate::minigames::dodge::DodgeInput),
-//! [`SkiInput`](crate::minigames::skiing::SkiInput)) and sends that to the host, so the network
+//! [`SkiInput`](crate::minigames::skiing::SkiInput),
+//! [`MeleeInput`](crate::minigames::melee::MeleeInput),
+//! [`MinigolfInput`](crate::minigames::minigolf::MinigolfInput)) and sends that to the host, so the network
 //! never sees which controls anyone uses.
 //!
 //! Players change them on the main menu's Controls screen, and they're remembered between launches
@@ -190,7 +192,7 @@ impl Default for AimSettings {
 
 impl AimSettings {
     /// The minigames with a camera the player aims, which all use these settings.
-    pub const GAMES: [Minigame; 2] = [Minigame::Shooter3d, Minigame::Melee];
+    pub const GAMES: [Minigame; 3] = [Minigame::Shooter3d, Minigame::Melee, Minigame::Minigolf];
 
     /// Current percentage value of `control`.
     pub fn get(self, control: AimControl) -> u16 {

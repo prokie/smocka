@@ -10,6 +10,7 @@ mod leaks;
 mod lobby;
 mod melee;
 mod mimic;
+mod minigolf;
 mod network;
 mod party;
 mod pong;

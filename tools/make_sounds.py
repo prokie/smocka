@@ -539,6 +539,49 @@ def melee_sounds() -> dict[str, Signal]:
     }
 
 
+def minigolf_sounds() -> dict[str, Signal]:
+    return {
+        # Crisp wooden/iron club "tock".
+        "putt": mix(
+            scaled(0.85, tone(540.0, 0.09, 0.025, BRIGHT, glide=0.72, bright_decay=0.02)),
+            scaled(0.55, noise(0.05, 0.015, smoothing=0.45, seed=91)),
+        ),
+        # Snappy timber rail bounce.
+        "bounce": mix(
+            scaled(0.75, tone(340.0, 0.08, 0.025, SOFT, glide=0.85)),
+            scaled(0.45, noise(0.05, 0.015, smoothing=0.58, seed=92)),
+        ),
+        # Lively pinball-style brass bumper boing.
+        "bumper": mix(
+            scaled(0.85, tone(620.0, 0.22, 0.08, BRIGHT, glide=1.35, bright_decay=0.06)),
+            scaled(0.55, tone(930.0, 0.18, 0.07, SOFT, glide=1.25)),
+        ),
+        # Water hazard splash.
+        "splash": mix(
+            scaled(0.90, noise(0.38, 0.14, smoothing=0.35, seed=93)),
+            scaled(0.45, tone(220.0, 0.24, 0.08, SOFT, glide=0.45)),
+        ),
+        # Classic cup rattle + cheerful chime.
+        "cup": mix(
+            scaled(0.65, tone(480.0, 0.07, 0.02, BRIGHT, glide=0.90)),
+            at(0.06, scaled(0.75, tone(C5, 0.18, 0.07, BRIGHT, bright_decay=0.05))),
+            at(0.14, scaled(0.80, tone(G5, 0.28, 0.12, BRIGHT, bright_decay=0.08))),
+        ),
+        # Bright ascending boost pad whoosh.
+        "boost": mix(
+            scaled(0.70, tone(360.0, 0.26, 0.09, BRIGHT, glide=2.1, bright_decay=0.08)),
+            scaled(0.45, noise(0.20, 0.07, smoothing=0.50, seed=94)),
+        ),
+        # Celebratory Hole-in-One arpeggio fanfare.
+        "hole_in_one": mix(
+            scaled(0.70, tone(C5, 0.16, 0.06, BRIGHT, bright_decay=0.04)),
+            at(0.08, scaled(0.75, tone(E5, 0.18, 0.07, BRIGHT, bright_decay=0.05))),
+            at(0.16, scaled(0.80, tone(G5, 0.20, 0.08, BRIGHT, bright_decay=0.06))),
+            at(0.24, scaled(0.90, tone(C6, 0.42, 0.18, BRIGHT, bright_decay=0.12))),
+        ),
+    }
+
+
 SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "two_player_pong": pong_sounds,
     ASSETS / "racing": racing_sounds,
@@ -548,6 +591,7 @@ SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "dodge": dodge_sounds,
     ASSETS / "skiing": skiing_sounds,
     ASSETS / "melee": melee_sounds,
+    ASSETS / "minigolf": minigolf_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

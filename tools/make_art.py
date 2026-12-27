@@ -3016,6 +3016,82 @@ def draw_melee_thumbnails() -> None:
         save_thumbnail(canvas.image, folder / name)
 
 
+def draw_minigolf_thumbnail() -> None:
+    folder = ASSETS / "minigolf"
+    folder.mkdir(parents=True, exist_ok=True)
+    hw, hh = VIEW_W / 2, VIEW_H / 2
+    sky = (118, 188, 245, 255)
+    canvas = Canvas(VIEW_W, VIEW_H, sky)
+
+    # Soft rolling park hills in the distance.
+    canvas.ellipse(-hw - 60, -140, 120, 75, (68, 152, 74, 255), OUTLINE, 2.0)
+    canvas.ellipse(-40, -130, hw + 90, 95, (58, 138, 68, 255), OUTLINE, 2.0)
+    # Meadow floor.
+    canvas.rect(-hw, -hh, hw, 10, (76, 174, 82, 255))
+
+    # Shimmering pond beside the green.
+    canvas.ellipse(-260, -135, -35, -30, (44, 168, 224, 255), OUTLINE, 2.5)
+    canvas.ellipse(-225, -108, -110, -76, (108, 206, 246, 255), (108, 206, 246, 255), 0.5)
+
+    # Striped emerald fairway & wooden borders leading from foreground to the raised green.
+    timber = (146, 94, 48, 255)
+    canvas.polygon(
+        [(-145, -hh), (155, -hh), (235, 36), (-30, 36)],
+        (60, 186, 78, 255),
+        outline=OUTLINE,
+        width=3.0,
+    )
+    canvas.polygon(
+        [(-95, -hh), (95, -hh), (155, 36), (35, 36)],
+        (76, 202, 92, 255),
+    )
+    # Wooden border rails.
+    canvas.line(-145, -hh, -30, 36, OUTLINE, 15.0)
+    canvas.line(-145, -hh, -30, 36, timber, 9.0)
+    canvas.line(155, -hh, 235, 36, OUTLINE, 15.0)
+    canvas.line(155, -hh, 235, 36, timber, 9.0)
+
+    # Classic red-roofed adventure windmill straddling the left-back fairway.
+    wx, wy = -125, 22
+    canvas.rect(wx - 44, wy - 48, wx + 44, wy + 58, (232, 222, 202, 255), outline=OUTLINE, width=2.5)
+    canvas.polygon(
+        [(wx - 54, wy + 56), (wx + 54, wy + 56), (wx, wy + 114)],
+        (206, 56, 46, 255),
+        outline=OUTLINE,
+        width=2.5,
+    )
+    # Windmill archway opening.
+    canvas.rect(wx - 18, wy - 48, wx + 18, wy - 6, (52, 46, 42, 255), radius=8.0, outline=OUTLINE, width=2.0)
+    # Spinning wooden sails.
+    sail = (218, 162, 88, 255)
+    for dx, dy in ((52, 52), (-52, 52)):
+        canvas.line(wx - dx, wy + 30 - dy, wx + dx, wy + 30 + dy, OUTLINE, 14.0)
+        canvas.line(wx - dx, wy + 30 - dy, wx + dx, wy + 30 + dy, sail, 8.0)
+    canvas.ellipse(wx - 10, wy + 20, wx + 10, wy + 40, timber, OUTLINE, 2.0)
+
+    # Sunken cup & fluttering red flag on the right green.
+    cx, cy = 112, -16
+    canvas.ellipse(cx - 24, cy - 10, cx + 24, cy + 10, (242, 244, 246, 255), OUTLINE, 2.0)
+    canvas.ellipse(cx - 18, cy - 7, cx + 18, cy + 7, (24, 28, 32, 255), (24, 28, 32, 255), 0.5)
+    canvas.line(cx, cy + 2, cx, cy + 132, OUTLINE, 7.0)
+    canvas.line(cx, cy + 2, cx, cy + 132, WHITE, 3.5)
+    canvas.polygon(
+        [(cx + 2, cy + 128), (cx + 76, cy + 108), (cx + 2, cy + 84)],
+        (236, 54, 48, 255),
+        outline=OUTLINE,
+        width=2.5,
+    )
+
+    # Dotted aim arc & white golf ball rolling toward the cup.
+    for px, py, r in ((-14, -104, 4.5), (12, -82, 4.5), (42, -58, 4.5), (72, -36, 4.5)):
+        canvas.ellipse(px - r, py - r, px + r, py + r, (255, 232, 92, 255), OUTLINE, 1.5)
+    bx, by = -42, -122
+    canvas.ellipse(bx - 18, by - 18, bx + 18, by + 18, WHITE, OUTLINE, 3.0)
+    canvas.ellipse(bx - 9, by + 1, bx + 2, by + 11, (220, 230, 238, 255), (220, 230, 238, 255), 0.5)
+
+    save_thumbnail(canvas.image, folder / "thumbnail.png")
+
+
 # The app's icon
 
 
@@ -3140,6 +3216,7 @@ def main() -> None:
     draw_dodge_thumbnail()
     draw_skiing_thumbnail()
     draw_melee_thumbnails()
+    draw_minigolf_thumbnail()
     draw_gear()
     draw_leaf()
     draw_frond()

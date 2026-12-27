@@ -775,9 +775,12 @@ pub(super) fn update_control_labels(
 /// The line and header between the bindings and the aiming settings. It names the minigames that
 /// share them, as each has them on its own page.
 fn aim_header() -> impl Bundle {
-    let games = AimSettings::GAMES
-        .map(|game| game.info().name)
-        .join(" and ");
+    let names = AimSettings::GAMES.map(|game| game.info().name);
+    let games = match names.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_string(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    };
     (
         Node {
             width: px(ACTION_COLUMN_WIDTH + COLUMN_GAP + CONTROLS_COLUMNS_WIDTH),
