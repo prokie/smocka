@@ -35,7 +35,7 @@ license.workspace = true
 # Enabled for local development (`cargo run`). Shipped releases build with `--no-default-features`
 # to embed `assets/` and drop Bevy's background file watcher.
 default = ["dev"]
-dev = ["bevy/file_watcher", "bevy/dynamic_linking"]
+dev = ["bevy/file_watcher"]
 # Enable Tracy profiler instrumentation (`cargo run --release --features profile`).
 profile = ["bevy/trace_tracy"]
 
