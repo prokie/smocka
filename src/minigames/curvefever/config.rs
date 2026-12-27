@@ -201,6 +201,12 @@ pub const POWERUPS_LABELS: &[&str] = &["Off", "Normal", "Chaos"];
 /// Default choice index (`Normal`).
 pub const POWERUPS_DEFAULT: u32 = 1;
 
+/// Choices for the host's `Round end` setting (`Last alive` ends the round as soon as at most
+/// one curve remains; `All crash` lets the last survivor keep playing until they crash too).
+pub const ROUND_END_LABELS: &[&str] = &["Last alive", "All crash"];
+/// Default choice index (`Last alive`).
+pub const ROUND_END_DEFAULT: u32 = 0;
+
 /// Speed scale for the host's `Speed` setting (`0` = Slow, `1` = Normal, `2` = Fast).
 pub fn speed_scale(setting: u32) -> f32 {
     SPEED_SCALES
@@ -209,12 +215,17 @@ pub fn speed_scale(setting: u32) -> f32 {
         .unwrap_or(SPEED_SCALES[SPEED_DEFAULT as usize])
 }
 
+/// Whether a round keeps going with a single survivor until every curve crashes.
+pub const fn play_until_all_crash(setting: u32) -> bool {
+    setting != 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
         ARENA_BOTTOM, ARENA_LEFT, ARENA_RIGHT, ARENA_TOP, CurveArena, MAX_PLAYERS,
-        POWERUP_WALL_MARGIN, POWERUPS_LABELS, SPAWN_WALL_MARGIN, SPEED_LABELS, SPEED_SCALES,
-        speed_scale,
+        POWERUP_WALL_MARGIN, POWERUPS_LABELS, ROUND_END_LABELS, SPAWN_WALL_MARGIN, SPEED_LABELS,
+        SPEED_SCALES, play_until_all_crash, speed_scale,
     };
 
     #[test]
@@ -246,8 +257,11 @@ mod tests {
     fn speed_and_powerup_settings_match_their_tables() {
         assert_eq!(SPEED_LABELS.len(), SPEED_SCALES.len());
         assert_eq!(POWERUPS_LABELS.len(), 3);
+        assert_eq!(ROUND_END_LABELS.len(), 2);
         assert!(speed_scale(0) < speed_scale(1));
         assert!(speed_scale(1) < speed_scale(2));
         assert!((speed_scale(99) - speed_scale(1)).abs() < 1e-6);
+        assert!(!play_until_all_crash(0));
+        assert!(play_until_all_crash(1));
     }
 }

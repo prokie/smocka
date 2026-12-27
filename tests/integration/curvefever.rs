@@ -7,7 +7,6 @@ use std::time::Duration;
 use bevy::prelude::*;
 use lightyear::prelude::{Interpolated, PeerId, Predicted};
 use smocka::minigames::Minigame;
-use smocka::minigames::curvefever::ROUNDS_SETTING;
 use smocka::minigames::curvefever::config::{
     ARENA_BOTTOM, ARENA_LEFT, ARENA_RIGHT, ARENA_TOP, HEAD_RADIUS,
 };
@@ -15,6 +14,7 @@ use smocka::minigames::curvefever::curve::{CurveAlive, CurveEffects, CurveHead, 
 use smocka::minigames::curvefever::powerups::{Powerup, PowerupKind, PowerupMode};
 use smocka::minigames::curvefever::round::{CurveFeverBoard, CurveFeverRules};
 use smocka::minigames::curvefever::trails::{LocalTrailStore, TrailMap, TrailSegment};
+use smocka::minigames::curvefever::{ROUND_END_SETTING, ROUNDS_SETTING};
 use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::settings::{ChangeSetting, PublishedSettings};
 use smocka::party::PartyRules;
@@ -474,6 +474,117 @@ fn the_host_picks_how_many_rounds_curve_fever_plays_and_joiners_see_it() {
         assert_eq!(result.placements[0].note, "2 pts");
         assert_eq!(result.placements[1].place, 2);
         assert_eq!(result.placements[1].note, "0 pts");
+    }
+}
+
+#[test]
+fn play_until_all_crash_setting_lets_last_survivor_keep_playing_until_crash() {
+    let (mut host, mut client, _) = connected_pair();
+    *host.0.world_mut().resource_mut::<CurveFeverRules>() = fast_rules();
+    update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
+
+    ChangeSetting {
+        setting: ROUND_END_SETTING,
+        by: 1,
+    }
+    .apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps[1]
+            .0
+            .world_mut()
+            .query::<&PublishedSettings>()
+            .iter(apps[1].0.world())
+            .next()
+            .is_some_and(|s| s.get(ROUND_END_SETTING) == 1)
+    });
+
+    host.start_minigame(Minigame::CurveFever);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Playing(Minigame::CurveFever))
+                && curves(app).len() == 2
+                && board(app).is_some()
+        })
+    });
+
+    // Aim the joiner straight into the right wall while keeping the host in open space.
+    {
+        let world = host.0.world_mut();
+        let mut q = world.query::<(&CurveHead, &mut CurveState)>();
+        for (head, mut state) in q.iter_mut(world) {
+            if joiners(head.owner) {
+                state.position = Vec2::new(ARENA_RIGHT - HEAD_RADIUS - 8.0, 0.0);
+                state.heading = 0.0;
+            } else {
+                state.position = Vec2::new(-180.0, 0.0);
+                state.heading = 0.0;
+            }
+        }
+    }
+
+    update_until_within(
+        &mut [&mut host, &mut client],
+        Duration::from_secs(3),
+        |apps| {
+            apps.iter_mut()
+                .all(|app| curve(app, joiners).is_some_and(|(_, alive)| !alive))
+        },
+    );
+
+    let solo_start = curve(&mut host, hosts).unwrap().0.position;
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(500));
+
+    for app in [&mut host, &mut client] {
+        assert_eq!(
+            app.phase(),
+            Some(SessionPhase::Playing(Minigame::CurveFever))
+        );
+        let b = board(app).unwrap();
+        let host_pts = b.scores.iter().find(|s| hosts(s.player)).unwrap().points;
+        let join_pts = b.scores.iter().find(|s| joiners(s.player)).unwrap().points;
+        assert_eq!(host_pts, 1);
+        assert_eq!(join_pts, 0);
+    }
+    let (solo_now, solo_alive) = curve(&mut host, hosts).unwrap();
+    assert!(solo_alive);
+    assert!(solo_now.position.distance(solo_start) > 10.0);
+
+    // Now aim the host into the right wall to finish the round.
+    {
+        let world = host.0.world_mut();
+        let mut q = world.query::<(&CurveHead, &mut CurveState)>();
+        for (head, mut state) in q.iter_mut(world) {
+            if hosts(head.owner) {
+                state.position = Vec2::new(ARENA_RIGHT - HEAD_RADIUS - 8.0, 0.0);
+                state.heading = 0.0;
+            }
+        }
+    }
+
+    update_until_within(
+        &mut [&mut host, &mut client],
+        Duration::from_secs(4),
+        |apps| {
+            apps.iter_mut()
+                .all(|app| app.phase() == Some(SessionPhase::Results))
+        },
+    );
+
+    for app in [&mut host, &mut client] {
+        let result = app
+            .0
+            .world_mut()
+            .query::<&MinigameResult>()
+            .single(app.0.world())
+            .unwrap();
+        assert_eq!(result.summary, "Last curve standing");
+        assert_eq!(result.placements.len(), 2);
+        assert_eq!(result.placements[0].place, 1);
+        assert!(hosts(result.placements[0].player));
+        assert_eq!(result.placements[0].note, "last curve standing");
+        assert_eq!(result.placements[1].place, 2);
+        assert!(joiners(result.placements[1].player));
+        assert_eq!(result.placements[1].note, "crashed");
     }
 }
 

@@ -22,7 +22,7 @@ use crate::controls::{ControlInfo, Verb};
 use crate::session::SessionPhase;
 use config::{
     DEFAULT_ROUNDS, MAX_PLAYERS, MAX_ROUNDS, MIN_ROUNDS, POWERUPS_DEFAULT, POWERUPS_LABELS,
-    SPEED_DEFAULT, SPEED_LABELS,
+    ROUND_END_DEFAULT, ROUND_END_LABELS, SPEED_DEFAULT, SPEED_LABELS,
 };
 
 /// The phase a match of Curve Fever is played in.
@@ -59,6 +59,13 @@ pub const INFO: MinigameInfo = MinigameInfo {
             default: DEFAULT_ROUNDS,
             labels: &[],
         },
+        Setting {
+            name: "Round end",
+            min: 0,
+            max: (ROUND_END_LABELS.len() - 1) as u32,
+            default: ROUND_END_DEFAULT,
+            labels: ROUND_END_LABELS,
+        },
     ],
     controls: &[
         ControlInfo {
@@ -78,6 +85,9 @@ pub const SPEED_SETTING: SettingId = SettingId::new(Minigame::CurveFever, 0);
 pub const POWERUPS_SETTING: SettingId = SettingId::new(Minigame::CurveFever, 1);
 /// How many rounds a game of Curve Fever plays, picked by the host.
 pub const ROUNDS_SETTING: SettingId = SettingId::new(Minigame::CurveFever, 2);
+/// Whether a round ends at the last alive curve (`Last alive`) or keeps going until every curve
+/// crashes (`All crash`).
+pub const ROUND_END_SETTING: SettingId = SettingId::new(Minigame::CurveFever, 3);
 
 /// The order Curve Fever's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
@@ -120,7 +130,7 @@ impl Plugin for CurveFeverPlugin {
 
 #[cfg(test)]
 mod tests {
-    use super::{POWERUPS_SETTING, ROUNDS_SETTING, SPEED_SETTING};
+    use super::{POWERUPS_SETTING, ROUND_END_SETTING, ROUNDS_SETTING, SPEED_SETTING};
 
     #[test]
     fn settings_are_in_curve_fevers_info() {
@@ -136,5 +146,10 @@ mod tests {
         assert_eq!(rounds.name, "Rounds");
         assert_eq!(rounds.min, 1);
         assert!(rounds.default >= rounds.min && rounds.default <= rounds.max);
+
+        let round_end = ROUND_END_SETTING.setting();
+        assert_eq!(round_end.name, "Round end");
+        assert_eq!(round_end.label(round_end.default), "Last alive");
+        assert_eq!(round_end.label(1), "All crash");
     }
 }

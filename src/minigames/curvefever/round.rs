@@ -9,14 +9,16 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::config::{CurveArena, MAX_PLAYERS, ROUND_COUNTDOWN, ROUND_PAUSE, speed_scale};
+use super::config::{
+    CurveArena, MAX_PLAYERS, ROUND_COUNTDOWN, ROUND_PAUSE, play_until_all_crash, speed_scale,
+};
 use super::curve::{
     CurveAlive, CurveEffects, CurveHead, CurveState, CurveStep, curve_seed, spawn_curve_for,
     spawn_pose,
 };
 use super::powerups::{Powerup, PowerupMode, PowerupSpawner};
 use super::trails::{CurveOutbox, LocalTrailStore, TrailMap};
-use super::{CurveFeverSystems, PHASE, ROUNDS_SETTING, SPEED_SETTING};
+use super::{CurveFeverSystems, PHASE, ROUND_END_SETTING, ROUNDS_SETTING, SPEED_SETTING};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use crate::minigames::settings::MinigameSettings;
@@ -109,6 +111,7 @@ pub struct CurveFeverDirector {
     scores: Vec<CurveScore>,
     pause_remaining: Option<f32>,
     rounds_finished: u32,
+    play_until_all_crash: bool,
     over: bool,
 }
 
@@ -146,8 +149,8 @@ impl CurveFeverDirector {
         true
     }
 
-    fn record_round_win(&mut self, survivors: &[CurveHead]) {
-        if let [winner] = survivors {
+    fn record_round_win(&mut self, winner: Option<&CurveHead>) {
+        if let Some(winner) = winner {
             self.ensure_entry(winner).rounds_won += 1;
         }
     }
@@ -189,6 +192,7 @@ fn start_match(
         .unwrap_or_else(|| settings.get(ROUNDS_SETTING))
         .max(1);
     let speed = speed_scale(settings.get(SPEED_SETTING));
+    let all_crash = play_until_all_crash(settings.get(ROUND_END_SETTING));
     let scores: Vec<CurveScore> = participants
         .0
         .iter()
@@ -203,12 +207,14 @@ fn start_match(
         .collect();
     let director = CurveFeverDirector {
         scores: scores.clone(),
+        play_until_all_crash: all_crash,
         ..CurveFeverDirector::default()
     };
     let start = StartTick::after(timeline.tick(), rules.countdown, fixed.timestep());
     info!(
-        "Curve Fever ({total_rounds} round{}, speed {speed:.2}x) starts in {} s, on tick {}",
+        "Curve Fever ({total_rounds} round{}, speed {speed:.2}x{}) starts in {} s, on tick {}",
         if total_rounds == 1 { "" } else { "s" },
+        if all_crash { ", all crash" } else { "" },
         rules.countdown.as_secs_f32().ceil() as u32,
         start.0.0
     );
@@ -310,7 +316,13 @@ fn end_or_advance_round(
         round.1.scores.clone_from(&director.scores);
     }
 
-    if survivors.len() >= 2 {
+    let round_still_running = if director.play_until_all_crash {
+        !survivors.is_empty()
+            && (active_players.len() >= 2 || !director.crashed_this_round.is_empty())
+    } else {
+        survivors.len() >= 2
+    };
+    if round_still_running {
         return;
     }
 
@@ -332,14 +344,15 @@ fn end_or_advance_round(
         return;
     }
 
-    director.record_round_win(&survivors);
+    let winner = round_winner(&survivors, &director.crashed_this_round).cloned();
+    director.record_round_win(winner.as_ref());
     director.rounds_finished += 1;
     round.1.scores.clone_from(&director.scores);
 
     if round.1.total_rounds == 1 {
         director.over = true;
         let placements = single_round_placements(&survivors, &director.crashed_this_round);
-        let summary = single_round_summary(survivors.len());
+        let summary = single_round_summary(winner.as_ref());
         info!("Curve Fever over ({summary})");
         commands.trigger(MinigameEnded::Won(MinigameResult {
             placements,
@@ -353,7 +366,7 @@ fn end_or_advance_round(
         return;
     }
 
-    round.1.round_note = Some(round_winner_note(round.1.round, &survivors));
+    round.1.round_note = Some(round_winner_note(round.1.round, winner.as_ref()));
     director.pause_remaining = Some(timing.rules.round_pause.as_secs_f32());
 }
 
@@ -445,11 +458,29 @@ fn begin_next_round(
     );
 }
 
-/// Banner shown between rounds announcing who took `round`.
-pub fn round_winner_note(round: u32, survivors: &[CurveHead]) -> String {
+/// Winner of a finished round: the sole survivor, or (in `All crash` mode) the sole curve that
+/// crashed last. Returns `None` on a simultaneous final crash.
+pub fn round_winner<'a>(
+    survivors: &'a [CurveHead],
+    crashed: &'a [(CurveHead, Tick)],
+) -> Option<&'a CurveHead> {
     match survivors {
-        [winner] => format!("{} wins Round {round}!", winner.name),
-        _ => format!("Round {round}: Double crash!"),
+        [winner] => Some(winner),
+        [] => {
+            let max_tick = crashed.iter().map(|(_, tick)| *tick).max()?;
+            let mut last = crashed.iter().filter(|(_, tick)| *tick == max_tick);
+            let (first, _) = last.next()?;
+            last.next().is_none().then_some(first)
+        }
+        _ => None,
+    }
+}
+
+/// Banner shown between rounds announcing who took `round`.
+pub fn round_winner_note(round: u32, winner: Option<&CurveHead>) -> String {
+    match winner {
+        Some(winner) => format!("{} wins Round {round}!", winner.name),
+        None => format!("Round {round}: Double crash!"),
     }
 }
 
@@ -470,6 +501,12 @@ pub fn single_round_placements(
         });
     }
 
+    let sole_crashed_winner = survivors
+        .is_empty()
+        .then(|| round_winner(survivors, crashed))
+        .flatten()
+        .map(|winner| winner.owner);
+
     let mut ordered: Vec<&(CurveHead, Tick)> = crashed.iter().collect();
     ordered.sort_by_key(|a| std::cmp::Reverse(a.1));
 
@@ -480,12 +517,17 @@ pub fn single_round_placements(
             place = (survivors.len() + index) as u32 + 1;
             last_tick = Some(*tick);
         }
+        let note = if sole_crashed_winner == Some(head.owner) {
+            "last curve standing"
+        } else {
+            "crashed"
+        };
         placements.push(Placement {
             player: head.owner,
             name: head.name.clone(),
             color: head.color,
             place,
-            note: "crashed".into(),
+            note: note.into(),
         });
     }
     placements
@@ -522,8 +564,8 @@ pub fn match_placements(scores: &[CurveScore]) -> Vec<Placement> {
     placements
 }
 
-pub fn single_round_summary(survivors: usize) -> String {
-    if survivors == 1 {
+pub fn single_round_summary(winner: Option<&CurveHead>) -> String {
+    if winner.is_some() {
         "Last curve standing".into()
     } else {
         "Double crash!".into()
@@ -535,7 +577,7 @@ mod tests {
     use lightyear::prelude::{PeerId, Tick};
 
     use super::{
-        CurveFeverDirector, CurveScore, match_placements, round_winner_note,
+        CurveFeverDirector, CurveScore, match_placements, round_winner, round_winner_note,
         single_round_placements, single_round_summary,
     };
     use crate::minigames::curvefever::curve::CurveHead;
@@ -561,7 +603,7 @@ mod tests {
         // Bo crashes next: Ada gets +1 (now 2 pts), Bo stays at 1 pt.
         director.record_crash(b.clone(), Tick(20));
         assert!(director.award_crash_points(std::slice::from_ref(&a)));
-        director.record_round_win(std::slice::from_ref(&a));
+        director.record_round_win(Some(&a));
 
         let pts = |id: PeerId| {
             director
@@ -586,10 +628,10 @@ mod tests {
         assert_eq!(single[0].place, 1);
         assert_eq!(single[1].place, 2);
         assert_eq!(single[2].place, 2);
-        assert_eq!(single_round_summary(1), "Last curve standing");
-        assert_eq!(single_round_summary(0), "Double crash!");
-        assert_eq!(round_winner_note(1, &[a]), "Ada wins Round 1!");
-        assert_eq!(round_winner_note(2, &[]), "Round 2: Double crash!");
+        assert_eq!(single_round_summary(Some(&a)), "Last curve standing");
+        assert_eq!(single_round_summary(None), "Double crash!");
+        assert_eq!(round_winner_note(1, Some(&a)), "Ada wins Round 1!");
+        assert_eq!(round_winner_note(2, None), "Round 2: Double crash!");
 
         let scores = vec![
             CurveScore {
@@ -634,5 +676,43 @@ mod tests {
                 ("Di", 4, "1 pt"),
             ]
         );
+    }
+
+    #[test]
+    fn all_crash_round_credits_sole_latest_crasher_and_ties_simultaneous_final_crash() {
+        let a = head(1, "Ada");
+        let b = head(2, "Bo");
+        let c = head(3, "Cy");
+
+        // Ada outlasts Bo and crashes later on tick 40 -> Ada still wins the round.
+        let crashed = [(b.clone(), Tick(15)), (a.clone(), Tick(40))];
+        let winner = round_winner(&[], &crashed);
+        assert_eq!(winner.map(|h| h.owner), Some(a.owner));
+        assert_eq!(round_winner_note(1, winner), "Ada wins Round 1!");
+        assert_eq!(single_round_summary(winner), "Last curve standing");
+        let placements = single_round_placements(&[], &crashed);
+        assert_eq!(placements[0].place, 1);
+        assert_eq!(placements[0].player, a.owner);
+        assert_eq!(placements[0].note, "last curve standing");
+        assert_eq!(placements[1].place, 2);
+        assert_eq!(placements[1].player, b.owner);
+        assert_eq!(placements[1].note, "crashed");
+
+        let mut director = CurveFeverDirector::default();
+        director.record_round_win(winner);
+        assert_eq!(
+            director
+                .scores
+                .iter()
+                .find(|s| s.player == a.owner)
+                .map(|s| s.rounds_won),
+            Some(1)
+        );
+
+        // Two curves crash on the exact same final tick -> no sole winner (double crash).
+        let tied = [(b, Tick(20)), (c, Tick(20))];
+        assert_eq!(round_winner(&[], &tied), None);
+        assert_eq!(round_winner_note(2, None), "Round 2: Double crash!");
+        assert_eq!(single_round_summary(None), "Double crash!");
     }
 }
