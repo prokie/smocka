@@ -37,6 +37,7 @@ use crate::minigames::Minigame;
 use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
 use crate::minigames::dodge;
 use crate::minigames::dodge::dodger::Dodger;
+use crate::minigames::minigolf;
 use crate::minigames::pong_royale::ViewerView as RoyaleViewerView;
 use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
 use crate::minigames::racing::car::Car;
@@ -127,9 +128,11 @@ const ROYALE_TOP_BUBBLE_LEAN: f32 = 2.5;
 const PONG_BUBBLE_LEAN: f32 = 1.5;
 const CURVE_BUBBLE_HEIGHT: f32 = 0.9;
 
-/// Where the emote feed starts from the top, and where it does in 3D Shooter: below the kill feed.
+/// Where the emote feed starts from the top, and where it does in 3D Shooter (below the kill feed)
+/// and Minigolf (below the live leaderboard).
 const FEED_TOP: Val = Val::Px(56.0);
 const FEED_TOP_BELOW_KILLS: Val = Val::Px(172.0);
+const FEED_TOP_BELOW_LEADERBOARD: Val = Val::Px(220.0);
 
 /// Gentle volume for the emote pop effect.
 const EMOTE_SOUND_VOLUME: f32 = 0.35;
@@ -309,15 +312,15 @@ pub(super) fn sync_emote_bar_visibility(
     }
 }
 
-/// Keep the emote feed clear of 3D Shooter's kill feed, which has the corner above it.
+/// Keep the emote feed clear of 3D Shooter's kill feed and Minigolf's top-right leaderboard.
 fn sync_emote_feed_position(
     phase: Option<Res<State<SessionPhase>>>,
     mut feeds: Query<&mut Node, With<EmoteFeedArea>>,
 ) {
-    let expected = if phase.is_some_and(|phase| *phase.get() == shooter3d::PHASE) {
-        FEED_TOP_BELOW_KILLS
-    } else {
-        FEED_TOP
+    let expected = match phase.as_deref().map(|phase| *phase.get()) {
+        Some(p) if p == shooter3d::PHASE => FEED_TOP_BELOW_KILLS,
+        Some(p) if p == minigolf::PHASE => FEED_TOP_BELOW_LEADERBOARD,
+        _ => FEED_TOP,
     };
     for mut node in &mut feeds {
         if node.top != expected {

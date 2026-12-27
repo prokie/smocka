@@ -137,13 +137,13 @@ fn spawn_hud(mut commands: Commands) {
         ],
     ));
 
-    // Top-right: Live leaderboard.
+    // Top-right: Live leaderboard (offset below the top-right FPS badge).
     commands.spawn((
         LeaderboardList,
         Node {
             position_type: PositionType::Absolute,
             right: px(18),
-            top: px(16),
+            top: px(44),
             padding: UiRect::axes(px(14), px(10)),
             flex_direction: FlexDirection::Column,
             row_gap: px(4),

@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use super::widgets::label;
@@ -33,9 +34,11 @@ pub(super) fn spawn_notice_area(mut commands: Commands) {
     commands.spawn((
         NoticeArea,
         DespawnOnExit(AppState::InSession),
+        GlobalZIndex(5),
+        Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(40),
+            top: px(72),
             width: percent(100),
             flex_direction: FlexDirection::Column,
             align_items: AlignItems::Center,
@@ -61,13 +64,14 @@ pub(super) fn notice_player_left(
 fn notice(text: String) -> impl Bundle {
     (
         Notice(Timer::new(NOTICE_DURATION, TimerMode::Once)),
+        Pickable::IGNORE,
         Node {
             padding: UiRect::axes(px(16), px(8)),
             border_radius: BorderRadius::all(px(6)),
             ..default()
         },
         BackgroundColor(NOTICE_BACKGROUND),
-        children![label(text, 20.0, Color::WHITE)],
+        children![(Pickable::IGNORE, label(text, 20.0, Color::WHITE))],
     )
 }
 

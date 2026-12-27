@@ -1,6 +1,7 @@
 //! Medieval Melee HUD: crosshair, hit/parry marker, HP & shield bars, active gear, weapon-rack
 //! interact prompt, alive/team counter, sudden-death banner, and spectator hint.
 
+use bevy::picking::Pickable;
 use bevy::prelude::*;
 use lightyear::prelude::{Client, Connected, LocalId};
 
@@ -72,10 +73,12 @@ fn spawn_hud(mut commands: Commands) {
             align_items: AlignItems::Center,
             ..default()
         },
+        Pickable::IGNORE,
         DespawnOnExit(PHASE),
         children![
             (
                 Crosshair,
+                Pickable::IGNORE,
                 Node {
                     width: px(6),
                     height: px(6),
@@ -86,6 +89,7 @@ fn spawn_hud(mut commands: Commands) {
             ),
             (
                 HitMarkerUi,
+                Pickable::IGNORE,
                 Text::new("X"),
                 TextFont::from_font_size(22.0),
                 TextColor(Color::srgb(1.0, 0.85, 0.25)),
@@ -109,10 +113,12 @@ fn spawn_hud(mut commands: Commands) {
             row_gap: px(6),
             ..default()
         },
+        Pickable::IGNORE,
         DespawnOnExit(PHASE),
         children![
             (
                 TopCounterText,
+                Pickable::IGNORE,
                 Text::new(""),
                 TextFont::from_font_size(20.0),
                 TextColor(Color::WHITE),
@@ -125,6 +131,7 @@ fn spawn_hud(mut commands: Commands) {
             ),
             (
                 SuddenDeathBanner,
+                Pickable::IGNORE,
                 Text::new("SUDDEN DEATH — FIRE RING CLOSING"),
                 TextFont::from_font_size(16.0),
                 TextColor(Color::srgb(1.0, 0.55, 0.22)),
@@ -142,6 +149,7 @@ fn spawn_hud(mut commands: Commands) {
     // Center-low interact prompt.
     commands.spawn((
         PromptText,
+        Pickable::IGNORE,
         Text::new(""),
         TextFont::from_font_size(18.0),
         TextColor(Color::srgb(1.0, 0.90, 0.45)),
@@ -157,12 +165,12 @@ fn spawn_hud(mut commands: Commands) {
         DespawnOnExit(PHASE),
     ));
 
-    // Bottom-left HP & Shield bars + Gear label.
+    // Bottom-left HP & Shield bars + Gear label (clear above the "Esc: menu" pill).
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
             left: px(20),
-            bottom: px(20),
+            bottom: px(46),
             flex_direction: FlexDirection::Column,
             row_gap: px(6),
             padding: UiRect::all(px(12)),
@@ -171,10 +179,12 @@ fn spawn_hud(mut commands: Commands) {
             ..default()
         },
         BackgroundColor(HUD_BG),
+        Pickable::IGNORE,
         DespawnOnExit(PHASE),
         children![
             (
                 StatusText,
+                Pickable::IGNORE,
                 Text::new(""),
                 TextFont::from_font_size(14.0),
                 TextColor(Color::srgb(0.85, 0.85, 0.90)),
@@ -188,8 +198,10 @@ fn spawn_hud(mut commands: Commands) {
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.2, 0.1, 0.1, 0.85)),
+                Pickable::IGNORE,
                 children![(
                     HpFill,
+                    Pickable::IGNORE,
                     Node {
                         width: percent(100),
                         height: percent(100),
@@ -207,8 +219,10 @@ fn spawn_hud(mut commands: Commands) {
                     ..default()
                 },
                 BackgroundColor(Color::srgba(0.1, 0.15, 0.25, 0.85)),
+                Pickable::IGNORE,
                 children![(
                     ShieldFill,
+                    Pickable::IGNORE,
                     Node {
                         width: percent(100),
                         height: percent(100),
@@ -219,6 +233,7 @@ fn spawn_hud(mut commands: Commands) {
             ),
             (
                 GearText,
+                Pickable::IGNORE,
                 Text::new(""),
                 TextFont::from_font_size(15.0),
                 TextColor(Color::WHITE),

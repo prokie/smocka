@@ -1,6 +1,7 @@
 //! "Watching: Ada vs Bo (semi-final)" along the bottom of the screen, for players who aren't in
 //! the minigame being played, such as those waiting for their next tournament match.
 
+use bevy::picking::Pickable;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
@@ -19,15 +20,17 @@ pub struct WatchingText;
 pub(super) fn spawn_watching_text(mut commands: Commands) {
     commands.spawn((
         DespawnOnExit(AppState::InSession),
+        Pickable::IGNORE,
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(8),
+            top: px(58),
             width: percent(100),
             justify_content: JustifyContent::Center,
             ..default()
         },
         children![(
             WatchingText,
+            Pickable::IGNORE,
             label("", 20.0, HINT_COLOR),
             Node {
                 padding: UiRect::axes(px(10), px(4)),
