@@ -19,6 +19,7 @@ use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 
+use super::surroundings::SurroundingsSystems;
 use crate::camera::GameplayCamera;
 use crate::display::DisplaySettings;
 
@@ -92,7 +93,7 @@ impl Plugin for LightingPlugin {
                 apply_glow,
                 apply_shadows,
                 apply_high_quality,
-                apply_atmosphere,
+                apply_atmosphere.after(SurroundingsSystems),
                 remake_materials,
             ),
         );
@@ -224,18 +225,32 @@ fn remake_materials(
 type OpenSkyCameras<'w, 's> = Query<
     'w,
     's,
-    (Entity, Has<AtmosphereSettings>),
+    (Entity, &'static Camera, Has<AtmosphereSettings>),
     (With<GameplayCamera>, With<Camera3d>, With<OpenSky>),
 >;
 
-/// Attach procedural [`Atmosphere`] scattering to [`OpenSky`] 3D cameras while
+type AtmosphereCameras<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static Camera, Has<OpenSky>),
+    (With<GameplayCamera>, With<AtmosphereSettings>),
+>;
+
+/// Attach procedural [`Atmosphere`] scattering to active [`OpenSky`] 3D cameras while
 /// [`DisplaySettings::high_quality`] is enabled.
+///
+/// Inactive cameras must not carry [`AtmosphereSettings`]: Bevy 0.20's `extract_atmosphere`
+/// extracts them regardless of `camera.is_active`, while `prepare_atmosphere_transforms` skips
+/// cameras without an `ExtractedView`, causing `prepare_atmosphere_bind_groups` to panic with
+/// `"AtmosphereTransforms uniform buffer missing"` if the camera had a `ViewDepthStencilTexture`
+/// from a prior active frame (e.g. while [`SurroundingsSystems`] temporarily hides a camera to
+/// bake its environment map).
 fn apply_atmosphere(
     display: Option<Res<DisplaySettings>>,
     mediums: Option<ResMut<Assets<ScatteringMedium>>>,
     shared: Option<Res<SharedEarthMedium>>,
     open_sky_cameras: OpenSkyCameras,
-    any_atmo_cameras: Query<Entity, (With<GameplayCamera>, With<AtmosphereSettings>)>,
+    any_atmo_cameras: AtmosphereCameras,
     atmospheres: Query<Entity, With<EarthAtmosphere>>,
     mut commands: Commands,
 ) {
@@ -243,9 +258,11 @@ fn apply_atmosphere(
         .map(|display| *display)
         .unwrap_or_default()
         .high_quality;
-    if wanted && !open_sky_cameras.is_empty() {
-        for (camera, has_atmo) in &open_sky_cameras {
-            if !has_atmo {
+    let any_active_open_sky = wanted && open_sky_cameras.iter().any(|(_, cam, _)| cam.is_active);
+
+    if any_active_open_sky {
+        for (camera, cam, has_atmo) in &open_sky_cameras {
+            if cam.is_active && !has_atmo {
                 commands
                     .entity(camera)
                     .insert(AtmosphereSettings::default());
@@ -266,11 +283,14 @@ fn apply_atmosphere(
             }
         }
     } else {
-        for camera in &any_atmo_cameras {
-            commands.entity(camera).remove::<AtmosphereSettings>();
-        }
         for atmosphere in &atmospheres {
             commands.entity(atmosphere).despawn();
+        }
+    }
+
+    for (camera, cam, is_open_sky) in &any_atmo_cameras {
+        if !wanted || !cam.is_active || !is_open_sky {
+            commands.entity(camera).remove::<AtmosphereSettings>();
         }
     }
 }
@@ -605,6 +625,92 @@ mod tests {
         assert!(app.world().get::<AtmosphereSettings>(sky_cam).is_none());
         assert!(app.world().get::<AtmosphereSettings>(plain_cam).is_none());
         assert_eq!(atmo_count(&mut app), 0);
+    }
+
+    #[test]
+    fn atmosphere_waits_while_surroundings_hides_the_camera() {
+        use bevy::light::EnvironmentMapLight;
+        use bevy::light::atmosphere::ScatteringMedium;
+        use bevy::pbr::AtmosphereSettings;
+
+        use super::{EarthAtmosphere, OpenSky};
+        use crate::camera::GameplayCamera;
+        use crate::minigames::surroundings::{Surroundings, SurroundingsPlugin};
+
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>();
+        app.init_resource::<Assets<ScatteringMedium>>();
+        app.add_plugins((SurroundingsPlugin, LightingPlugin));
+
+        let surroundings = Surroundings {
+            sky: Color::linear_rgb(0.2, 0.5, 0.9),
+            horizon: Color::linear_rgb(0.8, 0.85, 0.95),
+            walls: Color::linear_rgb(0.3, 0.4, 0.3),
+            ground: Color::linear_rgb(0.2, 0.5, 0.2),
+            wall_height: 0.2,
+            sun_glow: Color::WHITE,
+            toward_sun: Vec3::Y,
+        };
+        let cam = app
+            .world_mut()
+            .spawn((
+                GameplayCamera,
+                Camera3d::default(),
+                OpenSky,
+                surroundings,
+                AmbientLight::default(),
+            ))
+            .id();
+        let atmo_count = |app: &mut App| {
+            app.world_mut()
+                .query_filtered::<(), With<EarthAtmosphere>>()
+                .iter(app.world())
+                .count()
+        };
+
+        // Frame 1 with high_quality off: camera is active, no atmosphere.
+        app.update();
+        assert!(app.world().get::<Camera>(cam).unwrap().is_active);
+        assert!(app.world().get::<AtmosphereSettings>(cam).is_none());
+        assert_eq!(atmo_count(&mut app), 0);
+
+        // Toggle high_quality on mid-game: SurroundingsPlugin hides the camera while baking its
+        // cube map, so AtmosphereSettings must NOT be attached yet.
+        app.insert_resource(DisplaySettings {
+            high_quality: true,
+            ..default()
+        });
+        app.update();
+        assert!(!app.world().get::<Camera>(cam).unwrap().is_active);
+        assert!(app.world().get::<AtmosphereSettings>(cam).is_none());
+        assert_eq!(atmo_count(&mut app), 0);
+
+        // Once Bevy finishes baking EnvironmentMapLight, the camera reactivates and gets atmosphere.
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(EnvironmentMapLight::default());
+        app.update();
+        assert!(app.world().get::<Camera>(cam).unwrap().is_active);
+        assert!(app.world().get::<AtmosphereSettings>(cam).is_some());
+        assert_eq!(atmo_count(&mut app), 1);
+
+        // If Surroundings changes mid-game, the camera hides again and atmosphere detaches until ready.
+        app.world_mut()
+            .get_mut::<Surroundings>(cam)
+            .unwrap()
+            .wall_height = 0.4;
+        app.update();
+        assert!(!app.world().get::<Camera>(cam).unwrap().is_active);
+        assert!(app.world().get::<AtmosphereSettings>(cam).is_none());
+        assert_eq!(atmo_count(&mut app), 0);
+
+        app.world_mut()
+            .entity_mut(cam)
+            .insert(EnvironmentMapLight::default());
+        app.update();
+        assert!(app.world().get::<Camera>(cam).unwrap().is_active);
+        assert!(app.world().get::<AtmosphereSettings>(cam).is_some());
+        assert_eq!(atmo_count(&mut app), 1);
     }
 
     #[test]
