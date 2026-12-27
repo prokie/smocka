@@ -28,6 +28,7 @@ use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scen
 use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
+use crate::minigames::surroundings::Surroundings;
 use crate::players::{local_peer_id, player_color};
 use effects::EffectsPlugin;
 use hud::HudPlugin;
@@ -77,6 +78,17 @@ const SUN_FROM: Vec3 = Vec3::new(6.0, 22.0, 8.0);
 const FILL_COLOR: Color = Color::srgb(0.50, 0.64, 1.0);
 const FILL_ILLUMINANCE: f32 = 2_200.0;
 const FILL_FROM: Vec3 = Vec3::new(-12.0, 9.0, 4.0);
+
+/// What lights the wrestlers from all around: a night sky, the glow of the braziers, and the clay.
+const SURROUNDINGS: Surroundings = Surroundings {
+    sky: Color::srgb(0.42, 0.46, 0.66),
+    horizon: Color::srgb(0.32, 0.28, 0.38),
+    walls: Color::srgb(0.56, 0.35, 0.22),
+    ground: CLAY_MAIN_COLOR,
+    wall_height: 0.12,
+    sun_glow: Color::linear_rgb(1.0, 0.92, 0.80),
+    toward_sun: SUN_FROM,
+};
 
 /// What's brighter than this glows: a little more than chalk in the sun.
 const GLOW: Glow = Glow {
@@ -380,6 +392,7 @@ fn spawn_camera_and_sun(mut commands: Commands) {
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        SURROUNDINGS,
         DistanceFog {
             color: BACKDROP_COLOR,
             falloff: FogFalloff::Linear {

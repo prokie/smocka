@@ -21,6 +21,7 @@ use crate::display::DisplaySettings;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
 use crate::minigames::lighting::{Glow, fill_light, shadows, sunlight};
 use crate::minigames::model::Model;
+use crate::minigames::surroundings::Surroundings;
 use crate::players::local_peer_id;
 use course_mesh::CourseMeshPlugin;
 use effects::EffectsVisualsPlugin;
@@ -34,6 +35,19 @@ const SUN_ILLUMINANCE: f32 = 13_500.0;
 const FILL_COLOR: Color = Color::srgb(0.55, 0.74, 1.0);
 const FILL_ILLUMINANCE: f32 = 2_800.0;
 const AMBIENT_BRIGHTNESS: f32 = 460.0;
+const TOWARD_SUN: Vec3 = Vec3::new(22.0, 38.0, 18.0);
+
+/// What lights the course from all around. It floats in the open, so there's sky on every side, and
+/// sunlit clouds below.
+const SURROUNDINGS: Surroundings = Surroundings {
+    sky: Color::srgb(0.32, 0.62, 0.96),
+    horizon: HAZE_COLOR,
+    walls: HAZE_COLOR,
+    ground: Color::srgb(0.70, 0.82, 0.92),
+    wall_height: 0.0,
+    sun_glow: Color::linear_rgb(1.6, 1.5, 1.3),
+    toward_sun: TOWARD_SUN,
+};
 
 const GLOW: Glow = Glow {
     above: 3.0,
@@ -100,16 +114,12 @@ fn spawn_camera_and_clouds(
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        SURROUNDINGS,
         Transform::from_translation(CAMERA_OFFSET).looking_at(CAMERA_LOOK_AHEAD, Vec3::Y),
     ));
 
     commands.spawn((
-        sunlight(
-            SUN_COLOR,
-            SUN_ILLUMINANCE,
-            Vec3::new(22.0, 38.0, 18.0),
-            shadows(26.0, 85.0),
-        ),
+        sunlight(SUN_COLOR, SUN_ILLUMINANCE, TOWARD_SUN, shadows(26.0, 85.0)),
         DespawnOnExit(PHASE),
     ));
     commands.spawn((

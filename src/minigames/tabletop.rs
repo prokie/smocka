@@ -16,6 +16,7 @@ use bevy::ui::UiSystems;
 use super::impact::{ShakeCameras, ShakyCamera};
 use super::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
 use super::model::Model;
+use super::surroundings::Surroundings;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::session::SessionPhase;
 
@@ -32,6 +33,18 @@ const LAMP_FROM: Vec3 = Vec3::new(-6.0, 20.0, 7.0);
 const FILL_COLOR: Color = Color::srgb(0.46, 0.60, 1.0);
 const FILL_ILLUMINANCE: f32 = 1_500.0;
 const FILL_FROM: Vec3 = Vec3::new(11.0, 8.0, 5.0);
+
+/// What the paddles, rails and table reflect: a dim room under the lamp. The [`table_camera`] adds
+/// the glow of the minigame's own neon around it.
+const ROOM_SURROUNDINGS: Surroundings = Surroundings {
+    sky: Color::srgb(0.46, 0.54, 0.80),
+    horizon: Color::srgb(0.32, 0.38, 0.60),
+    walls: Color::BLACK,
+    ground: Color::srgb(0.27, 0.32, 0.50),
+    wall_height: 0.1,
+    sun_glow: Color::linear_rgb(0.6, 0.56, 0.5),
+    toward_sun: LAMP_FROM,
+};
 
 /// What's brighter than this glows: a little more than white in the lamp's light.
 const GLOW: Glow = Glow {
@@ -129,12 +142,14 @@ pub(super) struct FitViews;
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct PlacePinned;
 
-/// The camera for the minigame played in `phase`, at `place` in front of `backdrop`.
+/// The camera for the minigame played in `phase`, at `place` in front of `backdrop`. What shines on
+/// the table reflects its `neon`.
 pub(super) fn table_camera(
     phase: SessionPhase,
     place: Transform,
     view: TableView,
     backdrop: Color,
+    neon: Color,
 ) -> impl Bundle {
     (
         gameplay_camera_3d(phase),
@@ -153,6 +168,10 @@ pub(super) fn table_camera(
             color: AMBIENT_COLOR,
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
+        },
+        Surroundings {
+            walls: neon,
+            ..ROOM_SURROUNDINGS
         },
         DistanceFog {
             color: backdrop,
@@ -409,6 +428,7 @@ mod tests {
                 Transform::IDENTITY,
                 view,
                 Color::BLACK,
+                Color::WHITE,
             ))
             .id();
         world.run_system_once(fit_views).unwrap();

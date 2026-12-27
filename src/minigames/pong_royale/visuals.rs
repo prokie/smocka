@@ -198,6 +198,7 @@ fn spawn_camera_and_lights(mut commands: Commands) {
         camera_at_rest(0.0),
         VIEW,
         BACKDROP_COLOR,
+        NEON_COLOR,
     ));
     spawn_table_lights(&mut commands, PHASE);
 }

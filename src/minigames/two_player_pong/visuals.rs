@@ -106,7 +106,13 @@ pub(super) fn camera_at_rest() -> Transform {
 
 fn spawn_camera_and_lights(mut commands: Commands) {
     debug!("Spawning the 3D Pong camera and lights");
-    commands.spawn(table_camera(PHASE, camera_at_rest(), VIEW, BACKDROP_COLOR));
+    commands.spawn(table_camera(
+        PHASE,
+        camera_at_rest(),
+        VIEW,
+        BACKDROP_COLOR,
+        NEON_COLOR,
+    ));
     spawn_table_lights(&mut commands, PHASE);
 }
 

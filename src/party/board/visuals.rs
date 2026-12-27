@@ -26,6 +26,7 @@ use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{Impact, ShakyCamera};
 use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
 use crate::minigames::model::Model;
+use crate::minigames::surroundings::Surroundings;
 use crate::party::Party;
 use crate::players::{local_peer_id, player_color};
 use crate::session::SessionPhase;
@@ -135,6 +136,16 @@ const FILL_ILLUMINANCE: f32 = 2_400.0;
 const FILL_FROM: Vec3 = Vec3::new(-14.0, 10.0, -8.0);
 const AMBIENT_COLOR: Color = Color::srgb(0.74, 0.84, 1.0);
 const AMBIENT_BRIGHTNESS: f32 = 320.0;
+/// What lights the island from all around. It's in the open sea, so there's sky on every side.
+const SURROUNDINGS: Surroundings = Surroundings {
+    sky: Color::srgb(0.50, 0.66, 0.94),
+    horizon: Color::srgb(0.36, 0.52, 0.78),
+    walls: Color::srgb(0.36, 0.52, 0.78),
+    ground: Color::srgb(0.28, 0.52, 0.36),
+    wall_height: 0.0,
+    sun_glow: Color::linear_rgb(1.0, 0.94, 0.82),
+    toward_sun: SUN_FROM,
+};
 const GLOW: Glow = Glow {
     above: 2.8,
     strength: 0.32,
@@ -765,6 +776,7 @@ fn spawn_board_scene(
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        SURROUNDINGS,
         DistanceFog {
             color: SKY_COLOR,
             falloff: FogFalloff::Linear {

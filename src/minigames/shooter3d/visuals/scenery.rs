@@ -21,6 +21,7 @@ use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::arena::{
     ArenaId, ArenaLayout, Block, BlockKind, Ramp, face_normal,
 };
+use crate::minigames::surroundings::{Surroundings, SurroundingsSystems};
 
 /// How tall the glowing line along the top of the outer walls is, and of platforms (metres).
 const WALL_TRIM: f32 = 0.10;
@@ -54,6 +55,12 @@ const SHARP_SHADOW_DISTANCE: f32 = 12.0;
 const FILL: f32 = 1.5;
 /// How high that light is, as a share of how high the sun is.
 const FILL_HEIGHT: f32 = 0.4;
+
+/// How high up the outer walls reach as seen from the middle of the arena, from 0 to 1.
+const WALLS_SEEN: f32 = 0.17;
+/// How much of the sky's light is the colour of the light in the shade, rather than the sky's own.
+/// Enough that the shade keeps its colour.
+const SKY_SHADE: f32 = 0.7;
 
 /// An arena's colours and light. `tools/make_art.py` has about the same colours for its thumbnail.
 pub(super) struct ArenaLook {
@@ -177,6 +184,19 @@ impl ArenaLook {
         light * Exposure::default().exposure()
     }
 
+    /// What lights the arena from all around, and shows in the paint guns' metal.
+    fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            sky: self.zenith.mix(&self.shade, SKY_SHADE),
+            horizon: self.horizon.mix(&self.shade, SKY_SHADE),
+            walls: self.wall,
+            ground: self.floor,
+            wall_height: WALLS_SEEN,
+            sun_glow: self.sun,
+            toward_sun: self.sun_toward,
+        }
+    }
+
     /// Which way the light opposite the sun is, and how bright (lux).
     fn fill_toward(&self) -> Vec3 {
         self.sun_toward * Vec3::new(-1.0, FILL_HEIGHT, -1.0)
@@ -199,7 +219,7 @@ impl Plugin for SceneryPlugin {
         app.add_plugins(TilesPlugin);
         app.add_systems(
             Update,
-            build_scenery.run_if(
+            build_scenery.before(SurroundingsSystems).run_if(
                 in_state(PHASE)
                     .and_then(tiles_ready)
                     .and_then(not(any_with_component::<ArenaMesh>)),
@@ -253,6 +273,7 @@ fn build_scenery(
             brightness: look.shade_brightness,
             ..default()
         },
+        look.surroundings(),
         haze(look),
     ));
 

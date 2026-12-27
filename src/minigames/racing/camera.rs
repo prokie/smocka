@@ -15,6 +15,7 @@ use crate::camera::gameplay_camera_3d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
 use crate::minigames::lighting::{Glow, fill_light, shadows, sunlight};
+use crate::minigames::surroundings::Surroundings;
 
 /// How far ahead (in seconds of current velocity) the camera looks.
 const LOOK_AHEAD_TIME: f32 = 0.35;
@@ -50,6 +51,16 @@ const GLOW: Glow = Glow {
 /// than about a third of the way.
 const HAZE_COLOR: Color = Color::srgb(0.66, 0.82, 0.95);
 const HAZE: (f32, f32) = (25.0, 95.0);
+/// What the cars' paint reflects: a clear sky over the trees and the meadow.
+const SURROUNDINGS: Surroundings = Surroundings {
+    sky: Color::srgb(0.30, 0.56, 0.92),
+    horizon: HAZE_COLOR,
+    walls: Color::srgb(0.26, 0.46, 0.30),
+    ground: Color::srgb(0.40, 0.56, 0.39),
+    wall_height: 0.1,
+    sun_glow: Color::linear_rgb(1.6, 1.5, 1.3),
+    toward_sun: SUN_FROM,
+};
 const SHADOW_DISTANCE: f32 = 85.0;
 const SHARP_SHADOW_DISTANCE: f32 = 32.0;
 
@@ -98,6 +109,7 @@ fn spawn_camera(mut commands: Commands) {
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        SURROUNDINGS,
         DistanceFog {
             color: HAZE_COLOR,
             falloff: FogFalloff::Linear {

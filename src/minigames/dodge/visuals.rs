@@ -35,6 +35,7 @@ use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::lighting::{Glow, arena_shadows, fill_light, sunlight};
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
+use crate::minigames::surroundings::Surroundings;
 use crate::players::{local_peer_id, player_color};
 use cannoneer_visuals::CannoneerVisualsPlugin;
 use effects::EffectsPlugin;
@@ -62,6 +63,17 @@ const SUN_FROM: Vec3 = Vec3::new(5.0, 24.0, 7.0);
 const FILL_COLOR: Color = Color::srgb(0.46, 0.58, 1.0);
 const FILL_ILLUMINANCE: f32 = 2_000.0;
 const FILL_FROM: Vec3 = Vec3::new(-12.0, 9.0, 5.0);
+
+/// What the cannons and the laser's hub reflect: cool light from overhead, over the dark shaft.
+const SURROUNDINGS: Surroundings = Surroundings {
+    sky: Color::srgb(0.52, 0.58, 0.84),
+    horizon: Color::srgb(0.26, 0.25, 0.44),
+    walls: SHAFT_COLOR,
+    ground: Color::srgb(0.24, 0.26, 0.42),
+    wall_height: 0.15,
+    sun_glow: Color::linear_rgb(1.0, 0.94, 0.84),
+    toward_sun: SUN_FROM,
+};
 
 /// What's brighter than this glows: a little more than anything in the sun.
 const GLOW: Glow = Glow {
@@ -196,6 +208,7 @@ fn spawn_camera_and_sun(mut commands: Commands) {
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        SURROUNDINGS,
         DistanceFog {
             color: BACKDROP_COLOR,
             falloff: FogFalloff::Linear {

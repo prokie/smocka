@@ -30,7 +30,7 @@ pub mod skiing;
 pub mod smoothing;
 pub mod sounds;
 pub mod sumo;
-mod surroundings;
+pub(crate) mod surroundings;
 mod tabletop;
 pub mod teams;
 pub mod two_player_pong;

@@ -27,6 +27,7 @@ use crate::minigames::skiing::config::{
     GATE_HALF_WIDTH, PISTE_HALF_WIDTH, POWDER_WIDTH, RAMP_HALF_WIDTH, RAMP_LENGTH, RUN_OUT,
 };
 use crate::minigames::skiing::slope::{Course, Gate, Obstacle, ObstacleKind, Ramp};
+use crate::minigames::surroundings::{Surroundings, SurroundingsSystems};
 
 /// How long each piece of the mountain is.
 const PIECE: f32 = 60.0;
@@ -76,6 +77,18 @@ const FILL_ILLUMINANCE: f32 = 1_500.0;
 const SHADOW_DISTANCE: f32 = 95.0;
 const SHARP_SHADOW_DISTANCE: f32 = 22.0;
 
+/// What lights the skiers from all around: the sky, the forest and the peaks, and the snow, which
+/// also shines on them from below.
+const SURROUNDINGS: Surroundings = Surroundings {
+    sky: ZENITH,
+    horizon: HORIZON,
+    walls: Color::srgb(0.48, 0.57, 0.64),
+    ground: DEEP_SNOW,
+    wall_height: 0.2,
+    sun_glow: Color::linear_rgb(1.6, 1.5, 1.35),
+    toward_sun: TOWARD_SUN,
+};
+
 const GROOMED: Color = Color::srgb(0.91, 0.945, 1.0);
 const DEEP_SNOW: Color = Color::srgb(0.83, 0.90, 1.0);
 const SNOW: Color = Color::srgb(0.94, 0.96, 1.0);
@@ -114,7 +127,9 @@ impl Plugin for SceneryPlugin {
         app.add_systems(OnExit(PHASE), forget_props);
         app.add_systems(
             Update,
-            build_mountain.run_if(in_state(PHASE).and_then(not(any_with_component::<Mountain>))),
+            build_mountain
+                .before(SurroundingsSystems)
+                .run_if(in_state(PHASE).and_then(not(any_with_component::<Mountain>))),
         );
         app.add_systems(
             PostUpdate,
@@ -246,6 +261,7 @@ fn build_mountain(
             brightness: SHADE_BRIGHTNESS,
             ..default()
         },
+        SURROUNDINGS,
         haze(),
     ));
     let sky = materials.add(StandardMaterial {

@@ -24,7 +24,7 @@ const EDGE: f32 = 0.05;
 const MOST_FRAMES_HIDDEN: u8 = 10;
 
 /// What's around a minigame, on its 3D camera next to its [`AmbientLight`]. Only how the colours
-/// compare matters: the [`AmbientLight`] says how bright they are together.
+/// compare matters: the [`AmbientLight`] says how [bright](brightness) they are together.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct Surroundings {
     /// The sky straight up.
@@ -133,6 +133,11 @@ fn cube_direction(face: u32, at: Vec2) -> Vec3 {
     }
 }
 
+/// How brightly `ambient` lights something white. Its colour dims it too.
+fn brightness(ambient: &AmbientLight) -> f32 {
+    ambient.brightness * ambient.color.to_linear().luminance()
+}
+
 /// On a camera its [`Surroundings`] light: how bright its [`AmbientLight`] was, to go back to.
 #[derive(Component)]
 struct ReplacedAmbient(f32);
@@ -238,7 +243,7 @@ fn light_by_surroundings(
                 ReplacedAmbient(ambient.brightness),
                 GeneratedEnvironmentMapLight {
                     environment_map: images.add(surroundings.cube_map()),
-                    intensity: ambient.brightness,
+                    intensity: brightness(&ambient),
                     ..default()
                 },
             ));
@@ -432,6 +437,27 @@ mod tests {
         assert!(!has_map(&app) && draws(&app));
         assert_eq!(brightness(&app).to_bits(), 420.0_f32.to_bits());
         assert!(reflects_screen(&app));
+    }
+
+    #[test]
+    fn surroundings_are_as_bright_as_a_coloured_ambient_light() {
+        let mut app = App::new();
+        app.init_resource::<Assets<Image>>();
+        app.add_plugins(SurroundingsPlugin);
+        app.insert_resource(DisplaySettings {
+            high_quality: true,
+            ..default()
+        });
+        let ambient = AmbientLight {
+            color: Color::linear_rgb(0.5, 0.5, 0.5),
+            brightness: 400.0,
+            ..default()
+        };
+        let camera = app.world_mut().spawn((YARD, ambient)).id();
+        app.update();
+        let map = app.world().get::<GeneratedEnvironmentMapLight>(camera);
+        let intensity = map.unwrap().intensity;
+        assert!((intensity - 200.0).abs() < 0.1, "{intensity}");
     }
 
     #[test]

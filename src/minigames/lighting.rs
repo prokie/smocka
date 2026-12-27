@@ -61,7 +61,15 @@ pub struct LightingPlugin;
 impl Plugin for LightingPlugin {
     fn build(&self, app: &mut App) {
         // Every frame, so it also applies to a minigame that just started.
-        app.add_systems(Update, (apply_glow, apply_shadows, apply_high_quality));
+        app.add_systems(
+            Update,
+            (
+                apply_glow,
+                apply_shadows,
+                apply_high_quality,
+                remake_materials,
+            ),
+        );
     }
 }
 
@@ -143,6 +151,28 @@ fn apply_high_quality(
                 )>()
                 .insert(Msaa::default());
         }
+    }
+}
+
+/// Have every material made again when [`DisplaySettings::high_quality`] changes while playing. Each
+/// is made for either forward or deferred rendering, whichever was on at the time. With the other,
+/// glossy paint turns grey, or nothing is drawn at all.
+fn remake_materials(
+    display: Option<Res<DisplaySettings>>,
+    materials: Option<ResMut<Assets<StandardMaterial>>>,
+    mut made_for: Local<Option<bool>>,
+) {
+    let wanted = display
+        .map(|display| *display)
+        .unwrap_or_default()
+        .high_quality;
+    let changed = made_for
+        .replace(wanted)
+        .is_some_and(|before| before != wanted);
+    if changed && let Some(mut materials) = materials {
+        debug!("Remaking {} materials", materials.len());
+        // Going through them this way marks them as changed.
+        for _ in materials.iter_mut() {}
     }
 }
 
@@ -269,6 +299,34 @@ mod tests {
     fn brighter_keeps_how_see_through_a_color_is() {
         let color = brighter(Color::linear_rgba(0.5, 0.25, 0.0, 0.4), 6.0).to_linear();
         assert_eq!(color, LinearRgba::new(3.0, 1.5, 0.0, 0.4));
+    }
+
+    #[test]
+    fn materials_are_remade_only_when_high_quality_changes() {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()));
+        app.init_asset::<StandardMaterial>();
+        app.add_plugins(LightingPlugin);
+        let material = app
+            .world_mut()
+            .resource_mut::<Assets<StandardMaterial>>()
+            .add(StandardMaterial::default());
+        let remade = |app: &mut App, high_quality, glow| {
+            app.insert_resource(DisplaySettings {
+                high_quality,
+                glow,
+                ..default()
+            });
+            app.update();
+            let mut events = app
+                .world_mut()
+                .resource_mut::<Messages<AssetEvent<StandardMaterial>>>();
+            events.drain().any(|event| event.is_modified(&material))
+        };
+        assert!(!remade(&mut app, false, true), "it was just made");
+        assert!(remade(&mut app, true, true));
+        assert!(!remade(&mut app, true, false), "only the glow changed");
+        assert!(remade(&mut app, false, false));
     }
 
     #[test]

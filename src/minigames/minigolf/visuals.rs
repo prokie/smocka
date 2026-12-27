@@ -25,6 +25,7 @@ use crate::menu::MenuOverlay;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
 use crate::minigames::lighting::{Glow, fill_light, shadows, sunlight};
 use crate::minigames::model::Model;
+use crate::minigames::surroundings::Surroundings;
 use crate::players::local_peer_id;
 use balls::BallsVisualsPlugin;
 use course_mesh::CourseVisualsPlugin;
@@ -38,6 +39,18 @@ const SUN_ILLUMINANCE: f32 = 13_500.0;
 const FILL_COLOR: Color = Color::srgb(0.55, 0.72, 0.98);
 const FILL_ILLUMINANCE: f32 = 2_600.0;
 const AMBIENT_BRIGHTNESS: f32 = 440.0;
+const TOWARD_SUN: Vec3 = Vec3::new(18.0, 32.0, 14.0);
+
+/// What the balls reflect: a sunny sky over the hills and the grass.
+const SURROUNDINGS: Surroundings = Surroundings {
+    sky: Color::srgb(0.30, 0.58, 0.94),
+    horizon: HAZE_COLOR,
+    walls: Color::srgb(0.24, 0.52, 0.26),
+    ground: Color::srgb(0.32, 0.58, 0.32),
+    wall_height: 0.12,
+    sun_glow: Color::linear_rgb(1.6, 1.45, 1.2),
+    toward_sun: TOWARD_SUN,
+};
 
 const GLOW: Glow = Glow {
     above: 3.0,
@@ -108,16 +121,12 @@ fn spawn_camera_and_park(
             brightness: AMBIENT_BRIGHTNESS,
             ..default()
         },
+        SURROUNDINGS,
         Transform::from_xyz(0.0, 5.5, 9.5).looking_at(Vec3::ZERO, Vec3::Y),
     ));
 
     commands.spawn((
-        sunlight(
-            SUN_COLOR,
-            SUN_ILLUMINANCE,
-            Vec3::new(18.0, 32.0, 14.0),
-            shadows(22.0, 70.0),
-        ),
+        sunlight(SUN_COLOR, SUN_ILLUMINANCE, TOWARD_SUN, shadows(22.0, 70.0)),
         DespawnOnExit(PHASE),
     ));
     commands.spawn((

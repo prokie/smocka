@@ -165,10 +165,14 @@ their source sprites. With `cargo run`, edited PNGs hot-reload in the running ga
 
 ### 3D scenes
 
-Nine of the eleven minigames render in 3D (all except Shootout and Mimic). They share lighting,
-shadows and glow (`src/minigames/lighting.rs`, respecting **Display** settings), particle materials
-(`src/minigames/effect_materials.rs`), and camera shake/hit-stop (`src/minigames/impact.rs`, also
-used by Shootout).
+Eleven of the thirteen minigames render in 3D (all except Shootout and Mimic), as does the party
+board. They share lighting, shadows and glow (`src/minigames/lighting.rs`, respecting **Display**
+settings), particle materials (`src/minigames/effect_materials.rs`), and camera shake/hit-stop
+(`src/minigames/impact.rs`, also used by Shootout).
+
+With **3D High quality** on, each of them is lit by the sky, walls and ground around it, which shiny
+things reflect (`src/minigames/surroundings.rs`). The colours are the `*SURROUNDINGS` next to each
+one's camera or scenery; 3D Shooter's come from its arenas' `ArenaLook`.
 
 - **Tabletop (Pong, Pong Royale, Curve Fever):** played flat in 2D simulation, rendered on a shared
   3D table (`src/minigames/tabletop.rs`) with hit bursts (`bursts.rs`) and extruded paddles
@@ -188,10 +192,7 @@ used by Shootout).
   models with procedural mesh fallback. Dodge uses `dodge/heart.png` (white) for the HUD
   and the hearts to pick up; Skiing and Sumo only use their thumbnails.
 - **Medieval Melee:** arenas are built in code; knights, weapons, shields and arena props use Blender
-  `.glb` models with procedural mesh fallback (banners are left out without theirs). With **3D High
-  quality** on, they're lit by the sky, walls and ground around them, which metal reflects
-  (`src/minigames/surroundings.rs`); each arena's colours are its `*_SURROUNDINGS` in
-  `melee/visuals.rs`.
+  `.glb` models with procedural mesh fallback (banners are left out without theirs).
 
 ### Blender `.glb` models
 
