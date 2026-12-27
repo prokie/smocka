@@ -1,6 +1,7 @@
 //! A party's screens: the next round's minigame before each round, and the winner after the last.
 
 use bevy::prelude::*;
+use bevy::ui_widgets::ScrollArea;
 
 use super::notices::NOTICE_BACKGROUND;
 use super::standings::StandingsList;
@@ -204,31 +205,44 @@ pub(super) fn spawn_party_over_screen(mut commands: Commands) {
         screen(SessionPhase::PartyOver),
         children![
             (WinnerLine, label("", 48.0, Color::WHITE)),
-            label("Final standings", 20.0, HINT_COLOR),
-            standings_list(),
             (
-                PartyAwardsSection,
+                ScrollArea,
                 Node {
-                    display: Display::None,
+                    max_height: percent(62),
+                    max_width: percent(94),
+                    overflow: Overflow::scroll_y(),
                     flex_direction: FlexDirection::Column,
                     align_items: AlignItems::Center,
-                    row_gap: px(10),
-                    margin: UiRect::top(px(8)),
-                    max_width: percent(92),
+                    row_gap: px(12),
                     ..default()
                 },
                 children![
-                    label("Awards", 20.0, HINT_COLOR),
+                    label("Final standings", 20.0, HINT_COLOR),
+                    standings_list(),
                     (
-                        PartyAwardsList,
+                        PartyAwardsSection,
                         Node {
-                            flex_direction: FlexDirection::Row,
-                            flex_wrap: FlexWrap::Wrap,
-                            justify_content: JustifyContent::Center,
-                            column_gap: px(12),
+                            display: Display::None,
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
                             row_gap: px(10),
+                            margin: UiRect::top(px(8)),
                             ..default()
                         },
+                        children![
+                            label("Awards", 20.0, HINT_COLOR),
+                            (
+                                PartyAwardsList,
+                                Node {
+                                    flex_direction: FlexDirection::Row,
+                                    flex_wrap: FlexWrap::Wrap,
+                                    justify_content: JustifyContent::Center,
+                                    column_gap: px(12),
+                                    row_gap: px(10),
+                                    ..default()
+                                },
+                            ),
+                        ],
                     ),
                 ],
             ),

@@ -11,6 +11,7 @@ use super::cannoneer_visuals::Rider;
 use super::{CAMERA_EYE, DodgerVisual};
 use crate::camera::GameplayCamera;
 use crate::controls::{ControlAction, Controls, Verb};
+use crate::menu::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS};
 use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::dodge::PHASE;
@@ -23,7 +24,6 @@ use crate::players::{local_peer_id, player_color};
 
 pub(super) const HEART_IMAGE: &str = "minigames/dodge/heart.png";
 
-const HUD_BACKGROUND: Color = Color::srgba(0.06, 0.07, 0.13, 0.72);
 const TAG_BACKGROUND: Color = Color::srgba(0.06, 0.07, 0.13, 0.60);
 const LATE_COLOR: Color = Color::srgb(1.0, 0.42, 0.36);
 /// Tints for the hearts someone has, and for those they've lost.
@@ -109,10 +109,10 @@ fn spawn_hud(mut commands: Commands) {
                 column_gap: px(18),
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(px(18), px(7)),
-                border_radius: BorderRadius::all(px(8)),
+                border_radius: BorderRadius::all(px(HUD_PANEL_RADIUS)),
                 ..default()
             },
-            BackgroundColor(HUD_BACKGROUND),
+            BackgroundColor(HUD_PANEL_BG),
             children![
                 (
                     ClockText,
@@ -134,7 +134,7 @@ fn spawn_hud(mut commands: Commands) {
             position_type: PositionType::Absolute,
             // In the corner over "Esc: menu", clear of the arena.
             left: px(14),
-            bottom: px(42),
+            bottom: px(HUD_BOTTOM_SAFE),
             ..default()
         },
         Pickable::IGNORE,
@@ -145,10 +145,10 @@ fn spawn_hud(mut commands: Commands) {
                 column_gap: px(8),
                 align_items: AlignItems::Center,
                 padding: UiRect::axes(px(14), px(8)),
-                border_radius: BorderRadius::all(px(8)),
+                border_radius: BorderRadius::all(px(HUD_PANEL_RADIUS)),
                 ..default()
             },
-            BackgroundColor(HUD_BACKGROUND),
+            BackgroundColor(HUD_PANEL_BG),
             Visibility::Hidden,
         )],
     ));

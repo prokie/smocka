@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use lightyear::prelude::{Client, Connected, LocalId};
 
 use crate::controls::InputDevice;
+use crate::menu::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS, HUD_SHADOW};
 use crate::minigames::melee::PHASE;
 use crate::minigames::melee::body::{Fighter, FighterState, Gear, Health};
 use crate::minigames::melee::combat::{HitKind, MeleeCombatFeedback};
@@ -15,7 +16,6 @@ use crate::minigames::melee::spectate::Watched;
 use crate::minigames::melee::zone::FireRing;
 use crate::players::local_peer_id;
 
-const HUD_BG: Color = Color::srgba(0.08, 0.08, 0.12, 0.72);
 const HP_COLOR: Color = Color::srgb(0.86, 0.26, 0.26);
 const SHIELD_COLOR: Color = Color::srgb(0.45, 0.72, 1.0);
 
@@ -122,10 +122,11 @@ fn spawn_hud(mut commands: Commands) {
                 Text::new(""),
                 TextFont::from_font_size(20.0),
                 TextColor(Color::WHITE),
-                BackgroundColor(HUD_BG),
+                HUD_SHADOW,
+                BackgroundColor(HUD_PANEL_BG),
                 Node {
                     padding: UiRect::axes(px(14), px(6)),
-                    border_radius: BorderRadius::all(px(6)),
+                    border_radius: BorderRadius::all(px(HUD_PANEL_RADIUS)),
                     ..default()
                 },
             ),
@@ -135,10 +136,11 @@ fn spawn_hud(mut commands: Commands) {
                 Text::new("SUDDEN DEATH — FIRE RING CLOSING"),
                 TextFont::from_font_size(16.0),
                 TextColor(Color::srgb(1.0, 0.55, 0.22)),
-                BackgroundColor(HUD_BG),
+                HUD_SHADOW,
+                BackgroundColor(HUD_PANEL_BG),
                 Node {
                     padding: UiRect::axes(px(12), px(4)),
-                    border_radius: BorderRadius::all(px(6)),
+                    border_radius: BorderRadius::all(px(HUD_PANEL_RADIUS)),
                     ..default()
                 },
                 Visibility::Hidden,
@@ -153,6 +155,7 @@ fn spawn_hud(mut commands: Commands) {
         Text::new(""),
         TextFont::from_font_size(18.0),
         TextColor(Color::srgb(1.0, 0.90, 0.45)),
+        HUD_SHADOW,
         Node {
             position_type: PositionType::Absolute,
             bottom: percent(22),
@@ -170,15 +173,15 @@ fn spawn_hud(mut commands: Commands) {
         Node {
             position_type: PositionType::Absolute,
             left: px(20),
-            bottom: px(46),
+            bottom: px(HUD_BOTTOM_SAFE),
             flex_direction: FlexDirection::Column,
             row_gap: px(6),
             padding: UiRect::all(px(12)),
-            border_radius: BorderRadius::all(px(8)),
+            border_radius: BorderRadius::all(px(HUD_PANEL_RADIUS)),
             min_width: px(240),
             ..default()
         },
-        BackgroundColor(HUD_BG),
+        BackgroundColor(HUD_PANEL_BG),
         Pickable::IGNORE,
         DespawnOnExit(PHASE),
         children![

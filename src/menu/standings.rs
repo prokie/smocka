@@ -10,7 +10,9 @@ use super::controls::ControlsScreen;
 use super::display::DisplayScreen;
 use super::session_menu::SessionMenuScreen;
 use super::sound::SoundScreen;
-use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows, skip_hint};
+use super::widgets::{
+    HINT_COLOR, ShownRows, countdown, label, ranked_player_row, screen, show_rows_with, skip_hint,
+};
 use crate::app_state::AppState;
 use crate::config::session::STANDINGS_DURATION;
 use crate::minigames::Minigame;
@@ -22,6 +24,8 @@ use crate::standings::{Points, Standing, standings};
 
 /// Translucent card behind the hold-`Tab` standings overlay, so it reads over any minigame.
 const OVERLAY_BACKGROUND: Color = Color::srgba(0.08, 0.08, 0.11, 0.9);
+
+type RankedRow = (u32, String, u8, bool);
 
 /// One row per player: place, name, points.
 #[derive(Component)]
@@ -79,7 +83,7 @@ pub(super) fn update_standings_screen(
     players: Query<(&Player, &Points)>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     list: Single<Entity, With<StandingsList>>,
-    mut shown: Local<ShownRows>,
+    mut shown: Local<ShownRows<RankedRow>>,
     mut commands: Commands,
 ) {
     let you = local_peer_id(&clients);
@@ -88,8 +92,10 @@ pub(super) fn update_standings_screen(
             .iter()
             .map(|standing| {
                 (
+                    standing.place,
                     board_standing_label(standing, you, true),
                     standing.player.color,
+                    Some(standing.player.id) == you,
                 )
             })
             .collect()
@@ -100,10 +106,25 @@ pub(super) fn update_standings_screen(
                 .map(|(player, points)| (player.clone(), *points)),
         )
         .iter()
-        .map(|standing| (standing_label(standing, you), standing.player.color))
+        .map(|standing| {
+            (
+                standing.place,
+                standing_label(standing, you),
+                standing.player.color,
+                Some(standing.player.id) == you,
+            )
+        })
         .collect()
     };
-    show_rows(*list, rows, &mut shown, &mut commands);
+    show_rows_with(
+        *list,
+        rows,
+        &mut shown,
+        &mut commands,
+        |parent, (place, text, color, is_you)| {
+            parent.with_child(ranked_player_row(*place, text, *color, *is_you));
+        },
+    );
 }
 
 /// A board-party standings row, marking `you`:
@@ -260,7 +281,7 @@ pub(super) fn update_standings_overlay(
     (party, board): (Option<Single<&Party>>, Option<Single<&BoardState>>),
     players: Query<(&Player, &Points)>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
-    (mut ui, mut shown, mut commands): (OverlayUi, Local<ShownRows>, Commands),
+    (mut ui, mut shown, mut commands): (OverlayUi, Local<ShownRows<RankedRow>>, Commands),
 ) {
     let held = keys.pressed(KeyCode::Tab)
         || gamepads
@@ -297,8 +318,10 @@ pub(super) fn update_standings_overlay(
             .iter()
             .map(|standing| {
                 (
+                    standing.place,
                     board_standing_label(standing, you, false),
                     standing.player.color,
+                    Some(standing.player.id) == you,
                 )
             })
             .collect()
@@ -309,10 +332,25 @@ pub(super) fn update_standings_overlay(
                 .map(|(player, points)| (player.clone(), *points)),
         )
         .iter()
-        .map(|standing| (overlay_standing_label(standing, you), standing.player.color))
+        .map(|standing| {
+            (
+                standing.place,
+                overlay_standing_label(standing, you),
+                standing.player.color,
+                Some(standing.player.id) == you,
+            )
+        })
         .collect()
     };
-    show_rows(*ui.list, rows, &mut shown, &mut commands);
+    show_rows_with(
+        *ui.list,
+        rows,
+        &mut shown,
+        &mut commands,
+        |parent, (place, text, color, is_you)| {
+            parent.with_child(ranked_player_row(*place, text, *color, *is_you));
+        },
+    );
 }
 
 #[cfg(test)]

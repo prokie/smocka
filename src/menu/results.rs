@@ -3,7 +3,9 @@
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
-use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows, skip_hint};
+use super::widgets::{
+    HINT_COLOR, ShownRows, countdown, label, ranked_player_row, screen, show_rows_with, skip_hint,
+};
 use crate::config::session::RESULTS_DURATION;
 use crate::minigames::outcome::{MinigameResult, Placement, ordinal};
 use crate::players::local_peer_id;
@@ -49,7 +51,7 @@ pub(super) fn update_results_screen(
     mut winner_text: Single<&mut Text, (With<WinnerText>, Without<SummaryText>)>,
     mut summary_text: Single<&mut Text, (With<SummaryText>, Without<WinnerText>)>,
     list: Single<Entity, With<PlacementList>>,
-    mut shown_rows: Local<ShownRows>,
+    mut shown_rows: Local<ShownRows<(u32, String, u8, bool)>>,
     mut commands: Commands,
 ) {
     if let Some(result) = result {
@@ -65,9 +67,24 @@ pub(super) fn update_results_screen(
         let rows = result
             .placements
             .iter()
-            .map(|placement| (placement_label(placement, you), placement.color))
+            .map(|placement| {
+                (
+                    placement.place,
+                    placement_label(placement, you),
+                    placement.color,
+                    Some(placement.player) == you,
+                )
+            })
             .collect();
-        show_rows(*list, rows, &mut shown_rows, &mut commands);
+        show_rows_with(
+            *list,
+            rows,
+            &mut shown_rows,
+            &mut commands,
+            |parent, (place, text, color, is_you)| {
+                parent.with_child(ranked_player_row(*place, text, *color, *is_you));
+            },
+        );
     }
 }
 

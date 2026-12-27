@@ -389,6 +389,44 @@ fn player_swatch(color: u8) -> impl Bundle {
     )
 }
 
+/// Medal accent colour for 1st, 2nd, and 3rd place on results and standings screens.
+pub fn medal_color(place: u32) -> Color {
+    match place {
+        1 => Color::srgb(1.0, 0.85, 0.35),
+        2 => Color::srgb(0.82, 0.86, 0.92),
+        3 => Color::srgb(0.88, 0.58, 0.36),
+        _ => Color::WHITE,
+    }
+}
+
+/// A placement or standings row with medal-tinted text for top 3 and a subtle highlighted pill
+/// when `is_you` is true (with matching transparent padding on other rows so every row aligns).
+pub fn ranked_player_row(place: u32, text: &str, color: u8, is_you: bool) -> impl Bundle {
+    let accent = player_color(color);
+    let bg = if is_you {
+        Color::srgba(1.0, 1.0, 1.0, 0.09)
+    } else {
+        Color::NONE
+    };
+    let border_color = if is_you { accent } else { Color::NONE };
+    (
+        Node {
+            column_gap: px(10),
+            align_items: AlignItems::Center,
+            padding: UiRect::axes(px(10), px(4)),
+            border: UiRect::left(px(3)),
+            border_radius: BorderRadius::all(px(6)),
+            ..default()
+        },
+        BackgroundColor(bg),
+        BorderColor::all(border_color),
+        children![
+            player_swatch(color),
+            label(text.to_string(), ROW_FONT_SIZE, medal_color(place)),
+        ],
+    )
+}
+
 /// A player's row: a square of their colour, then their name.
 pub fn player_row(text: &str, color: u8) -> impl Bundle {
     (

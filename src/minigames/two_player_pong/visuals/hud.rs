@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId};
 
+use crate::menu::hud::{HUD_PANEL_BG, HUD_PANEL_RADIUS};
 use crate::minigames::two_player_pong::config::SCORE_FONT_SIZE;
 use crate::minigames::two_player_pong::paddles::{Paddle, Side};
 use crate::minigames::two_player_pong::score::PongScore;
@@ -14,7 +15,6 @@ use crate::tournament::Tournament;
 
 const NAME_FONT_SIZE: f32 = 20.0;
 const TOP_MARGIN: f32 = 12.0;
-const HALF_BACKGROUND: Color = Color::srgba(0.05, 0.07, 0.15, 0.72);
 
 /// Local text showing one side's score.
 #[derive(Component)]
@@ -78,10 +78,10 @@ fn spawn_scoreboard(mut commands: Commands) {
                             align_items: AlignItems::Center,
                             column_gap: px(16),
                             padding: UiRect::axes(px(16), px(3)),
-                            border_radius: BorderRadius::all(px(8)),
+                            border_radius: BorderRadius::all(px(HUD_PANEL_RADIUS)),
                             ..default()
                         },
-                        BackgroundColor(HALF_BACKGROUND),
+                        BackgroundColor(HUD_PANEL_BG),
                         children![
                             (
                                 PlayerNameText(side),

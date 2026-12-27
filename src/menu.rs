@@ -6,6 +6,7 @@ mod display;
 mod emotes;
 mod fps;
 mod gamepad_nav;
+pub mod hud;
 mod lobby;
 mod main_menu;
 mod minigame_settings;

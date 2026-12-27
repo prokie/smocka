@@ -8,18 +8,19 @@ use lightyear::prelude::{LocalTimeline, Tick};
 
 use super::{Drawn, FollowSkiers, Own, Run};
 use crate::camera::GameplayCamera;
+use crate::menu::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, hud_text};
 use crate::minigames::outcome::ordinal;
 use crate::minigames::skiing::run::{LastCall, RunStatus, running_order, time_label};
 use crate::minigames::skiing::skier::Skier;
 use crate::minigames::skiing::{PHASE, SkiInput};
 use crate::players::player_color;
 
-const MARGIN: f32 = 16.0;
+const MARGIN: f32 = HUD_EDGE_MARGIN;
 const PLACE_TEXT_SIZE: f32 = 40.0;
 const DETAIL_TEXT_SIZE: f32 = 22.0;
 const RESULT_TEXT_SIZE: f32 = 40.0;
 const LAST_CALL_TEXT_SIZE: f32 = 30.0;
-const PANEL_COLOR: Color = Color::srgba(0.05, 0.08, 0.15, 0.55);
+const PANEL_COLOR: Color = HUD_PANEL_BG;
 const DETAIL_COLOR: Color = Color::srgb(0.86, 0.92, 1.0);
 
 /// The map: a line down the right side of the screen, in screen pixels.
@@ -120,7 +121,7 @@ fn spawn_hud(mut commands: Commands) {
                 top: px(MARGIN),
                 left: px(MARGIN),
                 padding: UiRect::axes(px(14), px(8)),
-                border_radius: BorderRadius::all(px(10)),
+                border_radius: BorderRadius::all(px(HUD_PANEL_RADIUS)),
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
@@ -219,16 +220,7 @@ fn spawn_hud(mut commands: Commands) {
 }
 
 fn label(text: &str, size: f32, color: Color) -> impl Bundle + use<> {
-    (
-        Text::new(text),
-        TextFont::from_font_size(size),
-        TextColor(color),
-        TextShadow {
-            offset: Vec2::splat(1.5),
-            color: Color::srgba(0.0, 0.0, 0.0, 0.55),
-        },
-        Pickable::IGNORE,
-    )
+    hud_text(text.to_string(), size, color)
 }
 
 type NewSkiers<'w, 's> = Query<

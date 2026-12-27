@@ -6,7 +6,7 @@ use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
-use bevy::ui_widgets::Button;
+use bevy::ui_widgets::{Button, ScrollArea};
 use lightyear::prelude::*;
 
 use super::MenuButton;
@@ -90,13 +90,23 @@ pub(super) fn spawn_next_match_screen(mut commands: Commands) {
             ),
             (BetText::Hint, status_line("", HINT_COLOR)),
             (
-                BracketView,
+                ScrollArea,
                 Node {
-                    column_gap: px(32),
-                    align_items: AlignItems::Center,
+                    max_width: percent(92),
+                    max_height: percent(42),
+                    overflow: Overflow::scroll(),
+                    justify_content: JustifyContent::Center,
                     margin: UiRect::vertical(px(8)),
                     ..default()
                 },
+                children![(
+                    BracketView,
+                    Node {
+                        column_gap: px(32),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                )],
             ),
             countdown(NEXT_MATCH_DURATION, "Starting in"),
             skip_hint(),

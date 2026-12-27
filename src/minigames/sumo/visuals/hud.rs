@@ -6,12 +6,13 @@ use bevy::prelude::*;
 
 use super::{CAMERA_EYE, WRESTLER_TOP_HEIGHT, WrestlerVisual};
 use crate::camera::GameplayCamera;
+use crate::menu::hud::{HUD_EDGE_MARGIN, HUD_SHADOW};
 use crate::minigames::sumo::PHASE;
 use crate::minigames::sumo::round::SumoPlatform;
 use crate::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::players::player_color;
 
-const HUD_MARGIN: f32 = 16.0;
+const HUD_MARGIN: f32 = HUD_EDGE_MARGIN;
 const ROUND_HUD_FONT_SIZE: f32 = 22.0;
 const SCORE_HUD_FONT_SIZE: f32 = 16.0;
 
@@ -95,6 +96,7 @@ fn spawn_shrink_banner(mut commands: Commands) {
             ..default()
         },
         TextColor(SHRINK_BANNER_COLOR),
+        HUD_SHADOW,
         Node {
             position_type: PositionType::Absolute,
             top: px(SHRINK_BANNER_TOP_MARGIN),

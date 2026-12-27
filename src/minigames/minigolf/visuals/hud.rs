@@ -8,6 +8,7 @@ use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
 use super::balls::power_color;
 use crate::controls::InputDevice;
+use crate::menu::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_SHADOW, HUD_TOP_SAFE, hud_panel_node};
 use crate::minigames::minigolf::PHASE;
 use crate::minigames::minigolf::ball::{BallPhase, BallState, GolfBall};
 use crate::minigames::minigolf::config::MAX_STROKES_PER_HOLE;
@@ -18,7 +19,6 @@ use crate::minigames::minigolf::sounds::BallCue;
 use crate::minigames::minigolf::spectate::Watched;
 use crate::players::{local_peer_id, player_color};
 
-const PANEL_BG: Color = Color::srgba(0.06, 0.08, 0.12, 0.72);
 const POWER_BAR_WIDTH: f32 = 280.0;
 const POWER_BAR_HEIGHT: f32 = 18.0;
 
@@ -102,15 +102,12 @@ fn spawn_hud(mut commands: Commands) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            left: px(18),
-            top: px(16),
-            padding: UiRect::axes(px(14), px(10)),
-            flex_direction: FlexDirection::Column,
+            left: px(HUD_EDGE_MARGIN),
+            top: px(HUD_EDGE_MARGIN),
             row_gap: px(4),
-            border_radius: BorderRadius::all(px(8)),
-            ..default()
+            ..hud_panel_node(14.0, 10.0)
         },
-        BackgroundColor(PANEL_BG),
+        BackgroundColor(HUD_PANEL_BG),
         Pickable::IGNORE,
         DespawnOnExit(PHASE),
         children![
@@ -122,6 +119,7 @@ fn spawn_hud(mut commands: Commands) {
                     ..default()
                 },
                 TextColor(Color::WHITE),
+                HUD_SHADOW,
                 Pickable::IGNORE,
             ),
             (
@@ -132,6 +130,7 @@ fn spawn_hud(mut commands: Commands) {
                     ..default()
                 },
                 TextColor(Color::srgb(0.84, 0.90, 0.96)),
+                HUD_SHADOW,
                 Pickable::IGNORE,
             ),
         ],
@@ -142,16 +141,13 @@ fn spawn_hud(mut commands: Commands) {
         LeaderboardList,
         Node {
             position_type: PositionType::Absolute,
-            right: px(18),
-            top: px(44),
-            padding: UiRect::axes(px(14), px(10)),
-            flex_direction: FlexDirection::Column,
+            right: px(HUD_EDGE_MARGIN),
+            top: px(HUD_TOP_SAFE),
             row_gap: px(4),
-            border_radius: BorderRadius::all(px(8)),
             min_width: px(190),
-            ..default()
+            ..hud_panel_node(14.0, 10.0)
         },
-        BackgroundColor(PANEL_BG),
+        BackgroundColor(HUD_PANEL_BG),
         Pickable::IGNORE,
         DespawnOnExit(PHASE),
     ));
@@ -160,7 +156,7 @@ fn spawn_hud(mut commands: Commands) {
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(16),
+            bottom: px(HUD_EDGE_MARGIN),
             width: percent(100),
             justify_content: JustifyContent::Center,
             ..default()
@@ -169,14 +165,11 @@ fn spawn_hud(mut commands: Commands) {
         DespawnOnExit(PHASE),
         children![(
             Node {
-                padding: UiRect::axes(px(16), px(8)),
-                flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center,
                 row_gap: px(6),
-                border_radius: BorderRadius::all(px(8)),
-                ..default()
+                ..hud_panel_node(16.0, 8.0)
             },
-            BackgroundColor(PANEL_BG),
+            BackgroundColor(HUD_PANEL_BG),
             Pickable::IGNORE,
             children![
                 (
