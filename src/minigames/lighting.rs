@@ -5,7 +5,7 @@
 use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::camera::Hdr;
-use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, NormalPrepass};
+use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass};
 use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::{Atmosphere, CascadeShadowConfig, CascadeShadowConfigBuilder, SunDisk};
 use bevy::pbr::{
@@ -13,6 +13,7 @@ use bevy::pbr::{
     ScreenSpaceReflections,
 };
 use bevy::post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter};
+use bevy::post_process::motion_blur::MotionBlur;
 use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 
@@ -62,6 +63,14 @@ struct HighQualityApplied;
 /// [`DisplaySettings::high_quality`] is enabled.
 #[derive(Component, Debug, Clone, Copy, Default)]
 pub struct OpenSky;
+
+/// Opt-in per-object [`MotionBlur`] on a 3D [`GameplayCamera`] while
+/// [`DisplaySettings::high_quality`] is enabled.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct SpeedBlur {
+    pub shutter_angle: f32,
+    pub samples: u32,
+}
 
 #[derive(Component)]
 struct EarthAtmosphere;
@@ -119,12 +128,16 @@ fn apply_shadows(
     }
 }
 
-type HighQualityCameras<'w, 's> =
-    Query<'w, 's, (Entity, Has<HighQualityApplied>), (With<GameplayCamera>, With<Camera3d>)>;
+type HighQualityCameras<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, Has<HighQualityApplied>, Option<&'static SpeedBlur>),
+    (With<GameplayCamera>, With<Camera3d>),
+>;
 
 /// Toggle SSAO, contact shadows, screen-space reflections, SMAA, CAS
-/// (`ContrastAdaptiveSharpening`), and deferred opaque rendering on 3D gameplay cameras according
-/// to [`DisplaySettings::high_quality`].
+/// (`ContrastAdaptiveSharpening`), optional [`MotionBlur`] ([`SpeedBlur`]), and deferred opaque
+/// rendering on 3D gameplay cameras according to [`DisplaySettings::high_quality`].
 fn apply_high_quality(
     display: Option<Res<DisplaySettings>>,
     mut opaque_method: Option<ResMut<DefaultOpaqueRendererMethod>>,
@@ -142,9 +155,10 @@ fn apply_high_quality(
             method.set_to_forward();
         }
     }
-    for (camera, applied) in &cameras {
+    for (camera, applied, speed_blur) in &cameras {
         if wanted && !applied {
-            commands.entity(camera).insert((
+            let mut entity = commands.entity(camera);
+            entity.insert((
                 HighQualityApplied,
                 Msaa::Off,
                 Smaa::default(),
@@ -156,6 +170,12 @@ fn apply_high_quality(
                 ScreenSpaceReflections::default(),
                 ContactShadows::default(),
             ));
+            if let Some(blur) = speed_blur {
+                entity.insert(MotionBlur {
+                    shutter_angle: blur.shutter_angle,
+                    samples: blur.samples,
+                });
+            }
         } else if applied && !wanted {
             commands
                 .entity(camera)
@@ -166,6 +186,8 @@ fn apply_high_quality(
                     ScreenSpaceAmbientOcclusion,
                     ScreenSpaceReflections,
                     ContactShadows,
+                    MotionBlur,
+                    MotionVectorPrepass,
                     DepthPrepass,
                     NormalPrepass,
                     DeferredPrepass,
@@ -591,5 +613,55 @@ mod tests {
         assert!(app.world().get::<AtmosphereSettings>(sky_cam).is_none());
         assert!(app.world().get::<AtmosphereSettings>(plain_cam).is_none());
         assert_eq!(atmo_count(&mut app), 0);
+    }
+
+    #[test]
+    fn speed_blur_toggles_motion_blur_only_on_opt_in_cameras_in_high_quality() {
+        use bevy::core_pipeline::prepass::MotionVectorPrepass;
+        use bevy::post_process::motion_blur::MotionBlur;
+
+        use super::SpeedBlur;
+        use crate::camera::GameplayCamera;
+
+        let mut app = App::new();
+        app.add_plugins(LightingPlugin);
+        let world = app.world_mut();
+        let blur_cam = world
+            .spawn((
+                GameplayCamera,
+                Camera3d::default(),
+                SpeedBlur {
+                    shutter_angle: 0.35,
+                    samples: 2,
+                },
+            ))
+            .id();
+        let plain_cam = world.spawn((GameplayCamera, Camera3d::default())).id();
+
+        app.update();
+        assert!(app.world().get::<MotionBlur>(blur_cam).is_none());
+        assert!(app.world().get::<MotionBlur>(plain_cam).is_none());
+
+        app.insert_resource(DisplaySettings {
+            high_quality: true,
+            ..default()
+        });
+        app.update();
+        let blur = app
+            .world()
+            .get::<MotionBlur>(blur_cam)
+            .expect("SpeedBlur camera gets MotionBlur");
+        assert!((blur.shutter_angle - 0.35).abs() < 1e-6);
+        assert_eq!(blur.samples, 2);
+        assert!(app.world().get::<MotionVectorPrepass>(blur_cam).is_some());
+        assert!(app.world().get::<MotionBlur>(plain_cam).is_none());
+
+        app.insert_resource(DisplaySettings {
+            high_quality: false,
+            ..default()
+        });
+        app.update();
+        assert!(app.world().get::<MotionBlur>(blur_cam).is_none());
+        assert!(app.world().get::<MotionVectorPrepass>(blur_cam).is_none());
     }
 }
