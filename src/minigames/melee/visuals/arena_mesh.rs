@@ -14,6 +14,7 @@ use crate::minigames::melee::arena::{ArenaId, BlockKind, PickupOffer, Ramp, Ramp
 use crate::minigames::melee::config::{ARENA_HALF_X, ARENA_HALF_Z, WALL_HEIGHT};
 use crate::minigames::melee::pickups::WeaponRack;
 use crate::minigames::melee::zone::FireRing;
+use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::teams::Team;
 
 const BRAZIER_GLB: &str = "minigames/melee/brazier.glb";
@@ -70,12 +71,14 @@ impl Plugin for ArenaVisualsPlugin {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_arena_visuals(
     arena: Option<Single<&ArenaId, Added<ArenaId>>>,
     assets: Res<AssetServer>,
     existing: Query<Entity, With<ArenaVisual>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
     mut commands: Commands,
 ) {
     let Some(arena) = arena else {
@@ -85,20 +88,33 @@ fn spawn_arena_visuals(
         commands.entity(e).despawn();
     }
     let layout = arena.layout();
-    let floor_mat = materials.add(StandardMaterial {
-        base_color: if layout.sand_floor { SAND } else { STONE },
-        perceptual_roughness: 0.92,
-        ..default()
+    let floor_mat = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color: if layout.sand_floor { SAND } else { STONE },
+            perceptual_roughness: 0.92,
+            ..default()
+        },
+        extension: if layout.sand_floor {
+            SurfaceGrain::sand()
+        } else {
+            SurfaceGrain::stone()
+        },
     });
-    let wall_mat = materials.add(StandardMaterial {
-        base_color: DARK_STONE,
-        perceptual_roughness: 0.88,
-        ..default()
+    let wall_mat = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color: DARK_STONE,
+            perceptual_roughness: 0.88,
+            ..default()
+        },
+        extension: SurfaceGrain::wall(),
     });
-    let platform_mat = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.55, 0.52, 0.48),
-        perceptual_roughness: 0.82,
-        ..default()
+    let platform_mat = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color: Color::srgb(0.55, 0.52, 0.48),
+            perceptual_roughness: 0.82,
+            ..default()
+        },
+        extension: SurfaceGrain::stone(),
     });
     let flame_mat = materials.add(StandardMaterial {
         base_color: brighter(Color::srgb(1.0, 0.55, 0.14), 3.4),

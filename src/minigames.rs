@@ -30,6 +30,7 @@ pub mod skiing;
 pub mod smoothing;
 pub mod sounds;
 pub mod sumo;
+pub mod surface_grain;
 pub(crate) mod surroundings;
 mod tabletop;
 pub mod teams;
@@ -224,6 +225,7 @@ impl Plugin for MinigameVisualsPlugin {
             impact::ImpactPlugin,
             lighting::LightingPlugin,
             surroundings::SurroundingsPlugin,
+            surface_grain::SurfaceGrainPlugin,
             gltf_models::GltfModelsPlugin,
             tabletop::TabletopPlugin,
             bursts::BurstsPlugin,
