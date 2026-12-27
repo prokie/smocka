@@ -441,7 +441,10 @@ mod tests {
 
     #[test]
     fn danger_vignette_reacts_to_low_health_and_fire_ring() {
-        assert_eq!(melee_danger_vignette(None, false, 0.0), VignetteBase::DEFAULT);
+        assert_eq!(
+            melee_danger_vignette(None, false, 0.0),
+            VignetteBase::DEFAULT
+        );
         assert_eq!(
             melee_danger_vignette(
                 Some(Health {

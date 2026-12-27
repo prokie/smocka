@@ -333,10 +333,7 @@ fn apply_chromatic_aberration(impact: Res<Impact>, mut cameras: Query<&mut Chrom
 
 /// Drive [`Vignette`] on 3D gameplay cameras from each camera's [`VignetteBase`] plus any
 /// temporary [`Impact`] pulse.
-fn apply_vignette(
-    impact: Res<Impact>,
-    mut cameras: Query<(&mut Vignette, Option<&VignetteBase>)>,
-) {
+fn apply_vignette(impact: Res<Impact>, mut cameras: Query<(&mut Vignette, Option<&VignetteBase>)>) {
     let boost = (impact.chromatic_intensity() / KNOCKOUT_CHROMATIC) * IMPACT_VIGNETTE_BOOST;
     for (mut vignette, base) in &mut cameras {
         let base = base.copied().unwrap_or_default();
