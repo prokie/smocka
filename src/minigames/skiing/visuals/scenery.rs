@@ -168,16 +168,20 @@ fn build_mountain(
     let course: &Course = &course;
     let mut rng = StdRng::seed_from_u64(course.slope().seed ^ 0x5eed);
 
-    let mut snow = |image: Image| {
-        materials.add(StandardMaterial {
-            base_color_texture: Some(images.add(image)),
-            perceptual_roughness: 0.85,
-            reflectance: 0.25,
-            ..default()
-        })
-    };
-    let groomed = snow(groomed_texture(&mut rng));
-    let deep = snow(deep_texture(&mut rng));
+    let groomed = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(groomed_texture(&mut rng))),
+        perceptual_roughness: 0.42,
+        reflectance: 0.55,
+        clearcoat: 0.28,
+        clearcoat_perceptual_roughness: 0.30,
+        ..default()
+    });
+    let deep = materials.add(StandardMaterial {
+        base_color_texture: Some(images.add(deep_texture(&mut rng))),
+        perceptual_roughness: 0.78,
+        reflectance: 0.30,
+        ..default()
+    });
     let painted = materials.add(StandardMaterial {
         perceptual_roughness: 0.85,
         reflectance: 0.2,

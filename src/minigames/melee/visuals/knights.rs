@@ -15,7 +15,9 @@ use super::weapons::{
     KNIGHT_GLB_PATH, KNIGHT_LEG_GLB_PATH, shield_glb_path, shield_model, weapon_glb_path,
     weapon_model,
 };
-use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh, clear_model};
+use crate::minigames::gltf_models::{
+    MaterialFinish, TeamColorTint, attach_glb_or_mesh, clear_model,
+};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::melee::body::{CombatState, Fighter, Gear, Health};
 use crate::minigames::melee::config::{PLAYER_HEIGHT, WALK_SPEED};
@@ -142,14 +144,16 @@ fn spawn_missing_knights(
             .get_or_insert_with(|| {
                 materials.add(StandardMaterial {
                     base_color: Color::WHITE,
-                    perceptual_roughness: 0.48,
-                    metallic: 0.28,
+                    perceptual_roughness: 0.30,
+                    metallic: 0.65,
+                    clearcoat: 0.25,
+                    clearcoat_perceptual_roughness: 0.22,
                     ..default()
                 })
             })
             .clone();
         let color = player_color(fighter.color);
-        let tint = TeamColorTint::new(color);
+        let tint = TeamColorTint::new(color).with_finish(MaterialFinish::PolishedMetal);
 
         // Dedicated child holds the torso mesh or .glb scene so swapping never touches arm children.
         let torso = commands.spawn(Transform::IDENTITY).id();
@@ -312,7 +316,8 @@ fn sync_knight_bodies(
             f_tf.rotation
         };
 
-        let tint = TeamColorTint::new(player_color(fighter.color));
+        let tint = TeamColorTint::new(player_color(fighter.color))
+            .with_finish(MaterialFinish::PolishedMetal);
         if body.shown_weapon != gear.weapon {
             body.shown_weapon = gear.weapon;
             attach_glb_or_mesh(

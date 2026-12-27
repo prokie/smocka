@@ -10,6 +10,7 @@ use rand::RngExt;
 
 use super::hazard_visuals::{BallBurst, BombExploded, CannonFired};
 use super::hud::HEART_COLOR;
+use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::dodge::PHASE;
 use crate::minigames::dodge::config::{BLAST_RADIUS, GRAVITY, PLAYER_HEIGHT};
 use crate::minigames::dodge::dodge_input::DodgeInput;
@@ -145,6 +146,15 @@ impl Effects<'_, '_> {
 
 fn show_muzzle_smoke(fired: On<CannonFired>, mut effects: Effects) {
     effects.puff(fired.muzzle, SMOKE_COLOR.with_alpha(0.7), (0.3, 1.1), 0.45);
+    spawn_flash_light(
+        &mut effects.commands,
+        PHASE,
+        fired.muzzle,
+        BLAST_COLOR,
+        55_000.0,
+        6.5,
+        0.14,
+    );
 }
 
 fn show_blast(blast: On<BombExploded>, mut effects: Effects, mut impact: ResMut<Impact>) {
@@ -156,6 +166,15 @@ fn show_blast(blast: On<BombExploded>, mut effects: Effects, mut impact: ResMut<
         SMOKE_COLOR.with_alpha(0.35),
         (BLAST_RADIUS * 0.4, BLAST_RADIUS * 1.15),
         0.7,
+    );
+    spawn_flash_light(
+        &mut effects.commands,
+        PHASE,
+        blast.position + Vec3::Y * 0.8,
+        BLAST_COLOR,
+        180_000.0,
+        14.0,
+        0.38,
     );
     impact.shake(SHAKE_ON_BLAST);
 }
@@ -178,6 +197,15 @@ fn show_hit(
     let middle = hurt.position + Vec3::Y * PLAYER_HEIGHT * 0.5;
     let flash = brighter(HIT_COLOR.with_alpha(0.8), HIT_GLOW);
     effects.puff(middle, flash, (0.5, 1.2), 0.22);
+    spawn_flash_light(
+        &mut effects.commands,
+        PHASE,
+        middle,
+        HIT_COLOR,
+        70_000.0,
+        6.0,
+        0.18,
+    );
     if own.contains(hurt.dodger) {
         impact.shake(SHAKE_ON_OWN_HIT);
     }
@@ -188,6 +216,15 @@ fn show_knockout(out: On<DodgerKnockedOut>, mut effects: Effects, mut impact: Re
     let color = player_color(out.color);
     effects.puff(middle, color.with_alpha(0.8), (0.6, 1.7), 0.4);
     effects.bits(middle, color, BITS);
+    spawn_flash_light(
+        &mut effects.commands,
+        PHASE,
+        middle,
+        color,
+        110_000.0,
+        9.0,
+        0.42,
+    );
     impact.knockout(SHAKE_ON_KNOCKOUT);
 }
 
@@ -195,6 +232,15 @@ fn show_heart_taken(taken: On<HeartTaken>, mut effects: Effects) {
     let middle = on_floor(taken.spot) + Vec3::Y * PLAYER_HEIGHT * 0.5;
     let flash = brighter(HEART_COLOR.with_alpha(0.7), HIT_GLOW);
     effects.puff(middle, flash, (0.4, 1.3), 0.35);
+    spawn_flash_light(
+        &mut effects.commands,
+        PHASE,
+        middle,
+        HEART_COLOR,
+        65_000.0,
+        6.5,
+        0.32,
+    );
 }
 
 fn animate_puffs(

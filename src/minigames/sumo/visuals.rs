@@ -24,7 +24,7 @@ use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::config::network::TICK_RATE;
 use crate::minigames::effect_materials::EffectMaterials;
-use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
+use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{ShakyCamera, unfrozen};
 use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
@@ -718,6 +718,7 @@ pub(super) fn spawn_wrestler_meshes(
         color,
         no_shadow: !cast_shadows,
         depth_bias: 0.0,
+        finish: MaterialFinish::Satin,
     };
 
     let pivot = commands
@@ -741,7 +742,9 @@ pub(super) fn spawn_wrestler_meshes(
         WrestlerBodyModel::Procedural(body) => {
             let mawashi_mat = materials.add(StandardMaterial {
                 base_color: color,
-                perceptual_roughness: 0.52,
+                perceptual_roughness: 0.44,
+                clearcoat: 0.30,
+                clearcoat_perceptual_roughness: 0.26,
                 ..default()
             });
             let mut add_part =

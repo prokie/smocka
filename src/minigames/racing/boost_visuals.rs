@@ -190,6 +190,17 @@ fn attach_car_boost_visuals(
                 Transform::from_translation(FLAME_OFFSET)
                     .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
                 Visibility::Hidden,
+                children![(
+                    DisableReplicateHierarchy,
+                    PointLight {
+                        color: FLAME_COLOR,
+                        intensity: 24_000.0,
+                        range: 4.5,
+                        shadow_maps_enabled: false,
+                        ..default()
+                    },
+                    Transform::from_xyz(0.0, 0.25, 0.0),
+                )],
             ))
             .id();
         let streaks = commands

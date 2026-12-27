@@ -12,7 +12,7 @@ use super::characters::CharacterLook;
 use super::feel::Feel;
 use super::paint::flash_size;
 use super::weapons::{WeaponsInHand, glowing_weapon};
-use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
+use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded};
 use crate::minigames::shooter3d::body::{Shooter, ShooterState};
@@ -233,7 +233,10 @@ pub(super) fn view_gun() -> impl Bundle {
 /// The white material the gun in front of the camera is drawn with.
 pub(super) fn view_gun_material() -> StandardMaterial {
     StandardMaterial {
-        perceptual_roughness: 0.42,
+        perceptual_roughness: 0.30,
+        metallic: 0.22,
+        clearcoat: 0.65,
+        clearcoat_perceptual_roughness: 0.18,
         depth_bias: OVER_WALLS,
         ..default()
     }
@@ -280,6 +283,7 @@ fn color_view_gun(
                     color: PLAYER_COLORS[idx],
                     no_shadow: true,
                     depth_bias: OVER_WALLS,
+                    finish: MaterialFinish::GlossyPaint,
                 },
                 Transform::IDENTITY,
             ));

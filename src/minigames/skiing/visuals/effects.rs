@@ -11,6 +11,7 @@ use rand::RngExt;
 
 use super::{Drawn, FollowSkiers, Own};
 use crate::camera::GameplayCamera;
+use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
@@ -326,6 +327,31 @@ fn show_moment(
         spread,
         size,
     );
+    match moment.moment {
+        Moment::Crashed => {
+            spawn_flash_light(
+                &mut commands,
+                PHASE,
+                state.position + Vec3::Y * 0.8,
+                Color::srgb(0.86, 0.95, 1.0),
+                85_000.0,
+                7.5,
+                0.30,
+            );
+        }
+        Moment::Boosted => {
+            spawn_flash_light(
+                &mut commands,
+                PHASE,
+                state.position + Vec3::Y * 0.6,
+                Color::srgb(0.55, 0.92, 1.0),
+                45_000.0,
+                5.0,
+                0.20,
+            );
+        }
+        _ => {}
+    }
     if moment.own {
         match moment.moment {
             Moment::Crashed => impact.knockout(0.75),

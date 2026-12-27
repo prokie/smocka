@@ -378,10 +378,17 @@ impl Surface {
             Surface::Ramp => (look.ramp, 0.7),
             Surface::Trim => (look.trim, 0.5),
         };
+        let (metallic, clearcoat, clearcoat_perceptual_roughness) = match self {
+            Surface::Platform | Surface::Trim => (0.35, 0.25, 0.24),
+            _ => (0.0, 0.0, 0.1),
+        };
         StandardMaterial {
             base_color: color,
             base_color_texture: self.tile().and_then(|tile| tiles.image(tile)),
             perceptual_roughness: roughness,
+            metallic,
+            clearcoat,
+            clearcoat_perceptual_roughness,
             emissive: if self == Surface::Trim {
                 color.to_linear() * TRIM_GLOW
             } else {

@@ -18,7 +18,7 @@ use crate::minigames::dodge::config::{
 };
 use crate::minigames::dodge::dodger::on_floor;
 use crate::minigames::dodge::hazards::{Bomb, Cannonball, Lasers, cannon_position};
-use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
+use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::lighting::brighter;
 use crate::players::player_color;
@@ -252,7 +252,8 @@ fn spawn_cannons(
     let iron = need_iron.then(|| {
         materials.add(StandardMaterial {
             base_color: CANNON_COLOR,
-            perceptual_roughness: 0.55,
+            metallic: 0.72,
+            perceptual_roughness: 0.32,
             ..default()
         })
     });
@@ -285,7 +286,10 @@ fn spawn_cannons(
         let at = cannon_position(index);
         let mut barrel = commands.spawn((Transform::default(), Visibility::default()));
         if let Some(scene) = &barrel_glb {
-            barrel.insert(WorldAssetRoot(scene.clone()));
+            barrel.insert((
+                WorldAssetRoot(scene.clone()),
+                TeamColorTint::NONE.with_finish(MaterialFinish::PolishedMetal),
+            ));
         } else if let Some((iron, band, dark, breech, tube, ring, bore)) = &barrel_fallback {
             barrel.insert(children![
                 (
@@ -313,7 +317,10 @@ fn spawn_cannons(
         let mut pedestal =
             commands.spawn((Transform::from_xyz(0.0, -1.0, 0.0), Visibility::default()));
         if let Some(scene) = &stand_glb {
-            pedestal.insert(WorldAssetRoot(scene.clone()));
+            pedestal.insert((
+                WorldAssetRoot(scene.clone()),
+                TeamColorTint::NONE.with_finish(MaterialFinish::PolishedMetal),
+            ));
         } else if let Some((stand, iron)) = &stand_fallback {
             pedestal.insert((Mesh3d(stand.clone()), MeshMaterial3d(iron.clone())));
         }
@@ -561,13 +568,19 @@ fn attach_bomb_visuals(
             .id();
         // Its shadow would fall beside where it lands.
         if let Some(scene) = load_glb_scene(&assets, BOMB_GLB) {
-            commands
-                .entity(body)
-                .insert((WorldAssetRoot(scene), TeamColorTint::NONE.without_shadow()));
+            commands.entity(body).insert((
+                WorldAssetRoot(scene),
+                TeamColorTint::NONE
+                    .without_shadow()
+                    .with_finish(MaterialFinish::PolishedMetal),
+            ));
         } else {
             let shell = materials.add(StandardMaterial {
                 base_color: BOMB_COLOR,
-                perceptual_roughness: 0.35,
+                metallic: 0.55,
+                perceptual_roughness: 0.24,
+                clearcoat: 0.45,
+                clearcoat_perceptual_roughness: 0.18,
                 ..default()
             });
             let fuse = materials.add(glowing(brighter(FUSE_COLOR, FUSE_GLOW)));

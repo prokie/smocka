@@ -28,7 +28,7 @@ use super::race::{RaceStatus, status_label};
 use super::skid_marks::SkidMarksPlugin;
 use super::sounds::RacingSoundsPlugin;
 use super::track::{Track, TrackId};
-use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
+use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use crate::minigames::lighting::brighter;
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
@@ -327,8 +327,8 @@ fn spawn_track(
     });
     let rail_mat = materials.add(StandardMaterial {
         base_color: RAIL_COLOR,
-        metallic: 0.45,
-        perceptual_roughness: 0.45,
+        metallic: 0.65,
+        perceptual_roughness: 0.30,
         ..default()
     });
     let post_red = materials.add(StandardMaterial {
@@ -771,15 +771,18 @@ fn attach_car_visuals(
 
         match &assets.model {
             CarModel::Glb(scene) => {
-                commands
-                    .entity(pivot)
-                    .insert((WorldAssetRoot(scene.clone()), TeamColorTint::new(color)));
+                commands.entity(pivot).insert((
+                    WorldAssetRoot(scene.clone()),
+                    TeamColorTint::new(color).with_finish(MaterialFinish::GlossyPaint),
+                ));
             }
             CarModel::Procedural(fb) => {
                 let hull_mat = materials.add(StandardMaterial {
                     base_color: color,
-                    perceptual_roughness: 0.36,
-                    metallic: 0.20,
+                    perceptual_roughness: 0.28,
+                    metallic: 0.22,
+                    clearcoat: 0.75,
+                    clearcoat_perceptual_roughness: 0.14,
                     ..default()
                 });
 

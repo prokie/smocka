@@ -9,7 +9,7 @@ use lightyear::prelude::DisableReplicateHierarchy;
 use lightyear::prelude::input::native::ActionState;
 
 use super::{DrawSkiers, Drawn, Run, approach, smooth_skiers};
-use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh};
+use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, attach_glb_or_mesh};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded};
 use crate::minigames::skiing::config::{CRUISE_SPEED, TUCK_SPEED, TUMBLE_TIME, TURN_RATE};
@@ -118,8 +118,10 @@ fn build_skiers(
     for (entity, skier, drawn) in &skiers {
         let color = player_color(skier.color);
         let material = materials.add(StandardMaterial {
-            perceptual_roughness: 0.55,
-            reflectance: 0.3,
+            perceptual_roughness: 0.36,
+            reflectance: 0.45,
+            clearcoat: 0.45,
+            clearcoat_perceptual_roughness: 0.22,
             ..default()
         });
         let mut part = |glb: &str, model: &dyn Fn() -> Model, at: Vec3| {
@@ -131,7 +133,7 @@ fn build_skiers(
                 &assets,
                 part,
                 glb,
-                TeamColorTint::new(color),
+                TeamColorTint::new(color).with_finish(MaterialFinish::GlossyPaint),
                 || meshes.add(model().build()),
                 material.clone(),
             );

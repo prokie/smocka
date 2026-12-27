@@ -8,6 +8,7 @@ use rand::RngExt;
 
 use super::gun::Muzzle;
 use crate::camera::GameplayCamera;
+use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::unfrozen;
 use crate::minigames::lighting::brighter;
@@ -255,6 +256,15 @@ fn burst_on_wall(hit: On<PaintBallWallHit>, mut bursts: Bursts) {
         count: 9,
         colors: [hit.color; 2],
     });
+    spawn_flash_light(
+        &mut bursts.commands,
+        PHASE,
+        hit.position + hit.normal * 0.25,
+        player_color(hit.color),
+        35_000.0,
+        4.0,
+        0.15,
+    );
 }
 
 fn burst_on_player(hit: On<PaintBallPlayerHit>, mut bursts: Bursts) {
@@ -266,6 +276,15 @@ fn burst_on_player(hit: On<PaintBallPlayerHit>, mut bursts: Bursts) {
         count: 14,
         colors: [hit.color; 2],
     });
+    spawn_flash_light(
+        &mut bursts.commands,
+        PHASE,
+        hit.position,
+        player_color(hit.color),
+        55_000.0,
+        5.5,
+        0.20,
+    );
 }
 
 /// A knocked-out player bursts into their own paint and that of whoever got them.
@@ -287,6 +306,15 @@ fn burst_on_knockout(
         count: 44,
         colors: [victim.color, by],
     });
+    spawn_flash_light(
+        &mut bursts.commands,
+        PHASE,
+        at.translation() + Vec3::Y * 0.4,
+        player_color(by),
+        110_000.0,
+        9.0,
+        0.38,
+    );
 }
 
 fn move_droplets(

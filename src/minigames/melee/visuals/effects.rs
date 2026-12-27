@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 use rand::RngExt;
 
+use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
@@ -106,6 +107,15 @@ fn on_combat_feedback(
         }
         HitKind::Blocked => {
             impact.shake(0.22);
+            spawn_flash_light(
+                &mut commands,
+                PHASE,
+                event.position,
+                Color::srgb(1.0, 0.85, 0.45),
+                55_000.0,
+                5.0,
+                0.18,
+            );
             Burst {
                 center: event.position,
                 count: 9,
@@ -117,6 +127,15 @@ fn on_combat_feedback(
         }
         HitKind::Parried => {
             impact.shake(0.45);
+            spawn_flash_light(
+                &mut commands,
+                PHASE,
+                event.position,
+                Color::srgb(1.0, 0.92, 0.35),
+                110_000.0,
+                7.0,
+                0.28,
+            );
             Burst {
                 center: event.position,
                 count: 18,
@@ -128,6 +147,15 @@ fn on_combat_feedback(
         }
         HitKind::ShieldBroken => {
             impact.shake(0.65);
+            spawn_flash_light(
+                &mut commands,
+                PHASE,
+                event.position,
+                Color::srgb(1.0, 0.65, 0.25),
+                85_000.0,
+                6.5,
+                0.28,
+            );
             Burst {
                 center: event.position,
                 count: 16,
@@ -139,6 +167,15 @@ fn on_combat_feedback(
         }
         HitKind::KnockedOut => {
             impact.knockout(0.80);
+            spawn_flash_light(
+                &mut commands,
+                PHASE,
+                event.position + Vec3::Y * 0.4,
+                Color::srgb(1.0, 0.28, 0.18),
+                120_000.0,
+                8.5,
+                0.38,
+            );
             Burst {
                 center: event.position,
                 count: 22,
@@ -165,13 +202,23 @@ fn on_pickup_taken(
     mut effect_mats: ResMut<EffectMaterials>,
     mut commands: Commands,
 ) {
+    let pos = trigger.event().0.position;
+    spawn_flash_light(
+        &mut commands,
+        PHASE,
+        pos + Vec3::Y * 0.3,
+        Color::srgb(1.0, 0.88, 0.35),
+        55_000.0,
+        5.5,
+        0.25,
+    );
     spawn_burst(
         &mut commands,
         &mut meshes,
         &mut materials,
         &mut effect_mats,
         Burst {
-            center: trigger.event().0.position,
+            center: pos,
             count: 10,
             speed: 3.2,
             size: 0.045,

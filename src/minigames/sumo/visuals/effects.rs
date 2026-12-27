@@ -13,6 +13,7 @@ use super::{
     EffectMaterials, SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D, facing_rotation,
     spawn_wrestler_meshes, to_world,
 };
+use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
 use crate::minigames::sumo::PHASE;
@@ -239,6 +240,15 @@ fn spawn_falling_wrestler(
         (2.8, 7.2),
         0.80,
     );
+    spawn_flash_light(
+        &mut effects.commands,
+        PHASE,
+        origin + Vec3::Y * 0.8,
+        color,
+        95_000.0,
+        8.5,
+        0.42,
+    );
     impact.knockout(SHAKE_ON_RING_OUT);
 }
 
@@ -294,6 +304,15 @@ fn spawn_clash_sparks(
         (2.0, 5.2 * intensity),
         (2.6, 6.4 * intensity),
         CLASH_SHARD_LIFE,
+    );
+    spawn_flash_light(
+        &mut effects.commands,
+        PHASE,
+        at + Vec3::Y * 0.35,
+        CLASH_FLASH_COLOR,
+        75_000.0 * intensity,
+        6.5,
+        0.22,
     );
     impact.shake((intensity * 0.30).min(SHAKE_MAX_ON_CLASH));
 }

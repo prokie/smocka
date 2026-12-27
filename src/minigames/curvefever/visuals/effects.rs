@@ -91,6 +91,7 @@ fn show_crash(crashed: On<CurveCrashed>, mut impact: ResMut<Impact>, mut bursts:
     let flash = brighter(color.with_alpha(0.8), FLASH_GLOW);
     bursts.light(at, flash, (0.15, 0.8), 0.34);
     bursts.ring(at, flash, (0.2, 1.5), 0.45);
+    bursts.flash_light(at + Vec3::Y * 0.45, color, 80_000.0, 6.5, 0.35);
 }
 
 fn show_pickup(

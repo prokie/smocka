@@ -222,22 +222,15 @@ impl Bursts<'_, '_> {
         let Some(phase) = &self.phase else {
             return;
         };
-        self.commands.spawn((
-            FadingLight {
-                age: 0.0,
-                lasts,
-                peak_intensity: intensity,
-            },
-            PointLight {
-                color,
-                intensity,
-                range,
-                shadow_maps_enabled: false,
-                ..default()
-            },
-            Transform::from_translation(at),
-            DespawnOnExit(*phase.get()),
-        ));
+        spawn_flash_light(
+            &mut self.commands,
+            *phase.get(),
+            at,
+            color,
+            intensity,
+            range,
+            lasts,
+        );
     }
 
     /// Bits of `color` thrown from `at`.
@@ -266,6 +259,36 @@ impl Bursts<'_, '_> {
             ));
         }
     }
+}
+
+/// Spawn a short-lived dynamic [`PointLight`] at `at` that casts `color` across nearby surfaces
+/// and fades quadratically over `lasts` seconds, despawning automatically on completion or when
+/// leaving `phase`.
+pub(crate) fn spawn_flash_light(
+    commands: &mut Commands,
+    phase: SessionPhase,
+    at: Vec3,
+    color: Color,
+    intensity: f32,
+    range: f32,
+    lasts: f32,
+) {
+    commands.spawn((
+        FadingLight {
+            age: 0.0,
+            lasts,
+            peak_intensity: intensity,
+        },
+        PointLight {
+            color,
+            intensity,
+            range,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        Transform::from_translation(at),
+        DespawnOnExit(phase),
+    ));
 }
 
 fn animate_fading(

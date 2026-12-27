@@ -19,14 +19,29 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::world_serialization::{WorldAsset, WorldAssetRoot, WorldInstanceReady};
 
+/// Optional PBR surface finish applied to spawned `.glb` materials by [`TeamColorTint`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MaterialFinish {
+    /// Leave the `.glb` material's roughness, metallic, and clearcoat values untouched.
+    #[default]
+    Default,
+    /// Glossy clearcoat paint finish on `TeamColor` surfaces (cars, paint guns, skis).
+    GlossyPaint,
+    /// Polished metallic sheen on `TeamColor` and metallic surfaces (armor, blades, iron cannons).
+    PolishedMetal,
+    /// Subtle satin clearcoat on `TeamColor` surfaces (belts, painted gear).
+    Satin,
+}
+
 /// Marker placed alongside [`WorldAssetRoot`] so [`GltfModelsPlugin`] tints any `TeamColor`
-/// materials, optionally disables shadow casting, and optionally applies a `depth_bias` once the
-/// `.glb` finishes spawning.
+/// materials, optionally disables shadow casting, optionally applies a `depth_bias`, and
+/// optionally applies a [`MaterialFinish`] once the `.glb` finishes spawning.
 #[derive(Component, Clone, Copy, Debug)]
 pub struct TeamColorTint {
     pub color: Color,
     pub no_shadow: bool,
     pub depth_bias: f32,
+    pub finish: MaterialFinish,
 }
 
 impl TeamColorTint {
@@ -39,6 +54,7 @@ impl TeamColorTint {
             color,
             no_shadow: false,
             depth_bias: 0.0,
+            finish: MaterialFinish::Default,
         }
     }
 
@@ -48,6 +64,11 @@ impl TeamColorTint {
             no_shadow: true,
             ..self
         }
+    }
+
+    /// Apply a PBR [`MaterialFinish`] to matching materials when the `.glb` spawns.
+    pub const fn with_finish(self, finish: MaterialFinish) -> Self {
+        Self { finish, ..self }
     }
 }
 
@@ -174,19 +195,50 @@ fn apply_team_color(
             }
             let should_tint = mat_name.is_some_and(|name| is_team_color_material(&name.0));
             let needs_bias = tint.depth_bias != 0.0;
-            if (should_tint || needs_bias) && mat_handle.is_some() {
+            let needs_finish = match tint.finish {
+                MaterialFinish::Default => false,
+                MaterialFinish::GlossyPaint | MaterialFinish::Satin => should_tint,
+                MaterialFinish::PolishedMetal => true,
+            };
+            if (should_tint || needs_bias || needs_finish) && mat_handle.is_some() {
                 let mut mat = mat_handle
                     .and_then(|h| materials.get(&h.0))
                     .cloned()
                     .unwrap_or_default();
+                let mut changed = should_tint || needs_bias;
                 if should_tint {
                     mat.base_color = tint.color;
                 }
                 if needs_bias {
                     mat.depth_bias = tint.depth_bias;
                 }
-                let tinted = materials.add(mat);
-                commands.entity(entity).insert(MeshMaterial3d(tinted));
+                match tint.finish {
+                    MaterialFinish::Default => {}
+                    MaterialFinish::GlossyPaint if should_tint => {
+                        mat.clearcoat = 0.75;
+                        mat.clearcoat_perceptual_roughness = 0.14;
+                        mat.perceptual_roughness = mat.perceptual_roughness.min(0.34);
+                        changed = true;
+                    }
+                    MaterialFinish::Satin if should_tint => {
+                        mat.clearcoat = 0.32;
+                        mat.clearcoat_perceptual_roughness = 0.26;
+                        changed = true;
+                    }
+                    MaterialFinish::PolishedMetal
+                        if !mat.unlit && (should_tint || mat.metallic >= 0.2) =>
+                    {
+                        mat.metallic = mat.metallic.max(0.65);
+                        mat.perceptual_roughness = mat.perceptual_roughness.min(0.32);
+                        mat.clearcoat = mat.clearcoat.max(0.25);
+                        changed = true;
+                    }
+                    _ => {}
+                }
+                if changed {
+                    let tinted = materials.add(mat);
+                    commands.entity(entity).insert(MeshMaterial3d(tinted));
+                }
             }
         }
         if let Ok(kids) = children.get(entity) {
@@ -203,7 +255,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        TeamColorTint, TintMeshQuery, apply_team_color, asset_exists, is_team_color_material,
+        MaterialFinish, TeamColorTint, TintMeshQuery, apply_team_color, asset_exists,
+        is_team_color_material,
     };
 
     #[test]
@@ -236,6 +289,7 @@ mod tests {
                 color: team_color,
                 no_shadow: true,
                 depth_bias: 123.0,
+                finish: MaterialFinish::GlossyPaint,
             })
             .id();
         let team_child = world
@@ -283,24 +337,27 @@ mod tests {
             .unwrap()
             .0;
         let mats = world.resource::<Assets<StandardMaterial>>();
-        assert_eq!(mats.get(new_team_handle).unwrap().base_color, team_color);
-        assert_eq!(mats.get(new_team_handle).unwrap().depth_bias, 123.0);
+        let new_team_mat = mats.get(new_team_handle).unwrap();
+        assert_eq!(new_team_mat.base_color, team_color);
+        assert_eq!(new_team_mat.depth_bias, 123.0);
+        assert!(new_team_mat.clearcoat >= 0.70);
+        assert!(new_team_mat.perceptual_roughness <= 0.35);
         assert_ne!(new_team_handle, &team_mat);
 
-        // Steel child keeps its original colour but receives the requested depth_bias.
+        // Steel child keeps its original colour and receives depth_bias, without GlossyPaint.
         let steel_handle = &world
             .get::<MeshMaterial3d<StandardMaterial>>(steel_child)
             .unwrap()
             .0;
-        assert_eq!(
-            mats.get(steel_handle).unwrap().base_color,
-            Color::srgb(0.7, 0.7, 0.75)
-        );
-        assert_eq!(mats.get(steel_handle).unwrap().depth_bias, 123.0);
+        let new_steel_mat = mats.get(steel_handle).unwrap();
+        assert_eq!(new_steel_mat.base_color, Color::srgb(0.7, 0.7, 0.75));
+        assert_eq!(new_steel_mat.depth_bias, 123.0);
+        assert!(new_steel_mat.clearcoat < 0.01);
 
         let plain = TeamColorTint::new(team_color);
         assert!(!plain.no_shadow);
         assert_eq!(plain.depth_bias, 0.0);
+        assert_eq!(plain.finish, MaterialFinish::Default);
     }
 
     #[test]

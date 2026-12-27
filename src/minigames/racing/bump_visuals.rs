@@ -16,6 +16,7 @@ use super::car::Car;
 use super::config::MAX_SPEED;
 use super::visuals::to_world;
 use super::{PHASE, RacingInput};
+use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::Impact;
 
@@ -98,6 +99,17 @@ fn throw_sparks(bumped: On<CarsBumped>, assets: Option<Res<SparkAssets>>, mut co
         return;
     };
     let at = to_world(bumped.position, SPARK_HEIGHT);
+    if hardness > 0.25 {
+        spawn_flash_light(
+            &mut commands,
+            PHASE,
+            at + Vec3::Y * 0.25,
+            Color::srgb(1.0, 0.58, 0.16),
+            65_000.0 * hardness,
+            5.5,
+            0.18,
+        );
+    }
     let count = SPARK_COUNT.0.lerp(SPARK_COUNT.1, hardness) as usize;
     let top_speed = SPARK_SPEED * (0.45 + 0.55 * hardness);
     let mut rng = rand::rng();
