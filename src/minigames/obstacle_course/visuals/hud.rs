@@ -164,53 +164,63 @@ fn spawn_hud(mut commands: Commands) {
         )],
     ));
 
-    // Bottom-center: Dive cooldown bar + control hints.
+    // Bottom-center: Dive cooldown bar + control hints inside a dark translucent pill.
     commands.spawn((
         Node {
             position_type: PositionType::Absolute,
-            bottom: px(20),
+            bottom: px(16),
             width: percent(100),
-            flex_direction: FlexDirection::Column,
-            align_items: AlignItems::Center,
-            row_gap: px(8),
+            justify_content: JustifyContent::Center,
             ..default()
         },
         Pickable::IGNORE,
         DespawnOnExit(PHASE),
-        children![
-            (
-                Node {
-                    width: px(180),
-                    height: px(12),
-                    padding: UiRect::all(px(2)),
-                    border_radius: BorderRadius::all(px(6)),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-                Pickable::IGNORE,
-                children![(
-                    DiveBarFill,
+        children![(
+            Node {
+                padding: UiRect::axes(px(16), px(8)),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                row_gap: px(6),
+                border_radius: BorderRadius::all(px(8)),
+                ..default()
+            },
+            BackgroundColor(PANEL_BG),
+            Pickable::IGNORE,
+            children![
+                (
                     Node {
-                        width: percent(100),
-                        height: percent(100),
-                        border_radius: BorderRadius::all(px(4)),
+                        width: px(180),
+                        height: px(12),
+                        padding: UiRect::all(px(2)),
+                        border_radius: BorderRadius::all(px(6)),
                         ..default()
                     },
-                    BackgroundColor(Color::srgb(0.24, 0.88, 1.0)),
+                    BackgroundColor(Color::srgba(0.02, 0.04, 0.08, 0.8)),
                     Pickable::IGNORE,
-                )],
-            ),
-            (
-                HintText,
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(14.0),
-                    ..default()
-                },
-                TextColor(Color::srgba(0.92, 0.95, 1.0, 0.88)),
-                Pickable::IGNORE,
-            ),
-        ],
+                    children![(
+                        DiveBarFill,
+                        Node {
+                            width: percent(100),
+                            height: percent(100),
+                            border_radius: BorderRadius::all(px(4)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb(0.24, 0.88, 1.0)),
+                        Pickable::IGNORE,
+                    )],
+                ),
+                (
+                    HintText,
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgba(0.95, 0.97, 1.0, 0.95)),
+                    Pickable::IGNORE,
+                ),
+            ],
+        )],
     ));
 
     // Center callout banner.

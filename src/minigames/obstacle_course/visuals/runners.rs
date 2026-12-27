@@ -5,7 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
-use lightyear::prelude::LocalTimeline;
+use lightyear::prelude::{DisableReplicateHierarchy, LocalTimeline};
 
 use crate::minigames::countdown::StartTick;
 use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, attach_glb_or_mesh};
@@ -18,6 +18,8 @@ use crate::minigames::obstacle_course::runner::{Runner, RunnerState};
 use crate::players::player_color;
 
 const RUNNER_GLB: &str = "minigames/dodge/runner.glb";
+/// Height of `runner.glb` in its own model space (centered at the origin, `-0.75..+0.75`).
+const RUNNER_GLB_HEIGHT: f32 = 1.5;
 
 /// Cached procedural meshes created once at startup so rounds never leak meshes or materials.
 #[derive(Resource)]
@@ -59,12 +61,12 @@ fn init_shared_assets(
             .latitudes(10)
             .longitudes(16),
         Color::WHITE,
-        Transform::from_xyz(0.0, RUNNER_HEIGHT * 0.5, 0.0),
+        Transform::IDENTITY,
     );
     fallback.add(
-        Cuboid::new(0.42, 0.18, 0.16),
+        Cuboid::new(0.16, 0.18, 0.42),
         Color::srgb(0.12, 0.15, 0.22),
-        Transform::from_xyz(0.0, RUNNER_HEIGHT * 0.76, -RUNNER_RADIUS * 0.85),
+        Transform::from_xyz(RUNNER_RADIUS * 0.85, RUNNER_HEIGHT * 0.26, 0.0),
     );
     let fallback_mesh = meshes.add(fallback.build());
 
@@ -113,16 +115,27 @@ fn attach_runner_visuals(
                 DespawnOnExit(PHASE),
             ))
             .id();
-        commands.entity(entity).insert((
-            RunnerVisual { shadow },
-            Transform::from_translation(state.position),
-            Visibility::Inherited,
-        ));
+        let body = commands
+            .spawn((
+                Transform::from_xyz(0.0, RUNNER_HEIGHT * 0.5, 0.0)
+                    .with_scale(Vec3::splat(RUNNER_HEIGHT / RUNNER_GLB_HEIGHT)),
+                Visibility::Inherited,
+                DisableReplicateHierarchy,
+            ))
+            .id();
+        commands
+            .entity(entity)
+            .insert((
+                RunnerVisual { shadow },
+                Transform::from_translation(state.position),
+                Visibility::Inherited,
+            ))
+            .add_child(body);
         let fallback_mesh = shared.fallback_mesh.clone();
         attach_glb_or_mesh(
             &mut commands,
             &assets,
-            entity,
+            body,
             RUNNER_GLB,
             TeamColorTint::new(color).with_finish(MaterialFinish::GlossyPaint),
             || fallback_mesh,

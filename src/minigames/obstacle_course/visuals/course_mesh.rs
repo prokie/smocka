@@ -238,12 +238,12 @@ fn add_static_platform(solid: &mut Model, glowing: &mut Model, platform: Platfor
         _ => palette_color(platform.color_variant),
     };
 
-    // Main platform deck + crisp white rim cap.
+    // Main platform deck + crisp white side trim cleanly below the top face (no Z-fighting).
     solid.add(Cuboid::from_size(size), body_col, tf);
     solid.add(
-        Cuboid::new(size.x + 0.08, 0.08, size.z + 0.08),
+        Cuboid::new(size.x + 0.08, 0.07, size.z + 0.08),
         Color::srgb(0.96, 0.97, 0.99),
-        Transform::from_translation(platform.center + Vec3::Y * (half_size.y - 0.04)),
+        Transform::from_translation(platform.center + Vec3::Y * (half_size.y - 0.065)),
     );
 
     let top_y = platform.center.y + half_size.y + 0.015;
@@ -321,9 +321,9 @@ fn spawn_animated_platform(
                 Transform::IDENTITY,
             );
             model.add(
-                Cuboid::new(half_size.x * 2.04, 0.08, half_size.z * 2.04),
+                Cuboid::new(half_size.x * 2.04, 0.07, half_size.z * 2.04),
                 Color::WHITE,
-                Transform::from_xyz(0.0, half_size.y - 0.04, 0.0),
+                Transform::from_xyz(0.0, half_size.y - 0.065, 0.0),
             );
         }
         PlatformShape::Disc {
