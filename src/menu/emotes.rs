@@ -37,7 +37,12 @@ use crate::minigames::Minigame;
 use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
 use crate::minigames::dodge;
 use crate::minigames::dodge::dodger::Dodger;
+use crate::minigames::melee;
+use crate::minigames::melee::body::{Fighter, Health as MeleeHealth};
 use crate::minigames::minigolf;
+use crate::minigames::minigolf::ball::{BallPhase, BallState, GolfBall};
+use crate::minigames::obstacle_course;
+use crate::minigames::obstacle_course::runner::Runner;
 use crate::minigames::pong_royale::ViewerView as RoyaleViewerView;
 use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
 use crate::minigames::racing::car::Car;
@@ -127,6 +132,12 @@ const ROYALE_TOP_BUBBLE_LEAN: f32 = 2.5;
 /// edges of the screen.
 const PONG_BUBBLE_LEAN: f32 = 1.5;
 const CURVE_BUBBLE_HEIGHT: f32 = 0.9;
+/// How high above a Melee fighter's feet the bubble sits, clear of its head and name tag.
+const MELEE_BUBBLE_HEIGHT: f32 = melee::config::PLAYER_HEIGHT + 0.55;
+/// How high above a Minigolf ball the bubble sits, clear of the aiming line.
+const MINIGOLF_BUBBLE_HEIGHT: f32 = 0.75;
+/// How high above an Obstacle Course runner's feet the bubble sits, clear of its head.
+const OBSTACLE_COURSE_BUBBLE_HEIGHT: f32 = obstacle_course::config::RUNNER_HEIGHT + 0.65;
 
 /// Where the emote feed starts from the top, and where it does in 3D Shooter (below the kill feed)
 /// and Minigolf (below the live leaderboard).
@@ -476,6 +487,27 @@ pub(super) struct HeadBubbles<'w, 's> {
             &'static Transform,
         ),
     >,
+    melee_fighters: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static Fighter,
+            &'static MeleeHealth,
+            &'static Transform,
+        ),
+    >,
+    golf_balls: Query<
+        'w,
+        's,
+        (
+            Entity,
+            &'static GolfBall,
+            &'static BallState,
+            &'static Transform,
+        ),
+    >,
+    obstacle_runners: Query<'w, 's, (Entity, &'static Runner, &'static Transform)>,
     existing: Query<'w, 's, (Entity, &'static HeadEmoteBubble)>,
     meshes: Option<ResMut<'w, Assets<Mesh>>>,
     materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
@@ -553,6 +585,34 @@ impl HeadBubbles<'_, '_> {
                 .find(|(_, head, alive, _)| head.owner == player && alive.0)
                 .map(|(entity, _, _, at)| (entity, at.translation, Vec3::Y * CURVE_BUBBLE_HEIGHT))
         };
+        let melee_fighter = || {
+            self.melee_fighters
+                .iter()
+                .find(|(_, fighter, health, _)| fighter.owner == player && health.is_alive())
+                .map(|(entity, _, _, at)| (entity, at.translation, Vec3::Y * MELEE_BUBBLE_HEIGHT))
+        };
+        let golf_ball = || {
+            self.golf_balls
+                .iter()
+                .find(|(_, ball, state, _)| {
+                    ball.owner == player && state.phase != BallPhase::StrokeLimit
+                })
+                .map(|(entity, _, _, at)| {
+                    (entity, at.translation, Vec3::Y * MINIGOLF_BUBBLE_HEIGHT)
+                })
+        };
+        let obstacle_runner = || {
+            self.obstacle_runners
+                .iter()
+                .find(|(_, runner, _)| runner.owner == player)
+                .map(|(entity, _, at)| {
+                    (
+                        entity,
+                        at.translation,
+                        Vec3::Y * OBSTACLE_COURSE_BUBBLE_HEIGHT,
+                    )
+                })
+        };
         shooter
             .or_else(dodger)
             .or_else(wrestler)
@@ -561,6 +621,9 @@ impl HeadBubbles<'_, '_> {
             .or_else(pong_paddle)
             .or_else(royale_paddle)
             .or_else(curve)
+            .or_else(melee_fighter)
+            .or_else(golf_ball)
+            .or_else(obstacle_runner)
     }
 
     /// Pop `icon` over `player`'s head in the minigame played in `phase`, replacing the last one.
@@ -813,12 +876,23 @@ pub(super) fn animate_world_bubbles(
     }
 }
 
+type HeadBubbleTargets<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static Transform,
+        Option<&'static Health>,
+        Option<&'static MeleeHealth>,
+    ),
+    Without<HeadEmoteBubble>,
+>;
+
 /// [`animate_world_bubbles`] for the 3D minigames: follows heads, turns to the camera, and animates the
 /// same way.
 fn animate_head_bubbles(
     time: Res<Time>,
     camera: Query<&Transform, (With<GameplayCamera>, Without<HeadEmoteBubble>)>,
-    targets: Query<(&Transform, Option<&Health>), Without<HeadEmoteBubble>>,
+    targets: HeadBubbleTargets,
     mut bubbles: Query<(Entity, &mut HeadEmoteBubble, &mut Transform)>,
     materials: Option<ResMut<Assets<StandardMaterial>>>,
     mut commands: Commands,
@@ -833,8 +907,9 @@ fn animate_head_bubbles(
             commands.entity(entity).despawn();
             continue;
         }
-        if let Ok((target, health)) = targets.get(bubble.target)
+        if let Ok((target, health, melee_health)) = targets.get(bubble.target)
             && health.is_none_or(|health| health.is_alive())
+            && melee_health.is_none_or(|health| health.is_alive())
         {
             bubble.last_pos = target.translation;
         }
@@ -1248,6 +1323,115 @@ mod tests {
             !world
                 .run_system_once(|b: super::EmoteBlockers| b.dpad_navigates_menu())
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn head_bubbles_anchor_to_melee_minigolf_and_obstacle_course_entities() {
+        use super::{
+            BallPhase, BallState, Fighter, GolfBall, HeadBubbles, MELEE_BUBBLE_HEIGHT,
+            MINIGOLF_BUBBLE_HEIGHT, MeleeHealth, OBSTACLE_COURSE_BUBBLE_HEIGHT, Runner,
+        };
+        use bevy::ecs::system::RunSystemOnce;
+
+        let p1 = PeerId::Netcode(1);
+        let p2 = PeerId::Netcode(2);
+        let p3 = PeerId::Netcode(3);
+        let p4 = PeerId::Netcode(4);
+        let p5 = PeerId::Netcode(5);
+
+        let mut world = World::new();
+        world.init_resource::<crate::minigames::shooter3d::spectate::Watched>();
+        let alive_fighter = world
+            .spawn((
+                Fighter {
+                    owner: p1,
+                    name: "Ada".into(),
+                    color: 0,
+                    team: None,
+                },
+                MeleeHealth::full(100),
+                Transform::from_xyz(1.0, 0.0, 2.0),
+            ))
+            .id();
+        world.spawn((
+            Fighter {
+                owner: p2,
+                name: "Bo".into(),
+                color: 1,
+                team: None,
+            },
+            MeleeHealth {
+                remaining: 0,
+                max: 100,
+            },
+            Transform::from_xyz(3.0, 0.0, 4.0),
+        ));
+        let active_ball = world
+            .spawn((
+                GolfBall {
+                    owner: p3,
+                    name: "Cy".into(),
+                    color: 2,
+                },
+                BallState::at_tee(0, Vec3::new(5.0, 0.0, 6.0), 0.0),
+                Transform::from_xyz(5.0, 0.05, 6.0),
+            ))
+            .id();
+        let mut limited = BallState::at_tee(0, Vec3::ZERO, 0.0);
+        limited.phase = BallPhase::StrokeLimit;
+        world.spawn((
+            GolfBall {
+                owner: p4,
+                name: "Dan".into(),
+                color: 3,
+            },
+            limited,
+            Transform::from_xyz(7.0, 0.05, 8.0),
+        ));
+        let runner = world
+            .spawn((
+                Runner {
+                    owner: p5,
+                    name: "Eve".into(),
+                    color: 4,
+                    slot: 0,
+                    total: 1,
+                },
+                Transform::from_xyz(9.0, 1.0, 10.0),
+            ))
+            .id();
+
+        let find = |world: &mut World, player: PeerId| {
+            world
+                .run_system_once(move |heads: HeadBubbles| heads.find(player))
+                .unwrap()
+        };
+        assert_eq!(
+            find(&mut world, p1),
+            Some((
+                alive_fighter,
+                Vec3::new(1.0, 0.0, 2.0),
+                Vec3::Y * MELEE_BUBBLE_HEIGHT
+            ))
+        );
+        assert_eq!(find(&mut world, p2), None);
+        assert_eq!(
+            find(&mut world, p3),
+            Some((
+                active_ball,
+                Vec3::new(5.0, 0.05, 6.0),
+                Vec3::Y * MINIGOLF_BUBBLE_HEIGHT
+            ))
+        );
+        assert_eq!(find(&mut world, p4), None);
+        assert_eq!(
+            find(&mut world, p5),
+            Some((
+                runner,
+                Vec3::new(9.0, 1.0, 10.0),
+                Vec3::Y * OBSTACLE_COURSE_BUBBLE_HEIGHT
+            ))
         );
     }
 }
