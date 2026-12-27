@@ -18,7 +18,7 @@ use smocka::network::{
     RelayConfig, SimulatedLag, parse_join_target,
 };
 use smocka::profile::{LastAddress, LocalProfile, clean_name};
-use smocka::{SmockaPlugin, camera, display, minigames, sound, window_icon};
+use smocka::{SmockaPlugin, camera, display, minigames, music, sound, window_icon};
 
 /// What to do at startup, from the command line.
 enum Launch {
@@ -151,6 +151,7 @@ fn main() {
             // defaults.
             MenuPlugin,
             sound::SoundPlugin,
+            music::MusicPlugin,
             display::DisplayPlugin,
             window_icon::WindowIconPlugin,
             SmockaPlugin,

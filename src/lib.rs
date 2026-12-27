@@ -9,6 +9,7 @@ pub mod embedded_assets;
 pub mod emotes;
 pub mod menu;
 pub mod minigames;
+pub mod music;
 pub mod network;
 pub mod party;
 pub mod physics;
