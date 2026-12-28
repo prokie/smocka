@@ -1,7 +1,10 @@
 [workspace]
-members = [".", "crates/smocka-relay"]
+members = [".", "crates/smocka-relay", "crates/smocka-shared"]
 
 [workspace.package]
+# The game's version. It decides who can play together (see `PROTOCOL_ID`), so every crate of the
+# game inherits it. The relay has its own.
+version = "0.3.4"
 edition = "2024"
 license = "MIT"
 
@@ -25,22 +28,9 @@ cloned_instead_of_copied = "warn"
 assigning_clones = "warn"
 match_same_arms = "warn"
 
-[package]
-name = "smocka"
-version = "0.3.4"
-edition.workspace = true
-license.workspace = true
-
-[features]
-# Enabled for local development (`cargo run`). Shipped releases build with `--no-default-features`
-# to embed `assets/` and drop Bevy's background file watcher.
-default = ["dev"]
-dev = ["bevy/file_watcher"]
-# Enable Tracy profiler instrumentation (`cargo run --release --features profile`).
-profile = ["bevy/trace_tracy"]
-
-[dependencies]
-smocka-relay = { path = "crates/smocka-relay" }
+[workspace.dependencies]
+# Without the default features, so that `--no-default-features` on the game reaches it.
+smocka-shared = { path = "crates/smocka-shared", default-features = false }
 bevy = { version = "0.20.1", default-features = false, features = [
     "2d",
     "bevy_pbr",
@@ -65,7 +55,6 @@ avian3d = { version = "0.8.0", default-features = false, features = [
 bevy_enhanced_input = { version = "0.27.2", default-features = false, features = [
     "serialize",
 ] }
-rand = "0.10"
 lightyear = { version = "0.31.0", features = [
     "client",
     "server",
@@ -77,26 +66,39 @@ lightyear = { version = "0.31.0", features = [
     "udp",
     "netcode",
 ] }
+rand = "0.10"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-dirs = "7.0.0"
 toml = "1.2.3"
-# Not 3.6: its TLS library (aws-lc-rs instead of ring) needs NASM to build on Windows, which
-# release.yml doesn't install.
-ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
-self-replace = "1.5.1"
+
+[package]
+name = "smocka"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Enabled for local development (`cargo run`). Shipped releases build with `--no-default-features`
+# to embed `assets/` and drop Bevy's background file watcher.
+default = ["dev"]
+dev = ["smocka-shared/dev"]
+# Enable Tracy profiler instrumentation (`cargo run --release --features profile`).
+profile = ["bevy/trace_tracy"]
+
+[dependencies]
+smocka-shared = { workspace = true }
+avian3d = { workspace = true }
+bevy = { workspace = true }
+bevy_enhanced_input = { workspace = true }
 cpal = "0.17.3"
+lightyear = { workspace = true }
+rand = { workspace = true }
+serde = { workspace = true }
 # Only for the window icon, which Bevy has no setting for. Must be the version `bevy_winit` uses.
 winit = { version = "0.30", default-features = false }
-log = { version = "0.4", features = [
-    "max_level_debug",
-    "release_max_level_info",
-] }
-tracing = { version = "0.1", features = [
-    "max_level_debug",
-    "release_max_level_info",
-] }
 
+[dev-dependencies]
+smocka-relay = { path = "crates/smocka-relay" }
+toml = { workspace = true }
 
 [build-dependencies]
 # Puts the icon in the Windows executable. Does nothing for other systems.

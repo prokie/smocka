@@ -7802,6 +7802,30 @@ dependencies = [
  "bevy",
  "bevy_enhanced_input",
  "cpal",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-relay",
+ "smocka-shared",
+ "toml",
+ "winit",
+ "winresource",
+]
+
+[[package]]
+name = "smocka-relay"
+version = "0.2.3"
+dependencies = [
+ "rand 0.10.5",
+]
+
+[[package]]
+name = "smocka-shared"
+version = "0.3.4"
+dependencies = [
+ "avian3d",
+ "bevy",
+ "bevy_enhanced_input",
  "dirs",
  "lightyear",
  "log",
@@ -7813,15 +7837,6 @@ dependencies = [
  "toml",
  "tracing",
  "ureq",
- "winit",
- "winresource",
-]
-
-[[package]]
-name = "smocka-relay"
-version = "0.2.3"
-dependencies = [
- "rand 0.10.5",
 ]
 
 [[package]]

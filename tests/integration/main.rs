@@ -20,6 +20,7 @@ mod pong_royale;
 mod racing;
 mod relay;
 mod session;
+mod shared;
 mod shooter3d;
 mod shootout;
 mod skiing;

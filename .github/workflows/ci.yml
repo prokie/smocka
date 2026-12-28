@@ -9,6 +9,7 @@ on:
       - "src/**"
       - "crates/**"
       - "tests/**"
+      - ".cargo/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "build.rs"

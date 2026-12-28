@@ -6,48 +6,21 @@
 //! [`Minigame::ALL`]), its module's `register` in [`register_all`], and its plugins in
 //! [`MinigamesPlugin`] and [`MinigameVisualsPlugin`].
 
-pub(crate) mod bursts;
-mod catalog;
-pub mod countdown;
 pub mod curvefever;
 pub mod dodge;
-mod effect_materials;
-pub use bursts::BurstEffect;
-pub use catalog::{Minigame, MinigameInfo, mark_controlled};
-pub use effect_materials::EffectMaterials;
-pub(crate) mod gltf_models;
-pub mod impact;
-pub(crate) mod lighting;
 pub mod melee;
 pub mod mimic;
 pub mod minigolf;
-mod mipmaps;
-pub(crate) mod model;
 pub mod obstacle_course;
-pub mod outcome;
-pub mod outline;
-mod paddle_model;
-pub mod paddle_skin;
-pub mod pong_paddle;
 pub mod pong_royale;
 pub mod racing;
-pub mod settings;
-pub mod shader_preload;
 pub mod shooter3d;
 pub mod shootout;
 pub mod skiing;
-pub mod smoothing;
-pub mod sounds;
 pub mod sumo;
-pub mod surface_grain;
-pub(crate) mod surroundings;
-mod tabletop;
-pub mod teams;
 pub mod two_player_pong;
-pub mod util;
-pub mod water;
-pub mod wind_sway;
-pub mod world_bar;
+
+pub use smocka_shared::minigames::*;
 
 use bevy::prelude::*;
 

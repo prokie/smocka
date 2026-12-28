@@ -1,30 +1,16 @@
-pub mod app_state;
-pub mod avatars;
 pub mod bots;
-pub mod camera;
-pub mod config;
-pub mod controls;
-pub mod display;
-#[cfg(not(feature = "dev"))]
-pub mod embedded_assets;
-pub mod emotes;
 pub mod logging;
 pub mod menu;
 pub mod minigames;
 pub mod music;
-pub mod network;
-pub mod party;
-pub mod physics;
-pub mod players;
-pub mod profile;
-pub mod session;
-pub mod shuffle_bag;
-pub mod sound;
-pub mod standings;
-pub mod tournament;
-pub mod ui;
-pub mod updater;
 pub mod window_icon;
+
+#[cfg(not(feature = "dev"))]
+pub use smocka_shared::embedded_assets;
+pub use smocka_shared::{
+    app_state, avatars, camera, config, controls, display, emotes, network, party, physics,
+    players, profile, session, shuffle_bag, sound, standings, tournament, ui, updater,
+};
 
 use bevy::prelude::*;
 

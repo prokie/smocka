@@ -164,16 +164,16 @@ never lags.
 ### 2D sprites, avatars, and thumbnails
 
 The art is flat and stylized (solid colours, bold outlines), authored for 1080p: 3 texture pixels
-per world unit on the 640×360 virtual screen (`ART_SCALE` in `src/config.rs`). Sprites are placed
-by world-unit size, so image resolution never changes gameplay. Draw player-coloured parts in
-white or grey so the game can tint them.
+per world unit on the 640×360 virtual screen (`ART_SCALE` in `crates/smocka-shared/src/config.rs`).
+Sprites are placed by world-unit size, so image resolution never changes gameplay. Draw
+player-coloured parts in white or grey so the game can tint them.
 
 - **Sprites:** live in `assets/minigames/<minigame>/`. Replace any PNG in place at 3× its world
   size (e.g. a 16×10 car is 48×30 px; a full-screen background is 1920×1080).
-- **Avatars:** live in `assets/avatars/` (listed in `AVATARS` in `src/avatars.rs`, matching the
-  player colour order): a white `<name>.png` body (tinted per player), `<name>_face.png` drawn as
-  is, and a shared `mouth.png` that opens and closes (leave room for it in the same spot on every
-  face).
+- **Avatars:** live in `assets/avatars/` (listed in `AVATARS` in
+  `crates/smocka-shared/src/avatars.rs`, matching the player colour order): a white `<name>.png`
+  body (tinted per player), `<name>_face.png` drawn as is, and a shared `mouth.png` that opens and
+  closes (leave room for it in the same spot on every face).
 - **Thumbnails:** each minigame has a `thumbnail.png` (480×270) for its lobby tile, except Racing,
   Shootout, 3D Shooter and Medieval Melee, which show the chosen track or arena
   (`<track>_thumbnail.png` / `<arena>_thumbnail.png`). `assets/menu/gear.png` is the tile settings
@@ -187,18 +187,21 @@ their source sprites. With `cargo run`, edited PNGs hot-reload in the running ga
 ### 3D scenes
 
 Eleven of the thirteen minigames render in 3D (all except Shootout and Mimic), as does the party
-board. They share lighting, shadows and glow (`src/minigames/lighting.rs`, respecting **Display**
-settings), particle materials (`src/minigames/effect_materials.rs`), and camera shake/hit-stop
-(`src/minigames/impact.rs`, also used by Shootout).
+board. They share lighting, shadows and glow (`crates/smocka-shared/src/minigames/lighting.rs`,
+respecting **Display** settings), particle materials
+(`crates/smocka-shared/src/minigames/effect_materials.rs`), and camera shake/hit-stop
+(`crates/smocka-shared/src/minigames/impact.rs`, also used by Shootout).
 
 With **3D High quality** on, each of them is lit by the sky, walls and ground around it, which shiny
-things reflect (`src/minigames/surroundings.rs`). The colours are the `*SURROUNDINGS` next to each
-one's camera or scenery; 3D Shooter's come from its arenas' `ArenaLook`.
+things reflect (`crates/smocka-shared/src/minigames/surroundings.rs`). The colours are the
+`*SURROUNDINGS` next to each one's camera or scenery; 3D Shooter's come from its arenas'
+`ArenaLook`.
 
 - **Tabletop (Pong, Pong Royale, Curve Fever):** played flat in 2D simulation, rendered on a shared
-  3D table (`src/minigames/tabletop.rs`) with hit bursts (`bursts.rs`) and extruded paddles
-  (`paddle_model.rs`). Paddle skin art lives under `assets/minigames/two_player_pong/skins/` (see
-  its `README.md`). Curve Fever's power-ups use `curvefever/powerup_*.png`.
+  3D table (`crates/smocka-shared/src/minigames/tabletop.rs`) with hit bursts (`bursts.rs`) and
+  extruded paddles (`paddle_model.rs`). Paddle skin art lives under
+  `assets/minigames/two_player_pong/skins/` (see its `README.md`). Curve Fever's power-ups use
+  `curvefever/powerup_*.png`.
 - **Racing:** 2D simulation rendered as a 3D diorama over `racing/figure_eight.png` and
   `racing/oval.png`. Track art must match `Layout` in `src/minigames/racing/track.rs` and the copy
   in `tools/make_art.py`; press `F3` in a race to check alignment. Boost pads are drawn separately
@@ -217,8 +220,8 @@ one's camera or scenery; 3D Shooter's come from its arenas' `ArenaLook`.
 
 ### Blender `.glb` models
 
-`src/minigames/gltf_models.rs` loads glTF Binary (`.glb`) models from `assets/` —
-hot-reloading in dev builds and embedded automatically into single-file releases. At runtime,
+`crates/smocka-shared/src/minigames/gltf_models.rs` loads glTF Binary (`.glb`) models from `assets/`
+— hot-reloading in dev builds and embedded automatically into single-file releases. At runtime,
 callers fall back to procedural meshes if a file is missing; this repository ships every referenced
 `.glb` under `assets/minigames/` and checks them with `every_glb_asset_exists_and_is_referenced`.
 Any material named `TeamColor` (including numbered variants like `TeamColor.001`) is tinted to the
@@ -275,8 +278,8 @@ settings. In code, play effects via `sound::play_sound` (or spawn a `sound::Soun
 those sliders.
 
 Music isn't included yet, but the hook is ready: place an Ogg Vorbis (`.ogg`) file under `assets/`
-and queue `PlayMusic(assets.load("music/theme.ogg"))` from `src/sound.rs`. It loops at the music
-volume until `StopMusic` or another `PlayMusic`.
+and queue `PlayMusic(assets.load("music/theme.ogg"))` from `crates/smocka-shared/src/sound.rs`. It
+loops at the music volume until `StopMusic` or another `PlayMusic`.
 
 ## Development
 
@@ -289,8 +292,18 @@ cargo test --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 ```
 
-`--workspace` includes `crates/smocka-relay`. Shipped single-file releases build with
-`--no-default-features`, which embeds `assets/` and drops the dev file watcher.
+Shipped single-file releases build with `--no-default-features`, which embeds `assets/` and drops
+the dev file watcher.
+
+The game is split into crates, in layers. Nothing may use a layer above its own:
+
+1. `crates/smocka-shared`: what everything else builds on, such as the session, networking,
+   players, controls, and the looks and sounds minigames have in common.
+2. The minigames, in `src/minigames/`.
+3. The rest of `src/`: bots, menus, music and `main.rs`.
+
+`crates/smocka-relay` is the [relay server](#relay-server). The game's crates share the version in
+the root `Cargo.toml`, because it decides who can play together.
 
 Integration tests run real host and client apps headlessly over localhost UDP; add new suites as
 modules in `tests/integration/main.rs`, not as separate files under `tests/`.
@@ -310,8 +323,8 @@ RUST_LOG=info,smocka=debug,wgpu=error,naga=warn cargo run
 
 ### Making a release
 
-1. Bump `version` in `Cargo.toml` and commit it with the updated `Cargo.lock` (players must match
-   versions to play together).
+1. Bump `version` under `[workspace.package]` in `Cargo.toml` and commit it with the updated
+   `Cargo.lock` (players must match versions to play together).
 2. Tag the commit and push the tag:
    ```sh
    git tag v0.2.10
@@ -327,9 +340,10 @@ one-line, imperative summaries a player can read. Preview notes locally with
 
 ## Relay server
 
-Online games use a small UDP relay (`crates/smocka-relay`) so players join with a 4-letter room
-code without forwarding ports. The default relay is `DEFAULT_RELAY_ADDR` in `src/config.rs`;
-override it with `--relay=host:port` or disable it with `--relay=off`.
+Online games use a small UDP relay (`crates/smocka-relay`) so players join with a 4-letter room code
+without forwarding ports. The default relay is `DEFAULT_RELAY_ADDR` in
+`crates/smocka-shared/src/config.rs`; override it with `--relay=host:port` or disable it with
+`--relay=off`.
 
 To self-host the relay on Linux with systemd (here on UDP port 5001):
 

@@ -1,0 +1,4 @@
+# Bevy looks for `assets/` in the folder of the crate being run, but every crate's art is in the one
+# at the root. Only for what cargo starts: `tools/dev.sh` and releases don't go through it.
+[env]
+BEVY_ASSET_ROOT = { value = "", relative = true }
