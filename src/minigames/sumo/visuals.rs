@@ -17,7 +17,9 @@ use bevy::world_serialization::{WorldAsset, WorldAssetRoot};
 use lightyear::prelude::{Client, Connected, DisableReplicateHierarchy, LocalId};
 
 use super::PHASE;
-use super::config::{CHARGE_SPEED, INITIAL_RADIUS, SPAWN_RADIUS, WRESTLER_RADIUS};
+use super::config::{
+    CHARGE_COOLDOWN, CHARGE_DURATION, CHARGE_SPEED, INITIAL_RADIUS, SPAWN_RADIUS, WRESTLER_RADIUS,
+};
 use super::round::SumoPlatform;
 use super::sounds::SumoSoundsPlugin;
 use super::wrestler::{SumoWrestler, SumoWrestlerState};
@@ -32,6 +34,7 @@ use crate::minigames::lighting::{
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::Surroundings;
+use crate::minigames::world_bar::{WorldBar, WorldBarMaterial, WorldBarMesh, spawn_world_bar};
 use crate::players::{local_peer_id, player_color};
 use effects::EffectsPlugin;
 use hud::HudPlugin;
@@ -259,7 +262,8 @@ impl Plugin for SumoVisualsPlugin {
         );
         app.add_systems(
             PostUpdate,
-            sync_wrestler_transform
+            (sync_wrestler_transform, sync_sumo_bars)
+                .chain()
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(PHASE))
                 .run_if(unfrozen),
@@ -962,11 +966,16 @@ pub(super) fn spawn_wrestler_meshes(
     }
 }
 
+#[derive(Component)]
+struct SumoChargeBar(Entity);
+
 fn attach_wrestler_visuals(
     wrestlers: Query<(Entity, &SumoWrestler, &SumoWrestlerState), Without<WrestlerVisual>>,
     assets: Option<Res<SumoWrestlerAssets>>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    bar_mesh: Option<Res<WorldBarMesh>>,
+    mut bar_materials: Option<ResMut<Assets<WorldBarMaterial>>>,
     mut commands: Commands,
 ) {
     let Some(assets) = assets else {
@@ -1014,6 +1023,55 @@ fn attach_wrestler_visuals(
                 ChildOf(entity),
                 DisableReplicateHierarchy,
             ));
+        }
+
+        if let (Some(bar_mesh), Some(bar_materials)) =
+            (bar_mesh.as_deref(), bar_materials.as_deref_mut())
+        {
+            let charge_bar = spawn_world_bar(
+                &mut commands,
+                bar_mesh,
+                bar_materials,
+                WorldBar::new(Vec2::new(0.74, 0.09), Color::srgb(1.0, 0.72, 0.18)),
+                to_world(state.position, WRESTLER_TOP_HEIGHT + 0.24),
+                PHASE,
+            );
+            commands.entity(charge_bar).insert(SumoChargeBar(entity));
+        }
+    }
+}
+
+fn sync_sumo_bars(
+    wrestlers: Query<(&SumoWrestlerState, &Transform), With<SumoWrestler>>,
+    mut bars: Query<
+        (
+            &SumoChargeBar,
+            &mut WorldBar,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        Without<SumoWrestler>,
+    >,
+) {
+    for (SumoChargeBar(target), mut bar, mut tf, mut vis) in &mut bars {
+        let Ok((state, w_tf)) = wrestlers.get(*target) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        if state.charge_remaining > 0.0 {
+            let frac = (state.charge_remaining / CHARGE_DURATION).clamp(0.0, 1.0);
+            bar.set_fill(frac);
+            bar.fill_color = Color::srgb(1.0, 0.72, 0.18);
+            tf.translation = w_tf.translation + Vec3::Y * (WRESTLER_TOP_HEIGHT + 0.24);
+            vis.set_if_neq(Visibility::Inherited);
+        } else if state.charge_cooldown > 0.0 {
+            let frac = (1.0 - state.charge_cooldown / CHARGE_COOLDOWN).clamp(0.0, 1.0);
+            bar.reset_fill(frac);
+            bar.fill_color = Color::srgb(0.32, 0.80, 1.0);
+            tf.translation = w_tf.translation + Vec3::Y * (WRESTLER_TOP_HEIGHT + 0.24);
+            vis.set_if_neq(Visibility::Inherited);
+        } else {
+            vis.set_if_neq(Visibility::Hidden);
         }
     }
 }

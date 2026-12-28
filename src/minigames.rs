@@ -37,6 +37,7 @@ mod tabletop;
 pub mod teams;
 pub mod two_player_pong;
 pub mod water;
+pub mod world_bar;
 
 use bevy::prelude::*;
 use lightyear::prelude::Controlled;
@@ -229,6 +230,7 @@ impl Plugin for MinigameVisualsPlugin {
             surroundings::SurroundingsPlugin,
             surface_grain::SurfaceGrainPlugin,
             water::WaterPlugin,
+            world_bar::WorldBarPlugin,
             gltf_models::GltfModelsPlugin,
             tabletop::TabletopPlugin,
             bursts::BurstsPlugin,

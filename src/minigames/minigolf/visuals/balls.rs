@@ -15,6 +15,7 @@ use crate::minigames::minigolf::minigolf_input::{GolfCamera, MinigolfInput};
 use crate::minigames::minigolf::physics::preview_trajectory;
 use crate::minigames::minigolf::round::GolfMatch;
 use crate::minigames::model::Model;
+use crate::minigames::world_bar::{WorldBar, WorldBarMaterial, WorldBarMesh, spawn_world_bar};
 use crate::players::player_color;
 
 const AIM_DOT_COUNT: usize = 18;
@@ -43,15 +44,24 @@ struct BallVisual {
 #[derive(Component)]
 struct AimDot(usize);
 
+/// Floating 3D putt-power bar above the local player's ball while charging a shot.
+#[derive(Component)]
+struct PuttChargeBar;
+
 pub(super) struct BallsVisualsPlugin;
 
 impl Plugin for BallsVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, init_shared_assets);
-        app.add_systems(OnEnter(PHASE), spawn_aim_dots);
+        app.add_systems(OnEnter(PHASE), (spawn_aim_dots, spawn_putt_bar));
         app.add_systems(
             Update,
-            (attach_ball_visuals, sync_ball_visuals, sync_aim_dots)
+            (
+                attach_ball_visuals,
+                sync_ball_visuals,
+                sync_aim_dots,
+                sync_putt_bar,
+            )
                 .chain()
                 .run_if(in_state(PHASE)),
         );
@@ -119,6 +129,56 @@ fn spawn_aim_dots(
             Visibility::Hidden,
             DespawnOnExit(PHASE),
         ));
+    }
+}
+
+fn spawn_putt_bar(
+    bar_mesh: Option<Res<WorldBarMesh>>,
+    mut bar_materials: Option<ResMut<Assets<WorldBarMaterial>>>,
+    mut commands: Commands,
+) {
+    let (Some(bar_mesh), Some(bar_materials)) = (bar_mesh.as_deref(), bar_materials.as_deref_mut())
+    else {
+        return;
+    };
+    let mut bar = WorldBar::new(Vec2::new(0.68, 0.09), power_color(0.0));
+    bar.reset_fill(0.0);
+    let entity = spawn_world_bar(
+        &mut commands,
+        bar_mesh,
+        bar_materials,
+        bar,
+        Vec3::ZERO,
+        PHASE,
+    );
+    commands.entity(entity).insert(PuttChargeBar);
+}
+
+fn sync_putt_bar(
+    golf_match: Option<Single<&GolfMatch>>,
+    own_ball: Query<&BallState, With<InputMarker<MinigolfInput>>>,
+    mut bars: Query<(&mut WorldBar, &mut Transform, &mut Visibility), With<PuttChargeBar>>,
+) {
+    let Some(golf_match) = golf_match else {
+        return;
+    };
+    let charging = own_ball.iter().next().and_then(|s| match s.phase {
+        BallPhase::Aiming {
+            charge,
+            canceled: false,
+            ..
+        } if !golf_match.between_holes && charge > 0.01 => Some((s.position, charge)),
+        _ => None,
+    });
+    for (mut bar, mut tf, mut vis) in &mut bars {
+        if let Some((pos, charge)) = charging {
+            bar.reset_fill(charge);
+            bar.fill_color = power_color(charge);
+            tf.translation = pos + Vec3::Y * 0.42;
+            vis.set_if_neq(Visibility::Inherited);
+        } else {
+            vis.set_if_neq(Visibility::Hidden);
+        }
     }
 }
 

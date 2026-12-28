@@ -25,6 +25,9 @@ use crate::minigames::melee::loadout::{ShieldKind, WeaponKind};
 use crate::minigames::melee::spectate::Watched;
 use crate::minigames::melee::{LookAngles, MeleeInput, PHASE};
 use crate::minigames::model::{Model, Rounded};
+use crate::minigames::world_bar::{
+    WorldBar, WorldBarMaterial, WorldBarMesh, health_bar_color, spawn_world_bar,
+};
 use crate::players::{local_peer_id, player_color};
 
 const STEEL: Color = Color::srgb(0.68, 0.72, 0.78);
@@ -70,6 +73,12 @@ struct KnightBody {
 #[derive(Component)]
 struct KnightNameTag(Entity);
 
+#[derive(Component, Clone, Copy)]
+enum KnightWorldBar {
+    Health(Entity),
+    Shield(Entity),
+}
+
 pub(super) struct KnightsPlugin;
 
 impl Plugin for KnightsPlugin {
@@ -83,6 +92,9 @@ impl Plugin for KnightsPlugin {
                     .after(PhysicsTransformSystems::PositionToTransform)
                     .before(TransformSystems::Propagate)
                     .run_if(unfrozen),
+                sync_knight_bars
+                    .after(PhysicsTransformSystems::PositionToTransform)
+                    .before(TransformSystems::Propagate),
                 sync_name_tags.after(TransformSystems::Propagate),
             )
                 .run_if(in_state(PHASE)),
@@ -299,12 +311,15 @@ fn place_limb(tf: &mut Transform, start: Vec3, end: Vec3, up_hint: Vec3) {
     tf.look_at(end, up);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_missing_knights(
     assets: Res<AssetServer>,
     fighters: Query<(Entity, &Fighter, &Gear)>,
     existing: Query<&KnightBody>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    bar_mesh: Option<Res<WorldBarMesh>>,
+    mut bar_materials: Option<ResMut<Assets<WorldBarMaterial>>>,
     mut commands: Commands,
 ) {
     let mut mat: Option<Handle<StandardMaterial>> = None;
@@ -488,6 +503,34 @@ fn spawn_missing_knights(
             },
             DespawnOnExit(PHASE),
         ));
+
+        if let (Some(bar_mesh), Some(bar_materials)) =
+            (bar_mesh.as_deref(), bar_materials.as_deref_mut())
+        {
+            let hp_bar = spawn_world_bar(
+                &mut commands,
+                bar_mesh,
+                bar_materials,
+                WorldBar::new(Vec2::new(0.86, 0.11), health_bar_color(1.0)),
+                Vec3::ZERO,
+                PHASE,
+            );
+            commands
+                .entity(hp_bar)
+                .insert(KnightWorldBar::Health(fighter_entity));
+
+            let shield_bar = spawn_world_bar(
+                &mut commands,
+                bar_mesh,
+                bar_materials,
+                WorldBar::new(Vec2::new(0.76, 0.065), Color::srgb(0.30, 0.78, 1.0)),
+                Vec3::ZERO,
+                PHASE,
+            );
+            commands
+                .entity(shield_bar)
+                .insert(KnightWorldBar::Shield(fighter_entity));
+        }
     }
 }
 
@@ -904,6 +947,69 @@ fn sync_knight_bodies(
         }
         if let Ok(mut tf_part) = parts.get_mut(body.left_forearm) {
             place_limb(&mut tf_part, l_elbow, l_hand, Vec3::Y);
+        }
+    }
+}
+
+type KnightBarFighter<'w> = (
+    &'w Fighter,
+    &'w Health,
+    &'w Gear,
+    &'w Transform,
+    Has<InputMarker<MeleeInput>>,
+);
+
+fn sync_knight_bars(
+    watched: Res<Watched>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    fighters: Query<KnightBarFighter>,
+    mut bars: Query<
+        (
+            &KnightWorldBar,
+            &mut WorldBar,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        Without<Fighter>,
+    >,
+) {
+    let you = local_peer_id(&local_client);
+    let own_alive = you.is_some_and(|you| {
+        fighters
+            .iter()
+            .any(|(f, h, ..)| f.owner == you && h.is_alive())
+    });
+
+    for (&kind, mut bar, mut tf, mut vis) in &mut bars {
+        let target = match kind {
+            KnightWorldBar::Health(e) | KnightWorldBar::Shield(e) => e,
+        };
+        let Ok((fighter, health, gear, f_tf, own)) = fighters.get(target) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        if !health.is_alive() || watched.sees_through(fighter, own, own_alive) {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        match kind {
+            KnightWorldBar::Health(_) => {
+                let frac = health.remaining as f32 / health.max.max(1) as f32;
+                bar.set_fill(frac);
+                bar.fill_color = health_bar_color(frac);
+                tf.translation = f_tf.translation + Vec3::Y * (PLAYER_HEIGHT * 0.5 + 0.28);
+                vis.set_if_neq(Visibility::Inherited);
+            }
+            KnightWorldBar::Shield(_) => {
+                if gear.shield.is_some() && gear.shield_max_hp > 0 {
+                    let frac = gear.shield_hp as f32 / gear.shield_max_hp as f32;
+                    bar.set_fill(frac);
+                    tf.translation = f_tf.translation + Vec3::Y * (PLAYER_HEIGHT * 0.5 + 0.16);
+                    vis.set_if_neq(Visibility::Inherited);
+                } else {
+                    vis.set_if_neq(Visibility::Hidden);
+                }
+            }
         }
     }
 }

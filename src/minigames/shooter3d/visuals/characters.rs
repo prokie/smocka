@@ -31,6 +31,9 @@ use crate::minigames::shooter3d::pickups::HeldWeapon;
 use crate::minigames::shooter3d::shots::PaintBall;
 use crate::minigames::shooter3d::spectate::Watched;
 use crate::minigames::shootout::pickups::BuffKind;
+use crate::minigames::world_bar::{
+    WorldBar, WorldBarMaterial, WorldBarMesh, health_bar_color, spawn_world_bar,
+};
 use crate::players::{PLAYER_COLORS, local_peer_id};
 
 /// The dark line around characters, like the one around the avatars, and how wide it is (metres).
@@ -536,6 +539,7 @@ impl Plugin for CharactersPlugin {
                 attach_characters,
                 hide_characters,
                 light_outlines,
+                sync_shooter_bars,
                 (move_characters, flash_held_guns).chain().run_if(unfrozen),
             )
                 .chain()
@@ -548,14 +552,21 @@ impl Plugin for CharactersPlugin {
 type ReadyOpponents<'w, 's> =
     Query<'w, 's, (Entity, &'static Shooter), (With<Position>, With<Rotation>, Without<Character>)>;
 
+/// World-space enemy HP bar tracking a remote [`Shooter`].
+#[derive(Component)]
+struct ShooterHpBar(Entity);
+
 /// Give every remote [`Shooter`] a body once both `Position` and `Rotation` have arrived (avoiding a
 /// 1-frame flash at the origin on interpolated peers). The local player's own body is not drawn.
+#[allow(clippy::too_many_arguments)]
 fn attach_characters(
     mut commands: Commands,
     asset_server: Option<Res<AssetServer>>,
     look: Res<CharacterLook>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     shooters: ReadyOpponents,
+    bar_mesh: Option<Res<WorldBarMesh>>,
+    mut bar_materials: Option<ResMut<Assets<WorldBarMaterial>>>,
 ) {
     let gun_glb = asset_server
         .as_deref()
@@ -623,6 +634,55 @@ fn attach_characters(
             },
             Visibility::default(),
         ));
+        if let (Some(bar_mesh), Some(bar_materials)) =
+            (bar_mesh.as_deref(), bar_materials.as_deref_mut())
+        {
+            let hp_bar = spawn_world_bar(
+                &mut commands,
+                bar_mesh,
+                bar_materials,
+                WorldBar::new(Vec2::new(0.76, 0.10), health_bar_color(1.0)),
+                Vec3::ZERO,
+                PHASE,
+            );
+            commands.entity(hp_bar).insert(ShooterHpBar(entity));
+        }
+    }
+}
+
+fn sync_shooter_bars(
+    watched: Res<Watched>,
+    shooters: Query<(&Shooter, &Health, &Transform), With<Character>>,
+    mut bars: Query<
+        (
+            &ShooterHpBar,
+            &mut WorldBar,
+            &mut Transform,
+            &mut Visibility,
+        ),
+        Without<Character>,
+    >,
+) {
+    for (ShooterHpBar(target), mut bar, mut tf, mut vis) in &mut bars {
+        let Ok((shooter, health, s_tf)) = shooters.get(*target) else {
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        };
+        let seen = health.is_alive()
+            && !watched.sees_through(shooter, false)
+            && health.remaining < health.max;
+        if !seen {
+            if health.remaining >= health.max {
+                bar.reset_fill(1.0);
+            }
+            vis.set_if_neq(Visibility::Hidden);
+            continue;
+        }
+        let frac = health.remaining as f32 / health.max.max(1) as f32;
+        bar.set_fill(frac);
+        bar.fill_color = health_bar_color(frac);
+        tf.translation = s_tf.translation + Vec3::Y * (PLAYER_HEIGHT * 0.5 + 0.22);
+        vis.set_if_neq(Visibility::Inherited);
     }
 }
 
