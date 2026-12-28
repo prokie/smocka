@@ -23,6 +23,7 @@ use crate::minigames::melee::combat::{HitKind, MeleeCombatFeedback};
 use crate::minigames::melee::config::{BLADE_PARRY_WINDOW_SECS, PLAYER_HEIGHT, WALK_SPEED};
 use crate::minigames::melee::loadout::{ShieldKind, WeaponKind};
 use crate::minigames::melee::spectate::Watched;
+use crate::minigames::melee::wizard::WizardState;
 use crate::minigames::melee::{LookAngles, MeleeInput, PHASE};
 use crate::minigames::model::{Model, Rounded};
 use crate::minigames::outline::OcclusionSilhouette;
@@ -978,6 +979,7 @@ type KnightBarFighter<'w> = (
     &'w Fighter,
     &'w Health,
     &'w Gear,
+    &'w WizardState,
     &'w Transform,
     Has<InputMarker<MeleeInput>>,
 );
@@ -1002,16 +1004,21 @@ fn sync_knight_bars(
             .iter()
             .any(|(f, h, ..)| f.owner == you && h.is_alive())
     });
+    let own_wizard = you.is_some_and(|you| {
+        fighters
+            .iter()
+            .any(|(f, h, _, w, ..)| f.owner == you && !h.is_alive() && w.active)
+    });
 
     for (&kind, mut bar, mut tf, mut vis) in &mut bars {
         let target = match kind {
             KnightWorldBar::Health(e) | KnightWorldBar::Shield(e) => e,
         };
-        let Ok((fighter, health, gear, f_tf, own)) = fighters.get(target) else {
+        let Ok((fighter, health, gear, _, f_tf, own)) = fighters.get(target) else {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         };
-        if !health.is_alive() || watched.sees_through(fighter, own, own_alive) {
+        if !health.is_alive() || (!own_wizard && watched.sees_through(fighter, own, own_alive)) {
             vis.set_if_neq(Visibility::Hidden);
             continue;
         }
@@ -1037,35 +1044,64 @@ fn sync_knight_bars(
     }
 }
 
+type NameTagFighter<'w> = (
+    &'w Fighter,
+    &'w Health,
+    &'w WizardState,
+    &'w Transform,
+    Has<InputMarker<MeleeInput>>,
+);
+
 fn sync_name_tags(
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
-    fighters: Query<(&Fighter, &Health, &Transform, Has<InputMarker<MeleeInput>>)>,
+    fighters: Query<NameTagFighter>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    mut tags: Query<(&KnightNameTag, &mut Node, &mut Visibility)>,
+    mut tags: Query<(&KnightNameTag, &mut Text, &mut Node, &mut Visibility)>,
 ) {
     let you = local_peer_id(&local_client);
     let own_alive = you.is_some_and(|you| {
         fighters
             .iter()
-            .any(|(f, h, _, _)| f.owner == you && h.is_alive())
+            .any(|(f, h, ..)| f.owner == you && h.is_alive())
+    });
+    let own_wizard = you.is_some_and(|you| {
+        fighters
+            .iter()
+            .any(|(f, h, w, ..)| f.owner == you && !h.is_alive() && w.active)
     });
     let cam = cameras.iter().next();
 
-    for (tag, mut node, mut vis) in &mut tags {
+    for (tag, mut text, mut node, mut vis) in &mut tags {
         let Some((cam, cam_tf)) = cam else {
             *vis = Visibility::Hidden;
             continue;
         };
-        let Ok((fighter, health, f_tf, own)) = fighters.get(tag.0) else {
+        let Ok((fighter, health, wizard, f_tf, own)) = fighters.get(tag.0) else {
             *vis = Visibility::Hidden;
             continue;
         };
-        if !health.is_alive() || watched.sees_through(fighter, own, own_alive) {
+        let (anchor, label) = if health.is_alive() {
+            if !own_wizard && watched.sees_through(fighter, own, own_alive) {
+                *vis = Visibility::Hidden;
+                continue;
+            }
+            (
+                f_tf.translation + Vec3::Y * (PLAYER_HEIGHT * 0.5 + 0.45),
+                fighter.name.clone(),
+            )
+        } else if wizard.active && !own {
+            (
+                wizard.position + Vec3::Y * 1.75,
+                format!("Wizard {}", fighter.name),
+            )
+        } else {
             *vis = Visibility::Hidden;
             continue;
+        };
+        if text.0 != label {
+            text.0 = label;
         }
-        let anchor = f_tf.translation + Vec3::Y * (PLAYER_HEIGHT * 0.5 + 0.45);
         if let Ok(pos) = cam.world_to_viewport(cam_tf, anchor) {
             node.left = px(pos.x - 24.0);
             node.top = px(pos.y - 10.0);

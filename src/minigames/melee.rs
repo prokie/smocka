@@ -14,10 +14,12 @@ pub mod round;
 pub mod sounds;
 pub mod spectate;
 mod visuals;
+pub mod wizard;
 pub mod zone;
 
 pub use melee_input::{LookAngles, MeleeInput};
 pub use visuals::MeleeVisualsPlugin;
+pub(crate) use visuals::weapons as preview_weapons;
 
 use bevy::prelude::*;
 
@@ -150,6 +152,7 @@ impl Plugin for MeleePlugin {
             zone::ZonePlugin,
             round::RoundPlugin,
             spectate::SpectatePlugin,
+            wizard::WizardPlugin,
         ));
         app.configure_sets(
             FixedUpdate,

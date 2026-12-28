@@ -126,3 +126,71 @@ pub const ZONE_DAMAGE: u32 = 12;
 
 /// Y coordinate below which a fallen fighter is rescued back to a safe spawn.
 pub const FALL_RESCUE_Y: f32 = -5.0;
+
+/// Horizontal flying speed for eliminated players transformed into arena wizards.
+pub const WIZARD_FLY_SPEED: f32 = 12.0;
+/// Vertical ascend speed when a wizard holds Jump.
+pub const WIZARD_ASCEND_SPEED: f32 = 8.5;
+/// Lowest floating height for a wizard above the arena floor.
+pub const WIZARD_MIN_Y: f32 = 3.0;
+/// Highest floating height for a wizard above the arena floor.
+pub const WIZARD_MAX_Y: f32 = 13.5;
+/// Initial hover height when a knocked-out fighter ascends into wizard form.
+pub const WIZARD_START_Y: f32 = 6.5;
+/// Extra margin beyond arena walls a wizard may hover over.
+pub const WIZARD_BOUNDS_MARGIN: f32 = 2.0;
+/// Lowest vertical look pitch (radians) for a hovering wizard looking down at the battlefield.
+pub const WIZARD_MIN_PITCH: f32 = -78.0_f32.to_radians();
+/// Highest vertical look pitch (radians) for a hovering wizard.
+pub const WIZARD_MAX_PITCH: f32 = 30.0_f32.to_radians();
+/// Maximum raycast targeting distance for wizard spells (metres).
+pub const WIZARD_AIM_RANGE: f32 = 48.0;
+
+/// Cooldown for Arcane Meteor (seconds).
+pub const METEOR_COOLDOWN_SECS: f32 = 4.0;
+/// Telegraph delay before the sky meteor slams into the arena (seconds).
+pub const METEOR_IMPACT_DELAY_SECS: f32 = 0.55;
+/// Blast radius of Arcane Meteor (metres).
+pub const METEOR_RADIUS: f32 = 6.2;
+/// Peak horizontal launch speed applied to fighters at the meteor epicenter.
+pub const METEOR_KNOCKBACK_HORIZ: f32 = 18.0;
+/// Peak upward launch speed applied to fighters at the meteor epicenter.
+pub const METEOR_KNOCKBACK_UP: f32 = 10.5;
+/// Stagger/stun duration applied by Arcane Meteor (seconds).
+pub const METEOR_STUN_SECS: f32 = 1.15;
+
+/// Cooldown for Gravity Vortex (seconds).
+pub const VORTEX_COOLDOWN_SECS: f32 = 5.5;
+/// Active duration of a Gravity Vortex cyclone (seconds).
+pub const VORTEX_DURATION_SECS: f32 = 3.2;
+/// Pull radius of Gravity Vortex (metres).
+pub const VORTEX_RADIUS: f32 = 7.2;
+/// Inward pull speed applied to fighters inside the vortex.
+pub const VORTEX_PULL_SPEED: f32 = 7.5;
+/// Swirling tangential speed applied to fighters inside the vortex.
+pub const VORTEX_SWIRL_SPEED: f32 = 5.5;
+/// Movement speed percentage kept while inside the vortex (e.g. `48` = 48% speed).
+pub const VORTEX_SLOW_PCT: u8 = 48;
+/// Horizontal outward pop when the vortex collapses.
+pub const VORTEX_END_POP_HORIZ: f32 = 11.0;
+/// Upward pop when the vortex collapses.
+pub const VORTEX_END_POP_UP: f32 = 6.8;
+
+/// Cooldown for Frostquake (seconds).
+pub const FROSTQUAKE_COOLDOWN_SECS: f32 = 4.5;
+/// Brief lightning-strike delay before Frostquake erupts (seconds).
+pub const FROSTQUAKE_IMPACT_DELAY_SECS: f32 = 0.14;
+/// Outer freeze/slow radius of Frostquake (metres).
+pub const FROSTQUAKE_RADIUS: f32 = 6.6;
+/// Inner stun radius of Frostquake (metres).
+pub const FROSTQUAKE_STUN_RADIUS: f32 = 3.5;
+/// Slow duration applied by Frostquake (seconds).
+pub const FROSTQUAKE_SLOW_SECS: f32 = 3.0;
+/// Movement speed percentage kept while frosted (e.g. `38` = 38% speed).
+pub const FROSTQUAKE_SLOW_PCT: u8 = 38;
+/// Stagger/stun duration applied at Frostquake's epicenter (seconds).
+pub const FROSTQUAKE_STUN_SECS: f32 = 1.35;
+/// Outward knockback speed from Frostquake's seismic eruption.
+pub const FROSTQUAKE_KNOCKBACK_HORIZ: f32 = 11.0;
+/// Upward hop applied by Frostquake's seismic eruption.
+pub const FROSTQUAKE_KNOCKBACK_UP: f32 = 6.5;

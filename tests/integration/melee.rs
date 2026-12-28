@@ -18,6 +18,7 @@ use smocka::minigames::melee::loadout::{
 use smocka::minigames::melee::pickups::WeaponRack;
 use smocka::minigames::melee::round::MeleeRules;
 use smocka::minigames::melee::spectate::Watched;
+use smocka::minigames::melee::wizard::{SpellKind, WizardState};
 use smocka::minigames::melee::zone::FireRing;
 use smocka::minigames::melee::{HEALTH_SETTING, MODE_SETTING};
 use smocka::minigames::outcome::MinigameResult;
@@ -693,5 +694,146 @@ fn melee_rapid_block_tapping_cannot_spam_parry() {
     assert!(
         !host_staggered,
         "rapidly re-raising block during parry cooldown must block normally, not parry"
+    );
+}
+
+#[test]
+fn melee_eliminated_fighter_becomes_wizard_and_casts_non_damaging_spells() {
+    let (mut host, mut bo, mut cy, host_id, bo_id, cy_id) = melee_team_trio();
+
+    // Knock out Bo (one of two Blue teammates) so the match continues while Bo ascends to wizard.
+    {
+        let world = host.0.world_mut();
+        for (fighter, mut pos, mut health) in world
+            .query::<(&Fighter, &mut Position, &mut Health)>()
+            .iter_mut(world)
+        {
+            if fighter.owner == bo_id {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, 6.0));
+                health.remaining = 0;
+            } else if fighter.owner == cy_id {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, -4.0));
+            } else if fighter.owner == host_id {
+                pos.0 = body_center_from_feet(Vec3::new(11.0, 0.0, 11.0));
+            }
+        }
+    }
+
+    // Wait for Bo to ascend into active wizard form on both host and Bo's client.
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut().take(2).all(|app| {
+            app.0
+                .world_mut()
+                .query::<(&Fighter, &WizardState)>()
+                .iter(app.0.world())
+                .any(|(f, w)| f.owner == bo_id && w.active && w.position.y >= 3.0)
+        })
+    });
+
+    let start_wiz_pos = host
+        .0
+        .world_mut()
+        .query::<(&Fighter, &WizardState)>()
+        .iter(host.0.world())
+        .find(|(f, _)| f.owner == bo_id)
+        .unwrap()
+        .1
+        .position;
+
+    // Bo flies forward & upward toward Cy, then aims straight down at Cy and casts Frostquake (E).
+    let cy_pos = Vec3::new(0.0, 0.9, -4.0);
+    let to_cy = cy_pos - start_wiz_pos;
+    let aim_yaw = (-to_cy.x).atan2(-to_cy.z);
+    let aim_pitch = to_cy
+        .y
+        .atan2(Vec2::new(to_cy.x, to_cy.z).length().max(0.1));
+    bo.0.world_mut()
+        .resource_mut::<smocka::minigames::melee::LookAngles>()
+        .set(aim_yaw, aim_pitch);
+    hold(&mut bo, KeyCode::Space);
+    update_for(
+        &mut [&mut host, &mut bo, &mut cy],
+        Duration::from_millis(220),
+    );
+    release(&mut bo, KeyCode::Space);
+
+    let risen_pos = host
+        .0
+        .world_mut()
+        .query::<(&Fighter, &WizardState)>()
+        .iter(host.0.world())
+        .find(|(f, _)| f.owner == bo_id)
+        .unwrap()
+        .1
+        .position;
+    assert!(
+        risen_pos.y > start_wiz_pos.y + 0.5,
+        "expected wizard to ascend with Space ({risen_pos:?} vs {start_wiz_pos:?})"
+    );
+
+    // Re-aim straight at Cy from the new hover height and cast Frostquake (E).
+    let to_cy = cy_pos - risen_pos;
+    let aim_yaw = (-to_cy.x).atan2(-to_cy.z);
+    let aim_pitch = to_cy
+        .y
+        .atan2(Vec2::new(to_cy.x, to_cy.z).length().max(0.1));
+    {
+        let mut look = bo
+            .0
+            .world_mut()
+            .resource_mut::<smocka::minigames::melee::LookAngles>();
+        look.yaw = aim_yaw;
+        look.pitch = aim_pitch;
+        look.initialized = true;
+    }
+    let cy_hp_before = fighters(&mut host)
+        .into_iter()
+        .find(|(owner, ..)| *owner == cy_id)
+        .unwrap()
+        .2
+        .remaining;
+
+    hold(&mut bo, KeyCode::KeyE);
+    update_for(
+        &mut [&mut host, &mut bo, &mut cy],
+        Duration::from_millis(120),
+    );
+    release(&mut bo, KeyCode::KeyE);
+    update_for(
+        &mut [&mut host, &mut bo, &mut cy],
+        Duration::from_millis(320),
+    );
+
+    let tick = host.0.world().resource::<LocalTimeline>().tick();
+    let (cy_hp_after, cy_slowed, cy_staggered) = host
+        .0
+        .world_mut()
+        .query::<(&Fighter, &Health, &CombatState)>()
+        .iter(host.0.world())
+        .find(|(f, ..)| f.owner == cy_id)
+        .map(|(_, h, c)| (h.remaining, c.is_slowed(tick), c.is_staggered(tick)))
+        .unwrap();
+    let bo_wiz = host
+        .0
+        .world_mut()
+        .query::<(&Fighter, &WizardState)>()
+        .iter(host.0.world())
+        .find(|(f, _)| f.owner == bo_id)
+        .unwrap()
+        .1;
+
+    assert_eq!(bo_wiz.last_cast_spell, SpellKind::Frostquake);
+    assert!(
+        !bo_wiz.is_ready(SpellKind::Frostquake, tick),
+        "Frostquake should be on cooldown after casting"
+    );
+    assert_eq!(
+        cy_hp_after, cy_hp_before,
+        "wizard spells must never deal HP damage"
+    );
+    assert!(cy_slowed, "Frostquake should slow targeted living fighter");
+    assert!(
+        cy_staggered,
+        "Frostquake epicenter should stun/stagger targeted living fighter"
     );
 }

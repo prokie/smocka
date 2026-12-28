@@ -28,6 +28,7 @@ use crate::minigames::melee::config::{
 use crate::minigames::melee::loadout::{Loadout, PickMeleeLoadout};
 use crate::minigames::melee::melee_input::MeleeInput;
 use crate::minigames::melee::pickups::WeaponRack;
+use crate::minigames::melee::wizard::{SpellKind, WizardState};
 use crate::minigames::melee::zone::FireRing;
 use crate::session::SessionPhase;
 
@@ -78,6 +79,8 @@ struct Mind {
     guard: Option<Range<f32>>,
     /// How long until it strikes again, in seconds.
     hesitates: f32,
+    /// Delay before a dead bot casts its next wizard spell, in seconds.
+    wizard_wait: f32,
     /// Whether it's stepping back to get its breath back.
     winded: bool,
     /// Which way it circles its rival (1 is right), and for how much longer, in seconds.
@@ -104,6 +107,7 @@ type Me<'w> = (
     &'w CombatState,
     &'w Gear,
     &'w Health,
+    &'w WizardState,
     &'w mut ActionState<MeleeInput>,
 );
 
@@ -121,7 +125,7 @@ fn fight(
     let Some(arena) = arena else {
         return;
     };
-    let (fighter, position, state, combat, gear, health, mut input) = me.into_inner();
+    let (fighter, position, state, combat, gear, health, wizard, mut input) = me.into_inner();
     let (dt, tick) = (time.delta_secs(), timeline.tick());
     let Mind {
         walker,
@@ -131,16 +135,19 @@ fn fight(
         swings,
         guard,
         hesitates,
+        wizard_wait,
         winded,
         circles,
     } = &mut *mind;
     let terrain = terrain(**arena);
     // A new round starts a new body, which may count its lives from the same number again.
     if life.replace(state.life) != Some(state.life) || !health.is_alive() {
-        *look = Look {
-            yaw: state.yaw,
-            pitch: state.pitch,
-        };
+        if health.is_alive() {
+            *look = Look {
+                yaw: state.yaw,
+                pitch: state.pitch,
+            };
+        }
         *walker = Walker::default();
         *guard = None;
         *winded = false;
@@ -153,6 +160,59 @@ fn fight(
     };
     input.0 = still(*look);
     if !health.is_alive() {
+        if !wizard.active {
+            return;
+        }
+        // Eliminated bot hovers above the arena and casts chaotic spells at living fighters!
+        let target_pos = rivals
+            .iter()
+            .filter(|(_, _, _, _, h)| h.is_alive())
+            .min_by_key(|(_, _, at, ..)| FloatOrd(at.distance(wizard.position)))
+            .map(|(_, _, at, ..)| at.0);
+        let Some(target_pos) = target_pos else {
+            return;
+        };
+        let to_target = target_pos - wizard.position;
+        let horiz = Vec2::new(to_target.x, to_target.z).length().max(0.1);
+        let desired_yaw = (-to_target.x).atan2(-to_target.z);
+        let desired_pitch = to_target.y.atan2(horiz);
+        look.turn_towards(
+            Look {
+                yaw: desired_yaw,
+                pitch: desired_pitch,
+            },
+            TURN_SPEED * 0.7,
+            dt,
+        );
+        *wizard_wait -= dt;
+        let mut strike = false;
+        let mut block = false;
+        let mut interact = false;
+        if *wizard_wait <= 0.0 && !before.strike && !before.block && !before.interact {
+            let mut rng = rand::rng();
+            let ready: Vec<SpellKind> = SpellKind::ALL
+                .into_iter()
+                .filter(|&s| wizard.is_ready(s, tick))
+                .collect();
+            if let Some(&spell) = ready.choose(&mut rng) {
+                match spell {
+                    SpellKind::Meteor => strike = true,
+                    SpellKind::Vortex => block = true,
+                    SpellKind::Frostquake => interact = true,
+                }
+                *wizard_wait = rng.random_range(1.6..3.4);
+            }
+        }
+        input.0 = MeleeInput {
+            move_x: crate::controls::AnalogAxis::from_f32(circles.0 * 0.45),
+            move_z: crate::controls::AnalogAxis::from_f32(if horiz > 11.0 { 0.5 } else { 0.0 }),
+            yaw: look.yaw,
+            pitch: crate::minigames::melee::body::clamp_wizard_pitch(look.pitch),
+            jump: wizard.position.y < 6.0,
+            strike,
+            block,
+            interact,
+        };
         return;
     }
 

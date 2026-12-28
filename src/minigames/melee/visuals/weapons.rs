@@ -30,13 +30,13 @@ use crate::minigames::melee::loadout::{ShieldKind, WeaponKind};
 use crate::minigames::model::{Model, Rounded};
 
 /// Optional `.glb` override for third-person knight bodies.
-pub(super) const KNIGHT_GLB_PATH: &str = "minigames/melee/knight.glb";
+pub(crate) const KNIGHT_GLB_PATH: &str = "minigames/melee/knight.glb";
 
 /// Optional `.glb` override for third-person knight legs (hip pivot at origin).
-pub(super) const KNIGHT_LEG_GLB_PATH: &str = "minigames/melee/knight_leg.glb";
+pub(crate) const KNIGHT_LEG_GLB_PATH: &str = "minigames/melee/knight_leg.glb";
 
 /// Optional `.glb` override path under `assets/` for `weapon`.
-pub(super) const fn weapon_glb_path(weapon: WeaponKind) -> &'static str {
+pub(crate) const fn weapon_glb_path(weapon: WeaponKind) -> &'static str {
     match weapon {
         WeaponKind::Longsword => "minigames/melee/longsword.glb",
         WeaponKind::BattleAxe => "minigames/melee/battle_axe.glb",
@@ -48,7 +48,7 @@ pub(super) const fn weapon_glb_path(weapon: WeaponKind) -> &'static str {
 }
 
 /// Optional `.glb` override path under `assets/` for `shield`.
-pub(super) const fn shield_glb_path(shield: ShieldKind) -> &'static str {
+pub(crate) const fn shield_glb_path(shield: ShieldKind) -> &'static str {
     match shield {
         ShieldKind::Buckler => "minigames/melee/buckler.glb",
         ShieldKind::Heater => "minigames/melee/heater_shield.glb",
@@ -63,7 +63,7 @@ const WOOD: Color = Color::srgb(0.42, 0.26, 0.14);
 const LEATHER: Color = Color::srgb(0.28, 0.17, 0.10);
 
 /// Build a procedural model for `weapon`, handle centred near origin and pointing toward `+Y`.
-pub(super) fn weapon_model(weapon: WeaponKind) -> Model {
+pub(crate) fn weapon_model(weapon: WeaponKind) -> Model {
     let mut m = Model::default();
     let boxy = |x: f32, y: f32, z: f32| Rounded::new(Vec3::new(x, y, z), 0.25, 0.25);
 
@@ -213,7 +213,7 @@ pub(super) fn weapon_model(weapon: WeaponKind) -> Model {
 }
 
 /// Build a procedural model for `shield` tinted with `color`, facing `-Z`.
-pub(super) fn shield_model(shield: ShieldKind, color: Color) -> Model {
+pub(crate) fn shield_model(shield: ShieldKind, color: Color) -> Model {
     let mut m = Model::default();
     let boxy = |x: f32, y: f32, z: f32| Rounded::new(Vec3::new(x, y, z), 0.35, 0.35);
 

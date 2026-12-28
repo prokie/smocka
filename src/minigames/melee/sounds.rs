@@ -6,7 +6,10 @@ use bevy::prelude::*;
 use super::body::Fighter;
 use super::combat::{HitKind, MeleeCombatFeedback, SwingStarted};
 use super::pickups::LocalPickupTaken;
-use crate::sound::{play_sound, play_spatial_sound, play_varied_spatial_sound};
+use super::wizard::{LocalWizardSpell, SpellKind, SpellPhase};
+use crate::sound::{
+    play_sound, play_spatial_sound, play_varied_spatial_sound, spatial_sound_effect_at_speed,
+};
 
 #[derive(Resource)]
 struct MeleeSounds {
@@ -28,6 +31,7 @@ impl Plugin for MeleeSoundsPlugin {
         app.add_observer(on_swing);
         app.add_observer(on_combat_feedback);
         app.add_observer(on_pickup);
+        app.add_observer(on_wizard_spell);
     }
 }
 
@@ -97,5 +101,84 @@ fn on_pickup(
             0.45,
             trigger.event().0.position,
         );
+    }
+}
+
+fn on_wizard_spell(
+    trigger: On<LocalWizardSpell>,
+    sounds: Option<Res<MeleeSounds>>,
+    mut commands: Commands,
+) {
+    let Some(sounds) = sounds else {
+        return;
+    };
+    let event = trigger.event().0;
+    match (event.kind, event.phase) {
+        (SpellKind::Meteor, SpellPhase::Cast) => {
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.swing,
+                0.70,
+                0.42,
+                event.target,
+            ));
+        }
+        (SpellKind::Meteor, SpellPhase::Impact) => {
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.knockout,
+                0.95,
+                0.55,
+                event.target,
+            ));
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.shield_break,
+                0.80,
+                0.62,
+                event.target,
+            ));
+        }
+        (SpellKind::Vortex, SpellPhase::Cast) => {
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.pickup,
+                0.75,
+                0.55,
+                event.target,
+            ));
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.parry,
+                0.60,
+                0.48,
+                event.target,
+            ));
+        }
+        (SpellKind::Vortex, SpellPhase::Impact) => {
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.shield_break,
+                0.80,
+                0.72,
+                event.target,
+            ));
+        }
+        (SpellKind::Frostquake, SpellPhase::Cast) => {
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.parry,
+                0.75,
+                1.35,
+                event.target,
+            ));
+        }
+        (SpellKind::Frostquake, SpellPhase::Impact) => {
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.shield_break,
+                0.85,
+                0.90,
+                event.target,
+            ));
+            commands.spawn(spatial_sound_effect_at_speed(
+                &sounds.knockout,
+                0.75,
+                0.72,
+                event.target,
+            ));
+        }
     }
 }

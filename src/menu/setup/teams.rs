@@ -11,6 +11,7 @@ use bevy::ui_widgets::Button;
 use lightyear::prelude::*;
 
 use super::SETUP_THUMBNAIL_WIDTH;
+use super::melee_preview::spawn_melee_preview_panel;
 use super::paddles::SHAPE_CARD_WIDTH;
 use crate::menu::MenuButton;
 use crate::menu::lobby::Thumbnail;
@@ -45,6 +46,15 @@ pub(super) struct TeamPickCard(pub TeamPick);
 /// A clickable card picking a [`Loadout`] on Medieval Melee's setup screen.
 #[derive(Component, Debug, Clone, Copy)]
 pub(super) struct MeleeLoadoutCard(pub Loadout);
+
+/// Active pill badge inside a [`MeleeLoadoutCard`], shown only on the currently picked loadout.
+#[derive(Component, Debug, Clone, Copy)]
+pub(super) struct MeleeLoadoutBadge(pub Loadout);
+
+const LOADOUT_SELECTED_BORDER: Color = Color::srgb(1.0, 0.84, 0.36);
+const LOADOUT_IDLE_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
+const LOADOUT_BADGE_BG: Color = Color::srgb(0.88, 0.68, 0.22);
+const LOADOUT_BADGE_TEXT: Color = Color::srgb(0.08, 0.07, 0.06);
 
 /// Wrapper holding Medieval Melee's team picker (shown when `Mode == Teams`).
 #[derive(Component, Debug)]
@@ -151,12 +161,13 @@ pub(super) fn spawn_team_picker(
         .add_children(&[thumb_slot, team_picker]);
 }
 
-/// Spawn Medieval Melee's starting loadout cards and team picker into the setup screen's right
-/// column.
+/// Spawn Medieval Melee's live 3D loadout showcase, starting loadout cards, and team picker into
+/// the setup screen's right column.
 pub(super) fn spawn_melee_pickers(right: Entity, commands: &mut Commands) {
+    spawn_melee_preview_panel(right, commands);
     commands
         .entity(right)
-        .with_child(label("Your loadout", 20.0, HINT_COLOR));
+        .with_child(label("Choose loadout", 18.0, HINT_COLOR));
     let grid = commands
         .spawn(Node {
             display: Display::Grid,
@@ -176,7 +187,7 @@ pub(super) fn spawn_melee_pickers(right: Entity, commands: &mut Commands) {
                 TabIndex(0),
                 Node {
                     width: px(SHAPE_CARD_WIDTH),
-                    height: px(76),
+                    height: px(68),
                     padding: UiRect::horizontal(px(14)),
                     flex_direction: FlexDirection::Column,
                     justify_content: JustifyContent::Center,
@@ -186,9 +197,31 @@ pub(super) fn spawn_melee_pickers(right: Entity, commands: &mut Commands) {
                     ..default()
                 },
                 BackgroundColor(BUTTON_COLOR),
-                BorderColor::all(Color::NONE),
+                BorderColor::all(LOADOUT_IDLE_BORDER),
                 children![
-                    label(loadout.name(), 20.0, Color::WHITE),
+                    (
+                        Node {
+                            width: percent(100),
+                            justify_content: JustifyContent::SpaceBetween,
+                            align_items: AlignItems::Center,
+                            column_gap: px(6),
+                            ..default()
+                        },
+                        children![
+                            label(loadout.name(), 20.0, Color::WHITE),
+                            (
+                                MeleeLoadoutBadge(loadout),
+                                Visibility::Hidden,
+                                Node {
+                                    padding: UiRect::axes(px(6), px(2)),
+                                    border_radius: BorderRadius::all(px(4)),
+                                    ..default()
+                                },
+                                BackgroundColor(LOADOUT_BADGE_BG),
+                                children![label("ACTIVE", 10.0, LOADOUT_BADGE_TEXT)],
+                            ),
+                        ],
+                    ),
                     label(loadout.summary(), 13.0, HINT_COLOR),
                 ],
             ))
@@ -204,24 +237,111 @@ pub(super) fn spawn_melee_pickers(right: Entity, commands: &mut Commands) {
                 display: Display::None,
                 flex_direction: FlexDirection::Column,
                 align_items: AlignItems::FlexStart,
-                row_gap: px(10),
-                margin: UiRect::top(px(8)),
-                width: px(SETUP_THUMBNAIL_WIDTH),
+                row_gap: px(8),
+                margin: UiRect::top(px(4)),
+                width: px(SHAPE_CARD_WIDTH * 2.0 + 12.0),
                 ..default()
             },
-            children![label("Your team", 20.0, HINT_COLOR)],
+            children![label("Your team", 18.0, HINT_COLOR)],
         ))
         .id();
+    let team_row = commands
+        .spawn(Node {
+            display: Display::Flex,
+            column_gap: px(10),
+            width: percent(100),
+            ..default()
+        })
+        .id();
     for pick in TeamPick::ALL {
-        let card = spawn_team_card_with(
+        let card = spawn_compact_team_card(
             MeleeTeamPickCard(pick),
             MenuButton::PickMeleeTeam(pick),
             pick,
             commands,
         );
-        commands.entity(team_picker).add_child(card);
+        commands.entity(team_row).add_child(card);
     }
+    commands.entity(team_picker).add_child(team_row);
     commands.entity(right).add_child(team_picker);
+}
+
+fn spawn_compact_team_card(
+    marker: impl Bundle,
+    button: MenuButton,
+    pick: TeamPick,
+    commands: &mut Commands,
+) -> Entity {
+    let card = commands
+        .spawn((
+            marker,
+            button,
+            Button,
+            Hovered::default(),
+            InteractionDisabled,
+            Node {
+                flex_grow: 1.0,
+                height: px(46),
+                column_gap: px(10),
+                padding: UiRect::horizontal(px(12)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border: px(2).all(),
+                border_radius: BorderRadius::all(px(8)),
+                ..default()
+            },
+            BackgroundColor(BUTTON_COLOR),
+            BorderColor::all(Color::NONE),
+        ))
+        .id();
+    match pick.team() {
+        Some(team) => {
+            commands.entity(card).with_child((
+                Node {
+                    width: px(18),
+                    height: px(18),
+                    border_radius: BorderRadius::all(px(4)),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                BackgroundColor(team.color()),
+            ));
+        }
+        None => {
+            commands.entity(card).with_child((
+                Node {
+                    width: px(18),
+                    height: px(18),
+                    border_radius: BorderRadius::all(px(4)),
+                    overflow: Overflow::clip(),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+                children![
+                    (
+                        Node {
+                            width: px(9),
+                            height: px(18),
+                            ..default()
+                        },
+                        BackgroundColor(Team::Blue.color()),
+                    ),
+                    (
+                        Node {
+                            width: px(9),
+                            height: px(18),
+                            ..default()
+                        },
+                        BackgroundColor(Team::Red.color()),
+                    ),
+                ],
+            ));
+        }
+    }
+    commands
+        .entity(card)
+        .with_child(label(pick.name(), 17.0, Color::WHITE));
+    card
 }
 
 fn spawn_team_card_with(
@@ -426,6 +546,7 @@ pub(super) fn update_team_cards(
 
 /// Highlight the local player's picked Medieval Melee loadout and toggle its team picker when
 /// `Mode == Teams`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_melee_setup_cards(
     settings: Option<Single<&PublishedSettings>>,
     players: Query<(
@@ -436,6 +557,7 @@ pub(super) fn update_melee_setup_cards(
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut pickers: Query<&mut Node, With<MeleeTeamPicker>>,
     mut loadout_cards: Query<(&MeleeLoadoutCard, &mut BorderColor), Without<MeleeTeamPickCard>>,
+    mut loadout_badges: Query<(&MeleeLoadoutBadge, &mut Visibility)>,
     mut team_cards: Query<TeamCardRow<MeleeTeamPickCard>, Without<MeleeLoadoutCard>>,
     mut card_focus: TeamCardFocus,
 ) {
@@ -458,11 +580,21 @@ pub(super) fn update_melee_setup_cards(
 
     for (MeleeLoadoutCard(choice), mut border) in &mut loadout_cards {
         let outline = if *choice == picked_loadout {
-            Color::WHITE
+            LOADOUT_SELECTED_BORDER
         } else {
-            Color::NONE
+            LOADOUT_IDLE_BORDER
         };
         border.set_if_neq(BorderColor::all(outline));
+    }
+    for (MeleeLoadoutBadge(choice), mut vis) in &mut loadout_badges {
+        let target = if *choice == picked_loadout {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != target {
+            *vis = target;
+        }
     }
     for (entity, MeleeTeamPickCard(choice), mut border, has_tab, disabled) in &mut team_cards {
         set_card_enabled(

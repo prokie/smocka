@@ -51,7 +51,7 @@ pub fn wish_velocity(input: MeleeInput, yaw: f32, speed_scale: f32) -> Vec3 {
 }
 
 fn speed_multiplier(gear: Gear, combat: CombatState, tick: Tick, dt: f32) -> f32 {
-    let mut mult = gear.speed_mult;
+    let mut mult = gear.speed_mult * combat.slow_multiplier(tick);
     if combat.is_staggered(tick) {
         mult *= STAGGER_MOVE_SHARE;
     } else if combat.blocking {
@@ -87,19 +87,30 @@ fn step_fighter(
     let arena_filter = SpatialQueryFilter::from_mask(MeleeLayer::Arena);
     let config = MoveAndSlideConfig::default();
 
-    let knockback = state.knockback * (-KNOCKBACK_DECAY * dt).exp();
+    let launched_up = state.knockback.y > 0.5;
+    let jumping = !launched_up && state.grounded && input.jump && can_jump;
+    let will_be_airborne = launched_up || jumping || !state.grounded;
+
+    // Horizontal knockback decays slower while airborne so wizard blasts send fighters soaring.
+    let kb_decay = if will_be_airborne {
+        KNOCKBACK_DECAY * 0.35
+    } else {
+        KNOCKBACK_DECAY
+    };
+    let knockback = state.knockback.with_y(0.0) * (-kb_decay * dt).exp();
     let horiz = wish_velocity(input, yaw, speed_scale) + lunge + state.knockback.with_y(0.0);
-    let jumping = state.grounded && input.jump && can_jump;
 
     let mut pos = position;
-    let mut vertical_speed = if jumping {
+    let mut vertical_speed = if launched_up {
+        velocity.y.max(state.knockback.y)
+    } else if jumping {
         JUMP_SPEED
     } else if state.grounded {
         0.0
     } else {
         velocity.y
     };
-    let mut grounded = state.grounded && !jumping;
+    let mut grounded = state.grounded && !jumping && !launched_up;
 
     if grounded {
         let mut climbed_slope = false;

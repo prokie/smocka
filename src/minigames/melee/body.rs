@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use super::arena::{ArenaId, MeleeLayer};
 use super::config::{
     DEFAULT_PITCH, EYE_HEIGHT, FALL_RESCUE_Y, MAX_PITCH, MIN_PITCH, PLAYER_CAPSULE_LENGTH,
-    PLAYER_HEIGHT, PLAYER_RADIUS, STAMINA_MAX, health_from_setting,
+    PLAYER_HEIGHT, PLAYER_RADIUS, STAMINA_MAX, WIZARD_MAX_PITCH, WIZARD_MIN_PITCH,
+    health_from_setting,
 };
 use super::loadout::{
     Loadout, MeleeMode, PlayerMeleeLoadout, PlayerMeleeTeam, ShieldKind, Team, TeamPick,
@@ -152,6 +153,10 @@ pub struct CombatState {
     /// Earliest tick at which raising block grants a fresh parry window (anti parry-spam).
     pub parry_cooldown_until: Option<Tick>,
     pub stagger_until: Option<Tick>,
+    /// Earliest tick at which a wizard spell slow expires.
+    pub slow_until: Option<Tick>,
+    /// Movement speed percentage (`1..=100`) while slowed by a wizard spell.
+    pub slow_pct: u8,
     /// Remaining stamina in tenths of a point (`0..=STAMINA_MAX`, where `1000 == 100.0`).
     pub stamina: u16,
     /// Earliest tick at which stamina regeneration may resume after spending stamina.
@@ -172,6 +177,8 @@ impl Default for CombatState {
             block_start: None,
             parry_cooldown_until: None,
             stagger_until: None,
+            slow_until: None,
+            slow_pct: 100,
             stamina: STAMINA_MAX,
             stamina_regen_at: None,
             prev_strike: false,
@@ -184,6 +191,43 @@ impl CombatState {
     /// Whether this fighter is currently staggered on `tick`.
     pub fn is_staggered(self, tick: Tick) -> bool {
         self.stagger_until.is_some_and(|until| tick < until)
+    }
+
+    /// Whether this fighter is currently slowed by a wizard spell on `tick`.
+    pub fn is_slowed(self, tick: Tick) -> bool {
+        self.slow_until.is_some_and(|until| tick < until) && self.slow_pct < 100
+    }
+
+    /// Movement speed multiplier from active wizard slows (`0.15..=1.0`).
+    pub fn slow_multiplier(self, tick: Tick) -> f32 {
+        if self.is_slowed(tick) {
+            (self.slow_pct as f32 / 100.0).clamp(0.15, 1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Apply or extend a wizard stagger/stun until `until`.
+    pub fn apply_stagger(&mut self, until: Tick) {
+        self.stagger_until = Some(match self.stagger_until {
+            Some(existing) if existing > until => existing,
+            _ => until,
+        });
+    }
+
+    /// Apply or refresh a wizard movement slow (`pct` in `15..=100`) until `until`.
+    pub fn apply_slow(&mut self, tick: Tick, until: Tick, pct: u8) {
+        let pct = pct.clamp(15, 100);
+        if self.is_slowed(tick) {
+            self.slow_pct = self.slow_pct.min(pct);
+            self.slow_until = Some(match self.slow_until {
+                Some(existing) if existing > until => existing,
+                _ => until,
+            });
+        } else {
+            self.slow_pct = pct;
+            self.slow_until = Some(until);
+        }
     }
 
     /// Swing phase at `elapsed_secs` after `swing_start`, or `None` once the swing finishes.
@@ -294,6 +338,11 @@ pub fn normalize_angle(angle: f32) -> f32 {
 /// Clamp vertical look pitch into `[MIN_PITCH, MAX_PITCH]`.
 pub fn clamp_pitch(pitch: f32) -> f32 {
     pitch.clamp(MIN_PITCH, MAX_PITCH)
+}
+
+/// Clamp vertical look pitch for a floating wizard into `[WIZARD_MIN_PITCH, WIZARD_MAX_PITCH]`.
+pub fn clamp_wizard_pitch(pitch: f32) -> f32 {
+    pitch.clamp(WIZARD_MIN_PITCH, WIZARD_MAX_PITCH)
 }
 
 /// Shortest-arc angular lerp between two yaw angles.
@@ -539,6 +588,7 @@ fn spawn_fighters(
                 Gear::from_loadout(loadout),
                 state,
                 CombatState::default(),
+                super::wizard::WizardState::default(),
                 ResolvedSwing::default(),
                 PrevInteract::default(),
             ),

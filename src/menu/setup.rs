@@ -6,6 +6,7 @@
 //! their [`PaddleShape`] and [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin), and for
 //! Shootout or 3D Shooter in team mode every player picks their [`TeamPick`].
 
+mod melee_preview;
 mod paddles;
 mod teams;
 
@@ -15,6 +16,9 @@ use bevy::ui::InteractionDisabled;
 use lightyear::prelude::*;
 
 pub use paddles::has_paddle_pick;
+use melee_preview::{
+    propagate_preview_layer_on_ready, spawn_melee_preview_stage, update_melee_preview,
+};
 use paddles::{paddle_shape_slot_width, spawn_paddle_picker, update_paddle_cards};
 pub use teams::{has_melee_loadout_pick, has_team_pick};
 use teams::{
@@ -23,10 +27,11 @@ use teams::{
 };
 #[cfg(test)]
 use {
+    melee_preview::{MeleePreviewGear, MeleePreviewTitle},
     paddles::PaddleShapeCard,
     teams::{
-        MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, TeamPickCard, TeamPicker,
-        TeamThumbnailSlot,
+        MeleeLoadoutBadge, MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, TeamPickCard,
+        TeamPicker, TeamThumbnailSlot,
     },
 };
 
@@ -57,6 +62,11 @@ impl Plugin for SetupMenuPlugin {
             app.add_systems(OnEnter(SessionPhase::Setup(game)), spawn_setup_screen);
         }
         app.add_systems(
+            OnEnter(SessionPhase::Setup(Minigame::Melee)),
+            spawn_melee_preview_stage.after(spawn_setup_screen),
+        );
+        app.add_observer(propagate_preview_layer_on_ready);
+        app.add_systems(
             Update,
             (
                 update_setup_settings,
@@ -64,6 +74,7 @@ impl Plugin for SetupMenuPlugin {
                 update_paddle_cards,
                 update_team_cards,
                 update_melee_setup_cards,
+                update_melee_preview,
                 update_setup_hint,
                 super::lobby::update_thumbnails,
             )
@@ -510,15 +521,17 @@ pub(super) fn update_setup_hint(
 
 #[cfg(test)]
 mod tests {
+    use bevy::input_focus::InputFocus;
     use bevy::prelude::*;
     use bevy::ui::UiGlobalTransform;
-    use lightyear::prelude::PeerId;
+    use lightyear::prelude::{Client, Connected, LocalId, PeerId, RemoteId};
 
     use super::{
-        MeleeLoadoutCard, MeleeTeamPickCard, MeleeTeamPicker, PaddleShapeCard, TeamPickCard,
-        TeamPicker, TeamThumbnailSlot, has_paddle_pick, has_team_pick, setup_hint,
-        setup_player_row, spawn_setup_screen_for, update_melee_setup_cards, update_setup_players,
-        update_setup_settings, update_team_cards,
+        MeleeLoadoutBadge, MeleeLoadoutCard, MeleePreviewGear, MeleePreviewTitle,
+        MeleeTeamPickCard, MeleeTeamPicker, PaddleShapeCard, TeamPickCard, TeamPicker,
+        TeamThumbnailSlot, has_paddle_pick, has_team_pick, setup_hint, setup_player_row,
+        spawn_setup_screen_for, update_melee_preview, update_melee_setup_cards,
+        update_setup_players, update_setup_settings, update_team_cards,
     };
     use crate::menu::MenuButton;
     use crate::menu::lobby::Thumbnail;
@@ -1041,6 +1054,82 @@ mod tests {
                 "re-hidden card {entity:?} must regain InteractionDisabled"
             );
         }
+    }
+
+    #[test]
+    fn melee_setup_preview_and_active_badge_follow_selected_loadout() {
+        let mut app = text_layout_app(1280, 720);
+        app.init_resource::<InputFocus>();
+        app.insert_resource(State::new(SessionPhase::Setup(Minigame::Melee)));
+        app.add_systems(Update, (update_melee_setup_cards, update_melee_preview));
+
+        let local_id = PeerId::Local(1);
+        app.world_mut()
+            .spawn((LocalId(local_id), RemoteId(PeerId::Server), Client, Connected));
+        let player = app
+            .world_mut()
+            .spawn((
+                Player {
+                    id: local_id,
+                    number: 1,
+                    name: "Ada".into(),
+                    color: 0,
+                },
+                PlayerMeleeLoadout(Loadout::Knight),
+            ))
+            .id();
+        spawn_setup_screen_for(
+            Minigame::Melee,
+            true,
+            &|_| Handle::default(),
+            &mut app.world_mut().commands(),
+        );
+        app.update();
+
+        let check = |app: &mut App, expected: Loadout, expected_gear: &str| {
+            let title = app
+                .world_mut()
+                .query_filtered::<&Text, With<MeleePreviewTitle>>()
+                .single(app.world())
+                .unwrap()
+                .0
+                .clone();
+            let gear = app
+                .world_mut()
+                .query_filtered::<&Text, With<MeleePreviewGear>>()
+                .single(app.world())
+                .unwrap()
+                .0
+                .clone();
+            assert_eq!(title, expected.name());
+            assert_eq!(gear, expected_gear);
+            for (MeleeLoadoutBadge(choice), vis) in app
+                .world_mut()
+                .query::<(&MeleeLoadoutBadge, &Visibility)>()
+                .iter(app.world())
+            {
+                let should_show = *choice == expected;
+                assert_eq!(
+                    *vis == Visibility::Visible,
+                    should_show,
+                    "badge visibility mismatch for {choice:?} while {expected:?} is selected"
+                );
+            }
+        };
+
+        check(&mut app, Loadout::Knight, "Longsword  ·  Heater Shield");
+
+        app.world_mut()
+            .entity_mut(player)
+            .insert(PlayerMeleeLoadout(Loadout::Lancer));
+        app.update();
+        check(&mut app, Loadout::Lancer, "Spear  ·  Buckler");
+
+        app.world_mut()
+            .entity_mut(player)
+            .insert(PlayerMeleeLoadout(Loadout::Berserker));
+        app.update();
+        check(&mut app, Loadout::Berserker, "Battle Axe  ·  Two-handed");
     }
 
     #[test]

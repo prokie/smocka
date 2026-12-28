@@ -14,7 +14,9 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
-use super::body::{Fighter, FighterState, clamp_pitch, look_rotation, normalize_angle};
+use super::body::{
+    Fighter, FighterState, Health, clamp_pitch, clamp_wizard_pitch, look_rotation, normalize_angle,
+};
 use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
 use crate::controls::{AimSettings, AnalogAxis, actions, fired, strength};
 use crate::menu::MenuOverlay;
@@ -47,6 +49,13 @@ impl MeleeInput {
     pub fn pitch_angle(self) -> Option<f32> {
         self.pitch.is_finite().then(|| clamp_pitch(self.pitch))
     }
+
+    /// Validated vertical pitch angle for a floating wizard (`[WIZARD_MIN_PITCH, WIZARD_MAX_PITCH]`).
+    pub fn wizard_pitch_angle(self) -> Option<f32> {
+        self.pitch
+            .is_finite()
+            .then(|| clamp_wizard_pitch(self.pitch))
+    }
 }
 
 /// Local only: instant camera look angles unaffected by Lightyear rollbacks.
@@ -64,22 +73,32 @@ impl LookAngles {
         self.initialized = true;
     }
 
-    pub fn apply_mouse_delta(&mut self, delta: Vec2, aim: AimSettings) {
+    pub fn apply_mouse_delta(&mut self, delta: Vec2, aim: AimSettings, wizard: bool) {
         let scale = MOUSE_SENSITIVITY * aim.mouse_scale();
         let y_sign = if aim.invert_y { 1.0 } else { -1.0 };
         self.yaw = normalize_angle(self.yaw - delta.x * scale);
-        self.pitch = clamp_pitch(self.pitch + y_sign * delta.y * scale);
+        let next_pitch = self.pitch + y_sign * delta.y * scale;
+        self.pitch = if wizard {
+            clamp_wizard_pitch(next_pitch)
+        } else {
+            clamp_pitch(next_pitch)
+        };
         self.initialized = true;
     }
 
-    pub fn apply_stick(&mut self, stick: Vec2, dt: f32, aim: AimSettings) {
+    pub fn apply_stick(&mut self, stick: Vec2, dt: f32, aim: AimSettings, wizard: bool) {
         if stick.length() < STICK_LOOK_DEADZONE {
             return;
         }
         let speed = STICK_LOOK_SPEED * aim.gamepad_scale();
         let y_sign = if aim.invert_y { -1.0 } else { 1.0 };
         self.yaw = normalize_angle(self.yaw - stick.x * speed * dt);
-        self.pitch = clamp_pitch(self.pitch + y_sign * stick.y * speed * dt);
+        let next_pitch = self.pitch + y_sign * stick.y * speed * dt;
+        self.pitch = if wizard {
+            clamp_wizard_pitch(next_pitch)
+        } else {
+            clamp_pitch(next_pitch)
+        };
         self.initialized = true;
     }
 
@@ -132,6 +151,7 @@ fn seed_look_angles(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_look_angles(
     time: Res<Time>,
     aim: Option<Res<AimSettings>>,
@@ -139,25 +159,27 @@ fn update_look_angles(
     gamepads: Query<&Gamepad>,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
     overlays: Query<(), MenuOverlay>,
+    own: Query<&Health, With<InputMarker<MeleeInput>>>,
     mut look: ResMut<LookAngles>,
 ) {
     if !overlays.is_empty() {
         return;
     }
+    let wizard = own.iter().any(|h| !h.is_alive());
     let aim = aim.as_deref().copied().unwrap_or_default();
     let grabbed = cursor
         .iter()
         .next()
         .is_some_and(|opts| opts.grab_mode != CursorGrabMode::None);
     if grabbed && motion.delta != Vec2::ZERO {
-        look.apply_mouse_delta(motion.delta, aim);
+        look.apply_mouse_delta(motion.delta, aim, wizard);
     }
     for gamepad in &gamepads {
         let stick = Vec2::new(
             gamepad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
             gamepad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
         );
-        look.apply_stick(stick, time.delta_secs(), aim);
+        look.apply_stick(stick, time.delta_secs(), aim, wizard);
     }
 }
 

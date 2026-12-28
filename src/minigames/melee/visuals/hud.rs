@@ -4,7 +4,7 @@
 use bevy::ecs::system::SystemParam;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
-use lightyear::prelude::{Client, Connected, LocalId};
+use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
 use crate::controls::InputDevice;
 use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_screen_callout, spawn_world_popup};
@@ -15,6 +15,7 @@ use crate::minigames::melee::combat::{HitKind, MeleeCombatFeedback};
 use crate::minigames::melee::loadout::Team;
 use crate::minigames::melee::pickups::{WeaponRack, find_nearby_rack};
 use crate::minigames::melee::spectate::Watched;
+use crate::minigames::melee::wizard::{LocalWizardSpell, SpellKind, SpellPhase, WizardState};
 use crate::minigames::melee::zone::FireRing;
 use crate::players::local_peer_id;
 
@@ -22,6 +23,10 @@ const HP_COLOR: Color = Color::srgb(0.86, 0.26, 0.26);
 const SHIELD_COLOR: Color = Color::srgb(0.45, 0.72, 1.0);
 const STAMINA_COLOR: Color = Color::srgb(0.42, 0.84, 0.42);
 const STAMINA_LOW_COLOR: Color = Color::srgb(0.88, 0.56, 0.20);
+const METEOR_BAR_COLOR: Color = Color::srgb(1.0, 0.45, 0.14);
+const VORTEX_BAR_COLOR: Color = Color::srgb(0.70, 0.36, 1.0);
+const FROST_BAR_COLOR: Color = Color::srgb(0.32, 0.88, 1.0);
+const COOLDOWN_DIM: f32 = 0.45;
 
 #[derive(Resource, Default)]
 struct HitMarker {
@@ -69,6 +74,7 @@ impl Plugin for HudPlugin {
         app.init_resource::<HitMarker>();
         app.add_systems(OnEnter(PHASE), spawn_hud);
         app.add_observer(on_combat_feedback);
+        app.add_observer(on_wizard_spell_hud);
         app.add_systems(Update, update_hud.run_if(in_state(PHASE)));
     }
 }
@@ -395,14 +401,50 @@ type StaminaBarFilter = (With<StaminaFill>, Without<HpFill>, Without<ShieldFill>
 
 #[derive(SystemParam)]
 struct HudBars<'w, 's> {
-    hp: Query<'w, 's, &'static mut Node, HpBarFilter>,
-    shield: Query<'w, 's, &'static mut Node, ShieldBarFilter>,
+    hp: Query<'w, 's, (&'static mut Node, &'static mut BackgroundColor), HpBarFilter>,
+    shield: Query<'w, 's, (&'static mut Node, &'static mut BackgroundColor), ShieldBarFilter>,
     stamina: Query<'w, 's, (&'static mut Node, &'static mut BackgroundColor), StaminaBarFilter>,
+}
+
+#[derive(SystemParam)]
+struct HudTexts<'w, 's> {
+    marker_q: Query<'w, 's, (&'static mut Visibility, &'static mut TextColor), With<HitMarkerUi>>,
+    top_q: Query<'w, 's, &'static mut Text, TopTextFilter>,
+    banner_q: Query<'w, 's, &'static mut Visibility, (With<SuddenDeathBanner>, Without<HitMarkerUi>)>,
+    status_q: Query<'w, 's, &'static mut Text, StatusTextFilter>,
+    gear_q: Query<'w, 's, &'static mut Text, GearTextFilter>,
+    prompt_q: Query<'w, 's, &'static mut Text, PromptTextFilter>,
+}
+
+fn on_wizard_spell_hud(
+    trigger: On<LocalWizardSpell>,
+    mut commands: Commands,
+) {
+    let event = trigger.event().0;
+    if event.phase != SpellPhase::Impact {
+        return;
+    }
+    let (label, color) = match event.kind {
+        SpellKind::Meteor => ("METEOR!", Color::srgb(1.0, 0.52, 0.16)),
+        SpellKind::Vortex => ("VORTEX BURST!", Color::srgb(0.78, 0.44, 1.0)),
+        SpellKind::Frostquake => ("FROSTQUAKE!", Color::srgb(0.38, 0.92, 1.0)),
+    };
+    spawn_world_popup(
+        &mut commands,
+        PHASE,
+        WorldPopupSpec::new(label, event.target + Vec3::Y * 2.2, color)
+            .with_font_size(22.0)
+            .with_duration(1.25)
+            .with_rise_speed(1.8)
+            .with_effect(TextEffect::impact_shake()),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
 fn update_hud(
     time: Res<Time>,
+    fixed: Res<Time<Fixed>>,
+    timeline: Res<LocalTimeline>,
     device: Option<Res<InputDevice>>,
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
@@ -412,22 +454,23 @@ fn update_hud(
         &Health,
         &Gear,
         &CombatState,
+        &WizardState,
         &Transform,
     )>,
     racks: Query<(Entity, &WeaponRack)>,
     ring: Option<Single<&FireRing>>,
+    existing_callouts: Query<Entity, With<MeleeCallout>>,
+    mut announced_wizard: Local<bool>,
     mut marker: ResMut<HitMarker>,
-    mut marker_q: Query<(&mut Visibility, &mut TextColor), With<HitMarkerUi>>,
-    mut top_q: Query<&mut Text, TopTextFilter>,
-    mut banner_q: Query<&mut Visibility, (With<SuddenDeathBanner>, Without<HitMarkerUi>)>,
-    mut status_q: Query<&mut Text, StatusTextFilter>,
-    mut gear_q: Query<&mut Text, GearTextFilter>,
-    mut prompt_q: Query<&mut Text, PromptTextFilter>,
+    mut texts: HudTexts,
     mut bars: HudBars,
+    mut commands: Commands,
 ) {
     let dt = time.delta_secs();
+    let tick = timeline.tick();
+    let fixed_dt = fixed.timestep().as_secs_f32();
     marker.remaining = (marker.remaining - dt).max(0.0);
-    for (mut vis, mut color) in &mut marker_q {
+    for (mut vis, mut color) in &mut texts.marker_q {
         *vis = if marker.remaining > 0.0 {
             Visibility::Visible
         } else {
@@ -442,6 +485,33 @@ fn update_hud(
             .iter()
             .any(|(f, _, h, ..)| f.owner == you && h.is_alive())
     });
+    let own_wizard = you.and_then(|you| {
+        fighters
+            .iter()
+            .find(|(f, _, h, _, _, w, _)| f.owner == you && !h.is_alive() && w.active)
+    });
+
+    if own_wizard.is_some() {
+        if !*announced_wizard {
+            *announced_wizard = true;
+            for entity in &existing_callouts {
+                commands.entity(entity).despawn();
+            }
+            spawn_screen_callout(
+                &mut commands,
+                PHASE,
+                MeleeCallout,
+                "FALLEN WIZARD — UNLEASH CHAOS!",
+                32.0,
+                Color::srgb(0.84, 0.56, 1.0),
+                TextEffect::impact_shake(),
+                2.5,
+                24.0,
+            );
+        }
+    } else {
+        *announced_wizard = false;
+    }
 
     let team_mode = fighters.iter().any(|(f, ..)| f.team.is_some());
     let top_label = if team_mode {
@@ -456,16 +526,24 @@ fn update_hud(
         format!("Blue {blue}  —  Red {red}")
     } else {
         let alive = fighters.iter().filter(|(_, _, h, ..)| h.is_alive()).count();
-        format!("{alive} fighters standing")
+        let wizards = fighters
+            .iter()
+            .filter(|(_, _, h, _, _, w, _)| !h.is_alive() && w.active)
+            .count();
+        if wizards > 0 {
+            format!("{alive} standing  ·  {wizards} wizard{}", if wizards == 1 { "" } else { "s" })
+        } else {
+            format!("{alive} fighters standing")
+        }
     };
-    for mut text in &mut top_q {
+    for mut text in &mut texts.top_q {
         if text.0 != top_label {
             text.0.clone_from(&top_label);
         }
     }
 
     let sd_active = ring.is_some_and(|r| r.active);
-    for mut vis in &mut banner_q {
+    for mut vis in &mut texts.banner_q {
         *vis = if sd_active {
             Visibility::Visible
         } else {
@@ -473,21 +551,99 @@ fn update_hud(
         };
     }
 
+    // Wizard spell bar HUD when eliminated.
+    if let Some((_, _, _, _, _, wizard, _)) = own_wizard {
+        let dim = |color: Color, ready: bool| {
+            if ready {
+                color
+            } else {
+                let s = color.to_srgba();
+                Color::srgb(
+                    s.red * COOLDOWN_DIM,
+                    s.green * COOLDOWN_DIM,
+                    s.blue * COOLDOWN_DIM,
+                )
+            }
+        };
+        let m_cd = wizard.cooldown_fraction(SpellKind::Meteor, tick, fixed_dt);
+        let v_cd = wizard.cooldown_fraction(SpellKind::Vortex, tick, fixed_dt);
+        let f_cd = wizard.cooldown_fraction(SpellKind::Frostquake, tick, fixed_dt);
+
+        for (mut node, mut bg) in &mut bars.hp {
+            node.width = percent((1.0 - m_cd) * 100.0);
+            bg.0 = dim(METEOR_BAR_COLOR, m_cd <= 0.0);
+        }
+        for (mut node, mut bg) in &mut bars.shield {
+            node.width = percent((1.0 - v_cd) * 100.0);
+            bg.0 = dim(VORTEX_BAR_COLOR, v_cd <= 0.0);
+        }
+        for (mut node, mut bg) in &mut bars.stamina {
+            node.width = percent((1.0 - f_cd) * 100.0);
+            bg.0 = dim(FROST_BAR_COLOR, f_cd <= 0.0);
+        }
+        let status = "FALLEN WIZARD · Pure Chaos (0 DMG)";
+        for mut text in &mut texts.status_q {
+            if text.0 != status {
+                text.0 = status.into();
+            }
+        }
+        let (k1, k2, k3) = match device.as_deref().copied().unwrap_or_default() {
+            InputDevice::KeyboardMouse => ("LMB", "RMB", "E"),
+            InputDevice::Gamepad => ("RT", "LT", "X"),
+        };
+        let tag = |cd: f32, spell: SpellKind| {
+            if cd <= 0.0 {
+                spell.name().to_string()
+            } else {
+                format!("{} {:.1}s", spell.name(), cd * spell.cooldown_secs())
+            }
+        };
+        let gear_str = format!(
+            "[{k1}] {}  ·  [{k2}] {}  ·  [{k3}] {}",
+            tag(m_cd, SpellKind::Meteor),
+            tag(v_cd, SpellKind::Vortex),
+            tag(f_cd, SpellKind::Frostquake),
+        );
+        for mut text in &mut texts.gear_q {
+            if text.0 != gear_str {
+                text.0.clone_from(&gear_str);
+            }
+        }
+        let prompt = if wizard.last_cast_tick.is_none() {
+            match device.as_deref().copied().unwrap_or_default() {
+                InputDevice::KeyboardMouse => {
+                    "WASD fly · Space rise · LMB Meteor · RMB Vortex · E Frostquake"
+                }
+                InputDevice::Gamepad => "Fly over the arena · RT Meteor · LT Vortex · X Frostquake",
+            }
+        } else {
+            ""
+        };
+        for mut text in &mut texts.prompt_q {
+            if text.0 != prompt {
+                text.0 = prompt.into();
+            }
+        }
+        return;
+    }
+
     let viewed = fighters.iter().find(|(f, _, h, ..)| {
         h.is_alive() && watched.sees_through(f, Some(f.owner) == you, own_alive)
     });
-    if let Some((fighter, state, health, gear, combat, tf)) = viewed {
+    if let Some((fighter, state, health, gear, combat, _, tf)) = viewed {
         let hp_pct = (health.remaining as f32 / health.max.max(1) as f32 * 100.0).clamp(0.0, 100.0);
-        for mut node in &mut bars.hp {
+        for (mut node, mut bg) in &mut bars.hp {
             node.width = percent(hp_pct);
+            bg.0 = HP_COLOR;
         }
         let sh_pct = if gear.shield_max_hp > 0 {
             (gear.shield_hp as f32 / gear.shield_max_hp as f32 * 100.0).clamp(0.0, 100.0)
         } else {
             0.0
         };
-        for mut node in &mut bars.shield {
+        for (mut node, mut bg) in &mut bars.shield {
             node.width = percent(sh_pct);
+            bg.0 = SHIELD_COLOR;
         }
         let stam_pct = (combat.stamina_fraction() * 100.0).clamp(0.0, 100.0);
         let stam_color = if combat.has_stamina_for(gear.weapon.stats().stamina_cost) {
@@ -500,7 +656,13 @@ fn update_hud(
             bg.0 = stam_color;
         }
         let status = if own_alive {
-            format!("HP {}/{}", health.remaining, health.max)
+            if combat.is_staggered(tick) {
+                format!("HP {}/{}  ·  STUNNED!", health.remaining, health.max)
+            } else if combat.is_slowed(tick) {
+                format!("HP {}/{}  ·  SLOWED!", health.remaining, health.max)
+            } else {
+                format!("HP {}/{}", health.remaining, health.max)
+            }
         } else {
             let hint = match device.as_deref().copied().unwrap_or_default() {
                 InputDevice::KeyboardMouse => "A/D/Click to switch",
@@ -508,7 +670,7 @@ fn update_hud(
             };
             format!("Watching {} ({hint})", fighter.name)
         };
-        for mut text in &mut status_q {
+        for mut text in &mut texts.status_q {
             if text.0 != status {
                 text.0.clone_from(&status);
             }
@@ -522,7 +684,7 @@ fn update_hud(
             ),
             None => gear.weapon.name().to_string(),
         };
-        for mut text in &mut gear_q {
+        for mut text in &mut texts.gear_q {
             if text.0 != gear_str {
                 text.0.clone_from(&gear_str);
             }
@@ -534,7 +696,7 @@ fn update_hud(
         } else {
             String::new()
         };
-        for mut text in &mut prompt_q {
+        for mut text in &mut texts.prompt_q {
             if text.0 != prompt {
                 text.0.clone_from(&prompt);
             }

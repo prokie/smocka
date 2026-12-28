@@ -6,7 +6,8 @@ mod arena_mesh;
 mod effects;
 mod hud;
 mod knights;
-mod weapons;
+pub(crate) mod weapons;
+mod wizard_visuals;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
@@ -22,6 +23,7 @@ use super::config::{ARENA_HALF_X, ARENA_HALF_Z};
 use super::melee_input::{LookAngles, MeleeInput};
 use super::sounds::MeleeSoundsPlugin;
 use super::spectate::Watched;
+use super::wizard::WizardState;
 use super::zone::FireRing;
 use crate::camera::{BASE_VIGNETTE_INTENSITY, GameplayCamera, VignetteBase, gameplay_camera_3d};
 use crate::display::DisplaySettings;
@@ -34,6 +36,7 @@ use arena_mesh::ArenaVisualsPlugin;
 use effects::EffectsPlugin;
 use hud::HudPlugin;
 use knights::KnightsPlugin;
+use wizard_visuals::WizardVisualsPlugin;
 
 const SKY_COLOR: Color = Color::srgb(0.42, 0.36, 0.34);
 const HAZE_COLOR: Color = Color::srgb(0.55, 0.45, 0.38);
@@ -71,6 +74,10 @@ const CAMERA_DISTANCE: f32 = 4.6;
 const CAMERA_SHOULDER_X: f32 = 0.35;
 const CAMERA_WALL_MARGIN: f32 = 0.35;
 const CAMERA_MIN_DISTANCE: f32 = 0.85;
+const WIZARD_CAMERA_DISTANCE: f32 = 3.9;
+const WIZARD_CAMERA_LIFT_Y: f32 = 0.85;
+const WIZARD_CAMERA_SHOULDER_X: f32 = 0.30;
+const WIZARD_VIGNETTE_COLOR: Color = Color::srgb(0.08, 0.02, 0.16);
 const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X + 2.0, 8.5, -ARENA_HALF_Z + 2.0);
 /// Health fraction below which the screen edges pulse crimson.
 const LOW_HEALTH_VIGNETTE_SHARE: f32 = 0.35;
@@ -89,6 +96,7 @@ impl Plugin for MeleeVisualsPlugin {
             KnightsPlugin,
             EffectsPlugin,
             HudPlugin,
+            WizardVisualsPlugin,
         ));
         app.add_systems(OnEnter(PHASE), spawn_camera);
         app.add_systems(OnExit(PHASE), release_cursor);
@@ -186,7 +194,14 @@ fn melee_danger_vignette(
     let Some(health) = health else {
         return VignetteBase::DEFAULT;
     };
-    if !health.is_alive() || health.max == 0 {
+    if !health.is_alive() {
+        let shimmer = 0.5 + 0.5 * (elapsed_secs * 2.2).sin();
+        return VignetteBase {
+            intensity: BASE_VIGNETTE_INTENSITY + 0.08 + 0.04 * shimmer,
+            color: WIZARD_VIGNETTE_COLOR,
+        };
+    }
+    if health.max == 0 {
         return VignetteBase::DEFAULT;
     }
     let pulse = 0.5 + 0.5 * (elapsed_secs * 5.0).sin();
@@ -254,8 +269,8 @@ fn update_cursor_grab(
     let Some((window, cursor)) = window.as_deref_mut() else {
         return;
     };
-    let should_grab =
-        window.focused && overlays.is_empty() && own_player.iter().any(|h| h.is_alive());
+    // Both living knights and eliminated participants (floating wizards) use mouse look.
+    let should_grab = window.focused && overlays.is_empty() && !own_player.is_empty();
     let target_mode = if should_grab {
         CursorGrabMode::Locked
     } else {
@@ -281,9 +296,19 @@ type CameraFighterRow<'w> = (
     &'w Fighter,
     &'w FighterState,
     &'w Health,
+    &'w WizardState,
     &'w Transform,
     Has<InputMarker<MeleeInput>>,
 );
+
+fn wizard_camera_pose(wizard_pos: Vec3, yaw: f32, pitch: f32) -> (Vec3, Quat) {
+    let rot = look_rotation(yaw, pitch);
+    let pivot = wizard_pos + Vec3::Y * WIZARD_CAMERA_LIFT_Y;
+    let offset = rot * Vec3::new(WIZARD_CAMERA_SHOULDER_X, 0.0, WIZARD_CAMERA_DISTANCE);
+    let mut pos = pivot + offset;
+    pos.y = pos.y.max(1.4);
+    (pos, rot)
+}
 
 fn third_person_camera_pose(
     fighter_pos: Vec3,
@@ -303,23 +328,54 @@ fn third_person_camera_pose(
 }
 
 fn sync_camera(
-    look: Res<LookAngles>,
+    mut look: ResMut<LookAngles>,
     watched: Res<Watched>,
     spatial_query: SpatialQuery,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<CameraFighterRow>,
+    mut was_wizard: Local<bool>,
     mut camera: Single<&mut Transform, (With<GameplayCamera>, Without<Fighter>)>,
 ) {
     let you = local_peer_id(&local_client);
+
+    // Eliminated participants ascend into floating wizard form with an aerial third-person view.
+    if let Some((_, state, _, wizard, _, _)) = fighters
+        .iter()
+        .find(|(_, _, h, w, _, own)| *own && !h.is_alive() && w.active)
+    {
+        if !*was_wizard {
+            *was_wizard = true;
+            let initial_pitch = look.pitch.min(-32.0_f32.to_radians());
+            let initial_yaw = if look.initialized {
+                look.yaw
+            } else {
+                state.yaw
+            };
+            look.yaw = initial_yaw;
+            look.pitch = super::body::clamp_wizard_pitch(initial_pitch);
+            look.initialized = true;
+        }
+        let (yaw, pitch) = if look.initialized {
+            (look.yaw, look.pitch)
+        } else {
+            (state.yaw, state.pitch)
+        };
+        let (pos, rot) = wizard_camera_pose(wizard.position, yaw, pitch);
+        camera.translation = pos;
+        camera.rotation = rot;
+        return;
+    }
+    *was_wizard = false;
+
     let own_alive = you.is_some_and(|you| {
         fighters
             .iter()
-            .any(|(f, _, h, _, _)| f.owner == you && h.is_alive())
+            .any(|(f, _, h, ..)| f.owner == you && h.is_alive())
     });
 
-    if let Some((_, state, _, tf, _)) = fighters
+    if let Some((_, state, _, _, tf, _)) = fighters
         .iter()
-        .find(|(f, _, h, _, own)| h.is_alive() && watched.sees_through(f, *own, own_alive))
+        .find(|(f, _, h, _, _, own)| h.is_alive() && watched.sees_through(f, *own, own_alive))
     {
         let (yaw, pitch) = if own_alive && look.initialized {
             (look.yaw, look.pitch)
@@ -416,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn grabs_cursor_only_when_focused_and_alive() {
+    fn grabs_cursor_for_living_fighters_and_fallen_wizards_only_when_focused() {
         let grabbed = run_grab(true, Some(Health::full(100)));
         assert_eq!(grabbed.grab_mode, CursorGrabMode::Locked);
         assert!(!grabbed.visible);
@@ -425,38 +481,39 @@ mod tests {
         assert_eq!(unfocused.grab_mode, CursorGrabMode::None);
         assert!(unfocused.visible);
 
-        let eliminated = run_grab(
+        // Eliminated participants become floating wizards and keep mouse look to aim spells.
+        let wizard = run_grab(
             true,
             Some(Health {
                 remaining: 0,
                 max: 100,
             }),
         );
-        assert_eq!(eliminated.grab_mode, CursorGrabMode::None);
-        assert!(eliminated.visible);
+        assert_eq!(wizard.grab_mode, CursorGrabMode::Locked);
+        assert!(!wizard.visible);
 
+        // Late-joining spectators (no fighter entity) keep cursor free.
         let no_fighter = run_grab(true, None);
         assert_eq!(no_fighter.grab_mode, CursorGrabMode::None);
         assert!(no_fighter.visible);
     }
 
     #[test]
-    fn danger_vignette_reacts_to_low_health_and_fire_ring() {
+    fn danger_vignette_reacts_to_low_health_fire_ring_and_wizard_mode() {
         assert_eq!(
             melee_danger_vignette(None, false, 0.0),
             VignetteBase::DEFAULT
         );
-        assert_eq!(
-            melee_danger_vignette(
-                Some(Health {
-                    remaining: 0,
-                    max: 100,
-                }),
-                true,
-                0.0,
-            ),
-            VignetteBase::DEFAULT
+        let wizard = melee_danger_vignette(
+            Some(Health {
+                remaining: 0,
+                max: 100,
+            }),
+            true,
+            0.0,
         );
+        assert_eq!(wizard.color, WIZARD_VIGNETTE_COLOR);
+        assert!(wizard.intensity > BASE_VIGNETTE_INTENSITY);
         assert_eq!(
             melee_danger_vignette(
                 Some(Health {
