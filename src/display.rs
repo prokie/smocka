@@ -57,9 +57,9 @@ impl DisplayToggle {
 #[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FpsCap {
     /// Do not pace frames in software.
-    #[default]
     Uncapped,
     Fps60,
+    #[default]
     Fps120,
     Fps144,
     Fps240,
@@ -146,7 +146,7 @@ impl Default for DisplaySettings {
         Self {
             fullscreen: false,
             vsync: true,
-            fps_cap: FpsCap::Uncapped,
+            fps_cap: FpsCap::default(),
             show_fps: false,
             fov_degrees: DEFAULT_FOV_DEGREES,
             shadows: true,
@@ -501,16 +501,17 @@ mod tests {
 
         let mut world = World::new();
         world.init_resource::<DisplaySettings>();
-        world.commands().queue(ChangeFpsCap(2));
-        world.flush();
         assert_eq!(world.resource::<DisplaySettings>().fps_cap, FpsCap::Fps120);
-
-        world.commands().queue(ResetDisplaySettings);
+        world.commands().queue(ChangeFpsCap(-2));
         world.flush();
         assert_eq!(
             world.resource::<DisplaySettings>().fps_cap,
             FpsCap::Uncapped
         );
+
+        world.commands().queue(ResetDisplaySettings);
+        world.flush();
+        assert_eq!(world.resource::<DisplaySettings>().fps_cap, FpsCap::Fps120);
     }
 
     #[test]
