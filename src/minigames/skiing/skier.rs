@@ -42,6 +42,8 @@ pub struct SkierState {
     pub rising: f32,
     /// Whether they're on the snow, or a ramp.
     pub grounded: bool,
+    /// How long they've been continuously airborne, in seconds.
+    pub air_time: f32,
     /// How much longer they're boosted, in seconds.
     pub boost: f32,
     /// How much longer they tumble after hitting something, in seconds.
@@ -62,6 +64,7 @@ impl SkierState {
             shove: 0.0,
             rising: 0.0,
             grounded: true,
+            air_time: 0.0,
             boost: 0.0,
             tumble: 0.0,
             safe: 0.0,
@@ -99,6 +102,7 @@ impl Ease for SkierState {
             heading: start.heading.lerp(end.heading, t),
             speed: start.speed.lerp(end.speed, t),
             rising: start.rising.lerp(end.rising, t),
+            air_time: start.air_time.lerp(end.air_time, t),
             ..end
         })
     }

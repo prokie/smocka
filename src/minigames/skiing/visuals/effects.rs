@@ -11,6 +11,7 @@ use rand::RngExt;
 
 use super::{Drawn, FollowSkiers, Own};
 use crate::camera::GameplayCamera;
+use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray, spawn_flash_light};
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
@@ -328,6 +329,8 @@ fn show_moment(
         Moment::Landed(air) => ((12.0 + 18.0 * air.min(1.5)) as usize, 0.5, 3.6, 0.17),
         Moment::Crashed => (46, 0.0, 6.5, 0.24),
         Moment::Boosted => (10, 0.8, 2.5, 0.10),
+        Moment::CleanLanding => (16, 0.85, 3.2, 0.14),
+        Moment::CrookedLanding => (26, 0.35, 5.0, 0.20),
     };
     throw_snow(
         &mut commands,
@@ -350,7 +353,7 @@ fn show_moment(
                 0.30,
             );
         }
-        Moment::Boosted => {
+        Moment::Boosted | Moment::CleanLanding => {
             spawn_flash_light(
                 &mut commands,
                 PHASE,
@@ -367,6 +370,37 @@ fn show_moment(
         match moment.moment {
             Moment::Crashed => impact.knockout(0.75),
             Moment::Landed(air) if air > 0.5 => impact.shake(0.25 + 0.15 * air.min(1.5)),
+            Moment::CleanLanding => {
+                spawn_world_popup(
+                    &mut commands,
+                    PHASE,
+                    WorldPopupSpec::new(
+                        "STOMPED!",
+                        state.position + Vec3::Y * 1.9,
+                        Color::srgb(0.45, 0.96, 1.0),
+                    )
+                    .with_font_size(22.0)
+                    .with_duration(1.15)
+                    .with_rise_speed(1.5)
+                    .with_effect(TextEffect::pop_wave()),
+                );
+            }
+            Moment::CrookedLanding => {
+                impact.shake(0.32);
+                spawn_world_popup(
+                    &mut commands,
+                    PHASE,
+                    WorldPopupSpec::new(
+                        "SLOPPY!",
+                        state.position + Vec3::Y * 1.8,
+                        Color::srgb(1.0, 0.48, 0.36),
+                    )
+                    .with_font_size(19.0)
+                    .with_duration(1.0)
+                    .with_rise_speed(1.3)
+                    .with_effect(TextEffect::impact_shake()),
+                );
+            }
             _ => {}
         }
     }
@@ -416,6 +450,33 @@ fn show_moment_bursts(moment: On<SkierMoment>, mut bursts: Bursts) {
                     speed: 7.0,
                     gravity: 10.0,
                     lasts: 0.38,
+                },
+            );
+        }
+        Moment::CleanLanding => {
+            bursts.sparks(
+                at + Vec3::Y * 0.35,
+                brighter(Color::srgb(1.0, 0.88, 0.32), 6.5),
+                SparkSpray {
+                    count: 18,
+                    speed: 7.5,
+                    gravity: 10.0,
+                    lasts: 0.42,
+                },
+            );
+        }
+        Moment::CrookedLanding => {
+            bursts.puffs(
+                at + Vec3::Y * 0.25,
+                Color::srgba(0.95, 0.97, 1.0, 0.72),
+                PuffBurst {
+                    count: 9,
+                    speed: 3.6,
+                    spread_y: 2.0,
+                    drag: 2.4,
+                    lift: -0.5,
+                    scale: (0.4, 1.35),
+                    lasts: 0.60,
                 },
             );
         }

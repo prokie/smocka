@@ -8,8 +8,10 @@ use lightyear::prelude::*;
 
 use super::config::{
     ACCELERATION, ACROSS_SHARE, AIR_TURN_SHARE, BOOST_ACCELERATION, BOOST_SPEED, BRAKE_SPEED,
-    BRAKING, CRUISE_SPEED, DRAG, GATE_BOOST_TIME, GRAVITY, JUMP_SPEED, MAX_HEADING, POWDER_DRAG,
-    POWDER_SPEED, RAMP_BOOST_TIME, RAMP_HEIGHT, RAMP_LENGTH, SAFE_TIME, SHOVE_DECELERATION,
+    BRAKING, CLEAN_LANDING_HEADING, CROOKED_LANDING_HEADING, CROOKED_LANDING_SPEED_SHARE,
+    CRUISE_SPEED, DRAG, GATE_BOOST_TIME, GRAVITY, JUMP_SPEED, LANDING_BIG_AIR_SECS,
+    LANDING_BOOST_TIME, LANDING_HUMP_AIR_SECS, MAX_HEADING, POWDER_DRAG, POWDER_SPEED,
+    RAMP_BOOST_TIME, RAMP_HEIGHT, RAMP_LENGTH, SAFE_TIME, SHOVE_DECELERATION, STOMP_BOOST_TIME,
     STRAIGHTEN_RATE, TUCK_SPEED, TUCK_TURN_SHARE, TUMBLE_HOP, TUMBLE_TIME, TURN_RATE,
 };
 use super::ski_input::SkiInput;
@@ -110,6 +112,7 @@ pub fn step(
             speed: 0.0,
             shove: 0.0,
             rising: 0.0,
+            air_time: 0.0,
             boost: 0.0,
             ..state
         };
@@ -142,6 +145,7 @@ pub fn step(
 
     let jumping = doing.jump && state.jump_ready && state.grounded;
     let (height, rising, grounded) = new_height(state, jumping, course, x, new_down, dt);
+    let air_time = if grounded { 0.0 } else { state.air_time + dt };
 
     let mut boost = (state.boost - dt).max(0.0);
     if !tumbling {
@@ -150,6 +154,20 @@ pub fn step(
         }
         if grounded && course.is_on_ramp(x, new_down) {
             boost = boost.max(RAMP_BOOST_TIME);
+        }
+        if !state.grounded && grounded && !finished {
+            let abs_heading = heading.abs();
+            let on_backside = course.is_hump_backside(new_down);
+            if abs_heading >= CROOKED_LANDING_HEADING && state.air_time >= LANDING_HUMP_AIR_SECS {
+                speed *= CROOKED_LANDING_SPEED_SHARE;
+                boost = 0.0;
+            } else if abs_heading <= CLEAN_LANDING_HEADING {
+                if on_backside && state.air_time >= LANDING_HUMP_AIR_SECS {
+                    boost = boost.max(STOMP_BOOST_TIME);
+                } else if state.air_time >= LANDING_BIG_AIR_SECS {
+                    boost = boost.max(LANDING_BOOST_TIME);
+                }
+            }
         }
     }
     let tumble = (state.tumble - dt).max(0.0);
@@ -160,6 +178,7 @@ pub fn step(
         shove,
         rising,
         grounded,
+        air_time,
         boost,
         tumble,
         safe: if tumbling && tumble <= 0.0 {
@@ -182,6 +201,7 @@ pub fn step(
                 shove: 0.0,
                 rising: TUMBLE_HOP,
                 grounded: false,
+                air_time: 0.0,
                 boost: 0.0,
                 tumble: TUMBLE_TIME,
                 ..next
@@ -394,6 +414,8 @@ pub(crate) mod autopilot {
 
 #[cfg(test)]
 mod tests {
+    use bevy::math::Vec3;
+
     use super::autopilot::{DT, choose, first, ski_down};
     use super::{SkiInput, SkierState, step};
     use crate::minigames::skiing::config::{
@@ -720,6 +742,123 @@ mod tests {
         assert!(
             max_above_snow < 4.0,
             "skier was flung {max_above_snow:.2} m above the snow"
+        );
+    }
+
+    #[test]
+    fn humpback_keeps_standing_skiers_grounded_and_launches_tucked_and_boosted() {
+        let course = course();
+        let hump = course.humpbacks()[0];
+
+        let air_distance = |input: SkiInput, initial_speed: f32, initial_boost: f32| {
+            let start_down = hump.down - 4.0;
+            let x0 = course.middle(start_down);
+            let slope_y = (course.snow(x0, start_down + 0.1) - course.snow(x0, start_down)) / 0.1;
+            let mut state = SkierState {
+                safe: 100.0,
+                boost: initial_boost,
+                rising: slope_y * initial_speed,
+                ..moving(&course, x0, start_down, initial_speed)
+            };
+            let mut air_start: Option<f32> = None;
+            let mut best_flight = 0.0_f32;
+            while state.down() < hump.end() + 40.0 {
+                state.position.x = course.middle(state.down());
+                state = step(state, input, &course, NO_AVALANCHE, DT);
+                if !state.grounded && state.down() >= hump.down {
+                    air_start.get_or_insert(state.down());
+                } else if state.grounded
+                    && let Some(from) = air_start.take()
+                {
+                    best_flight = best_flight.max(state.down() - from);
+                }
+            }
+            best_flight
+        };
+
+        let standing = air_distance(NOTHING, CRUISE_SPEED, 0.0);
+        let tucked = air_distance(TUCK, TUCK_SPEED, 0.0);
+        let boosted = air_distance(TUCK, BOOST_SPEED, 2.0);
+        assert!(
+            standing < 3.5,
+            "standing skier should stay grounded or barely skim, flew {standing:.1} m"
+        );
+        assert!(
+            tucked > 7.5 && tucked > standing + 7.0,
+            "tucked skier ({tucked:.1} m) should launch clearly past standing ({standing:.1} m)"
+        );
+        assert!(
+            boosted > tucked + 1.5,
+            "boosted skier ({boosted:.1} m) should fly further than tucked ({tucked:.1} m)"
+        );
+    }
+
+    #[test]
+    fn clean_humpback_landing_grants_boost_and_crooked_landing_scrubs_speed() {
+        let course = course();
+        let hump = course.humpbacks()[0];
+
+        // 1. Clean straight landing off a humpback grants a landing boost.
+        let start_down = hump.down - 4.0;
+        let x0 = course.middle(start_down);
+        let slope_y = (course.snow(x0, start_down + 0.1) - course.snow(x0, start_down)) / 0.1;
+        let mut clean = SkierState {
+            safe: 100.0,
+            rising: slope_y * TUCK_SPEED,
+            ..moving(&course, x0, start_down, TUCK_SPEED)
+        };
+        let mut was_airborne = false;
+        let mut got_boost = false;
+        while clean.down() < hump.end() + 35.0 {
+            clean.position.x = course.middle(clean.down());
+            let prev_grounded = clean.grounded;
+            clean = step(clean, TUCK, &course, NO_AVALANCHE, DT);
+            if !clean.grounded && clean.down() >= hump.down {
+                was_airborne = true;
+            }
+            if was_airborne && !prev_grounded && clean.grounded && clean.boost > 0.5 {
+                got_boost = true;
+                break;
+            }
+        }
+        assert!(got_boost, "clean humpback landing should grant a boost");
+
+        // 2. Crooked landing after big air scrubs speed and strips boost.
+        let mut crooked = SkierState {
+            position: course.on_surface(course.middle(hump.crest()), hump.crest()) + Vec3::Y * 1.2,
+            heading: 0.65,
+            speed: TUCK_SPEED,
+            rising: -4.0,
+            grounded: false,
+            air_time: 0.65,
+            boost: 0.8,
+            safe: 100.0,
+            ..SkierState::standing_at(Vec3::ZERO)
+        };
+        let speed_before = crooked.speed;
+        while !crooked.grounded {
+            crooked = step(crooked, NOTHING, &course, NO_AVALANCHE, DT);
+        }
+        assert!(
+            crooked.speed < speed_before * 0.86,
+            "crooked landing should scrub speed: before {speed_before}, after {}",
+            crooked.speed
+        );
+        assert!(crooked.boost <= 0.0, "crooked landing should clear boost");
+
+        // 3. A flat-ground standing jump never grants a free landing boost.
+        let mut flat_jump = SkierState {
+            safe: 100.0,
+            ..moving(&course, 0.0, 0.0, CRUISE_SPEED)
+        };
+        flat_jump = step(flat_jump, JUMP, &course, NO_AVALANCHE, DT);
+        while !flat_jump.grounded {
+            flat_jump = step(flat_jump, NOTHING, &course, NO_AVALANCHE, DT);
+        }
+        assert!(
+            flat_jump.boost <= 0.0,
+            "flat-ground standing jump should not grant a free boost: {}",
+            flat_jump.boost
         );
     }
 }

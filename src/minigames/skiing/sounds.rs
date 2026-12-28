@@ -149,6 +149,8 @@ fn play_moment(
         Moment::Landed(air) => (&sounds.land, LAND_VOLUME * (0.4 + 0.6 * air.min(1.0))),
         Moment::Crashed => (&sounds.crash, CRASH_VOLUME),
         Moment::Boosted => (&sounds.boost, BOOST_VOLUME),
+        Moment::CleanLanding => (&sounds.boost, BOOST_VOLUME * 1.1),
+        Moment::CrookedLanding => (&sounds.land, LAND_VOLUME * 0.9),
     };
     play_varied_sound(&mut commands, sound, volume * heard);
 }

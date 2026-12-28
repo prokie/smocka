@@ -577,6 +577,26 @@ fn things_on(course: &Course, props: &Props, rng: &mut StdRng) -> (Vec<Model>, V
         down += 12.0;
     }
 
+    // Taller amber crest markers on both edges at every humpback crest so players spot launches early.
+    let crest_glow = brighter(LAMPLIGHT, 4.5);
+    for hump in course.humpbacks() {
+        let down = hump.crest();
+        for side in [-1.0, 1.0] {
+            let x = course.middle(down) + side * (PISTE_HALF_WIDTH + 0.35);
+            let foot = Vec3::new(x, course.snow(x, down), -down);
+            let mut pole = Model::default();
+            pole.add_stick(foot, foot + Vec3::Y * 1.9, 0.065, DARK);
+            pole.add_stick(foot + Vec3::Y * 1.2, foot + Vec3::Y * 2.15, 0.09, LIP);
+            add(down, pole);
+            glowing.add_stick(
+                foot + Vec3::Y * 2.15,
+                foot + Vec3::Y * 2.45,
+                0.11,
+                crest_glow,
+            );
+        }
+    }
+
     add(0.0, start_model(course));
     add(course.length(), finish_model(course));
     for (side, past) in [(-1.0, 20.0), (1.0, 27.0)] {

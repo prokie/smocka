@@ -5,7 +5,7 @@
 //! Places on the slope are given as `x`, across it (to the right as seen going down), and `down`,
 //! how far down from the start line. In the world, down the slope is `-z`.
 
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use super::config::{
     AVALANCHE_ACCELERATION, AVALANCHE_HEAD_START, AVALANCHE_START_SPEED, AVALANCHE_STOPS_SHORT,
-    AVALANCHE_TOP_SPEED, GATE_HALF_WIDTH, GRADE, LAST_STRETCH, Obstacles, PISTE_HALF_WIDTH,
+    AVALANCHE_TOP_SPEED, GATE_HALF_WIDTH, GRADE, HUMP_DOWN_LENGTH, HUMP_HEIGHT,
+    HUMP_LANDING_CLEARANCE, HUMP_UP_LENGTH, LAST_STRETCH, Obstacles, PISTE_HALF_WIDTH,
     POWDER_WIDTH, RAMP_HALF_WIDTH, RAMP_HEIGHT, RAMP_LENGTH, RUN_UP, RunLength, SKIER_RADIUS,
 };
 
@@ -174,6 +175,82 @@ impl Ramp {
     }
 }
 
+/// The character of one stretch down the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionKind {
+    /// Wide carving stretch with sparser obstacles and extra boost gates.
+    OpenPiste,
+    /// Rhythmic humpback rollers that launch tucked and boosted skiers into the air.
+    HumpbackRidge,
+    /// Tighter tree and rock slalom that rewards carving.
+    TreeSlalom,
+    /// Jumpable logs, rocks, and ramps that reward timing jumps.
+    JumpLine,
+}
+
+impl SectionKind {
+    const ALL: [Self; 4] = [
+        Self::OpenPiste,
+        Self::HumpbackRidge,
+        Self::TreeSlalom,
+        Self::JumpLine,
+    ];
+}
+
+/// One typed stretch of the run from `start` to `end` metres down.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Section {
+    pub kind: SectionKind,
+    pub start: f32,
+    pub end: f32,
+}
+
+/// A broad groomed snow roller across the piste: gentle enough uphill to keep the mountain
+/// strictly downhill, with a steeper backside that lifts tucked or boosted skiers into the air.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Humpback {
+    /// Where the approach starts (`down` in metres).
+    pub down: f32,
+    /// Length of the uphill approach to the crest.
+    pub up_len: f32,
+    /// Length of the steeper backside drop from the crest back to the base slope.
+    pub down_len: f32,
+    /// Peak height above the base slope at the crest.
+    pub height: f32,
+}
+
+impl Humpback {
+    /// Where the crest sits along the run (`down` in metres).
+    pub fn crest(self) -> f32 {
+        self.down + self.up_len
+    }
+
+    /// Where the backside meets the base slope again (`down` in metres).
+    pub fn end(self) -> f32 {
+        self.down + self.up_len + self.down_len
+    }
+
+    /// Smooth C¹ elevation above the base slope at `down` metres.
+    pub fn elevation(self, down: f32) -> f32 {
+        let s = down - self.down;
+        if s <= 0.0 || s >= self.up_len + self.down_len {
+            0.0
+        } else if s <= self.up_len {
+            0.5 * self.height * (1.0 - (PI * s / self.up_len).cos())
+        } else {
+            let u = s - self.up_len;
+            0.5 * self.height * (1.0 + (PI * u / self.down_len).cos())
+        }
+    }
+
+    /// Whether `down` lies on the downward-sloping landing backside (or landing run-out) of this
+    /// humpback.
+    pub fn is_backside(self, down: f32) -> bool {
+        let s = down - self.down;
+        s > self.up_len + 1.0 && s < self.up_len + self.down_len + 14.0
+    }
+}
+
 /// Everything on a [`Slope`]. Local to each peer, on the same entity.
 #[derive(Component, Debug, Clone, PartialEq)]
 pub struct Course {
@@ -182,6 +259,10 @@ pub struct Course {
     bends: [Wave; 2],
     /// How the snow rises and falls on its way down.
     rolls: [Wave; 2],
+    /// Typed stretches down the run.
+    sections: Vec<Section>,
+    /// Groomed snow rollers built inside [`SectionKind::HumpbackRidge`] sections.
+    humpbacks: Vec<Humpback>,
     /// From the top down.
     obstacles: Vec<Obstacle>,
     gates: Vec<Gate>,
@@ -226,10 +307,14 @@ impl Course {
                 Wave::random(&mut rng, 1.3, 72.0),
                 Wave::random(&mut rng, 0.3, 37.0),
             ],
+            sections: Vec::new(),
+            humpbacks: Vec::new(),
             obstacles: Vec::new(),
             gates: Vec::new(),
             ramps: Vec::new(),
         };
+        course.add_sections(&mut rng);
+        course.add_humpbacks(&mut rng);
         course.add_ramps(&mut rng);
         course.add_gates(&mut rng);
         course.add_obstacles(&mut rng);
@@ -238,22 +323,106 @@ impl Course {
         course
     }
 
-    /// Ramps where the run is straight enough. Where it isn't, the next one waits until it is.
+    /// Partition the playable run into non-repeating typed sections so every seed feels distinct.
+    fn add_sections(&mut self, rng: &mut StdRng) {
+        let end_limit = self.length() - LAST_STRETCH;
+        let mut cursor = RUN_UP;
+        let mut prev: Option<SectionKind> = None;
+
+        while cursor < end_limit {
+            let span = rng.random_range(130.0..175.0);
+            let next = if end_limit - (cursor + span) < 95.0 {
+                end_limit
+            } else {
+                cursor + span
+            };
+            let choices: Vec<SectionKind> = SectionKind::ALL
+                .into_iter()
+                .filter(|&kind| Some(kind) != prev)
+                .collect();
+            let kind = choices[rng.random_range(0..choices.len())];
+            self.sections.push(Section {
+                kind,
+                start: cursor,
+                end: next,
+            });
+            prev = Some(kind);
+            cursor = next;
+        }
+
+        // Guarantee at least one HumpbackRidge on every run while keeping adjacent sections varied.
+        if !self
+            .sections
+            .iter()
+            .any(|s| s.kind == SectionKind::HumpbackRidge)
+            && !self.sections.is_empty()
+        {
+            let idx = (self.sections.len() / 2).min(self.sections.len() - 1);
+            self.sections[idx].kind = SectionKind::HumpbackRidge;
+        }
+        // Guarantee at least one TreeSlalom or JumpLine when there are multiple sections.
+        if self.sections.len() >= 2
+            && !self
+                .sections
+                .iter()
+                .any(|s| matches!(s.kind, SectionKind::TreeSlalom | SectionKind::JumpLine))
+            && let Some(slot) = self
+                .sections
+                .iter_mut()
+                .find(|s| s.kind != SectionKind::HumpbackRidge)
+        {
+            slot.kind = SectionKind::TreeSlalom;
+        }
+    }
+
+    /// Place rhythmic non-overlapping humpbacks inside every [`SectionKind::HumpbackRidge`].
+    fn add_humpbacks(&mut self, rng: &mut StdRng) {
+        let total = HUMP_UP_LENGTH + HUMP_DOWN_LENGTH;
+        for section in &self.sections {
+            if section.kind != SectionKind::HumpbackRidge {
+                continue;
+            }
+            let mut down = section.start + 12.0;
+            while down + total <= section.end - 8.0 {
+                self.humpbacks.push(Humpback {
+                    down,
+                    up_len: HUMP_UP_LENGTH,
+                    down_len: HUMP_DOWN_LENGTH,
+                    height: HUMP_HEIGHT * rng.random_range(0.94..1.0),
+                });
+                down += total + rng.random_range(20.0..30.0);
+            }
+        }
+    }
+
+    /// Ramps where the run is straight enough, avoiding humpback spans.
     fn add_ramps(&mut self, rng: &mut StdRng) {
-        let mut down = rng.random_range(95.0..150.0);
+        let mut down = rng.random_range(90.0..140.0);
         while down < self.length() - LAST_STRETCH - RAMP_LANDING {
             let (from, to) = (down - RAMP_APPROACH, down + RAMP_LENGTH + RAMP_LANDING);
+            if let Some(hump) = self
+                .humpbacks
+                .iter()
+                .find(|h| to > h.down - 6.0 && from < h.end() + 12.0)
+            {
+                down = (hump.end() + RAMP_APPROACH + 13.0).max(down + 5.0);
+                continue;
+            }
             let Some((left, right)) = self.straight_part(from, to, RAMP_HALF_WIDTH) else {
                 down += 5.0;
                 continue;
             };
             let x = rng.random_range(left..right);
             self.ramps.push(Ramp { x, down });
-            down += rng.random_range(120.0..185.0);
+            let step = match self.section_at(down) {
+                Some(SectionKind::JumpLine) => rng.random_range(80.0..115.0),
+                _ => rng.random_range(95.0..135.0),
+            };
+            down += step;
         }
     }
 
-    /// Gates between the ramps, not where those off a ramp fly over them.
+    /// Gates between the ramps and humpback crests, modulated by section type.
     fn add_gates(&mut self, rng: &mut StdRng) {
         let mut down = rng.random_range(55.0..75.0);
         while down < self.length() - LAST_STRETCH {
@@ -263,6 +432,14 @@ impl Course {
                 down = ramp.down + RAMP_LENGTH + RAMP_LANDING;
                 continue;
             }
+            if let Some(hump) = self
+                .humpbacks
+                .iter()
+                .find(|h| (h.crest() - 4.0..h.end() + 14.0).contains(&down))
+            {
+                down = (hump.end() + 15.0).max(down + 5.0);
+                continue;
+            }
             let (from, to) = (down - GATE_CLEARANCE, down + GATE_CLEARANCE);
             let Some((left, right)) = self.straight_part(from, to, GATE_HALF_WIDTH) else {
                 down += 5.0;
@@ -270,7 +447,12 @@ impl Course {
             };
             let x = rng.random_range(left..right);
             self.gates.push(Gate { x, down });
-            down += rng.random_range(60.0..95.0);
+            let step = match self.section_at(down) {
+                Some(SectionKind::OpenPiste) => rng.random_range(50.0..75.0),
+                Some(SectionKind::TreeSlalom) => rng.random_range(55.0..82.0),
+                _ => rng.random_range(65.0..92.0),
+            };
+            down += step;
         }
     }
 
@@ -289,15 +471,26 @@ impl Course {
         (right - left > 1.0).then_some((left, right))
     }
 
-    /// Rows of trees, rocks or a log across the run, away from its gates and ramps.
+    /// Rows of trees, rocks or a log across the run, shaped by the active [`SectionKind`].
     fn add_obstacles(&mut self, rng: &mut StdRng) {
-        let spacing = self.slope.obstacles.spacing();
+        let base_spacing = self.slope.obstacles.spacing();
         let mut down = RUN_UP;
         while down < self.length() - LAST_STRETCH {
-            let (kind, count) = match rng.random_range(0..100) {
-                0..50 => (ObstacleKind::Tree, rng.random_range(2..=4)),
-                50..75 => (ObstacleKind::Rock, rng.random_range(2..=3)),
-                _ => (ObstacleKind::Log, 1),
+            let section = self.section_at(down);
+            let (spacing_scale, tree_cut, rock_cut) = match section {
+                Some(SectionKind::OpenPiste) => (1.30, 45, 80),
+                Some(SectionKind::HumpbackRidge) => (1.20, 45, 80),
+                Some(SectionKind::TreeSlalom) => (0.80, 68, 92),
+                Some(SectionKind::JumpLine) => (0.92, 22, 55),
+                None => (1.0, 50, 75),
+            };
+            let roll = rng.random_range(0..100);
+            let (kind, count) = if roll < tree_cut {
+                (ObstacleKind::Tree, rng.random_range(2..=4))
+            } else if roll < rock_cut {
+                (ObstacleKind::Rock, rng.random_range(2..=3))
+            } else {
+                (ObstacleKind::Log, 1)
             };
             // Each somewhere in its own part of the row, so there's always a way between them.
             let part = 2.0 * (PISTE_HALF_WIDTH - 1.0) / count as f32;
@@ -315,7 +508,7 @@ impl Course {
                     self.obstacles.push(obstacle);
                 }
             }
-            down += spacing * rng.random_range(0.8..1.2);
+            down += base_spacing * spacing_scale * rng.random_range(0.8..1.2);
         }
     }
 
@@ -337,18 +530,23 @@ impl Course {
         }
     }
 
-    /// Whether `obstacle` is clear of every gate, and of where skiers take ramps and land.
+    /// Whether `obstacle` is clear of every gate, ramp, and humpback landing zone.
     fn is_out_of_the_way(&self, obstacle: Obstacle) -> bool {
+        let pad = obstacle.radius() + SKIER_RADIUS;
         let reach = obstacle.half_length() + obstacle.radius() + 2.0 * SKIER_RADIUS;
         let by_ramp = self.ramps.iter().any(|ramp| {
-            let along = ramp.down - RAMP_APPROACH..ramp.down + RAMP_LENGTH + RAMP_LANDING;
+            let along =
+                ramp.down - RAMP_APPROACH - pad..ramp.down + RAMP_LENGTH + RAMP_LANDING + pad;
             along.contains(&obstacle.down) && (obstacle.x - ramp.x).abs() < RAMP_HALF_WIDTH + reach
         });
         let by_gate = self.gates.iter().any(|gate| {
-            (obstacle.down - gate.down).abs() < GATE_CLEARANCE
+            (obstacle.down - gate.down).abs() < GATE_CLEARANCE + pad
                 && (obstacle.x - gate.x).abs() < GATE_HALF_WIDTH + reach
         });
-        !by_ramp && !by_gate
+        let by_hump = self.humpbacks.iter().any(|hump| {
+            (hump.crest() - 4.0..hump.crest() + HUMP_LANDING_CLEARANCE).contains(&obstacle.down)
+        });
+        !by_ramp && !by_gate && !by_hump
     }
 
     /// The slope it's on.
@@ -374,6 +572,29 @@ impl Course {
         &self.ramps
     }
 
+    /// Typed stretches along the run, from top to bottom.
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    /// The [`SectionKind`] covering `down` metres down the run, if inside the playable zone.
+    pub fn section_at(&self, down: f32) -> Option<SectionKind> {
+        self.sections
+            .iter()
+            .find(|section| down >= section.start && down < section.end)
+            .map(|section| section.kind)
+    }
+
+    /// Groomed snow rollers along the run.
+    pub fn humpbacks(&self) -> &[Humpback] {
+        &self.humpbacks
+    }
+
+    /// Whether `down` lies on the downward-sloping landing backside of any humpback.
+    pub fn is_hump_backside(&self, down: f32) -> bool {
+        self.humpbacks.iter().any(|hump| hump.is_backside(down))
+    }
+
     /// The middle of the run (`x`) at `down`. The start is straight ahead of it.
     pub fn middle(&self, down: f32) -> f32 {
         let far = (down / STRAIGHT_START).clamp(0.0, 1.0);
@@ -384,11 +605,12 @@ impl Course {
     /// How high the snow is at a place, without any ramps.
     pub fn snow(&self, x: f32, down: f32) -> f32 {
         let roll: f32 = self.rolls.iter().map(|wave| wave.at(down)).sum();
+        let hump: f32 = self.humpbacks.iter().map(|h| h.elevation(down)).sum();
         // It rises to the forest on both sides, less steeply further out.
         let out = ((x - self.middle(down)).abs() - PISTE_HALF_WIDTH).max(0.0);
         let near = out.min(10.0);
         let bank = 0.02 * near * near + 0.4 * (out - near);
-        -GRADE * down + roll + bank
+        -GRADE * down + roll + hump + bank
     }
 
     /// How high what a skier stands on is at a place: the snow, or a ramp.
@@ -609,5 +831,50 @@ mod tests {
             ..SLOPE
         };
         assert!(without.avalanche_front(100.0) < -1e9);
+    }
+
+    #[test]
+    fn every_course_has_varied_sections_and_humpbacks_with_clear_landings() {
+        use super::SectionKind;
+        use crate::minigames::skiing::config::HUMP_LANDING_CLEARANCE;
+
+        for course in slopes().map(Course::new) {
+            assert!(
+                course.sections().len() >= 3,
+                "expected >= 3 sections, got {}",
+                course.sections().len()
+            );
+            for pair in course.sections().windows(2) {
+                assert_ne!(
+                    pair[0].kind, pair[1].kind,
+                    "adjacent sections should differ: {pair:?}"
+                );
+            }
+            assert!(
+                course
+                    .sections()
+                    .iter()
+                    .any(|s| s.kind == SectionKind::HumpbackRidge),
+                "every course should include a HumpbackRidge section"
+            );
+            assert!(
+                course.humpbacks().len() >= 2,
+                "expected >= 2 humpbacks, got {}",
+                course.humpbacks().len()
+            );
+            for hump in course.humpbacks() {
+                for obstacle in course.obstacles() {
+                    let on_piste =
+                        (obstacle.x - course.middle(obstacle.down)).abs() < PISTE_HALF_WIDTH;
+                    if on_piste {
+                        assert!(
+                            !(hump.crest() - 4.0..hump.crest() + HUMP_LANDING_CLEARANCE)
+                                .contains(&obstacle.down),
+                            "obstacle {obstacle:?} inside humpback landing zone {hump:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

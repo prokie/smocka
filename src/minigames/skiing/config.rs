@@ -91,6 +91,30 @@ pub const RAMP_HALF_WIDTH: f32 = 2.4;
 /// How high a ramp's lip is over the snow.
 pub const RAMP_HEIGHT: f32 = 1.5;
 
+/// Peak height of a humpback snow roller above the base slope.
+pub const HUMP_HEIGHT: f32 = 1.9;
+/// Length of a humpback's gentle uphill approach to the crest (keeps total slope downhill).
+pub const HUMP_UP_LENGTH: f32 = 19.0;
+/// Length of a humpback's steeper backside drop from the crest back to the base slope.
+pub const HUMP_DOWN_LENGTH: f32 = 11.5;
+/// How far past a humpback's crest the run stays clear of obstacles for safe landings.
+pub const HUMP_LANDING_CLEARANCE: f32 = 28.0;
+
+/// Air time needed on flat snow (strictly longer than a standing jump) to earn a landing boost.
+pub const LANDING_BIG_AIR_SECS: f32 = 1.15;
+/// Minimum air time to earn a backside stomp boost or suffer a crooked-landing speed penalty.
+pub const LANDING_HUMP_AIR_SECS: f32 = 0.32;
+/// Maximum heading angle (radians) from straight down to earn a clean landing boost.
+pub const CLEAN_LANDING_HEADING: f32 = 0.26;
+/// Minimum heading angle (radians) from straight down to lose speed on a crooked landing.
+pub const CROOKED_LANDING_HEADING: f32 = 0.48;
+/// Boost duration after a clean big-air landing.
+pub const LANDING_BOOST_TIME: f32 = 0.85;
+/// Boost duration after stomping cleanly onto a humpback backside.
+pub const STOMP_BOOST_TIME: f32 = 1.10;
+/// Share of speed kept after a crooked landing.
+pub const CROOKED_LANDING_SPEED_SHARE: f32 = 0.80;
+
 /// How far behind the start line the avalanche is let loose.
 pub const AVALANCHE_HEAD_START: f32 = 45.0;
 /// How fast the avalanche goes at first.

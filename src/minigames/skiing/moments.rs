@@ -4,7 +4,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
-use super::config::GRADE;
+use super::config::{GRADE, LANDING_HUMP_AIR_SECS};
 use super::skier::{Skier, SkierState};
 use super::{PHASE, SkiInput};
 
@@ -25,6 +25,10 @@ pub(super) enum Moment {
     Crashed,
     /// Went through a gate, or onto a ramp.
     Boosted,
+    /// Stomped a clean straight landing after big air or a humpback.
+    CleanLanding,
+    /// Landed sideways after big air, scrubbing speed.
+    CrookedLanding,
 }
 
 /// A [`Moment`] of one skier's. Triggered locally on every peer that draws the run.
@@ -53,6 +57,13 @@ impl LastSeen {
         let leaving = state.rising + GRADE * state.velocity().y;
         let jumped = before.state.grounded && !state.grounded && leaving > JUMP_FROM && !crashed;
         let landed = !before.state.grounded && state.grounded && before.air >= AIR_FROM;
+        let clean_landing =
+            landed && before.air >= LANDING_HUMP_AIR_SECS && state.boost > before.state.boost + 0.2;
+        let crooked_landing = landed
+            && before.air >= LANDING_HUMP_AIR_SECS
+            && !crashed
+            && before.state.speed > 1.0
+            && state.speed < before.state.speed * 0.90;
         *self = Self {
             state,
             air: if state.grounded { 0.0 } else { before.air + dt },
@@ -62,7 +73,9 @@ impl LastSeen {
             landed.then_some(Moment::Landed(before.air)),
             crashed.then_some(Moment::Crashed),
             // It only runs down, except when something tops it up.
-            (state.boost > before.state.boost + 0.2).then_some(Moment::Boosted),
+            (!clean_landing && state.boost > before.state.boost + 0.2).then_some(Moment::Boosted),
+            clean_landing.then_some(Moment::CleanLanding),
+            crooked_landing.then_some(Moment::CrookedLanding),
         ]
         .into_iter()
         .flatten()
@@ -121,6 +134,7 @@ mod tests {
         shove: 0.0,
         rising: -6.8,
         grounded: true,
+        air_time: 0.0,
         boost: 0.0,
         tumble: 0.0,
         safe: 0.0,
