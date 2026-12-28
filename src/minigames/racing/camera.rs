@@ -33,20 +33,25 @@ pub(super) const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 17.0, 12.5);
 /// Vertical field of view of the angled diorama camera, in degrees.
 const CAMERA_FOV_DEGREES: f32 = 44.0;
 const SKY_COLOR: Color = Color::srgb(0.42, 0.68, 0.92);
-const AMBIENT_BRIGHTNESS: f32 = 520.0;
+/// Together with the sun and the fill light, just enough for the grass to be about as bright as in
+/// the track's picture. Much more, and tonemapping fades every colour towards white.
+const AMBIENT_BRIGHTNESS: f32 = 185.0;
 const SUN_COLOR: Color = Color::srgb(1.0, 0.98, 0.92);
-const SUN_ILLUMINANCE: f32 = 14_000.0;
+const SUN_ILLUMINANCE: f32 = 5_000.0;
 const SUN_FROM: Vec3 = Vec3::new(18.0, 34.0, 14.0);
 /// Skylight on the side of things away from the sun.
 const FILL_COLOR: Color = Color::srgb(0.60, 0.76, 1.0);
-const FILL_ILLUMINANCE: f32 = 2_600.0;
+const FILL_ILLUMINANCE: f32 = 930.0;
 const FILL_FROM: Vec3 = Vec3::new(-20.0, 14.0, 6.0);
 
 /// What's brighter than this glows: a little more than the white of the kerbs in the sun.
 const GLOW: Glow = Glow {
-    above: 5.5,
-    strength: 0.5,
+    above: 2.2,
+    strength: 0.3,
 };
+/// Makes up for the colour that tonemapping takes away, so the grass is as green as in the track's
+/// picture.
+const SATURATION: f32 = 1.45;
 
 /// The haze things fade into, from the first of these distances from the camera to the second, in
 /// metres. The cars are nearer than the first. The camera looks down, so it never sees further
@@ -103,7 +108,7 @@ fn spawn_camera(mut commands: Commands) {
             shutter_angle: 0.30,
             samples: 2,
         },
-        color_grading(0.02, 1.10, 1.06),
+        color_grading(0.02, SATURATION, 1.06),
         Projection::Perspective(PerspectiveProjection {
             fov: CAMERA_FOV_DEGREES.to_radians(),
             ..default()
