@@ -14,7 +14,9 @@ use crate::minigames::minigolf::course::{hole_layout, yaw_dir_xz};
 use crate::minigames::minigolf::minigolf_input::{GolfCamera, MinigolfInput};
 use crate::minigames::minigolf::physics::preview_trajectory;
 use crate::minigames::minigolf::round::GolfMatch;
+use crate::minigames::minigolf::spectate::Watched;
 use crate::minigames::model::Model;
+use crate::minigames::outline::OcclusionSilhouette;
 use crate::minigames::world_bar::{WorldBar, WorldBarMaterial, WorldBarMesh, spawn_world_bar};
 use crate::players::player_color;
 
@@ -215,6 +217,9 @@ fn attach_ball_visuals(
             },
             Mesh3d(shared.ball_mesh.clone()),
             MeshMaterial3d(mat),
+            OcclusionSilhouette::new(base.with_alpha(0.76))
+                .shallow()
+                .with_enabled(false),
             Transform::from_translation(state.position),
         ));
     }
@@ -224,21 +229,28 @@ type SyncBalls<'w, 's> = Query<
     'w,
     's,
     (
+        &'static GolfBall,
         &'static BallState,
         &'static mut BallVisual,
         &'static mut Transform,
         &'static mut Visibility,
+        &'static mut OcclusionSilhouette,
+        Has<InputMarker<MinigolfInput>>,
     ),
 >;
 
 fn sync_ball_visuals(
     golf_match: Option<Single<&GolfMatch>>,
+    watched: Res<Watched>,
     mut balls: SyncBalls,
     mut shadows: Query<(&mut Transform, &mut Visibility), Without<BallVisual>>,
 ) {
     let hole = golf_match.map(|m| hole_layout(m.hole_index));
+    let own_playing = balls.iter().any(|(_, state, .., own)| {
+        own && !matches!(state.phase, BallPhase::Sunk | BallPhase::StrokeLimit)
+    });
 
-    for (state, mut visual, mut tf, mut vis) in &mut balls {
+    for (ball, state, mut visual, mut tf, mut vis, mut silhouette, own) in &mut balls {
         let hidden = matches!(state.phase, BallPhase::StrokeLimit);
         let desired_vis = if hidden {
             Visibility::Hidden
@@ -246,6 +258,11 @@ fn sync_ball_visuals(
             Visibility::Inherited
         };
         vis.set_if_neq(desired_vis);
+
+        let show_sil = !hidden && watched.follows(ball, own, own_playing);
+        if silhouette.enabled != show_sil {
+            silhouette.enabled = show_sil;
+        }
 
         // Integrate visual rolling spin from horizontal displacement.
         let disp = state.position - visual.prev_pos;

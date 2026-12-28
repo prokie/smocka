@@ -29,6 +29,7 @@ use crate::minigames::lighting::{
     Glow, arena_shadows, brighter, color_grading, fill_light, sunlight,
 };
 use crate::minigames::model::Model;
+use crate::minigames::outline::MeshOutline;
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::Surroundings;
 use crate::minigames::water::{StylizedWater, StylizedWaterMaterial};
@@ -271,6 +272,9 @@ struct BoardHazardVisual {
 
 #[derive(Component)]
 struct BoardActiveHalo;
+
+#[derive(Component)]
+struct BoardBranchHighlight(u8);
 
 #[derive(Component)]
 struct BoardBrazierFlame {
@@ -1010,13 +1014,38 @@ fn spawn_board_scene(
         DespawnOnExit(SessionPhase::Board),
     ));
 
-    // Two 3D branch arrows (hidden unless the local player is choosing a branch).
+    // Two 3D branch arrows & tile selection rings (hidden unless choosing a branch).
     let arrow_mesh = meshes.add(build_branch_arrow_model().build());
+    let branch_ring_mesh = meshes.add(
+        Torus {
+            major_radius: 1.06,
+            minor_radius: 0.075,
+        }
+        .mesh()
+        .minor_resolution(6)
+        .major_resolution(28),
+    );
+    let branch_ring_mat = materials.add(StandardMaterial {
+        base_color: brighter(Color::srgb(0.42, 0.94, 1.0), 3.4),
+        unlit: true,
+        ..default()
+    });
     for choice in 0..2u8 {
         commands.spawn((
             BoardBranchArrow(choice),
             Mesh3d(arrow_mesh.clone()),
             MeshMaterial3d(neon_material.clone()),
+            MeshOutline::selection(brighter(GOLD_COLOR, 1.35), 0.024).shallow(),
+            NotShadowCaster,
+            Transform::default(),
+            Visibility::Hidden,
+            DespawnOnExit(SessionPhase::Board),
+        ));
+        commands.spawn((
+            BoardBranchHighlight(choice),
+            Mesh3d(branch_ring_mesh.clone()),
+            MeshMaterial3d(branch_ring_mat.clone()),
+            MeshOutline::selection(brighter(GOLD_COLOR, 1.5), 0.026).shallow(),
             NotShadowCaster,
             Transform::default(),
             Visibility::Hidden,
@@ -1529,6 +1558,8 @@ fn sync_board_tokens(
                             hop_elapsed: HOP_DURATION,
                             uses_runner_glb: true,
                         },
+                        MeshOutline::selection(brighter(GOLD_COLOR, 1.45), 0.032)
+                            .with_enabled(false),
                         Transform::from_translation(tile_world(player.tile, 0.16)),
                         Visibility::default(),
                         DespawnOnExit(SessionPhase::Board),
@@ -1549,6 +1580,7 @@ fn sync_board_tokens(
                         hop_elapsed: HOP_DURATION,
                         uses_runner_glb: false,
                     },
+                    MeshOutline::selection(brighter(GOLD_COLOR, 1.45), 0.032).with_enabled(false),
                     Mesh3d(mesh),
                     MeshMaterial3d(materials.solid.clone()),
                     Transform::from_translation(tile_world(player.tile, 0.16)),
@@ -1603,6 +1635,7 @@ type StationFilter = (
     Without<BoardToken>,
     Without<BoardDie>,
     Without<BoardBranchArrow>,
+    Without<BoardBranchHighlight>,
     Without<GameplayCamera>,
     Without<BoardActiveHalo>,
     Without<BoardBrazierFlame>,
@@ -1614,6 +1647,7 @@ type DieFilter = (
     Without<BoardToken>,
     Without<BoardBatteryStation>,
     Without<BoardBranchArrow>,
+    Without<BoardBranchHighlight>,
     Without<GameplayCamera>,
     Without<BoardActiveHalo>,
     Without<BoardBrazierFlame>,
@@ -1624,6 +1658,18 @@ type ArrowFilter = (
     Without<BoardToken>,
     Without<BoardBatteryStation>,
     Without<BoardDie>,
+    Without<BoardBranchHighlight>,
+    Without<GameplayCamera>,
+    Without<BoardActiveHalo>,
+    Without<BoardBrazierFlame>,
+    Without<BoardMineVisual>,
+    Without<BoardHazardVisual>,
+);
+type BranchHighlightFilter = (
+    Without<BoardToken>,
+    Without<BoardBatteryStation>,
+    Without<BoardDie>,
+    Without<BoardBranchArrow>,
     Without<GameplayCamera>,
     Without<BoardActiveHalo>,
     Without<BoardBrazierFlame>,
@@ -1636,6 +1682,7 @@ type CameraFilter = (
     Without<BoardBatteryStation>,
     Without<BoardDie>,
     Without<BoardBranchArrow>,
+    Without<BoardBranchHighlight>,
     Without<BoardActiveHalo>,
     Without<BoardBrazierFlame>,
     Without<BoardMineVisual>,
@@ -1647,6 +1694,7 @@ type HaloFilter = (
     Without<BoardBatteryStation>,
     Without<BoardDie>,
     Without<BoardBranchArrow>,
+    Without<BoardBranchHighlight>,
     Without<GameplayCamera>,
     Without<BoardBrazierFlame>,
     Without<BoardMineVisual>,
@@ -1657,6 +1705,7 @@ type FlameFilter = (
     Without<BoardBatteryStation>,
     Without<BoardDie>,
     Without<BoardBranchArrow>,
+    Without<BoardBranchHighlight>,
     Without<GameplayCamera>,
     Without<BoardActiveHalo>,
     Without<BoardMineVisual>,
@@ -1667,6 +1716,7 @@ type MineVisualFilter = (
     Without<BoardBatteryStation>,
     Without<BoardDie>,
     Without<BoardBranchArrow>,
+    Without<BoardBranchHighlight>,
     Without<GameplayCamera>,
     Without<BoardActiveHalo>,
     Without<BoardBrazierFlame>,
@@ -1677,6 +1727,7 @@ type HazardVisualFilter = (
     Without<BoardBatteryStation>,
     Without<BoardDie>,
     Without<BoardBranchArrow>,
+    Without<BoardBranchHighlight>,
     Without<GameplayCamera>,
     Without<BoardActiveHalo>,
     Without<BoardBrazierFlame>,
@@ -1685,7 +1736,15 @@ type HazardVisualFilter = (
 
 #[derive(SystemParam)]
 struct BoardSceneEntities<'w, 's> {
-    tokens: Query<'w, 's, (&'static mut BoardToken, &'static mut Transform)>,
+    tokens: Query<
+        'w,
+        's,
+        (
+            &'static mut BoardToken,
+            &'static mut Transform,
+            &'static mut MeshOutline,
+        ),
+    >,
     station: Query<'w, 's, &'static mut Transform, StationFilter>,
     die: Query<
         'w,
@@ -1707,6 +1766,16 @@ struct BoardSceneEntities<'w, 's> {
         ),
         ArrowFilter,
     >,
+    branch_highlights: Query<
+        'w,
+        's,
+        (
+            &'static BoardBranchHighlight,
+            &'static mut Transform,
+            &'static mut Visibility,
+        ),
+        BranchHighlightFilter,
+    >,
     camera: Query<'w, 's, (&'static mut BoardCamera, &'static mut Transform), CameraFilter>,
     halo: Query<'w, 's, (&'static mut Transform, &'static mut Visibility), HaloFilter>,
     flames: Query<'w, 's, (&'static BoardBrazierFlame, &'static mut Transform), FlameFilter>,
@@ -1719,6 +1788,7 @@ fn animate_board_scene(
     time: Res<Time>,
     board: Option<Single<&BoardState>>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
+    pending: Res<PendingItemTarget>,
     mut meter: ResMut<RollMeter>,
     mut scene: BoardSceneEntities,
 ) {
@@ -1748,10 +1818,26 @@ fn animate_board_scene(
     let mut local_pos = Vec3::ZERO;
     let mut local_ground = None;
 
-    for (mut token, mut transform) in &mut scene.tokens {
+    for (mut token, mut transform, mut outline) in &mut scene.tokens {
         let Some(player) = board.player(token.player) else {
             continue;
         };
+        let is_local = Some(player.id) == you;
+        let want_local = is_local
+            && ((board.phase == BoardPhase::Planning && player.locked_dice.is_none())
+                || (board.phase == BoardPhase::ChoosingBranches && player.needs_branch()));
+        let want_target = pending.slot.is_some() && !is_local && player.hp > 0;
+        let (want_enabled, want_color) = if want_target {
+            (true, brighter(Color::srgb(1.0, 0.34, 0.26), 1.5))
+        } else if want_local {
+            (true, brighter(GOLD_COLOR, 1.45))
+        } else {
+            (false, outline.color)
+        };
+        if outline.enabled != want_enabled || (want_enabled && outline.color != want_color) {
+            outline.enabled = want_enabled;
+            outline.color = want_color;
+        }
         if token.to_tile != player.tile {
             token.from_tile = token.to_tile;
             token.to_tile = player.tile;
@@ -1913,6 +1999,17 @@ fn animate_board_scene(
             let pulse = 1.65 + (elapsed * 5.0).sin() * 0.25;
             transform.translation = start + dir * pulse;
             transform.rotation = Quat::from_rotation_y(dir.x.atan2(dir.z));
+            visibility.set_if_neq(Visibility::Inherited);
+        } else {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+    }
+    for (BoardBranchHighlight(choice), mut transform, mut visibility) in
+        &mut scene.branch_highlights
+    {
+        if let Some(to) = local_branch.and_then(|(_, options)| options.get(usize::from(*choice))) {
+            transform.translation = tile_world(*to, 0.22);
+            transform.scale = Vec3::splat(1.0 + (elapsed * 5.0).sin() * 0.05);
             visibility.set_if_neq(Visibility::Inherited);
         } else {
             visibility.set_if_neq(Visibility::Hidden);

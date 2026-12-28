@@ -24,6 +24,7 @@ use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::unfrozen;
 use crate::minigames::model::{Model, Rounded, surface};
+use crate::minigames::outline::OcclusionSilhouette;
 use crate::minigames::shooter3d::PHASE;
 use crate::minigames::shooter3d::body::{Health, Shooter, ShooterState, SpawnShield};
 use crate::minigames::shooter3d::config::{PLAYER_HEIGHT, WALK_SPEED};
@@ -31,6 +32,7 @@ use crate::minigames::shooter3d::pickups::HeldWeapon;
 use crate::minigames::shooter3d::shots::PaintBall;
 use crate::minigames::shooter3d::spectate::Watched;
 use crate::minigames::shootout::pickups::BuffKind;
+use crate::minigames::teams::Team;
 use crate::minigames::world_bar::{
     WorldBar, WorldBarMaterial, WorldBarMesh, health_bar_color, spawn_world_bar,
 };
@@ -539,6 +541,7 @@ impl Plugin for CharactersPlugin {
                 attach_characters,
                 hide_characters,
                 light_outlines,
+                sync_team_silhouettes,
                 sync_shooter_bars,
                 (move_characters, flash_held_guns).chain().run_if(unfrozen),
             )
@@ -582,11 +585,20 @@ fn attach_characters(
         };
         let ground = Vec3::NEG_Y * (PLAYER_HEIGHT / 2.0);
         let figure = part(&look.bodies[color], ground, entity);
+        let sil_color = shooter
+            .team
+            .map_or(PLAYER_COLORS[color], Team::color)
+            .with_alpha(0.62);
         let feet = look.feet[color]
             .as_ref()
             .map(|foot| [-1.0, 1.0].map(|side| part(foot, foot_at(side), figure)));
         // Every peer builds its own: the host sends none of it.
-        commands.entity(figure).insert(DisableReplicateHierarchy);
+        commands.entity(figure).insert((
+            DisableReplicateHierarchy,
+            OcclusionSilhouette::new(sil_color)
+                .shallow()
+                .with_enabled(false),
+        ));
         let arms = commands
             .spawn((
                 Transform::from_translation(SHOULDERS),
@@ -646,6 +658,31 @@ fn attach_characters(
                 PHASE,
             );
             commands.entity(hp_bar).insert(ShooterHpBar(entity));
+        }
+    }
+}
+
+/// Show a through-wall team-coloured silhouette on alive teammates in team matches.
+fn sync_team_silhouettes(
+    watched: Res<Watched>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    all_shooters: Query<&Shooter>,
+    characters: Query<(&Shooter, &Health, &Character)>,
+    mut silhouettes: Query<&mut OcclusionSilhouette>,
+) {
+    let my_team = local_peer_id(&local_client)
+        .and_then(|me| all_shooters.iter().find(|s| s.owner == me))
+        .and_then(|s| s.team);
+    for (shooter, health, character) in &characters {
+        let Ok(mut sil) = silhouettes.get_mut(character.figure) else {
+            continue;
+        };
+        let show = my_team.is_some()
+            && shooter.team == my_team
+            && health.is_alive()
+            && !watched.sees_through(shooter, false);
+        if sil.enabled != show {
+            sil.enabled = show;
         }
     }
 }

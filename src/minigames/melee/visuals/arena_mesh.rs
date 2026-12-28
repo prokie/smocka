@@ -5,18 +5,23 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
 use bevy::world_serialization::WorldAssetRoot;
+use lightyear::prelude::{Client, Connected, LocalId};
 
 use super::weapons::{shield_glb_path, shield_model, weapon_glb_path, weapon_model};
 use crate::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh, load_glb_scene};
 use crate::minigames::lighting::brighter;
 use crate::minigames::melee::PHASE;
 use crate::minigames::melee::arena::{ArenaId, BlockKind, PickupOffer, Ramp, RampDirection};
+use crate::minigames::melee::body::{Fighter, FighterState, Health};
 use crate::minigames::melee::config::{ARENA_HALF_X, ARENA_HALF_Z, WALL_HEIGHT};
-use crate::minigames::melee::pickups::WeaponRack;
+use crate::minigames::melee::pickups::{WeaponRack, find_nearby_rack};
+use crate::minigames::melee::spectate::Watched;
 use crate::minigames::melee::zone::FireRing;
+use crate::minigames::outline::MeshOutline;
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::teams::Team;
 use crate::minigames::wind_sway::{WindSway, WindSwayTarget};
+use crate::players::local_peer_id;
 
 const BRAZIER_GLB: &str = "minigames/melee/brazier.glb";
 const WEAPON_RACK_GLB: &str = "minigames/melee/weapon_rack.glb";
@@ -414,16 +419,39 @@ fn flicker_braziers(time: Res<Time>, mut flames: Query<(&BrazierFlame, &mut Tran
 fn sync_weapon_racks(
     assets: Res<AssetServer>,
     time: Res<Time>,
-    racks: Query<&WeaponRack>,
+    watched: Res<Watched>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    fighters: Query<(&Fighter, &FighterState, &Health, &Transform), Without<RackDisplay>>,
+    racks: Query<(Entity, &WeaponRack)>,
     mut displays: Query<(Entity, &mut RackDisplay)>,
-    mut transforms: Query<&mut Transform>,
+    mut transforms: Query<&mut Transform, (Without<Fighter>, Without<RackDisplay>)>,
+    mut outlines: Query<&mut MeshOutline>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
     let t = time.elapsed_secs();
+    let you = local_peer_id(&local_client);
+    let own_alive = you.is_some_and(|you| {
+        fighters
+            .iter()
+            .any(|(f, _, h, _)| f.owner == you && h.is_alive())
+    });
+    let nearby_spot = fighters
+        .iter()
+        .find(|(f, _, h, _)| {
+            h.is_alive() && watched.sees_through(f, Some(f.owner) == you, own_alive)
+        })
+        .and_then(|(_, state, _, tf)| {
+            let (rack_e, _, _) = find_nearby_rack(tf.translation, state.yaw, racks.iter())?;
+            racks.get(rack_e).ok().map(|(_, r)| r.spot_index)
+        });
+
     for (display_entity, mut display) in &mut displays {
-        let Some(rack) = racks.iter().find(|r| r.spot_index == display.spot_index) else {
+        let Some((_, rack)) = racks
+            .iter()
+            .find(|(_, r)| r.spot_index == display.spot_index)
+        else {
             continue;
         };
         if display.shown != rack.item {
@@ -446,6 +474,8 @@ fn sync_weapon_racks(
                     .spawn((
                         Transform::from_xyz(0.0, 0.72, 0.0),
                         Visibility::default(),
+                        MeshOutline::selection(brighter(Color::srgb(1.0, 0.86, 0.24), 1.8), 0.028)
+                            .with_enabled(false),
                         DespawnOnExit(PHASE),
                     ))
                     .id();
@@ -465,11 +495,17 @@ fn sync_weapon_racks(
                 display.item_entity = Some(item_e);
             }
         }
-        if let Some(item_e) = display.item_entity
-            && let Ok(mut tf) = transforms.get_mut(item_e)
-        {
-            tf.translation.y = 0.72 + (t * 2.2 + f32::from(display.spot_index)).sin() * 0.08;
-            tf.rotation = Quat::from_rotation_y(t * 1.1 + f32::from(display.spot_index));
+        if let Some(item_e) = display.item_entity {
+            if let Ok(mut tf) = transforms.get_mut(item_e) {
+                tf.translation.y = 0.72 + (t * 2.2 + f32::from(display.spot_index)).sin() * 0.08;
+                tf.rotation = Quat::from_rotation_y(t * 1.1 + f32::from(display.spot_index));
+            }
+            if let Ok(mut outline) = outlines.get_mut(item_e) {
+                let in_range = nearby_spot == Some(display.spot_index);
+                if outline.enabled != in_range {
+                    outline.enabled = in_range;
+                }
+            }
         }
     }
 }

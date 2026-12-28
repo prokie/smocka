@@ -25,6 +25,7 @@ use crate::minigames::melee::loadout::{ShieldKind, WeaponKind};
 use crate::minigames::melee::spectate::Watched;
 use crate::minigames::melee::{LookAngles, MeleeInput, PHASE};
 use crate::minigames::model::{Model, Rounded};
+use crate::minigames::outline::OcclusionSilhouette;
 use crate::minigames::world_bar::{
     WorldBar, WorldBarMaterial, WorldBarMesh, health_bar_color, spawn_world_bar,
 };
@@ -477,6 +478,7 @@ fn spawn_missing_knights(
                 },
                 Transform::default(),
                 Visibility::default(),
+                OcclusionSilhouette::new(color.with_alpha(0.58)).with_enabled(false),
                 DespawnOnExit(PHASE),
             ))
             .id();
@@ -555,11 +557,22 @@ fn sync_knight_bodies(
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<KnightFighterRow>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut bodies: Query<(&mut KnightBody, &mut Transform, &mut Visibility), Without<Fighter>>,
+    mut bodies: Query<
+        (
+            &mut KnightBody,
+            &mut Transform,
+            &mut Visibility,
+            &mut OcclusionSilhouette,
+        ),
+        Without<Fighter>,
+    >,
     mut parts: Query<&mut Transform, (Without<KnightBody>, Without<Fighter>)>,
     mut commands: Commands,
 ) {
     let you = local_peer_id(&local_client);
+    let my_team = you
+        .and_then(|me| fighters.iter().find(|(_, f, ..)| f.owner == me))
+        .and_then(|(_, f, ..)| f.team);
     let own_alive = you.is_some_and(|you| {
         fighters
             .iter()
@@ -569,15 +582,25 @@ fn sync_knight_bodies(
     let tick = timeline.tick();
     let fixed_dt = fixed.timestep().as_secs_f32();
 
-    for (mut body, mut tf, mut vis) in &mut bodies {
+    for (mut body, mut tf, mut vis, mut silhouette) in &mut bodies {
         let Ok((_, fighter, gear, health, combat, f_tf, vel, own)) = fighters.get(body.target)
         else {
             *vis = Visibility::Hidden;
+            if silhouette.enabled {
+                silhouette.enabled = false;
+            }
             continue;
         };
         if !health.is_alive() {
             *vis = Visibility::Hidden;
+            if silhouette.enabled {
+                silhouette.enabled = false;
+            }
             continue;
+        }
+        let show_sil = my_team.is_some() && fighter.team == my_team && Some(fighter.owner) != you;
+        if silhouette.enabled != show_sil {
+            silhouette.enabled = show_sil;
         }
         *vis = Visibility::Visible;
         tf.translation = f_tf.translation;

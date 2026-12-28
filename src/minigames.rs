@@ -19,6 +19,7 @@ mod mipmaps;
 pub(crate) mod model;
 pub mod obstacle_course;
 pub mod outcome;
+pub mod outline;
 mod paddle_model;
 pub mod paddle_skin;
 pub mod pong_paddle;
@@ -241,6 +242,7 @@ impl Plugin for MinigameVisualsPlugin {
             countdown::CountdownVisualsPlugin,
             shader_preload::ShaderPreloadPlugin,
         ));
+        app.add_plugins(outline::OutlinePlugin);
         app.add_plugins((
             two_player_pong::PongVisualsPlugin,
             racing::RacingVisualsPlugin,
