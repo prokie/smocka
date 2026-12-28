@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn asset_exists_finds_real_assets_and_rejects_missing_glbs() {
-        assert!(asset_exists("menu/background.png"));
+        assert!(asset_exists("menu/gear.png"));
         assert!(!asset_exists("minigames/melee/does_not_exist.glb"));
     }
 
