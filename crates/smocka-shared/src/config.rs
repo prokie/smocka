@@ -88,6 +88,9 @@ pub mod party {
     pub const MIN_ROUNDS: u32 = 1;
     /// The most rounds the host can pick.
     pub const MAX_ROUNDS: u32 = 20;
+    /// The most players for whom a party still picks a minigame played as a tournament, such as
+    /// Pong. With more, everyone would mostly watch: eight players take seven matches.
+    pub const MAX_TOURNAMENT_PLAYERS: usize = 4;
     /// How long the coming round's minigame is announced before it starts.
     pub const NEXT_ROUND_DURATION: Duration = Duration::from_secs(4);
     /// How long the party's winner is shown before everyone goes back to the lobby.

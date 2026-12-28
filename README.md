@@ -42,7 +42,7 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
 
 - **Pong:** `W` / `S` / `↑` / `↓` / left stick move. While waiting for your match, bet on who wins
   the next one with `←` / `→`, `A` / `D`, gamepad LB / RB, or a click: a right call is worth a
-  point.
+  point. Parties of five or more skip it, unless it's the only minigame picked.
 - **Racing:** `W` / `↑` / right trigger accelerate, `S` / `↓` / left trigger brake and reverse,
   `A` / `D` / `←` / `→` / left stick steer. Two tracks; press `F3` to draw road edges, checkpoints
   and boost pads over the track.
