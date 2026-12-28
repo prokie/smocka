@@ -28,7 +28,7 @@ const EDGE_GLOW: f32 = 3.2;
 const CURVE_STEPS: usize = 16;
 /// How far above the paddle each layer of its skin lies, in metres.
 const SKIN_LAYER: f32 = 0.004;
-/// Base paddle length (in world units) the skin sprites in `tools/make_art.py` are authored for.
+/// Base paddle length (in world units) the skin sprites in `make_art.py` are authored for.
 const PADDLE_SPRITE_BASE_LENGTH: f32 = 48.0;
 
 const BALL_COLOR: Color = Color::srgb(0.94, 0.98, 1.0);

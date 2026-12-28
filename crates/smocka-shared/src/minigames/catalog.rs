@@ -66,7 +66,7 @@ pub struct MinigameInfo {
     /// [`Tournament`](crate::tournament::Tournament).
     pub max_players: usize,
     /// The picture on its tile in the lobby: a 16:9 image under `assets/`, made by
-    /// `tools/make_art.py`. A minigame whose look depends on its settings shows another picture
+    /// `make_art.py`. A minigame whose look depends on its settings shows another picture
     /// once they're known: see [`Minigame::thumbnail`].
     pub thumbnail: &'static str,
     /// What the host can pick before it's played, in the order its settings screen shows them.

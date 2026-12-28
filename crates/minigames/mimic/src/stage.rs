@@ -21,7 +21,7 @@ use smocka_shared::players::player_color;
 /// How much bigger than its usual size an avatar stands on the stage.
 const SCALE: f32 = 1.7;
 /// The stage floor's front edge, in world units up from the screen's middle: where the
-/// backdrop's floor starts (`draw_mimic_backdrop` in `tools/make_art.py`).
+/// backdrop's floor starts (`draw_mimic_backdrop` in `make_art.py`).
 const FLOOR_Y: f32 = -VIEW_HEIGHT / 2.0 + 84.0;
 /// How far into the floor an avatar's feet go: to the middle of the spotlight's pool.
 const FEET_DEPTH: f32 = 14.0;

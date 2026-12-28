@@ -1,0 +1,32 @@
+# The Python tools: `uv run --project tools <command>`, from the repository root. The Blender scripts
+# (make_models.py and the two it uses) aren't in here: they run in Blender's own Python.
+[project]
+name = "smocka-tools"
+version = "0.1.0"
+description = "Tools for making Smocka: its placeholder art and sounds"
+requires-python = ">=3.15"
+dependencies = ["pillow>=13"]
+
+[project.scripts]
+make-art = "smocka_tools.make_art:main"
+make-sounds = "smocka_tools.make_sounds:main"
+fetch-mimic-sounds = "smocka_tools.fetch_mimic_sounds:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["ruff>=0.17.8", "ty>=1.5.0"]
+
+[tool.ruff]
+line-length = 120
+# Blender's Python is older, and has modules that only exist there.
+extend-exclude = ["make_*models.py"]
+
+[tool.ruff.lint]
+preview = true
+extend-select = ["ANN", "ARG", "A", "PTH", "RUF"]
+
+[tool.ty.src]
+include = ["src"]

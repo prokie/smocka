@@ -3,22 +3,22 @@
 Every clip is a real recording under CC0 1.0 or Public Domain (see CREDITS.md for sources and
 attributions). Run from the repository root:
 
-    python3 tools/fetch_mimic_sounds.py
+    uv run --project tools fetch-mimic-sounds
 
 Needs Python's standard library and `gst-launch-1.0` (with decodebin, audioconvert, audioresample,
 and wavenc) on PATH. Each clip is converted to a 44.1 kHz, 16-bit mono WAV file with a 15 ms
 fade-in/fade-out and peak-normalized to 0.85 headroom.
 """
 
-from dataclasses import dataclass
-from pathlib import Path
 import struct
 import subprocess
 import tempfile
 import time
-from typing import Final
 import urllib.request
 import wave
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
 
 RATE: Final[int] = 44_100
 HEADROOM: Final[float] = 0.85
