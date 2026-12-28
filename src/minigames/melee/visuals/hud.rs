@@ -7,8 +7,6 @@ use bevy::prelude::*;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
 use crate::controls::InputDevice;
-use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_screen_callout, spawn_world_popup};
-use crate::menu::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS, HUD_SHADOW};
 use crate::minigames::melee::PHASE;
 use crate::minigames::melee::body::{CombatState, Fighter, FighterState, Gear, Health};
 use crate::minigames::melee::combat::{HitKind, MeleeCombatFeedback};
@@ -18,6 +16,8 @@ use crate::minigames::melee::spectate::Watched;
 use crate::minigames::melee::wizard::{LocalWizardSpell, SpellKind, SpellPhase, WizardState};
 use crate::minigames::melee::zone::FireRing;
 use crate::players::local_peer_id;
+use crate::ui::callouts::{TextEffect, WorldPopupSpec, spawn_screen_callout, spawn_world_popup};
+use crate::ui::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS, HUD_SHADOW};
 
 const HP_COLOR: Color = Color::srgb(0.86, 0.26, 0.26);
 const SHIELD_COLOR: Color = Color::srgb(0.45, 0.72, 1.0);

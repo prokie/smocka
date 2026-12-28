@@ -3,7 +3,6 @@
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 
-use super::callouts::{PrettyText, TextEffect, pretty_text_node};
 use super::notices::NOTICE_BACKGROUND;
 use super::standings::StandingsList;
 use super::tweens::{UiScaleTween, UiSlideTween};
@@ -17,6 +16,7 @@ use crate::party::{
 use crate::players::{Player, player_color};
 use crate::session::SessionPhase;
 use crate::standings::Points;
+use crate::ui::callouts::{PrettyText, TextEffect, pretty_text_node};
 
 /// Warm gold title colour for superlative award cards on the party-over screen.
 const AWARD_TITLE_COLOR: Color = Color::srgb(1.0, 0.85, 0.35);

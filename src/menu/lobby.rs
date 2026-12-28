@@ -8,13 +8,13 @@ use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button, ScrollArea};
 use lightyear::prelude::*;
 
+use super::MenuButton;
 use super::gamepad_nav::NavDir;
 use super::widgets::{
     BUTTON_COLOR, HINT_COLOR, ShownRows, column_scrollbar, fitted_button, icon_button,
     icon_button_node, label, primary_button, screen, scroll_fade, show_rows, small_button,
     status_line, text_slot_width,
 };
-use super::{MenuButton, MenuOverlay};
 use crate::bots::{Bots, MAX_SEATS};
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
 use crate::controls::InputDevice;
@@ -26,6 +26,7 @@ use crate::players::{
     PLAYER_COLORS, PickColor, Player, color_is_free, local_peer_id, player_color,
 };
 use crate::session::{SessionPhase, can_start};
+use crate::ui::MenuOverlay;
 
 /// Lobby screen: player list, colour swatches, room code bar, minigame grid, and round picker.
 pub(super) struct LobbyMenuPlugin;

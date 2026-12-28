@@ -10,6 +10,7 @@ use super::MenuButton;
 use super::widgets::{HINT_COLOR, label, menu_button, small_button};
 use crate::app_state::AppState;
 use crate::sound::{VOLUME_STEPS, VolumeControl, VolumeSettings, play_sound, volume_label};
+use crate::ui::OverlayMenu;
 
 /// Played at the new volume when the master or effects volume changes, so the player hears it.
 const VOLUME_CHECK_SOUND: &str = "menu/volume_check.wav";
@@ -45,6 +46,7 @@ fn save_volume(settings: Res<VolumeSettings>) {
 
 /// The Sound screen.
 #[derive(Component)]
+#[require(OverlayMenu)]
 pub struct SoundScreen;
 
 /// Shows one volume on the Sound screen.

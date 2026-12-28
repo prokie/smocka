@@ -23,6 +23,7 @@ use crate::app_state::AppState;
 use crate::controls::InputDevice;
 use crate::network::{Hosting, LeaveSession, is_host};
 use crate::session::{ReturnToLobby, SessionPhase};
+use crate::ui::OverlayMenu;
 
 /// In-session Escape / Start overlay menu and its bottom-left hint.
 pub(super) struct SessionMenuPlugin;
@@ -118,6 +119,7 @@ pub(super) enum PendingConfirm {
 
 /// The in-session Escape menu overlay.
 #[derive(Component)]
+#[require(OverlayMenu)]
 pub struct SessionMenuScreen;
 
 /// Tracks whether a destructive button inside [`SessionMenuScreen`] has been pressed once.

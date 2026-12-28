@@ -19,10 +19,10 @@ use super::stage::{AvatarAssets, load_avatars, update_stage};
 use super::voice::VoiceInput;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
-use crate::menu::callouts::{PrettyText, TextEffect, pretty_text_node};
 use crate::minigames::outcome::Participants;
 use crate::players::{Player, local_peer_id, player_color};
 use crate::sound::play_sound;
+use crate::ui::callouts::{PrettyText, TextEffect, pretty_text_node};
 
 const BACKDROP_IMAGE: &str = "minigames/mimic/backdrop.png";
 const COUNTDOWN_SOUND: &str = "minigames/countdown.wav";

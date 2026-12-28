@@ -11,8 +11,8 @@ use super::PHASE;
 use super::run::RunStatus;
 use super::runner::Runner;
 use crate::controls::actions;
-use crate::menu::MenuOverlay;
 use crate::players::local_peer_id;
+use crate::ui::MenuOverlay;
 
 /// Local only: which runner this peer is currently watching when spectating.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]

@@ -23,6 +23,7 @@ use crate::controls::{
 use crate::display::toggle_label;
 use crate::minigames::Minigame;
 use crate::session::SessionPhase;
+use crate::ui::OverlayMenu;
 
 /// The line under the bindings, saying how to change them.
 const HINT: &str = "Click a binding, then press a key, mouse or gamepad button, or push a stick.\n\
@@ -120,6 +121,7 @@ pub struct InvertYButton;
 
 /// The Controls screen.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+#[require(OverlayMenu)]
 pub struct ControlsScreen {
     /// The minigame picked in the sidebar, whose controls it shows.
     pub game: Minigame,

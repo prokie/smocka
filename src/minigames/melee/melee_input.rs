@@ -19,8 +19,8 @@ use super::body::{
 };
 use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
 use crate::controls::{AimSettings, AnalogAxis, actions, fired, strength};
-use crate::menu::MenuOverlay;
 use crate::minigames::mark_controlled;
+use crate::ui::MenuOverlay;
 
 /// One tick of a player's Medieval Melee controls.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]

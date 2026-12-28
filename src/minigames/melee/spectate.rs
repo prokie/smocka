@@ -9,8 +9,8 @@ use lightyear::prelude::{Client, Connected, LocalId, PeerId};
 use super::PHASE;
 use super::body::{Fighter, Health};
 use crate::controls::actions;
-use crate::menu::MenuOverlay;
 use crate::players::local_peer_id;
+use crate::ui::MenuOverlay;
 
 /// Local only: which fighter this peer is currently watching when spectating.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -116,8 +116,8 @@ mod tests {
     use lightyear::prelude::{Client, Connected, LocalId, PeerId, RemoteId};
 
     use super::{Watched, choose_watched};
-    use crate::menu::SessionMenuScreen;
     use crate::minigames::melee::body::{Fighter, Health};
+    use crate::ui::OverlayMenu;
 
     const SPECTATOR: PeerId = PeerId::Netcode(1);
     const ALICE: PeerId = PeerId::Netcode(2);
@@ -184,7 +184,7 @@ mod tests {
             .reset_all();
 
         // Ignored while a menu overlay is open.
-        world.spawn(SessionMenuScreen);
+        world.spawn(OverlayMenu);
         world
             .get_mut::<Gamepad>(pad)
             .unwrap()

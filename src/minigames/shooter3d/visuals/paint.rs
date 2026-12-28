@@ -8,7 +8,6 @@ use rand::RngExt;
 
 use super::gun::Muzzle;
 use crate::camera::GameplayCamera;
-use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::unfrozen;
@@ -22,6 +21,7 @@ use crate::minigames::shooter3d::shots::{
 use crate::minigames::shooter3d::spectate::Viewpoint;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use crate::players::player_color;
+use crate::ui::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 
 /// How bright paint balls are, as a multiple of their player's colour.
 const BALL_GLOW: f32 = 3.8;

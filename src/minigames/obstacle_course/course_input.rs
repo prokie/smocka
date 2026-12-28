@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::runner::Runner;
 use crate::controls::{AnalogAxis, actions, analog_vec2, fired, strength};
-use crate::menu::MenuOverlay;
 use crate::minigames::mark_controlled;
+use crate::ui::MenuOverlay;
 
 /// One tick of a player's Obstacle Course controls.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]

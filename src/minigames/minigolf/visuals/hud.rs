@@ -8,10 +8,6 @@ use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
 use super::balls::power_color;
 use crate::controls::InputDevice;
-use crate::menu::callouts::{
-    PrettyText, TextEffect, WorldPopupSpec, pretty_text_node, spawn_world_popup,
-};
-use crate::menu::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_SHADOW, HUD_TOP_SAFE, hud_panel_node};
 use crate::minigames::minigolf::PHASE;
 use crate::minigames::minigolf::ball::{BallPhase, BallState, GolfBall};
 use crate::minigames::minigolf::config::MAX_STROKES_PER_HOLE;
@@ -21,6 +17,10 @@ use crate::minigames::minigolf::round::{GolfMatch, format_par_delta, stroke_call
 use crate::minigames::minigolf::sounds::BallCue;
 use crate::minigames::minigolf::spectate::Watched;
 use crate::players::{local_peer_id, player_color};
+use crate::ui::callouts::{
+    PrettyText, TextEffect, WorldPopupSpec, pretty_text_node, spawn_world_popup,
+};
+use crate::ui::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_SHADOW, HUD_TOP_SAFE, hud_panel_node};
 
 const POWER_BAR_WIDTH: f32 = 280.0;
 const POWER_BAR_HEIGHT: f32 = 18.0;

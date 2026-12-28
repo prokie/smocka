@@ -11,10 +11,10 @@ use super::visuals::{camera_at_rest, sync_ball_transform};
 use super::{GOALS_TO_WIN_SETTING, PHASE};
 use crate::camera::GameplayCamera;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
-use crate::menu::callouts::{PrettyGlyph, PrettyText, TextEffect};
 use crate::minigames::impact::ShakeCameras;
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::tabletop::{FitViews, TableView, from_world, to_world};
+use crate::ui::callouts::{PrettyGlyph, PrettyText, TextEffect};
 
 /// How much of the usual view the camera shows (see [`TableView::zoom`]) with the ball in the
 /// centre of the arena during match point: zoomed in noticeably while still keeping both paddles

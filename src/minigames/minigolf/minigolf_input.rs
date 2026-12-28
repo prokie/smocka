@@ -23,8 +23,8 @@ use super::config::{
 use super::course::{hole_layout, normalize_angle};
 use super::round::GolfMatch;
 use crate::controls::{AimSettings, actions, fired, strength};
-use crate::menu::MenuOverlay;
 use crate::minigames::mark_controlled;
+use crate::ui::MenuOverlay;
 
 /// One tick of a player's Adventure Minigolf controls.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]

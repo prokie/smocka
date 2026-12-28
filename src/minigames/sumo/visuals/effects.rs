@@ -13,7 +13,6 @@ use super::{
     EffectMaterials, SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D, facing_rotation,
     spawn_wrestler_meshes, to_world,
 };
-use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
@@ -24,6 +23,7 @@ use crate::minigames::sumo::wrestler::{
     SumoWrestler, SumoWrestlerCharged, SumoWrestlerEliminated, SumoWrestlerState,
 };
 use crate::players::player_color;
+use crate::ui::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 
 const GRAVITY: f32 = 28.0;
 const FALL_DURATION: f32 = 1.15;

@@ -11,12 +11,12 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use bevy::ui_widgets::{Activate, Button};
 
-use super::MenuOverlay;
 use super::controls::{ControlsNav, ControlsStep, Rebinding};
 use super::lobby::LobbyNav;
 use super::minigame_settings::OpenMinigameSettings;
 use crate::app_state::AppState;
 use crate::session::{ReturnToLobby, SessionPhase};
+use crate::ui::MenuOverlay;
 
 /// Stick deflection required to step focus in a menu.
 const STICK_THRESHOLD: f32 = 0.55;

@@ -16,6 +16,7 @@ use crate::minigames::Minigame;
 use crate::network::is_host;
 use crate::party::{PartyGames, PartyRules};
 use crate::session::SessionPhase;
+use crate::ui::OverlayMenu;
 
 /// Accent border colour for minigames included in the party pool.
 const SELECTED_BORDER_COLOR: Color = Color::srgb(0.28, 0.65, 0.95);
@@ -38,6 +39,7 @@ impl Plugin for PartyGamesMenuPlugin {
 
 /// The Party Games overlay screen.
 #[derive(Component)]
+#[require(OverlayMenu)]
 pub struct PartyGamesScreen;
 
 /// Live count subtitle under the `"Party games"` heading.

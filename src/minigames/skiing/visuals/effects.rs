@@ -11,7 +11,6 @@ use rand::RngExt;
 
 use super::{Drawn, FollowSkiers, Own};
 use crate::camera::GameplayCamera;
-use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray, spawn_flash_light};
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
@@ -22,6 +21,7 @@ use crate::minigames::skiing::moments::{Moment, SkierMoment};
 use crate::minigames::skiing::run::RunStatus;
 use crate::minigames::skiing::skier::{Skier, SkierState};
 use crate::minigames::skiing::{PHASE, SkiInput};
+use crate::ui::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 
 /// How long a puff of snow lasts, in seconds.
 const PUFF_SECONDS: f32 = 0.55;

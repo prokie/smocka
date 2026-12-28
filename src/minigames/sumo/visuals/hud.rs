@@ -6,11 +6,11 @@ use bevy::prelude::*;
 
 use super::{CAMERA_EYE, WRESTLER_TOP_HEIGHT, WrestlerVisual};
 use crate::camera::GameplayCamera;
-use crate::menu::hud::{HUD_EDGE_MARGIN, HUD_SHADOW};
 use crate::minigames::sumo::PHASE;
 use crate::minigames::sumo::round::SumoPlatform;
 use crate::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
 use crate::players::player_color;
+use crate::ui::hud::{HUD_EDGE_MARGIN, HUD_SHADOW};
 
 const HUD_MARGIN: f32 = HUD_EDGE_MARGIN;
 const ROUND_HUD_FONT_SIZE: f32 = 22.0;

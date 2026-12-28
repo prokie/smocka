@@ -12,6 +12,7 @@ use super::widgets::{label, menu_button};
 use crate::minigames::Minigame;
 use crate::minigames::settings::{MinigameSettings, SettingId};
 use crate::session::SessionPhase;
+use crate::ui::OverlayMenu;
 
 /// Host-only minigame settings overlay screen.
 pub(super) struct MinigameSettingsMenuPlugin;
@@ -28,6 +29,7 @@ impl Plugin for MinigameSettingsMenuPlugin {
 
 /// The settings screen of a minigame.
 #[derive(Component, Debug)]
+#[require(OverlayMenu)]
 pub struct MinigameSettingsScreen(pub Minigame);
 
 /// Shows the value of one setting on the settings screen.

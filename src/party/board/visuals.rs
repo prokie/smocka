@@ -20,8 +20,6 @@ use super::{
     UseItem, board_standings, skill_die_value,
 };
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
-use crate::menu::MenuOverlay;
-use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray, Throw};
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{Impact, ShakyCamera};
@@ -38,6 +36,8 @@ use crate::party::Party;
 use crate::players::{local_peer_id, player_color};
 use crate::session::SessionPhase;
 use crate::sound::{play_sound, play_varied_sound};
+use crate::ui::MenuOverlay;
+use crate::ui::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 
 const SKY_COLOR: Color = Color::srgb(0.06, 0.13, 0.26);
 const GRASS_COLOR: Color = Color::srgb(0.24, 0.56, 0.30);

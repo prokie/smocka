@@ -22,6 +22,7 @@ pub mod shuffle_bag;
 pub mod sound;
 pub mod standings;
 pub mod tournament;
+pub mod ui;
 pub mod updater;
 pub mod window_icon;
 

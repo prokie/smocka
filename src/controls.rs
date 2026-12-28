@@ -31,9 +31,9 @@ use bevy_enhanced_input::prelude::{
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::menu::MenuOverlay;
 use crate::minigames::Minigame;
 use crate::session::SessionPhase;
+use crate::ui::MenuOverlay;
 
 /// How far a gamepad trigger must be pressed, or a stick pushed, to count. Keys are either fully
 /// pressed or not.

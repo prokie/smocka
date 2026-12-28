@@ -17,8 +17,8 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::menu::hud::HUD_SHADOW;
 use crate::sound::play_sound;
+use crate::ui::hud::HUD_SHADOW;
 
 /// How long a minigame counts down before play starts, unless its rules say otherwise.
 pub const START_COUNTDOWN: Duration = Duration::from_secs(3);

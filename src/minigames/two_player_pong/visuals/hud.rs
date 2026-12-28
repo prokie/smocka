@@ -5,13 +5,13 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId};
 
-use crate::menu::hud::{HUD_PANEL_BG, HUD_PANEL_RADIUS};
 use crate::minigames::two_player_pong::config::SCORE_FONT_SIZE;
 use crate::minigames::two_player_pong::paddles::{Paddle, Side};
 use crate::minigames::two_player_pong::score::PongScore;
 use crate::minigames::two_player_pong::{PHASE, PongInput};
 use crate::players::{local_peer_id, player_color};
 use crate::tournament::Tournament;
+use crate::ui::hud::{HUD_PANEL_BG, HUD_PANEL_RADIUS};
 
 const NAME_FONT_SIZE: f32 = 20.0;
 const TOP_MARGIN: f32 = 12.0;

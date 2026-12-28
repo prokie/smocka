@@ -10,8 +10,8 @@ use lightyear::prelude::{Client, Connected, LocalId, PeerId};
 use super::PHASE;
 use super::ball::{BallState, GolfBall};
 use crate::controls::actions;
-use crate::menu::MenuOverlay;
 use crate::players::local_peer_id;
+use crate::ui::MenuOverlay;
 
 /// Local only: which player's ball this peer is currently watching when spectating.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]

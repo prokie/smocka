@@ -11,7 +11,6 @@ use super::cannoneer_visuals::Rider;
 use super::{CAMERA_EYE, DodgerVisual};
 use crate::camera::GameplayCamera;
 use crate::controls::{ControlAction, Controls, Verb};
-use crate::menu::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS};
 use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::dodge::PHASE;
@@ -21,6 +20,7 @@ use crate::minigames::dodge::dodge_input::DodgeInput;
 use crate::minigames::dodge::dodger::{Dodger, DodgerKnockedOut, Hearts};
 use crate::minigames::dodge::round::{EndTick, clock};
 use crate::players::{local_peer_id, player_color};
+use crate::ui::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS};
 
 pub(super) const HEART_IMAGE: &str = "minigames/dodge/heart.png";
 

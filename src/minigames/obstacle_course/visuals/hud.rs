@@ -10,7 +10,6 @@ use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
 use crate::controls::InputDevice;
-use crate::menu::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_SHADOW, hud_panel_node};
 use crate::minigames::countdown::StartTick;
 use crate::minigames::obstacle_course::PHASE;
 use crate::minigames::obstacle_course::config::DIVE_COOLDOWN;
@@ -24,6 +23,7 @@ use crate::minigames::obstacle_course::spectate::Watched;
 use crate::minigames::outcome::ordinal;
 use crate::minigames::racing::race::lap_time_label;
 use crate::players::{local_peer_id, player_color};
+use crate::ui::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_SHADOW, hud_panel_node};
 
 const PROGRESS_BAR_WIDTH: f32 = 340.0;
 

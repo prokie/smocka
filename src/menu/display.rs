@@ -14,6 +14,7 @@ use crate::display::{
     DisplaySettings, DisplayToggle, MAX_FOV_DEGREES, MIN_FOV_DEGREES, ToggleDisplay, fov_label,
     toggle_label,
 };
+use crate::ui::OverlayMenu;
 
 /// How wide the column of setting names is, in pixels.
 const NAME_COLUMN_WIDTH: f32 = 250.0;
@@ -49,6 +50,7 @@ fn save_display_settings(settings: Res<DisplaySettings>) {
 
 /// The Display screen overlay.
 #[derive(Component)]
+#[require(OverlayMenu)]
 pub struct DisplayScreen;
 
 /// A toggle button showing `"On"` or `"Off"` for one [`DisplayToggle`].

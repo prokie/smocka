@@ -10,8 +10,8 @@ use bevy::prelude::*;
 use bevy::text::LineBreak;
 
 use crate::camera::GameplayCamera;
-use crate::menu::hud::HUD_SHADOW;
 use crate::session::SessionPhase;
+use crate::ui::hud::HUD_SHADOW;
 
 const POPUP_BG_ALPHA: f32 = 0.78;
 const POPUP_BORDER_ALPHA: f32 = 0.75;

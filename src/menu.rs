@@ -1,13 +1,11 @@
 //! All local UI: one file per screen, plus the shared widgets they are built from.
 
 mod background;
-pub mod callouts;
 mod controls;
 mod display;
 mod emotes;
 mod fps;
 mod gamepad_nav;
-pub mod hud;
 mod lobby;
 mod main_menu;
 mod minigame_settings;
@@ -25,18 +23,6 @@ mod watching;
 mod widgets;
 
 pub use main_menu::{AddressInput, MenuMessage, NameInput};
-pub use session_menu::SessionMenuScreen;
-
-/// Query filter matching any in-session overlay menu (Esc menu, Controls, Display, Sound,
-/// Settings), so minigames that grab the cursor know when to release it.
-pub type MenuOverlay = Or<(
-    With<session_menu::SessionMenuScreen>,
-    With<controls::ControlsScreen>,
-    With<display::DisplayScreen>,
-    With<sound::SoundScreen>,
-    With<minigame_settings::MinigameSettingsScreen>,
-    With<party_games::PartyGamesScreen>,
-)>;
 
 /// Query filter matching the settings screens that cover whichever menu opened them.
 type SettingsScreen = Or<(
@@ -85,6 +71,8 @@ use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
 use crate::sound::{ChangeVolume, MusicDuck, ResetVolumeSettings, VolumeControl, VolumeSettings};
 use crate::tournament::PlaceBet;
+use crate::ui::MenuOverlay;
+use crate::ui::callouts::CalloutsPlugin;
 use crate::updater::{self, UpdateSettings, UpdateState};
 use widgets::{HINT_COLOR, HiddenUnderSettings, label, menu_button, screen};
 
@@ -231,7 +219,7 @@ impl Plugin for MenuPlugin {
             notices::NoticesPlugin,
             tweens::UiTweensPlugin,
         ));
-        app.add_plugins(callouts::CalloutsPlugin);
+        app.add_plugins(CalloutsPlugin);
 
         app.add_systems(PreStartup, use_ui_font);
         app.add_systems(OnEnter(AppState::Connecting), spawn_connecting_screen);

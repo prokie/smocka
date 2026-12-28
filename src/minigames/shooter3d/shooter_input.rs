@@ -17,8 +17,8 @@ use super::PHASE;
 use super::body::{Shooter, ShooterState, clamp_pitch, look_rotation, normalize_angle};
 use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
 use crate::controls::{AimSettings, AnalogAxis, actions, fired, strength};
-use crate::menu::MenuOverlay;
 use crate::minigames::mark_controlled;
+use crate::ui::MenuOverlay;
 
 /// What a player is doing in 3D Shooter this tick.
 ///

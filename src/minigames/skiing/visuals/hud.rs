@@ -8,12 +8,12 @@ use lightyear::prelude::{LocalTimeline, Tick};
 
 use super::{Drawn, FollowSkiers, Own, Run};
 use crate::camera::GameplayCamera;
-use crate::menu::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, hud_text};
 use crate::minigames::outcome::ordinal;
 use crate::minigames::skiing::run::{LastCall, RunStatus, running_order, time_label};
 use crate::minigames::skiing::skier::Skier;
 use crate::minigames::skiing::{PHASE, SkiInput};
 use crate::players::player_color;
+use crate::ui::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, hud_text};
 
 const MARGIN: f32 = HUD_EDGE_MARGIN;
 const PLACE_TEXT_SIZE: f32 = 40.0;

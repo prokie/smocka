@@ -13,9 +13,9 @@ use lightyear::prelude::{Client, Connected, LocalId, PeerId};
 use super::PHASE;
 use super::body::Shooter;
 use crate::controls::actions;
-use crate::menu::MenuOverlay;
 use crate::minigames::outcome::Participants;
 use crate::players::local_peer_id;
+use crate::ui::MenuOverlay;
 
 /// Local only: the player this peer watches, by [`Shooter::owner`]. `None` while playing, and
 /// while there's nobody to watch yet.
@@ -144,9 +144,9 @@ mod tests {
     use lightyear::prelude::{Client, Connected, LocalId, PeerId, RemoteId};
 
     use super::{Watched, choose_watched, next_watched};
-    use crate::menu::SessionMenuScreen;
     use crate::minigames::outcome::Participants;
     use crate::minigames::shooter3d::body::Shooter;
+    use crate::ui::OverlayMenu;
 
     const ADA: PeerId = PeerId::Netcode(1);
     const BO: PeerId = PeerId::Netcode(2);
@@ -216,7 +216,7 @@ mod tests {
             .digital_mut()
             .reset_all();
 
-        world.spawn(SessionMenuScreen);
+        world.spawn(OverlayMenu);
         world
             .get_mut::<Gamepad>(pad)
             .unwrap()
