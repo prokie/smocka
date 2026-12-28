@@ -86,6 +86,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::ObstacleCourse.register(INFO, |_| INFO.thumbnail);
+}
+
 /// How long the gauntlet is (`0` = Short, `1` = Medium, `2` = Long).
 pub const LENGTH_SETTING: SettingId = SettingId::new(Minigame::ObstacleCourse, 0);
 

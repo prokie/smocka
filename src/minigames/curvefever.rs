@@ -79,6 +79,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::CurveFever.register(INFO, |_| INFO.thumbnail);
+}
+
 /// Curve speed setting picked by the host (`Slow`, `Normal`, `Fast`).
 pub const SPEED_SETTING: SettingId = SettingId::new(Minigame::CurveFever, 0);
 /// Power-up frequency picked by the host (`Off`, `Normal`, `Chaos`).
@@ -131,9 +136,11 @@ impl Plugin for CurveFeverPlugin {
 #[cfg(test)]
 mod tests {
     use super::{POWERUPS_SETTING, ROUND_END_SETTING, ROUNDS_SETTING, SPEED_SETTING};
+    use crate::minigames::register_all;
 
     #[test]
     fn settings_are_in_curve_fevers_info() {
+        register_all();
         let speed = SPEED_SETTING.setting();
         assert_eq!(speed.name, "Speed");
         assert_eq!(speed.label(speed.default), "Normal");

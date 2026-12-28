@@ -104,6 +104,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`] and [`thumbnail`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Melee.register(INFO, thumbnail);
+}
+
 /// Whether Medieval Melee is free-for-all or team mode (see [`MeleeMode::from_setting`]).
 pub const MODE_SETTING: SettingId = SettingId::new(Minigame::Melee, 0);
 

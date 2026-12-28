@@ -941,7 +941,7 @@ mod tests {
         AimSettings, BindingColumn, Control, ControlAction, Controls, ControlsPlugin, Verb,
         actions, fired,
     };
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
     use crate::session::SessionPhase;
 
     const THROTTLE: ControlAction = ControlAction::new(Minigame::Racing, Verb::Throttle);
@@ -1037,6 +1037,7 @@ mod tests {
 
     /// A world waiting for a control for racing's Accelerate, first binding.
     fn waiting_for_throttle() -> (World, Entity) {
+        register_all();
         let mut world = World::new();
         world.init_resource::<ButtonInput<KeyCode>>();
         world.init_resource::<ButtonInput<MouseButton>>();
@@ -1130,6 +1131,7 @@ mod tests {
 
     #[test]
     fn clicks_in_an_open_menu_do_not_fire_in_the_minigame() {
+        register_all();
         for game in [Minigame::Shootout, Minigame::Shooter3d] {
             let mut app = App::new();
             app.add_plugins((
@@ -1226,6 +1228,7 @@ mod tests {
 
     #[test]
     fn opening_the_screen_twice_doesnt_stack_another() {
+        register_all();
         let mut world = World::new();
         world.init_resource::<Controls>();
         world.commands().queue(OpenControls);
@@ -1240,6 +1243,7 @@ mod tests {
 
     #[test]
     fn picking_a_minigame_shows_every_binding_of_its_actions_and_no_others() {
+        register_all();
         let mut world = World::new();
         world.init_resource::<Controls>();
         world.init_resource::<InputFocus>();
@@ -1293,6 +1297,7 @@ mod tests {
 
     #[test]
     fn headers_and_aiming_settings_line_up_with_the_binding_columns() {
+        register_all();
         let mut app = text_layout_app(1920, 1080);
         app.init_resource::<Controls>();
         app.add_systems(Update, (update_control_labels, update_aim_controls));
@@ -1380,6 +1385,7 @@ mod tests {
 
     #[test]
     fn picking_another_minigame_never_moves_the_sidebar_or_the_buttons() {
+        register_all();
         // Bevy's default window, a short one and a large one.
         for (width, height) in [(1280, 720), (1000, 480), (1920, 1080)] {
             let mut app = text_layout_app(width, height);
@@ -1489,6 +1495,7 @@ mod tests {
         use super::current_minigame;
         use crate::session::SessionPhase;
 
+        register_all();
         for game in Minigame::ALL {
             let expected = (game != Minigame::Mimic).then_some(game);
             assert_eq!(
@@ -1515,6 +1522,7 @@ mod tests {
     fn controls_opened_while_racing() -> World {
         use crate::session::SessionPhase;
 
+        register_all();
         let mut world = World::new();
         world.init_resource::<Controls>();
         world.insert_resource(State::new(SessionPhase::Playing(Minigame::Racing)));
@@ -1586,6 +1594,7 @@ mod tests {
 
     #[test]
     fn the_sidebar_and_bindings_scroll_but_the_buttons_under_them_dont() {
+        register_all();
         let mut world = World::new();
         world.init_resource::<Controls>();
         world.commands().queue(OpenControls);
@@ -1624,6 +1633,7 @@ mod tests {
         use crate::controls::AimControl;
         use crate::session::SessionPhase;
 
+        register_all();
         let mut world = World::new();
         world.init_resource::<Controls>();
         world.insert_resource(AimSettings {
@@ -1658,6 +1668,7 @@ mod tests {
 
     #[test]
     fn closing_the_screen_gives_focus_back_to_the_controls_button() {
+        register_all();
         let mut world = World::new();
         world.init_resource::<Controls>();
         world.init_resource::<InputFocus>();
@@ -1681,6 +1692,7 @@ mod tests {
         use crate::controls::{Control, ControlAction, Verb};
         use crate::minigames::Minigame;
 
+        register_all();
         let mut app = App::new();
         app.init_resource::<Controls>();
         app.init_resource::<InputFocus>();

@@ -102,6 +102,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`] and [`thumbnail`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Shootout.register(INFO, thumbnail);
+}
+
 /// How many hits knock a gunner out, picked by the host (see [`settings`](super::settings)).
 pub const HITS_TO_KNOCK_OUT_SETTING: SettingId = SettingId::new(Minigame::Shootout, 0);
 
@@ -202,10 +207,12 @@ impl Plugin for ShootoutPlugin {
 mod tests {
     use super::config::PAINT_BALL_BOUNCES;
     use super::{BOUNCE_SETTING, paint_ball_bounces};
+    use crate::minigames::register_all;
     use crate::minigames::settings::SettingValues;
 
     #[test]
     fn paint_balls_bounce_unless_the_host_turns_it_off() {
+        register_all();
         let setting = BOUNCE_SETTING.setting();
         assert_eq!(setting.name, "Paint ball bounce");
         assert_eq!(setting.label(0), "Off");

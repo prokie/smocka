@@ -102,6 +102,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`] and [`thumbnail`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Shooter3d.register(INFO, thumbnail);
+}
+
 /// How many knockouts win a round, picked by the host (see [`settings`](super::settings)).
 pub const KNOCKOUTS_TO_WIN_SETTING: SettingId = SettingId::new(Minigame::Shooter3d, 0);
 

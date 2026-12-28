@@ -53,6 +53,10 @@ enum Side {
 const SCREEN_HALF_MARGIN: u32 = 100;
 
 fn main() {
+    // Before any plugin: `MenuPlugin` loads the saved controls while it's built, which reads what
+    // every minigame registers.
+    minigames::register_all();
+
     let (flags, positional): (Vec<String>, Vec<String>) = std::env::args()
         .skip(1)
         .partition(|arg| arg.starts_with("--"));

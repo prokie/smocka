@@ -288,7 +288,7 @@ mod tests {
     };
     use crate::controls::{AimSettings, BindingColumn, Control, ControlAction, Controls, Verb};
     use crate::display::DisplaySettings;
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
     use crate::sound::VolumeSettings;
     use bevy::prelude::GamepadButton;
     use std::path::PathBuf;
@@ -304,6 +304,7 @@ mod tests {
 
     #[test]
     fn settings_survive_a_save() {
+        register_all();
         let dir = empty_dir("settings-round-trip");
         let mut controls = Controls::default();
         controls.bind(
@@ -344,6 +345,7 @@ mod tests {
 
     #[test]
     fn missing_or_broken_settings_load_as_defaults() {
+        register_all();
         let dir = empty_dir("settings-defaults");
         assert_eq!(SavedSettings::read(&dir), SavedSettings::default());
 
@@ -361,6 +363,7 @@ mod tests {
 
     #[test]
     fn a_name_saved_by_an_older_version_is_kept() {
+        register_all();
         let dir = empty_dir("settings-legacy-name");
         std::fs::write(dir.join(LEGACY_NAME_FILE), "Pontus").unwrap();
         assert_eq!(SavedSettings::read(&dir).name, "Pontus");

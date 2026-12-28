@@ -55,6 +55,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::TwoPlayerPong.register(INFO, |_| INFO.thumbnail);
+}
+
 /// How many goals win a game, picked by the host (see [`settings`](super::settings)).
 pub const GOALS_TO_WIN_SETTING: SettingId = SettingId::new(Minigame::TwoPlayerPong, 0);
 

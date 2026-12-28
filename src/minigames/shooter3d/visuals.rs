@@ -1054,12 +1054,12 @@ mod tests {
     use crate::camera::GameplayCamera;
     use crate::controls::{BindingColumn, Control, ControlAction, Controls, Verb};
     use crate::display::DisplaySettings;
-    use crate::minigames::Minigame;
     use crate::minigames::shooter3d::body::{Shooter, ShooterState, look_rotation};
     use crate::minigames::shooter3d::round::{ScoreEntry, Scoreboard};
     use crate::minigames::shooter3d::spectate::Watched;
     use crate::minigames::shooter3d::team::{Shooter3dMode, Team};
     use crate::minigames::shooter3d::{LookAngles, ShooterInput};
+    use crate::minigames::{Minigame, register_all};
 
     const ADA: PeerId = PeerId::Netcode(1);
     const BO: PeerId = PeerId::Netcode(2);
@@ -1183,6 +1183,7 @@ mod tests {
 
     #[test]
     fn switch_hint_names_the_bound_controls() {
+        register_all();
         let left = ControlAction::new(Minigame::Shooter3d, Verb::Left);
         let right = ControlAction::new(Minigame::Shooter3d, Verb::Right);
         let mut controls = Controls::default();

@@ -536,7 +536,6 @@ mod tests {
     use crate::menu::MenuButton;
     use crate::menu::lobby::Thumbnail;
     use crate::menu::widgets::tests::{assert_text_measured, text_layout_app};
-    use crate::minigames::Minigame;
     use crate::minigames::melee::MODE_SETTING as MELEE_MODE_SETTING;
     use crate::minigames::melee::loadout::{Loadout, MeleeMode, PlayerMeleeLoadout};
     use crate::minigames::pong_paddle::{PaddleShape, PlayerPaddleShape};
@@ -545,6 +544,7 @@ mod tests {
     use crate::minigames::settings::{PublishedSettings, SettingValues};
     use crate::minigames::shootout::MODE_SETTING;
     use crate::minigames::shootout::team::{PlayerShootoutTeam, ShootoutMode, TeamPick};
+    use crate::minigames::{Minigame, register_all};
     use crate::players::Player;
     use crate::profile::MAX_NAME_CHARS;
     use crate::session::SessionPhase;
@@ -600,6 +600,7 @@ mod tests {
 
     #[test]
     fn changing_track_or_paddle_shape_never_shifts_setup_screen_layout() {
+        register_all();
         // Racing (both host and joiner): switching between "Figure eight" and "Oval" must not
         // move buttons or the right-hand track preview.
         for hosting in [true, false] {
@@ -719,6 +720,7 @@ mod tests {
         use bevy::input_focus::{FocusCause, InputFocus};
         use bevy::ui::InteractionDisabled;
 
+        register_all();
         let tab_cycle = |app: &mut App| -> Vec<Entity> {
             // `text_layout_app` omits `VisibilityPlugin`, so mark nodes visible for `TabNavigation`.
             for mut inherited in app
@@ -915,6 +917,7 @@ mod tests {
         use bevy::input_focus::{FocusCause, InputFocus};
         use bevy::ui::InteractionDisabled;
 
+        register_all();
         let tab_cycle = |app: &mut App| -> Vec<Entity> {
             // `text_layout_app` omits `VisibilityPlugin`, so mark nodes visible for `TabNavigation`.
             for mut inherited in app
@@ -1058,6 +1061,7 @@ mod tests {
 
     #[test]
     fn melee_setup_preview_and_active_badge_follow_selected_loadout() {
+        register_all();
         let mut app = text_layout_app(1280, 720);
         app.init_resource::<InputFocus>();
         app.insert_resource(State::new(SessionPhase::Setup(Minigame::Melee)));
@@ -1146,6 +1150,7 @@ mod tests {
         use crate::minigames::shooter3d::MODE_SETTING as SHOOTER3D_MODE_SETTING;
         use crate::minigames::shooter3d::team::{PlayerShooter3dTeam, Shooter3dMode};
 
+        register_all();
         let tab_cycle = |app: &mut App| -> Vec<Entity> {
             for mut inherited in app
                 .world_mut()

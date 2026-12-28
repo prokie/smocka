@@ -89,6 +89,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Minigolf.register(INFO, |_| INFO.thumbnail);
+}
+
 /// How many holes to play (`1..=9`), picked by the host.
 pub const HOLES_SETTING: SettingId = SettingId::new(Minigame::Minigolf, 0);
 

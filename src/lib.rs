@@ -32,6 +32,9 @@ pub struct SmockaPlugin;
 
 impl Plugin for SmockaPlugin {
     fn build(&self, app: &mut App) {
+        // For apps built without `main`, such as the tests' and each bot's own. It must come before
+        // the plugins, which read it.
+        minigames::register_all();
         // Order matters: replicated types must be registered in the same order everywhere.
         app.add_plugins((
             network::NetworkPlugin,

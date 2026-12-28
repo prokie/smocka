@@ -8,7 +8,6 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::{LocalTimeline, PeerId, Rollback, Tick};
 use smocka::controls::{BindingColumn, Control, ControlAction, Controls, Verb};
-use smocka::minigames::Minigame;
 use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::racing::bumps::contact;
 use smocka::minigames::racing::car::{Car, CarState};
@@ -19,6 +18,7 @@ use smocka::minigames::racing::track::{Surface, Track, TrackId};
 use smocka::minigames::racing::{LAPS_SETTING, TRACK_SETTING};
 use smocka::minigames::racing::{RacingInput, RacingSystems};
 use smocka::minigames::settings::{ChangeSetting, PublishedSettings};
+use smocka::minigames::{Minigame, register_all};
 use smocka::network::LagPreset;
 use smocka::session::SessionPhase;
 
@@ -307,6 +307,8 @@ fn joiner_drives_their_car_on_every_peer() {
 
 #[test]
 fn a_joiner_drives_with_the_controls_they_picked() {
+    // The controls are read before there's an app, which would register them.
+    register_all();
     let mut controls = Controls::default();
     controls.bind(
         ControlAction::new(Minigame::Racing, Verb::Throttle),

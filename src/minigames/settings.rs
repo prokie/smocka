@@ -248,10 +248,11 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{ChangeSetting, MinigameSettings, ResetMinigameSettings, SettingId, SettingValues};
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
 
     #[test]
     fn reset_minigame_settings_only_resets_the_target_game() {
+        register_all();
         let mut world = World::new();
         let mut settings = MinigameSettings::default();
         let racing_laps = SettingId::new(Minigame::Racing, 0);
@@ -272,6 +273,7 @@ mod tests {
 
     #[test]
     fn labelled_settings_name_every_value() {
+        register_all();
         for game in Minigame::ALL {
             for id in SettingId::all_of(game) {
                 let setting = id.setting();
@@ -311,6 +313,7 @@ mod tests {
 
     #[test]
     fn max_label_chars_covers_every_value_of_every_setting() {
+        register_all();
         for game in Minigame::ALL {
             for id in SettingId::all_of(game) {
                 let setting = id.setting();
@@ -325,6 +328,7 @@ mod tests {
 
     #[test]
     fn every_setting_starts_within_its_limits() {
+        register_all();
         for game in Minigame::ALL {
             for id in SettingId::all_of(game) {
                 let setting = id.setting();
@@ -339,6 +343,7 @@ mod tests {
 
     #[test]
     fn unpicked_settings_have_their_default_and_picks_stay_within_limits() {
+        register_all();
         for game in Minigame::ALL {
             for id in SettingId::all_of(game) {
                 let setting = id.setting();
@@ -353,6 +358,7 @@ mod tests {
 
     #[test]
     fn the_host_changes_a_setting_within_its_limits() {
+        register_all();
         let id = SettingId::all_of(Minigame::Racing).next().unwrap();
         let setting = id.setting();
         let mut world = World::new();
@@ -370,6 +376,7 @@ mod tests {
 
     #[test]
     fn the_summary_lists_a_games_settings() {
+        register_all();
         let mut values = SettingValues::default();
         let mut racing = SettingId::all_of(Minigame::Racing);
         let (laps, track) = (racing.next().unwrap(), racing.next().unwrap());

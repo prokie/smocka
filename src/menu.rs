@@ -596,9 +596,11 @@ mod tests {
     use super::widgets::{HiddenUnderSettings, screen};
     use crate::app_state::AppState;
     use crate::controls::Controls;
+    use crate::minigames::register_all;
 
     #[test]
     fn settings_screens_hide_the_menus_under_them_until_they_close() {
+        register_all();
         let mut app = App::new();
         app.init_resource::<Controls>();
         app.add_systems(PostUpdate, hide_menus_under_settings);

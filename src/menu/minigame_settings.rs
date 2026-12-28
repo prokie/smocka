@@ -218,10 +218,10 @@ mod tests {
     };
     use crate::menu::MenuButton;
     use crate::menu::widgets::tests::text_layout_app;
-    use crate::minigames::Minigame;
     use crate::minigames::racing::track::TrackId;
     use crate::minigames::racing::{LAPS_SETTING, TRACK_SETTING};
     use crate::minigames::settings::{MinigameSettings, SettingId};
+    use crate::minigames::{Minigame, register_all};
     use bevy::ui::UiGlobalTransform;
 
     fn screens(world: &mut World) -> usize {
@@ -233,6 +233,7 @@ mod tests {
 
     #[test]
     fn opens_once_and_closes() {
+        register_all();
         let mut world = World::new();
         world
             .commands()
@@ -249,6 +250,7 @@ mod tests {
 
     #[test]
     fn shows_one_row_per_setting_with_the_hosts_pick() {
+        register_all();
         let mut world = World::new();
         let mut settings = MinigameSettings::default();
         settings.set(LAPS_SETTING, 7);
@@ -269,6 +271,7 @@ mod tests {
 
     #[test]
     fn stepping_any_setting_never_moves_its_buttons_or_changes_value_size() {
+        register_all();
         for game in Minigame::ALL {
             if game.info().settings.is_empty() {
                 continue;
@@ -329,6 +332,7 @@ mod tests {
 
     #[test]
     fn short_values_stay_centred_inside_their_reserved_picker_slot() {
+        register_all();
         let mut app = text_layout_app(1280, 720);
         let mut settings = MinigameSettings::default();
         settings.set(TRACK_SETTING, TrackId::Oval as u32);

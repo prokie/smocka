@@ -1184,16 +1184,17 @@ mod tests {
         ColumnScrollbar, ScrollFade, scroll_focus_into_view, show_scrollbars_when_needed,
         update_scroll_fades,
     };
-    use crate::minigames::Minigame;
     use crate::minigames::racing::TRACK_SETTING;
     use crate::minigames::racing::track::TrackId;
     use crate::minigames::settings::{PublishedSettings, SettingValues};
+    use crate::minigames::{Minigame, register_all};
     use crate::network::{RelayRoomStatus, RoomCode};
     use crate::players::Player;
     use lightyear::prelude::PeerId;
 
     /// The lobby's minigame grid, as the host (`hosting`) or a joiner sees it.
     fn games(hosting: bool) -> World {
+        register_all();
         let mut world = World::new();
         let root = world.spawn(Node::default()).id();
         spawn_games(root, hosting, &|_| Handle::default(), &mut world.commands());
@@ -1290,6 +1291,7 @@ mod tests {
 
     #[test]
     fn racings_tile_follows_the_hosts_track_on_every_peer() {
+        register_all();
         // What a joiner has: the replicated picks, not the host's own settings.
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -1342,6 +1344,7 @@ mod tests {
 
     #[test]
     fn the_copy_button_fits_its_text_and_stays_put_when_pressed() {
+        register_all();
         let mut app = text_layout_app(1280, 720);
         let code = RoomCode::parse("AWK2").unwrap();
         app.init_resource::<Time>()
@@ -1377,6 +1380,7 @@ mod tests {
 
     /// The host's grid laid out on a window, with the systems that scroll and fade it.
     fn grid_app() -> App {
+        register_all();
         let mut app = layout_app(1280, 720);
         app.init_resource::<InputFocus>()
             .insert_resource(InputFocusVisible(true))
@@ -1512,6 +1516,7 @@ mod tests {
         use crate::menu::gamepad_nav::NavDir;
         use bevy::ecs::system::RunSystemOnce;
 
+        register_all();
         let mut world = World::new();
         world.insert_resource(State::new(crate::session::SessionPhase::Lobby));
         let swatch = world.spawn(ColorSwatch(0)).id();
@@ -1605,6 +1610,7 @@ mod tests {
         use lightyear::connection::network_topology::NetworkingMetadata;
         use lightyear::prelude::server::{Server, Started};
 
+        register_all();
         let mut app = text_layout_app(1280, 720);
         app.init_resource::<Time>()
             .init_resource::<Bots>()
@@ -1650,6 +1656,7 @@ mod tests {
         use super::{lobby_preview_text, player_count_badge};
         use crate::controls::InputDevice;
 
+        register_all();
         assert_eq!(player_count_badge(2, 2), "2P");
         assert_eq!(player_count_badge(2, 8), "2-8P");
 
@@ -1667,6 +1674,7 @@ mod tests {
         use super::{LobbyHint, apply_lobby_hint};
         use bevy::ecs::system::RunSystemOnce;
 
+        register_all();
         let mut world = World::new();
         let hint = world.spawn((LobbyHint, Text::new(""))).id();
         let start = world.spawn(MenuButton::StartParty).id();

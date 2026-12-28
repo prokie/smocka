@@ -445,10 +445,11 @@ mod tests {
 
     use super::cannon_hint;
     use crate::controls::{BindingColumn, Control, ControlAction, Controls, Verb};
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
 
     #[test]
     fn the_hint_at_a_cannon_names_the_bound_controls() {
+        register_all();
         let mut controls = Controls::default();
         let hint = |controls: &Controls| {
             let text = cannon_hint(controls);

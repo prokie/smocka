@@ -83,6 +83,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Sumo.register(INFO, |_| INFO.thumbnail);
+}
+
 /// How fast the platform shrinks, picked by the host (see [`settings`](super::settings)).
 pub const SHRINK_SPEED_SETTING: SettingId = SettingId::new(Minigame::Sumo, 0);
 /// How long the platform waits before it starts shrinking, picked by the host (see
@@ -125,9 +130,11 @@ impl Plugin for SumoPlugin {
 #[cfg(test)]
 mod tests {
     use super::{ROUNDS_SETTING, SHRINK_DELAY_SETTING, SHRINK_SPEED_SETTING};
+    use crate::minigames::register_all;
 
     #[test]
     fn settings_are_in_sumos_info() {
+        register_all();
         let shrink = SHRINK_SPEED_SETTING.setting();
         assert_eq!(shrink.name, "Ring shrink");
         assert_eq!(shrink.label(shrink.default), "Normal");

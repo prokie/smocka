@@ -87,6 +87,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Dodge.register(INFO, |_| INFO.thumbnail);
+}
+
 /// How many hits knock a player out, picked by the host (see [`settings`](super::settings)).
 pub const HEARTS_SETTING: SettingId = SettingId::new(Minigame::Dodge, 0);
 /// Which hazards there are, picked by the host (see [`settings`](super::settings) and
@@ -144,9 +149,11 @@ impl Plugin for DodgePlugin {
 mod tests {
     use super::config::HazardChoice;
     use super::{HAZARDS_SETTING, HEARTS_SETTING};
+    use crate::minigames::register_all;
 
     #[test]
     fn settings_are_in_dodges_info() {
+        register_all();
         let hearts = HEARTS_SETTING.setting();
         assert_eq!(hearts.name, "Hearts");
         assert_eq!(hearts.default, 3);

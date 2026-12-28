@@ -190,6 +190,7 @@ mod tests {
     };
     use crate::camera::GameplayCamera;
     use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
+    use crate::minigames::register_all;
     use crate::minigames::settings::{PublishedSettings, SettingValues};
     use crate::minigames::tabletop::{TableView, to_world};
     use crate::minigames::two_player_pong::GOALS_TO_WIN_SETTING;
@@ -237,6 +238,7 @@ mod tests {
 
     #[test]
     fn banner_and_camera_use_published_settings_for_every_peer() {
+        register_all();
         let mut world = World::new();
         let mut time = Time::<()>::default();
         time.advance_by(Duration::from_millis(100));

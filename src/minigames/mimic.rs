@@ -48,6 +48,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     controls: &[],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Mimic.register(INFO, |_| INFO.thumbnail);
+}
+
 /// How many rounds a game of Mimic plays, picked by the host (see [`settings`](super::settings)).
 pub const ROUNDS_SETTING: SettingId = SettingId::new(Minigame::Mimic, 0);
 
@@ -63,9 +68,11 @@ impl Plugin for MimicPlugin {
 #[cfg(test)]
 mod tests {
     use super::ROUNDS_SETTING;
+    use crate::minigames::register_all;
 
     #[test]
     fn the_rounds_setting_is_in_mimics_info() {
+        register_all();
         let rounds = ROUNDS_SETTING.setting();
         assert_eq!(rounds.name, "Rounds");
         assert!(rounds.default >= rounds.min && rounds.default <= rounds.max);

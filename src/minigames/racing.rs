@@ -76,6 +76,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`] and [`thumbnail`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Racing.register(INFO, thumbnail);
+}
+
 /// How many laps a race has, picked by the host (see [`settings`](super::settings)).
 pub const LAPS_SETTING: SettingId = SettingId::new(Minigame::Racing, 0);
 

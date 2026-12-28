@@ -252,7 +252,7 @@ mod tests {
         navigate_menus_with_gamepad,
     };
     use crate::app_state::AppState;
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
     use crate::session::SessionPhase;
 
     #[test]
@@ -461,6 +461,7 @@ mod tests {
         use crate::menu::MenuButton;
         use crate::menu::controls::{OpenControls, ShowControlsFor};
 
+        register_all();
         let mut app = App::new();
         app.add_plugins(TabNavigationPlugin);
         app.init_resource::<Time<Real>>();

@@ -60,6 +60,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::PongRoyale.register(INFO, |_| INFO.thumbnail);
+}
+
 /// How many lives each player starts with, picked by the host (see [`settings`](super::settings)).
 pub const LIVES_SETTING: SettingId = SettingId::new(Minigame::PongRoyale, 0);
 

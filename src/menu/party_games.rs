@@ -376,7 +376,7 @@ mod tests {
         open_party_games, party_games_subtitle, update_party_games_screen,
     };
     use crate::menu::MenuButton;
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
     use crate::party::{PartyRules, SetAllPartyGames, TogglePartyGame};
 
     fn screens(world: &mut World) -> usize {
@@ -388,6 +388,7 @@ mod tests {
 
     #[test]
     fn opens_once_closes_and_restores_focus() {
+        register_all();
         let mut world = World::new();
         world.init_resource::<PartyRules>();
         world.init_resource::<InputFocus>();
@@ -406,6 +407,7 @@ mod tests {
 
     #[test]
     fn host_screen_syncs_toggles_subtitle_and_all_none_limits() {
+        register_all();
         let mut world = World::new();
         world.init_resource::<PartyRules>();
         open_party_games(&mut world, true);

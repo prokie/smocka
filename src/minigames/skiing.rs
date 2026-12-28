@@ -87,6 +87,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     ],
 };
 
+/// Registers this minigame's [`INFO`]: see [`Minigame::register`].
+pub fn register() {
+    Minigame::Skiing.register(INFO, |_| INFO.thumbnail);
+}
+
 /// How long the run is, picked by the host (see [`RunLength::from_setting`]).
 pub const LENGTH_SETTING: SettingId = SettingId::new(Minigame::Skiing, 0);
 /// How much is in the way, picked by the host (see [`Obstacles::from_setting`]).

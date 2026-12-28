@@ -502,7 +502,7 @@ mod tests {
         Party, PartyRules, SetAllPartyGames, TogglePartyGame, has_playable_party_game,
         party_winners, pick_minigame, winners_line,
     };
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
     use crate::players::Player;
     use crate::standings::Points;
     use bevy::prelude::*;
@@ -510,6 +510,7 @@ mod tests {
 
     #[test]
     fn toggle_and_set_all_party_games_maintain_canonical_order() {
+        register_all();
         let mut world = World::new();
         world.init_resource::<PartyRules>();
 
@@ -576,6 +577,7 @@ mod tests {
 
     #[test]
     fn never_picks_the_same_minigame_twice_in_a_row() {
+        register_all();
         let mut rng = rand::rng();
         for last in Minigame::ALL {
             for _ in 0..50 {
@@ -589,6 +591,7 @@ mod tests {
 
     #[test]
     fn picks_every_minigame_sometimes() {
+        register_all();
         let mut rng = rand::rng();
         for game in Minigame::ALL {
             assert!(
@@ -600,6 +603,7 @@ mod tests {
 
     #[test]
     fn picks_nothing_for_one_player() {
+        register_all();
         assert_eq!(
             pick_minigame(&Minigame::ALL, 1, None, &mut rand::rng()),
             None
@@ -608,6 +612,7 @@ mod tests {
 
     #[test]
     fn repeats_the_only_minigame_it_has() {
+        register_all();
         let only = [Minigame::Racing];
         let picked = pick_minigame(&only, 3, Some(Minigame::Racing), &mut rand::rng());
         assert_eq!(picked, Some(Minigame::Racing));

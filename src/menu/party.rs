@@ -378,11 +378,12 @@ pub(super) fn update_party_over_screen(
 #[cfg(test)]
 mod tests {
     use super::{NextRoundLine, next_round_line};
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
     use crate::party::Party;
 
     #[test]
     fn the_next_round_screen_shows_the_round_and_the_pick() {
+        register_all();
         let mut party = Party::new(5);
         party.played = 1;
         assert_eq!(

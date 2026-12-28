@@ -659,7 +659,7 @@ mod tests {
     use super::{
         SessionPhase, SkipVotes, can_start, everyone_agreed, pick_participants, record_skip_vote,
     };
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
     use crate::players::Player;
     use lightyear::prelude::PeerId;
 
@@ -711,6 +711,7 @@ mod tests {
 
     #[test]
     fn the_earliest_players_play_up_to_the_seats() {
+        register_all();
         let players: Vec<Player> = [3, 1, 4, 2]
             .into_iter()
             .map(|number| Player {

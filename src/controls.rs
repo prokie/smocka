@@ -1240,7 +1240,7 @@ mod tests {
         MinigameControls, RESERVED_KEY, Verb, actions, fired,
     };
     use crate::app_state::AppState;
-    use crate::minigames::Minigame;
+    use crate::minigames::{Minigame, register_all};
     use crate::session::SessionPhase;
 
     const PRIMARY: BindingColumn = BindingColumn::Primary;
@@ -1263,6 +1263,7 @@ mod tests {
 
     #[test]
     fn every_minigame_lists_each_verb_once() {
+        register_all();
         for game in Minigame::ALL {
             let verbs: Vec<Verb> = ControlAction::of(game).map(|action| action.verb).collect();
             // Mimic is played with a microphone, not controls.
@@ -1278,6 +1279,7 @@ mod tests {
 
     #[test]
     fn every_action_has_keys_and_a_gamepad_control_by_default() {
+        register_all();
         let controls = Controls::default();
         for action in ControlAction::all() {
             let bound = |column| controls.in_column(action, column);
@@ -1294,6 +1296,7 @@ mod tests {
 
     #[test]
     fn gamepad_controls_are_in_the_gamepad_column_even_without_a_second_key() {
+        register_all();
         let controls = Controls::default();
         let space = Control::Key(KeyCode::Space);
         let click = Control::Mouse(MouseButton::Left);
@@ -1305,6 +1308,7 @@ mod tests {
 
     #[test]
     fn binding_a_column_replaces_what_was_there() {
+        register_all();
         let mut controls = Controls::default();
         assert_eq!(controls.bind(THROTTLE, ALT, K), None);
         assert_eq!(controls.get(THROTTLE), [W, K, RT]);
@@ -1315,6 +1319,7 @@ mod tests {
 
     #[test]
     fn controls_land_in_a_column_for_their_device() {
+        register_all();
         // A gamepad button pressed for a key's column.
         let mut controls = Controls::default();
         controls.bind(THROTTLE, PRIMARY, LB);
@@ -1338,6 +1343,7 @@ mod tests {
 
     #[test]
     fn a_key_moved_within_an_action_leaves_its_old_column() {
+        register_all();
         let mut controls = Controls::default();
         controls.bind(THROTTLE, ALT, W);
         assert_eq!(controls.get(THROTTLE), [W, RT]);
@@ -1348,6 +1354,7 @@ mod tests {
 
     #[test]
     fn a_control_taken_by_another_action_of_the_minigame_leaves_the_first() {
+        register_all();
         let mut controls = Controls::default();
         let taken_from = controls.bind(BRAKE, PRIMARY, W);
         assert_eq!(taken_from, Some(THROTTLE));
@@ -1359,6 +1366,7 @@ mod tests {
 
     #[test]
     fn clearing_the_primary_key_moves_the_other_up_but_not_the_gamepads() {
+        register_all();
         let mut controls = Controls::default();
         assert_eq!(controls.clear(THROTTLE, PRIMARY), Some(W));
         assert_eq!(columns(&controls, THROTTLE), [Some(UP), None, Some(RT)]);
@@ -1369,6 +1377,7 @@ mod tests {
 
     #[test]
     fn saved_controls_in_any_order_keep_the_ones_with_a_column() {
+        register_all();
         let mut controls = Controls::default();
         // As versions without columns could save them: the gamepad's in between, and two of them.
         *controls.get_mut(THROTTLE) = vec![RT, W, LB, K];
@@ -1382,6 +1391,7 @@ mod tests {
 
     #[test]
     fn edited_controls_are_made_safe() {
+        register_all();
         let mut controls = Controls::default();
         *controls.get_mut(THROTTLE) = vec![W, Control::Key(RESERVED_KEY), UP, RT, K];
         *controls.get_mut(BRAKE) = vec![W, Control::Key(KeyCode::KeyS)];
@@ -1393,6 +1403,7 @@ mod tests {
 
     #[test]
     fn controls_survive_a_trip_through_the_settings_file() {
+        register_all();
         let mut controls = Controls::default();
         controls.bind(STEER_LEFT, PAD, RT);
         let text = toml::to_string_pretty(&controls).unwrap();
@@ -1401,6 +1412,7 @@ mod tests {
 
     #[test]
     fn controls_are_saved_by_minigame_and_verb() {
+        register_all();
         let text = toml::to_string_pretty(&Controls::default()).unwrap();
         let table: toml::Table = toml::from_str(&text).unwrap();
         assert_eq!(
@@ -1412,6 +1424,7 @@ mod tests {
 
     #[test]
     fn actions_missing_from_the_file_get_their_defaults() {
+        register_all();
         let controls: Controls =
             toml::from_str("[Racing]\nthrottle = [{ Key = \"KeyK\" }]").unwrap();
         assert_eq!(controls.get(THROTTLE), [K]);
@@ -1421,6 +1434,7 @@ mod tests {
 
     #[test]
     fn unknown_actions_in_the_file_are_skipped() {
+        register_all();
         let text = "jump = [{ Key = \"KeyK\" }]\n\
                     [Racing]\nthrottle = [{ Key = \"KeyK\" }]\nfire = []\nfly = []\n\
                     [Chess]\nup = []\n";
@@ -1434,6 +1448,7 @@ mod tests {
 
     #[test]
     fn controls_saved_by_older_versions_are_kept() {
+        register_all();
         // As 0.1.7 wrote them.
         let text = "paddle_up = []\n\
                     [[throttle]]\nKey = \"KeyK\"\n\
@@ -1456,6 +1471,7 @@ mod tests {
 
     #[test]
     fn every_old_action_name_still_has_an_action() {
+        register_all();
         let old = [
             "paddle_up",
             "paddle_down",
@@ -1538,6 +1554,7 @@ mod tests {
     fn minigame_controls_spawn_rebuild_and_despawn_with_the_phase() {
         use bevy_enhanced_input::prelude::{Action, TriggerState};
 
+        register_all();
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
@@ -1826,6 +1843,7 @@ mod tests {
     fn stick_bindings_produce_proportional_strength_for_both_directions() {
         use bevy_enhanced_input::prelude::{Action, TriggerState};
 
+        register_all();
         let mut app = App::new();
         app.add_plugins((
             MinimalPlugins,
