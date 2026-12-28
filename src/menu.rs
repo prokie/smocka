@@ -69,6 +69,7 @@ use crate::display::{
 };
 use crate::emotes::{Emote, SendEmote};
 use crate::minigames::Minigame;
+use crate::minigames::countdown::CountdownText;
 use crate::minigames::melee::loadout::{Loadout, PickMeleeLoadout, PickMeleeTeam};
 use crate::minigames::paddle_skin::{PaddleSkin, PickPaddleSkin};
 use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
@@ -79,7 +80,7 @@ use crate::network::{HostSession, JoinSession, LeaveSession, close_session};
 use crate::party::{ChangeRounds, SetAllPartyGames, StartParty, TogglePartyGame};
 use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
-use crate::sound::{ChangeVolume, ResetVolumeSettings, VolumeControl, VolumeSettings};
+use crate::sound::{ChangeVolume, MusicDuck, ResetVolumeSettings, VolumeControl, VolumeSettings};
 use crate::tournament::PlaceBet;
 use crate::updater::{self, UpdateSettings, UpdateState};
 use widgets::{HINT_COLOR, HiddenUnderSettings, label, menu_button, screen};
@@ -270,6 +271,7 @@ impl Plugin for MenuPlugin {
                     widgets::update_scroll_fades,
                     widgets::style_scrollbar_thumbs,
                     widgets::update_countdowns,
+                    update_music_duck,
                 ),
                 (
                     widgets::vote_skip_on_input.run_if(
@@ -311,6 +313,27 @@ impl Plugin for MenuPlugin {
                 close_session.run_if(on_message::<WindowCloseRequested>),
             ),
         );
+    }
+}
+
+/// Dim background music while an overlay menu is open or a minigame countdown is running.
+fn update_music_duck(
+    duck: Option<ResMut<MusicDuck>>,
+    overlays: Query<(), MenuOverlay>,
+    countdowns: Query<(), With<CountdownText>>,
+) {
+    let Some(mut duck) = duck else {
+        return;
+    };
+    let target = if !overlays.is_empty() {
+        0.40
+    } else if !countdowns.is_empty() {
+        0.62
+    } else {
+        1.0
+    };
+    if (duck.target - target).abs() > 1e-4 {
+        duck.target = target;
     }
 }
 
