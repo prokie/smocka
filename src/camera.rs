@@ -13,6 +13,9 @@ use bevy::ui::IsDefaultUiCamera;
 /// The UI camera draws after every gameplay camera (which keep the default order, 0).
 const UI_CAMERA_ORDER: isize = 1;
 
+/// Dedicated [`RenderLayers`] index isolating the 3D menu diorama and its lights from minigames.
+pub const MENU_SCENE_LAYER: usize = 1;
+
 /// Spawns the [`UiCamera`], and keeps it fit to draw over the minigame being played, if any.
 pub struct CameraPlugin;
 
@@ -37,6 +40,11 @@ pub struct UiCamera;
 /// A minigame's camera for its world (sprites, gizmos, `Text2d`). Drawn under the [`UiCamera`].
 #[derive(Component)]
 pub struct GameplayCamera;
+
+/// The 3D camera drawing the live menu diorama behind menus and lobbies when no [`GameplayCamera`]
+/// is active.
+#[derive(Component)]
+pub struct MenuBackdropCamera;
 
 /// A 3D camera that draws what a [`GameplayCamera`] would, but nowhere, so that the shaders for it
 /// are made before the minigame starts (see [`shader_preload`](crate::minigames::shader_preload)).
@@ -155,13 +163,18 @@ fn effects_3d() -> impl Bundle {
     )
 }
 
-/// With a minigame on screen the UI is drawn over it, so the [`UiCamera`] mustn't clear the
-/// window. Without one, or while its camera doesn't draw yet, it's the only camera, and has to.
+type WorldCameraFilter = (
+    Or<(With<GameplayCamera>, With<MenuBackdropCamera>)>,
+    Without<UiCamera>,
+);
+
+/// With a minigame or the 3D menu diorama on screen the UI is drawn over it, so the [`UiCamera`]
+/// mustn't clear the window. Without an active world camera, it's the only camera, and has to.
 fn clear_only_without_gameplay(
     mut ui: Single<&mut Camera, With<UiCamera>>,
-    gameplay: Query<&Camera, (With<GameplayCamera>, Without<UiCamera>)>,
+    world_cameras: Query<&Camera, WorldCameraFilter>,
 ) {
-    let alone = !gameplay.iter().any(|camera| camera.is_active);
+    let alone = !world_cameras.iter().any(|camera| camera.is_active);
     if alone != matches!(ui.clear_color, ClearColorConfig::Default) {
         ui.clear_color = if alone {
             ClearColorConfig::Default
@@ -172,14 +185,17 @@ fn clear_only_without_gameplay(
 }
 
 /// Cameras only draw into the same picture if both or neither use [`Hdr`]. Otherwise the
-/// [`UiCamera`], which doesn't clear its own over a minigame, would show whatever was left in it.
+/// [`UiCamera`], which doesn't clear its own over a world camera, would show whatever was left in
+/// it.
 fn match_gameplay_hdr(
     ui: Single<(Entity, Has<Hdr>), With<UiCamera>>,
-    gameplay: Query<(), (With<GameplayCamera>, With<Hdr>)>,
+    world_cameras: Query<(&Camera, Has<Hdr>), WorldCameraFilter>,
     mut commands: Commands,
 ) {
     let (ui, has_hdr) = *ui;
-    let wants_hdr = !gameplay.is_empty();
+    let wants_hdr = world_cameras
+        .iter()
+        .any(|(camera, hdr)| camera.is_active && hdr);
     if wants_hdr && !has_hdr {
         commands.entity(ui).insert(Hdr);
     } else if has_hdr && !wants_hdr {
@@ -189,12 +205,15 @@ fn match_gameplay_hdr(
 
 /// Cameras drawing into the same target must share the same [`Msaa`] sample count. When High
 /// Quality mode disables MSAA on a 3D gameplay camera (required by SSAO and SSR), [`UiCamera`]
-/// follows and restores default MSAA once no gameplay camera disables it.
+/// follows and restores default MSAA once no active world camera disables it.
 fn match_gameplay_msaa(
     mut ui: Single<&mut Msaa, With<UiCamera>>,
-    gameplay: Query<&Msaa, (With<GameplayCamera>, Without<UiCamera>)>,
+    world_cameras: Query<(&Camera, &Msaa), WorldCameraFilter>,
 ) {
-    let target = if gameplay.iter().any(|msaa| *msaa == Msaa::Off) {
+    let target = if world_cameras
+        .iter()
+        .any(|(camera, msaa)| camera.is_active && *msaa == Msaa::Off)
+    {
         Msaa::Off
     } else {
         Msaa::default()
@@ -207,8 +226,8 @@ fn match_gameplay_msaa(
 #[cfg(test)]
 mod tests {
     use super::{
-        GameplayCamera, UiCamera, clear_only_without_gameplay, match_gameplay_hdr,
-        match_gameplay_msaa,
+        GameplayCamera, MenuBackdropCamera, UiCamera, clear_only_without_gameplay,
+        match_gameplay_hdr, match_gameplay_msaa,
     };
     use bevy::camera::Hdr;
     use bevy::prelude::*;
@@ -281,6 +300,24 @@ mod tests {
         world.despawn(gameplay);
         world.run_system_cached(match_gameplay_msaa).unwrap();
         assert_eq!(*world.get::<Msaa>(ui).unwrap(), Msaa::default());
+    }
+
+    #[test]
+    fn the_ui_camera_coordinates_with_active_menu_backdrop_camera() {
+        let mut world = World::new();
+        let ui = world.spawn((UiCamera, Camera::default())).id();
+        let backdrop = world
+            .spawn((MenuBackdropCamera, Camera::default(), Hdr))
+            .id();
+
+        assert!(!ui_clears(&mut world), "over active 3D menu backdrop");
+        world.run_system_cached(match_gameplay_hdr).unwrap();
+        assert!(world.get::<Hdr>(ui).is_some());
+
+        world.get_mut::<Camera>(backdrop).unwrap().is_active = false;
+        assert!(ui_clears(&mut world), "inactive menu backdrop");
+        world.run_system_cached(match_gameplay_hdr).unwrap();
+        assert!(world.get::<Hdr>(ui).is_none());
     }
 
     #[test]
