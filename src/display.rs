@@ -1,9 +1,11 @@
-//! Local display and 3D graphics preferences: fullscreen, `VSync`, live FPS counter, 3D field of
-//! view, 3D shadows, and 3D glow.
+//! Local display and 3D graphics preferences: fullscreen, `VSync`, FPS cap / frame pacing, live
+//! FPS counter, 3D field of view, 3D shadows, and 3D glow.
 //!
 //! Like [`VolumeSettings`](crate::sound::VolumeSettings) and [`Controls`](crate::controls::Controls),
 //! [`DisplaySettings`] defaults to safe values in headless tests; only the real game loads and
 //! saves it via [`MenuPlugin`](crate::menu::MenuPlugin).
+
+use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
@@ -50,6 +52,72 @@ impl DisplayToggle {
     }
 }
 
+/// Optional software frame-rate cap for low-latency frame pacing (especially useful when `VSync`
+/// is off).
+#[derive(Serialize, Deserialize, Debug, Default, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FpsCap {
+    /// Do not pace frames in software.
+    #[default]
+    Uncapped,
+    Fps60,
+    Fps120,
+    Fps144,
+    Fps240,
+}
+
+impl FpsCap {
+    /// Every supported FPS cap in display order.
+    pub const ALL: [Self; 5] = [
+        Self::Uncapped,
+        Self::Fps60,
+        Self::Fps120,
+        Self::Fps144,
+        Self::Fps240,
+    ];
+
+    /// Label shown on the Display screen and in logs.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Uncapped => "Uncapped",
+            Self::Fps60 => "60 FPS",
+            Self::Fps120 => "120 FPS",
+            Self::Fps144 => "144 FPS",
+            Self::Fps240 => "240 FPS",
+        }
+    }
+
+    /// Target frame interval for this cap, or `None` when uncapped.
+    pub fn frame_duration(self) -> Option<Duration> {
+        let hz: f64 = match self {
+            Self::Uncapped => return None,
+            Self::Fps60 => 60.0,
+            Self::Fps120 => 120.0,
+            Self::Fps144 => 144.0,
+            Self::Fps240 => 240.0,
+        };
+        Some(Duration::from_secs_f64(1.0 / hz))
+    }
+
+    /// Step through [`Self::ALL`] by `delta`, clamped at both ends.
+    pub fn step(self, delta: i32) -> Self {
+        let index = Self::ALL.iter().position(|&cap| cap == self).unwrap_or(0) as i32;
+        let next = index
+            .saturating_add(delta)
+            .clamp(0, (Self::ALL.len() - 1) as i32) as usize;
+        Self::ALL[next]
+    }
+
+    /// Whether this is the lowest option (`Uncapped`).
+    pub fn is_min(self) -> bool {
+        self == Self::ALL[0]
+    }
+
+    /// Whether this is the highest option (`240 FPS`).
+    pub fn is_max(self) -> bool {
+        self == Self::ALL[Self::ALL.len() - 1]
+    }
+}
+
 /// Local display and 3D graphics settings, remembered between launches in `settings.toml`.
 #[derive(Resource, Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(default)]
@@ -58,6 +126,8 @@ pub struct DisplaySettings {
     pub fullscreen: bool,
     /// Synchronize presentation with the display's refresh rate.
     pub vsync: bool,
+    /// Optional low-latency software frame-rate cap.
+    pub fps_cap: FpsCap,
     /// Show the live FPS counter overlay in the top-right corner.
     pub show_fps: bool,
     /// Vertical field of view for 3D minigames, in degrees (`45..=90`, default `60`).
@@ -76,6 +146,7 @@ impl Default for DisplaySettings {
         Self {
             fullscreen: false,
             vsync: true,
+            fps_cap: FpsCap::Uncapped,
             show_fps: false,
             fov_degrees: DEFAULT_FOV_DEGREES,
             shadows: true,
@@ -210,6 +281,29 @@ impl Command for ChangeFov {
     }
 }
 
+/// Command: step [`DisplaySettings::fps_cap`] by `self.0` options, clamped at both ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeFpsCap(pub i32);
+
+impl Command for ChangeFpsCap {
+    type Out = ();
+
+    fn apply(self, world: &mut World) {
+        let Some(mut settings) = world.get_resource_mut::<DisplaySettings>() else {
+            error!("Can't change FPS cap: there are no display settings");
+            return;
+        };
+        let before = settings.fps_cap;
+        let after = before.step(self.0);
+        if after == before {
+            debug!("FPS cap stays at {}", before.label());
+            return;
+        }
+        info!("FPS cap {} -> {}", before.label(), after.label());
+        settings.fps_cap = after;
+    }
+}
+
 /// Command: restore [`DisplaySettings`] to their defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ResetDisplaySettings;
@@ -231,17 +325,63 @@ impl Command for ResetDisplaySettings {
     }
 }
 
-/// Keeps the primary window's fullscreen and `VSync` mode in sync with [`DisplaySettings`].
+/// Tracks the completion time of the previous frame for low-latency software frame pacing.
+#[derive(Resource, Debug, Default)]
+struct FramePacer {
+    last_frame: Option<Instant>,
+}
+
+/// Margin subtracted before coarse `thread::sleep` so the final spin-wait hits the deadline
+/// accurately without OS sleep overshoot.
+const SLEEP_SPIN_MARGIN: Duration = Duration::from_micros(1500);
+const MIN_SLEEP_THRESHOLD: Duration = Duration::from_millis(2);
+
+/// Keeps the primary window's fullscreen and `VSync` mode in sync with [`DisplaySettings`], and
+/// applies software frame pacing when [`DisplaySettings::fps_cap`] is enabled.
 pub struct DisplayPlugin;
 
 impl Plugin for DisplayPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<DisplaySettings>();
+        app.init_resource::<FramePacer>();
         app.add_systems(
             Update,
             apply_window_settings.run_if(resource_changed::<DisplaySettings>),
         );
+        app.add_systems(Last, pace_frames);
     }
+}
+
+/// Low-latency frame pacer: sleeps coarsely until shortly before the frame deadline, then
+/// spin-waits for sub-millisecond accuracy. Skipped in headless tests without a [`PrimaryWindow`].
+fn pace_frames(
+    settings: Res<DisplaySettings>,
+    windows: Query<(), With<PrimaryWindow>>,
+    mut pacer: ResMut<FramePacer>,
+) {
+    let Some(target) = settings.fps_cap.frame_duration() else {
+        pacer.last_frame = None;
+        return;
+    };
+    if windows.is_empty() {
+        pacer.last_frame = None;
+        return;
+    }
+    if let Some(prev) = pacer.last_frame {
+        let deadline = prev + target;
+        let now = Instant::now();
+        if let Some(remaining) = deadline.checked_duration_since(now) {
+            if remaining > MIN_SLEEP_THRESHOLD
+                && let Some(sleep_for) = remaining.checked_sub(SLEEP_SPIN_MARGIN)
+            {
+                std::thread::sleep(sleep_for);
+            }
+            while Instant::now() < deadline {
+                std::hint::spin_loop();
+            }
+        }
+    }
+    pacer.last_frame = Some(Instant::now());
 }
 
 /// Apply [`DisplaySettings::fullscreen`] and [`DisplaySettings::vsync`] to the primary window when
@@ -269,9 +409,9 @@ mod tests {
     use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 
     use super::{
-        ChangeFov, DEFAULT_FOV_DEGREES, DisplayPlugin, DisplaySettings, DisplayToggle,
-        FOV_STEP_DEGREES, MAX_FOV_DEGREES, MIN_FOV_DEGREES, ResetDisplaySettings, ToggleDisplay,
-        fov_label, toggle_label,
+        ChangeFov, ChangeFpsCap, DEFAULT_FOV_DEGREES, DisplayPlugin, DisplaySettings,
+        DisplayToggle, FOV_STEP_DEGREES, FpsCap, MAX_FOV_DEGREES, MIN_FOV_DEGREES,
+        ResetDisplaySettings, ToggleDisplay, fov_label, toggle_label,
     };
 
     #[test]
@@ -344,6 +484,32 @@ mod tests {
         assert_eq!(
             *world.resource::<DisplaySettings>(),
             DisplaySettings::default()
+        );
+    }
+
+    #[test]
+    fn fps_cap_steps_clamps_formats_and_resets() {
+        assert_eq!(FpsCap::Uncapped.frame_duration(), None);
+        assert!(FpsCap::Fps60.frame_duration().is_some());
+        assert!(FpsCap::Fps240.frame_duration() < FpsCap::Fps60.frame_duration());
+        assert!(FpsCap::Uncapped.is_min());
+        assert!(FpsCap::Fps240.is_max());
+        assert_eq!(FpsCap::Uncapped.step(-5), FpsCap::Uncapped);
+        assert_eq!(FpsCap::Uncapped.step(1), FpsCap::Fps60);
+        assert_eq!(FpsCap::Fps60.step(10), FpsCap::Fps240);
+        assert_eq!(FpsCap::Fps144.label(), "144 FPS");
+
+        let mut world = World::new();
+        world.init_resource::<DisplaySettings>();
+        world.commands().queue(ChangeFpsCap(2));
+        world.flush();
+        assert_eq!(world.resource::<DisplaySettings>().fps_cap, FpsCap::Fps120);
+
+        world.commands().queue(ResetDisplaySettings);
+        world.flush();
+        assert_eq!(
+            world.resource::<DisplaySettings>().fps_cap,
+            FpsCap::Uncapped
         );
     }
 

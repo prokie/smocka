@@ -66,7 +66,7 @@ use crate::controls::{
     ToggleInvertY,
 };
 use crate::display::{
-    ChangeFov, DisplaySettings, DisplayToggle, ResetDisplaySettings, ToggleDisplay,
+    ChangeFov, ChangeFpsCap, DisplaySettings, DisplayToggle, ResetDisplaySettings, ToggleDisplay,
 };
 use crate::emotes::{Emote, SendEmote};
 use crate::minigames::Minigame;
@@ -152,6 +152,8 @@ pub enum MenuButton {
     ToggleDisplay(DisplayToggle),
     /// Step the 3D vertical field of view by this many steps.
     ChangeFov(i32),
+    /// Step the software FPS cap option by this many steps.
+    ChangeFpsCap(i32),
     /// Put every display setting back to its default.
     ResetDisplay,
     /// Open the Sound screen.
@@ -465,6 +467,7 @@ fn on_menu_button(
         MenuButton::CloseDisplay => commands.queue(display::CloseDisplay),
         MenuButton::ToggleDisplay(toggle) => commands.queue(ToggleDisplay(*toggle)),
         MenuButton::ChangeFov(steps) => commands.queue(ChangeFov(*steps)),
+        MenuButton::ChangeFpsCap(steps) => commands.queue(ChangeFpsCap(*steps)),
         MenuButton::ResetDisplay => commands.queue(ResetDisplaySettings),
         MenuButton::MinigameSettings(game) => {
             commands.queue(minigame_settings::OpenMinigameSettings(*game));

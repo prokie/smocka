@@ -59,6 +59,10 @@ pub struct DisplayToggleButton(pub DisplayToggle);
 #[derive(Component, Debug, Clone, Copy)]
 pub struct FovValueText;
 
+/// Shows the current software FPS cap on the Display screen.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct FpsCapValueText;
+
 /// Command: show the Display screen over the current menu, unless it's already open.
 #[derive(Debug, Clone, Copy)]
 pub struct OpenDisplay;
@@ -106,6 +110,39 @@ impl Command for OpenDisplay {
                 spawn_toggle_row(screen, DisplayToggle::ShowFps, true);
                 spawn_toggle_row(screen, DisplayToggle::Fullscreen, false);
                 spawn_toggle_row(screen, DisplayToggle::Vsync, false);
+
+                // Software FPS cap stepper: `-` (48) + gap (12) + value (80) + gap (12) + `+` (48)
+                // = 200 px, matching the width of every toggle button above and below.
+                screen
+                    .spawn(Node {
+                        column_gap: px(12),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    })
+                    .with_children(|row| {
+                        row.spawn((
+                            label("FPS cap", 24.0, HINT_COLOR),
+                            Node {
+                                width: px(NAME_COLUMN_WIDTH),
+                                ..default()
+                            },
+                        ));
+                        row.spawn(small_button(MenuButton::ChangeFpsCap(-1), "-"));
+                        row.spawn((
+                            Node {
+                                min_width: px(80),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                ..default()
+                            },
+                            children![(
+                                FpsCapValueText,
+                                label("", 16.0, Color::WHITE),
+                                TextLayout::no_wrap(),
+                            )],
+                        ));
+                        row.spawn(small_button(MenuButton::ChangeFpsCap(1), "+"));
+                    });
 
                 // 3D vertical FOV stepper: `-` (48) + gap (12) + value (80) + gap (12) + `+` (48)
                 // = 200 px, matching the width of every toggle button above and below.
@@ -213,13 +250,21 @@ impl Command for CloseDisplay {
     }
 }
 
-/// Keep every toggle caption, the FOV readout, and the FOV `-`/`+` limit states in sync with
-/// [`DisplaySettings`].
+type FovTextQuery<'w, 's> =
+    Query<'w, 's, &'static mut Text, (With<FovValueText>, Without<FpsCapValueText>)>;
+type FpsCapTextQuery<'w, 's> =
+    Query<'w, 's, &'static mut Text, (With<FpsCapValueText>, Without<FovValueText>)>;
+type ButtonTextQuery<'w, 's> =
+    Query<'w, 's, &'static mut Text, (Without<FovValueText>, Without<FpsCapValueText>)>;
+
+/// Keep every toggle caption, the FOV and FPS cap readouts, and their `-`/`+` limit states in sync
+/// with [`DisplaySettings`].
 pub(super) fn update_display_controls(
     settings: Option<Res<DisplaySettings>>,
     toggles: Query<(&DisplayToggleButton, &Children)>,
-    mut fov_texts: Query<&mut Text, With<FovValueText>>,
-    mut button_texts: Query<&mut Text, Without<FovValueText>>,
+    mut fov_texts: FovTextQuery,
+    mut fps_cap_texts: FpsCapTextQuery,
+    mut button_texts: ButtonTextQuery,
     buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
     mut commands: Commands,
 ) {
@@ -240,12 +285,23 @@ pub(super) fn update_display_controls(
             text.0.clone_from(&fov_shown);
         }
     }
+    let fps_cap_shown = settings.fps_cap.label();
+    for mut text in &mut fps_cap_texts {
+        if text.0 != fps_cap_shown {
+            text.0 = fps_cap_shown.to_string();
+        }
+    }
     for (entity, button, disabled) in &buttons {
-        let MenuButton::ChangeFov(steps) = *button else {
-            continue;
+        let at_limit = match *button {
+            MenuButton::ChangeFov(steps) => {
+                (steps < 0 && settings.fov_degrees <= MIN_FOV_DEGREES)
+                    || (steps > 0 && settings.fov_degrees >= MAX_FOV_DEGREES)
+            }
+            MenuButton::ChangeFpsCap(steps) => {
+                (steps < 0 && settings.fps_cap.is_min()) || (steps > 0 && settings.fps_cap.is_max())
+            }
+            _ => continue,
         };
-        let at_limit = (steps < 0 && settings.fov_degrees <= MIN_FOV_DEGREES)
-            || (steps > 0 && settings.fov_degrees >= MAX_FOV_DEGREES);
         match (at_limit, disabled) {
             (true, false) => {
                 commands.entity(entity).insert(InteractionDisabled);
@@ -288,10 +344,12 @@ mod tests {
     use bevy::ui::InteractionDisabled;
 
     use super::{
-        CloseDisplay, DisplayScreen, DisplayToggleButton, FovValueText, OpenDisplay,
-        toggle_fullscreen_on_f11, update_display_controls,
+        CloseDisplay, DisplayScreen, DisplayToggleButton, FovValueText, FpsCapValueText,
+        OpenDisplay, toggle_fullscreen_on_f11, update_display_controls,
     };
-    use crate::display::{DisplaySettings, DisplayToggle, MAX_FOV_DEGREES, MIN_FOV_DEGREES};
+    use crate::display::{
+        DisplaySettings, DisplayToggle, FpsCap, MAX_FOV_DEGREES, MIN_FOV_DEGREES,
+    };
     use crate::menu::MenuButton;
 
     fn screens(world: &mut World) -> usize {
@@ -325,6 +383,7 @@ mod tests {
         world.insert_resource(DisplaySettings {
             fullscreen: true,
             vsync: false,
+            fps_cap: FpsCap::Uncapped,
             show_fps: true,
             fov_degrees: MIN_FOV_DEGREES,
             shadows: false,
@@ -369,11 +428,24 @@ mod tests {
         };
         assert!(is_disabled(&mut world, MenuButton::ChangeFov(-1)));
         assert!(!is_disabled(&mut world, MenuButton::ChangeFov(1)));
+        assert!(is_disabled(&mut world, MenuButton::ChangeFpsCap(-1)));
+        assert!(!is_disabled(&mut world, MenuButton::ChangeFpsCap(1)));
+
+        let fps_cap = world
+            .query_filtered::<&Text, With<FpsCapValueText>>()
+            .single(&world)
+            .unwrap()
+            .0
+            .clone();
+        assert_eq!(fps_cap, "Uncapped");
 
         world.resource_mut::<DisplaySettings>().fov_degrees = MAX_FOV_DEGREES;
+        world.resource_mut::<DisplaySettings>().fps_cap = FpsCap::Fps240;
         world.run_system_once(update_display_controls).unwrap();
         assert!(!is_disabled(&mut world, MenuButton::ChangeFov(-1)));
         assert!(is_disabled(&mut world, MenuButton::ChangeFov(1)));
+        assert!(!is_disabled(&mut world, MenuButton::ChangeFpsCap(-1)));
+        assert!(is_disabled(&mut world, MenuButton::ChangeFpsCap(1)));
     }
 
     #[test]

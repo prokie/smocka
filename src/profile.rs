@@ -323,6 +323,7 @@ mod tests {
             display: DisplaySettings {
                 fullscreen: true,
                 vsync: false,
+                fps_cap: crate::display::FpsCap::Fps144,
                 show_fps: true,
                 fov_degrees: 75,
                 shadows: false,
