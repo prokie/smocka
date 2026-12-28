@@ -103,11 +103,30 @@ impl Ease for PaintBallPosition {
     }
 }
 
-/// Local only (on joiners): the latest tick for which this client already spawned a cosmetic
-/// paint ball for its own gunner, so a Lightyear rollback replaying that tick doesn't spawn a
+/// Local only (on joiners): the latest shot this client spawned a cosmetic paint ball for from its
+/// own gunner, so a Lightyear rollback replaying that tick — or clearing `NextShot` at a later tick
+/// inside the same cooldown because the host hadn't received the fire input yet — doesn't spawn a
 /// duplicate. Reset each shootout.
 #[derive(Resource, Default, Debug)]
-struct LastLocalShot(Option<Tick>);
+struct LastLocalShot(Option<DrawnShot>);
+
+/// A shot this client already spawned its cosmetic paint balls for. Also used by
+/// [`shooter3d`](crate::minigames::shooter3d).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DrawnShot {
+    pub(crate) tick: Tick,
+    /// In ticks, going by the buff known at the time.
+    pub(crate) cooldown: u32,
+}
+
+impl DrawnShot {
+    /// Whether a shot on `tick` is this one again rather than the next one. `cooldown` is what the
+    /// buff known now gives: buffs arrive from the host a bit late, so Rapid Fire may already have
+    /// shortened this shot's cooldown there.
+    pub(crate) fn covers(self, tick: Tick, cooldown: u32) -> bool {
+        tick < self.tick + self.cooldown.min(cooldown) as i32
+    }
+}
 
 /// Registers [`ShotFired`] and runs firing and paint ball movement on every peer.
 pub struct ShotsPlugin;
@@ -288,13 +307,16 @@ fn fire_gunner_local(
         return;
     }
     let active_buff = buff.and_then(|buff| buff.active(tick));
-    next_shot.0 = Some(tick + fire_cooldown_ticks(active_buff) as i32);
-    // A Lightyear rollback replays earlier ticks; keep `NextShot` in sync, but don't draw a
-    // second ball for a tick we already fired on.
-    if last_shot.0.is_some_and(|last| tick <= last) {
+    let cooldown = fire_cooldown_ticks(active_buff);
+    next_shot.0 = Some(tick + cooldown as i32);
+    // A Lightyear rollback replays earlier ticks — and if the host hadn't received our fire input
+    // by a later tick, rollback clears `NextShot` inside our cooldown too. Keep `NextShot` in sync
+    // with the host, but don't draw a second cosmetic ball before the previous shot's cooldown has
+    // elapsed.
+    if last_shot.0.is_some_and(|last| last.covers(tick, cooldown)) {
         return;
     }
-    last_shot.0 = Some(tick);
+    last_shot.0 = Some(DrawnShot { tick, cooldown });
     let origin = muzzle_position(*state);
     let bounces_left = published_bounces(settings);
     for &offset in shot_angle_offsets(active_buff) {
@@ -480,15 +502,20 @@ fn step_paint_balls(
 
 #[cfg(test)]
 mod tests {
-    use bevy::math::Vec2;
-    use lightyear::prelude::PeerId;
+    use bevy::prelude::*;
+    use lightyear::prelude::input::native::{ActionState, InputMarker};
+    use lightyear::prelude::{LocalTimeline, PeerId, Tick};
 
-    use super::{PaintBall, can_hit, fire_cooldown_ticks, shot_angle_offsets};
+    use super::{
+        LastLocalShot, PaintBall, can_hit, fire_cooldown_ticks, fire_gunner_local,
+        shot_angle_offsets,
+    };
     use crate::minigames::shootout::config::{
         FIRE_COOLDOWN_TICKS, RAPID_FIRE_COOLDOWN_TICKS, SPREAD_ANGLE,
     };
-    use crate::minigames::shootout::gunner::Gunner;
-    use crate::minigames::shootout::pickups::BuffKind;
+    use crate::minigames::shootout::gunner::{Gunner, GunnerState, NextShot};
+    use crate::minigames::shootout::pickups::{ActiveBuff, BuffKind, GunnerBuff};
+    use crate::minigames::shootout::shootout_input::ShootoutInput;
     use crate::minigames::shootout::team::Team;
 
     #[test]
@@ -616,5 +643,125 @@ mod tests {
         assert!(!can_hit(&blue_ball, &gunner(1, Some(Team::Blue))));
         assert!(!can_hit(&blue_ball, &gunner(2, Some(Team::Blue))));
         assert!(can_hit(&blue_ball, &gunner(3, Some(Team::Red))));
+    }
+
+    /// A joiner's app with just [`fire_gunner_local`], and their own gunner, which holds Fire.
+    fn firing_joiner() -> (App, Entity) {
+        let mut app = App::new();
+        app.init_resource::<LocalTimeline>();
+        app.init_resource::<LastLocalShot>();
+        app.add_systems(Update, fire_gunner_local);
+        let gunner = app
+            .world_mut()
+            .spawn((
+                Gunner {
+                    owner: PeerId::Netcode(1),
+                    name: "Ada".into(),
+                    color: 0,
+                    team: None,
+                },
+                GunnerState::at(Vec2::ZERO),
+                NextShot::default(),
+                GunnerBuff::default(),
+                ActionState(ShootoutInput {
+                    fire: true,
+                    ..default()
+                }),
+                InputMarker::<ShootoutInput>::default(),
+            ))
+            .id();
+        (app, gunner)
+    }
+
+    /// Simulate `tick` (again, if it's an earlier one), and return how many balls have been drawn
+    /// so far.
+    fn balls_after(app: &mut App, tick: u32) -> usize {
+        let mut timeline = LocalTimeline::default();
+        timeline.apply_delta(tick as i32);
+        app.insert_resource(timeline);
+        app.update();
+        let world = app.world_mut();
+        world.query::<&PaintBall>().iter(world).count()
+    }
+
+    fn next_shot(app: &App, gunner: Entity) -> Option<Tick> {
+        app.world().get::<NextShot>(gunner).unwrap().0
+    }
+
+    /// What a rollback does when the host has another `next` than this app predicted.
+    fn correct_next_shot(app: &mut App, gunner: Entity, next: Option<Tick>) {
+        app.world_mut().get_mut::<NextShot>(gunner).unwrap().0 = next;
+    }
+
+    fn give_rapid_fire(app: &mut App, gunner: Entity, until: u32) {
+        app.world_mut().get_mut::<GunnerBuff>(gunner).unwrap().0 = Some(ActiveBuff {
+            kind: BuffKind::RapidFire,
+            until: Tick(until),
+        });
+    }
+
+    #[test]
+    fn local_shot_does_not_duplicate_when_rollback_clears_next_shot_within_cooldown() {
+        let (mut app, gunner) = firing_joiner();
+
+        // Initial predicted shot on tick 40 spawns 1 cosmetic ball.
+        assert_eq!(balls_after(&mut app, 40), 1);
+        assert_eq!(
+            next_shot(&app, gunner),
+            Some(Tick(40) + FIRE_COOLDOWN_TICKS as i32)
+        );
+
+        // Same-tick rollback replay keeps NextShot without duplicating.
+        correct_next_shot(&mut app, gunner, None);
+        assert_eq!(balls_after(&mut app, 40), 1);
+
+        // Host hadn't received the fire input yet by tick 60, so rollback resets NextShot to None
+        // at tick 60 (still inside the cooldown from tick 40): updates NextShot without spawning a
+        // duplicate cosmetic ball.
+        correct_next_shot(&mut app, gunner, None);
+        assert_eq!(balls_after(&mut app, 60), 1);
+        assert_eq!(
+            next_shot(&app, gunner),
+            Some(Tick(60) + FIRE_COOLDOWN_TICKS as i32)
+        );
+
+        // Once the new NextShot cooldown expires (tick 60 + FIRE_COOLDOWN_TICKS), firing again
+        // spawns a second ball cleanly. Give RapidFire for this shot, then let it expire before the
+        // third shot to verify the shorter cooldown from when the second shot was fired is kept.
+        let second_tick = 60 + FIRE_COOLDOWN_TICKS;
+        give_rapid_fire(&mut app, gunner, second_tick + 10);
+        assert_eq!(balls_after(&mut app, second_tick), 2);
+        assert_eq!(
+            balls_after(&mut app, second_tick + RAPID_FIRE_COOLDOWN_TICKS),
+            3
+        );
+    }
+
+    #[test]
+    fn every_shot_is_drawn_when_rapid_fire_arrives_after_firing_with_it() {
+        let (mut app, gunner) = firing_joiner();
+
+        // The host already gave this gunner Rapid Fire, but this app doesn't know when it fires.
+        assert_eq!(balls_after(&mut app, 40), 1);
+
+        // Then the buff arrives, along with the host's shorter cooldown for that shot.
+        give_rapid_fire(&mut app, gunner, 1000);
+        let second_tick = 40 + RAPID_FIRE_COOLDOWN_TICKS;
+        correct_next_shot(&mut app, gunner, Some(Tick(second_tick)));
+
+        // The host fires again as soon as that's over, so the ball must be drawn here too.
+        assert_eq!(balls_after(&mut app, second_tick - 1), 1);
+        assert_eq!(balls_after(&mut app, second_tick), 2);
+        assert_eq!(
+            balls_after(&mut app, second_tick + RAPID_FIRE_COOLDOWN_TICKS),
+            3
+        );
+
+        // Replaying the last shot's tick still doesn't draw it twice.
+        correct_next_shot(&mut app, gunner, None);
+        assert_eq!(
+            balls_after(&mut app, second_tick + RAPID_FIRE_COOLDOWN_TICKS),
+            3
+        );
     }
 }

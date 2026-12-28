@@ -36,6 +36,7 @@ use super::team::Team;
 use super::{PHASE, Shooter3dSystems};
 use crate::minigames::countdown::countdown_ticks;
 use crate::minigames::shootout::pickups::BuffKind;
+use crate::minigames::shootout::shots::DrawnShot;
 use crate::minigames::smoothing::PreviousTick;
 use crate::network::is_host;
 use crate::party::PartyStats;
@@ -125,10 +126,11 @@ impl Ease for PaintBallPosition {
     }
 }
 
-/// Joiners only: the latest tick for which this client already spawned a cosmetic ball for its
-/// own shooter, preventing duplicate balls when Lightyear rolls back and replays that tick.
+/// Joiners only: the latest shot this client already spawned cosmetic balls for from its own
+/// shooter, preventing duplicate balls when Lightyear rolls back and replays that tick, or a later
+/// one on which the host hadn't received the fire input yet.
 #[derive(Resource, Default, Debug)]
-struct LastLocalShot(Option<Tick>);
+struct LastLocalShot(Option<DrawnShot>);
 
 /// Registers [`ShotFired`], [`ShotHit`], firing, lag catch-up, and swept paint-ball hit detection.
 pub struct ShotsPlugin;
@@ -396,11 +398,12 @@ fn fire_shooter_local(
         return;
     }
     let weapon = held.on(tick);
-    next_shot.0 = Some(tick + fire_cooldown_ticks(weapon) as i32);
-    if last_shot.0.is_some_and(|last| tick <= last) {
+    let cooldown = fire_cooldown_ticks(weapon);
+    next_shot.0 = Some(tick + cooldown as i32);
+    if last_shot.0.is_some_and(|last| last.covers(tick, cooldown)) {
         return;
     }
-    last_shot.0 = Some(tick);
+    last_shot.0 = Some(DrawnShot { tick, cooldown });
     let aim = look_direction(state.yaw, state.pitch);
     let origin = muzzle_origin(&spatial_query, pos.0, aim);
     for direction in shot_directions(state.yaw, state.pitch, weapon) {
@@ -863,6 +866,80 @@ mod tests {
             assert!((shot.dot(right).abs() - SPREAD_ANGLE.sin()).abs() < 1e-4);
         }
         assert!(fan[1].dot(right) * fan[2].dot(right) < 0.0, "either side");
+    }
+
+    #[test]
+    fn a_joiner_draws_each_of_their_shots_once() {
+        use bevy::ecs::system::RunSystemOnce;
+        use lightyear::prelude::input::native::{ActionState, InputMarker};
+        use lightyear::prelude::{LocalTimeline, PeerId};
+
+        use super::{LastLocalShot, PaintBall, fire_shooter_local};
+        use crate::minigames::shooter3d::body::{Health, NextShot, Shooter, ShooterState};
+        use crate::minigames::shooter3d::config::{FIRE_COOLDOWN_TICKS, RAPID_FIRE_COOLDOWN_TICKS};
+        use crate::minigames::shooter3d::pickups::HeldWeapon;
+        use crate::minigames::shooter3d::shooter_input::ShooterInput;
+        use crate::minigames::shootout::pickups::{ActiveBuff, BuffKind};
+
+        let mut app = arena_app();
+        app.init_resource::<LastLocalShot>();
+        let shooter = app
+            .world_mut()
+            .spawn((
+                Shooter {
+                    owner: PeerId::Netcode(1),
+                    name: "Ada".into(),
+                    color: 0,
+                    team: None,
+                },
+                Position(body_center_from_feet(Vec3::new(-4.0, 0.0, -5.0))),
+                ShooterState {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    grounded: true,
+                    life: 0,
+                },
+                Health::full(3),
+                NextShot::default(),
+                HeldWeapon::default(),
+                ActionState(ShooterInput {
+                    fire: true,
+                    ..default()
+                }),
+                InputMarker::<ShooterInput>::default(),
+            ))
+            .id();
+        // Simulate `tick` (again, if it's an earlier one): how many balls have been drawn so far.
+        let balls_after = |app: &mut App, tick: u32| {
+            let mut timeline = LocalTimeline::default();
+            timeline.apply_delta(tick as i32);
+            app.insert_resource(timeline);
+            let world = app.world_mut();
+            world.run_system_once(fire_shooter_local).unwrap();
+            world.query::<&PaintBall>().iter(world).count()
+        };
+        // What a rollback does when the host has another next shot than this app predicted.
+        let correct_next_shot = |app: &mut App, next: Option<Tick>| {
+            app.world_mut().get_mut::<NextShot>(shooter).unwrap().0 = next;
+        };
+
+        assert_eq!(balls_after(&mut app, 40), 1);
+        // The input reached the host late, so it hadn't fired yet on tick 40, nor on tick 45.
+        for tick in [40, 45] {
+            correct_next_shot(&mut app, None);
+            assert_eq!(balls_after(&mut app, tick), 1, "tick {tick}");
+        }
+        let second = 45 + FIRE_COOLDOWN_TICKS;
+        assert_eq!(balls_after(&mut app, second), 2);
+
+        // The host had already handed out Rapid Fire by then, which arrives only now.
+        app.world_mut().get_mut::<HeldWeapon>(shooter).unwrap().0 = Some(ActiveBuff {
+            kind: BuffKind::RapidFire,
+            until: Tick(1000),
+        });
+        let third = second + RAPID_FIRE_COOLDOWN_TICKS;
+        correct_next_shot(&mut app, Some(Tick(third)));
+        assert_eq!(balls_after(&mut app, third), 3);
     }
 
     #[test]
