@@ -16,7 +16,9 @@ use super::car::{Car, CarState};
 use super::config::CAR_LENGTH;
 use super::track::TrackId;
 use super::visuals::{WORLD_SCALE, car_rotation, to_world};
+use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray};
 use crate::minigames::effect_materials::EffectMaterials;
+use crate::minigames::impact::unfrozen;
 use crate::minigames::lighting::brighter;
 
 const PAD_BASE_COLOR: Color = Color::srgb(0.11, 0.14, 0.22);
@@ -76,6 +78,7 @@ impl Plugin for BoostVisualsPlugin {
                 spawn_boost_pads,
                 attach_car_boost_visuals,
                 show_boosts,
+                emit_boost_trails.run_if(unfrozen),
                 log_own_slipstream,
             )
                 .run_if(in_state(PHASE)),
@@ -269,6 +272,51 @@ fn show_boosts(
     {
         let pulse = 0.5 + 0.5 * (elapsed * PAD_PULSE_HZ * TAU).sin();
         mat.base_color.set_alpha(0.55 + 0.42 * pulse);
+    }
+}
+
+/// Emit rate-limited exhaust smoke puffs and occasional hot sparks behind boosted cars.
+fn emit_boost_trails(
+    time: Res<Time>,
+    cars: Query<&CarState, With<Car>>,
+    mut bursts: Bursts,
+    mut since_emit: Local<f32>,
+) {
+    *since_emit += time.delta_secs();
+    if *since_emit < 0.09 {
+        return;
+    }
+    *since_emit = 0.0;
+    for state in &cars {
+        if state.boost <= 0.0 {
+            continue;
+        }
+        let dir = Vec2::from_angle(state.heading);
+        let tail_2d = state.position - dir * (CAR_LENGTH * 0.55);
+        let at = to_world(tail_2d, 0.16);
+        bursts.puffs(
+            at,
+            Color::srgba(0.95, 0.85, 0.72, 0.45),
+            PuffBurst {
+                count: 1,
+                speed: 0.9,
+                spread_y: 0.55,
+                drag: 3.0,
+                lift: 0.8,
+                scale: (0.14, 0.48),
+                lasts: 0.38,
+            },
+        );
+        bursts.sparks(
+            at,
+            brighter(FLAME_COLOR, 8.0),
+            SparkSpray {
+                count: 2,
+                speed: 3.4,
+                gravity: 11.0,
+                lasts: 0.24,
+            },
+        );
     }
 }
 

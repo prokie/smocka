@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use super::runners::ObstacleSharedAssets;
+use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray};
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
@@ -29,10 +30,115 @@ pub(super) struct EffectsVisualsPlugin;
 impl Plugin for EffectsVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_runner_cue);
+        app.add_observer(on_runner_cue_bursts);
         app.add_systems(
             Update,
             step_particles.run_if(unfrozen).run_if(in_state(PHASE)),
         );
+    }
+}
+
+fn on_runner_cue_bursts(trigger: On<RunnerCue>, mut bursts: Bursts) {
+    match *trigger.event() {
+        RunnerCue::Jumped { position, .. } => {
+            bursts.puffs(
+                position + Vec3::Y * 0.08,
+                Color::srgba(0.95, 0.97, 1.0, 0.55),
+                PuffBurst {
+                    count: 5,
+                    speed: 1.8,
+                    spread_y: 0.8,
+                    drag: 3.2,
+                    lift: 0.4,
+                    scale: (0.22, 0.65),
+                    lasts: 0.38,
+                },
+            );
+        }
+        RunnerCue::Dived { position, .. } => {
+            bursts.puffs(
+                position + Vec3::Y * 0.45,
+                Color::srgba(0.62, 0.94, 1.0, 0.55),
+                PuffBurst {
+                    count: 6,
+                    speed: 2.2,
+                    spread_y: 1.0,
+                    drag: 3.0,
+                    lift: 0.6,
+                    scale: (0.25, 0.78),
+                    lasts: 0.42,
+                },
+            );
+        }
+        RunnerCue::Bounced { position, .. } => {
+            bursts.sparks(
+                position + Vec3::Y * 0.2,
+                brighter(Color::srgb(1.0, 0.36, 0.84), 6.0),
+                SparkSpray {
+                    count: 12,
+                    speed: 6.5,
+                    gravity: 13.0,
+                    lasts: 0.36,
+                },
+            );
+        }
+        RunnerCue::Hit { position, .. } => {
+            bursts.sparks(
+                position + Vec3::Y * 0.7,
+                brighter(Color::srgb(1.0, 0.36, 0.20), 6.5),
+                SparkSpray {
+                    count: 12,
+                    speed: 7.0,
+                    gravity: 15.0,
+                    lasts: 0.35,
+                },
+            );
+        }
+        RunnerCue::Checkpoint { position, own } => {
+            if own {
+                bursts.sparks(
+                    position + Vec3::Y * 0.8,
+                    brighter(Color::srgb(0.20, 0.96, 0.44), 6.0),
+                    SparkSpray {
+                        count: 14,
+                        speed: 6.0,
+                        gravity: 11.0,
+                        lasts: 0.40,
+                    },
+                );
+            }
+        }
+        RunnerCue::Respawned { position, .. } => {
+            bursts.puffs(
+                position + Vec3::Y * 0.5,
+                Color::srgba(0.95, 0.97, 1.0, 0.65),
+                PuffBurst {
+                    count: 8,
+                    speed: 2.4,
+                    spread_y: 1.6,
+                    drag: 2.6,
+                    lift: 0.8,
+                    scale: (0.35, 1.1),
+                    lasts: 0.52,
+                },
+            );
+        }
+        RunnerCue::Finished {
+            position, color, ..
+        } => {
+            let at = position + Vec3::Y * 0.9;
+            bursts.confetti(at, 32, 6.0, Some(player_color(color)));
+            bursts.sparks(
+                at,
+                brighter(Color::srgb(1.0, 0.86, 0.22), 6.5),
+                SparkSpray {
+                    count: 16,
+                    speed: 7.2,
+                    gravity: 12.0,
+                    lasts: 0.45,
+                },
+            );
+        }
     }
 }
 

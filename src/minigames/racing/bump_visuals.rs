@@ -16,7 +16,7 @@ use super::car::Car;
 use super::config::MAX_SPEED;
 use super::visuals::to_world;
 use super::{PHASE, RacingInput};
-use crate::minigames::bursts::spawn_flash_light;
+use crate::minigames::bursts::{Bursts, PuffBurst, spawn_flash_light};
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::Impact;
 
@@ -65,6 +65,7 @@ impl Plugin for BumpVisualsPlugin {
             commands.remove_resource::<SparkAssets>();
         });
         app.add_observer(throw_sparks);
+        app.add_observer(smoke_on_hard_bump);
         app.add_observer(shake_in_own_bump);
         app.add_systems(Update, animate_sparks.run_if(in_state(PHASE)));
     }
@@ -126,6 +127,29 @@ fn throw_sparks(bumped: On<CarsBumped>, assets: Option<Res<SparkAssets>>, mut co
             DespawnOnExit(PHASE),
         ));
     }
+}
+
+fn smoke_on_hard_bump(bumped: On<CarsBumped>, mut bursts: Bursts) {
+    let Some(hardness) = hardness(bumped.impact, SPARKS_FROM) else {
+        return;
+    };
+    if hardness <= 0.3 {
+        return;
+    }
+    let at = to_world(bumped.position, SPARK_HEIGHT + 0.05);
+    bursts.puffs(
+        at,
+        Color::srgba(0.82, 0.82, 0.86, 0.55),
+        PuffBurst {
+            count: 3 + (hardness * 4.0) as usize,
+            speed: 1.6 + hardness * 1.4,
+            spread_y: 1.2,
+            drag: 2.8,
+            lift: 0.9,
+            scale: (0.18, 0.65),
+            lasts: 0.48,
+        },
+    );
 }
 
 /// Turns a spark, which is long along `x`, the way it flies.

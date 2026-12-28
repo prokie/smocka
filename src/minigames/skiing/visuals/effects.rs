@@ -11,7 +11,7 @@ use rand::RngExt;
 
 use super::{Drawn, FollowSkiers, Own};
 use crate::camera::GameplayCamera;
-use crate::minigames::bursts::spawn_flash_light;
+use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray, spawn_flash_light};
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
@@ -90,6 +90,7 @@ impl Plugin for EffectsPlugin {
             commands.remove_resource::<SnowAssets>();
         });
         app.add_observer(show_moment);
+        app.add_observer(show_moment_bursts);
         app.add_observer(show_bump);
         app.add_systems(
             Update,
@@ -357,6 +358,56 @@ fn show_moment(
             Moment::Crashed => impact.knockout(0.75),
             Moment::Landed(air) if air > 0.5 => impact.shake(0.25 + 0.15 * air.min(1.5)),
             _ => {}
+        }
+    }
+}
+
+fn show_moment_bursts(moment: On<SkierMoment>, mut bursts: Bursts) {
+    let at = moment.state.position + Vec3::Y * 0.25;
+    match moment.moment {
+        Moment::Jumped => {}
+        Moment::Landed(air) => {
+            let heavy = air.min(1.5);
+            bursts.puffs(
+                at,
+                Color::srgba(0.95, 0.97, 1.0, 0.62),
+                PuffBurst {
+                    count: 5 + (heavy * 4.0) as usize,
+                    speed: 2.2 + heavy * 1.4,
+                    spread_y: 1.5,
+                    drag: 2.6,
+                    lift: -0.6,
+                    scale: (0.35, 1.05 + heavy * 0.3),
+                    lasts: 0.55,
+                },
+            );
+        }
+        Moment::Crashed => {
+            bursts.puffs(
+                at + Vec3::Y * 0.35,
+                Color::srgba(0.95, 0.97, 1.0, 0.72),
+                PuffBurst {
+                    count: 12,
+                    speed: 4.5,
+                    spread_y: 2.8,
+                    drag: 2.2,
+                    lift: -0.4,
+                    scale: (0.45, 1.65),
+                    lasts: 0.72,
+                },
+            );
+        }
+        Moment::Boosted => {
+            bursts.sparks(
+                at + Vec3::Y * 0.35,
+                brighter(Color::srgb(0.45, 0.92, 1.0), 6.5),
+                SparkSpray {
+                    count: 14,
+                    speed: 7.0,
+                    gravity: 10.0,
+                    lasts: 0.38,
+                },
+            );
         }
     }
 }

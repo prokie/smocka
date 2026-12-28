@@ -21,7 +21,7 @@ use super::{
 };
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::menu::MenuOverlay;
-use crate::minigames::bursts::{Bursts, Throw};
+use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray, Throw};
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{Impact, ShakyCamera};
 use crate::minigames::lighting::{
@@ -2485,6 +2485,30 @@ fn react_to_board_events(
             );
             bursts.ring(tile_world(at_tile, 0.2), glow, (0.4, 3.2), 0.6);
             bursts.light(at, glow, (0.4, 2.2), 0.45);
+            bursts.puffs(
+                at,
+                Color::srgba(0.65, 0.96, 1.0, 0.65),
+                PuffBurst {
+                    count: 10,
+                    speed: 2.8,
+                    spread_y: 2.0,
+                    drag: 2.6,
+                    lift: 1.2,
+                    scale: (0.35, 1.25),
+                    lasts: 0.65,
+                },
+            );
+            bursts.sparks(
+                at,
+                brighter(GOLD_COLOR, 6.0),
+                SparkSpray {
+                    count: 16,
+                    speed: 7.5,
+                    gravity: 12.0,
+                    lasts: 0.45,
+                },
+            );
+            bursts.confetti(at + Vec3::Y * 0.4, 34, 6.2, Some(BATTERY_CORE_COLOR));
         }
         BoardEvent::BoltsChanged {
             tile: at_tile,
@@ -2497,6 +2521,16 @@ fn react_to_board_events(
                     play_sound(&mut commands, &sounds.bonus, 0.5);
                 }
                 let green = brighter(BONUS_TILE_COLOR, 4.0);
+                bursts.sparks(
+                    at,
+                    brighter(GOLD_COLOR, 5.5),
+                    SparkSpray {
+                        count: 10,
+                        speed: 5.5,
+                        gravity: 13.0,
+                        lasts: 0.35,
+                    },
+                );
                 bursts.shards(
                     at,
                     green,

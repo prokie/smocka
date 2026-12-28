@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use super::balls::MinigolfSharedAssets;
+use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray};
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
@@ -28,10 +29,74 @@ pub(super) struct EffectsVisualsPlugin;
 impl Plugin for EffectsVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_ball_cue);
+        app.add_observer(on_ball_cue_bursts);
         app.add_systems(
             Update,
             step_particles.run_if(unfrozen).run_if(in_state(PHASE)),
         );
+    }
+}
+
+fn on_ball_cue_bursts(trigger: On<BallCue>, mut bursts: Bursts) {
+    match *trigger.event() {
+        BallCue::Bounce {
+            position, bumper, ..
+        } if bumper => {
+            bursts.sparks(
+                position,
+                brighter(Color::srgb(1.0, 0.86, 0.28), 6.0),
+                SparkSpray {
+                    count: 10,
+                    speed: 5.5,
+                    gravity: 14.0,
+                    lasts: 0.32,
+                },
+            );
+        }
+        BallCue::Putt { .. } | BallCue::Bounce { .. } => {}
+        BallCue::Boost { position, .. } => {
+            bursts.sparks(
+                position + Vec3::Y * 0.08,
+                brighter(Color::srgb(0.20, 0.94, 1.0), 6.5),
+                SparkSpray {
+                    count: 10,
+                    speed: 5.0,
+                    gravity: 10.0,
+                    lasts: 0.34,
+                },
+            );
+        }
+        BallCue::Splash { position, .. } => {
+            bursts.puffs(
+                position + Vec3::Y * 0.12,
+                Color::srgba(0.74, 0.94, 1.0, 0.65),
+                PuffBurst {
+                    count: 9,
+                    speed: 2.4,
+                    spread_y: 2.6,
+                    drag: 2.8,
+                    lift: -1.8,
+                    scale: (0.24, 0.85),
+                    lasts: 0.55,
+                },
+            );
+        }
+        BallCue::Sunk {
+            position, color, ..
+        } => {
+            let at = position + Vec3::Y * 0.25;
+            bursts.confetti(at, 28, 5.2, Some(player_color(color)));
+            bursts.sparks(
+                at,
+                brighter(Color::srgb(1.0, 0.86, 0.24), 6.0),
+                SparkSpray {
+                    count: 14,
+                    speed: 6.2,
+                    gravity: 12.0,
+                    lasts: 0.42,
+                },
+            );
+        }
     }
 }
 
