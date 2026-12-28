@@ -1,4 +1,4 @@
-import bevy_pbr::forward_io::VertexOutput;
+import bevy_pbr::render::forward_io::VertexOutput;
 
 // x: primary fill (0..1), y: trailing damage/drain fill (0..1), z: aspect ratio (w/h), w: opacity (0..1)
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
