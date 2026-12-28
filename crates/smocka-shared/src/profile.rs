@@ -6,6 +6,7 @@
 //! so the host knows it the moment the player connects. The host uses its own profile directly.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -248,10 +249,22 @@ impl SavedSettings {
     }
 }
 
+/// The folder given to [`keep_settings_in`].
+static OTHER_SETTINGS_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Use `dir` as the [`settings_dir`] while the app runs, leaving this player's own settings and logs
+/// alone. Must be called before anything reads them. Only the first call does anything.
+pub fn keep_settings_in(dir: PathBuf) {
+    OTHER_SETTINGS_DIR.get_or_init(|| dir);
+}
+
 /// Where settings are saved: a `smocka` folder in the system's settings folder (for example
-/// `~/.config` on Linux, `%APPDATA%` on Windows).
+/// `~/.config` on Linux, `%APPDATA%` on Windows), unless [`keep_settings_in`] says otherwise.
 pub fn settings_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|dir| dir.join("smocka"))
+    match OTHER_SETTINGS_DIR.get() {
+        Some(dir) => Some(dir.clone()),
+        None => dirs::config_dir().map(|dir| dir.join("smocka")),
+    }
 }
 
 /// A typed name made safe to show: control characters removed, spaces collapsed and trimmed, and

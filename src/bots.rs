@@ -21,4 +21,4 @@ mod brain;
 mod crew;
 
 pub use brain::BrainPlugin;
-pub use crew::{Bots, BotsAtStart, ChangeBots, CrewPlugin, MAX_SEATS};
+pub use crew::{BotNamesInOrder, Bots, BotsAtStart, ChangeBots, CrewPlugin, MAX_SEATS};

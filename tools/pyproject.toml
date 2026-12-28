@@ -3,11 +3,12 @@
 [project]
 name = "smocka-tools"
 version = "0.1.0"
-description = "Tools for making Smocka: its placeholder art and sounds"
+description = "Tools for making Smocka: its placeholder art and sounds, and pictures of what changed"
 requires-python = ">=3.15"
 dependencies = ["pillow>=13"]
 
 [project.scripts]
+shots = "smocka_tools.shots:main"
 make-art = "smocka_tools.make_art:main"
 make-sounds = "smocka_tools.make_sounds:main"
 fetch-mimic-sounds = "smocka_tools.fetch_mimic_sounds:main"

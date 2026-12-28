@@ -331,6 +331,8 @@ RUST_LOG=info,smocka=debug,wgpu=error,naga=warn cargo run
 root:
 
 ```sh
+uv run --project tools shots take            # pictures of every menu and minigame
+uv run --project tools shots compare main    # a page showing what's different from main
 uv run --project tools make-art              # the placeholder art
 uv run --project tools make-sounds           # the placeholder sounds
 uv run --project tools fetch-mimic-sounds    # Mimic's clips
@@ -346,6 +348,30 @@ uv run --directory tools ty check
 
 The Blender scripts in `tools/` run in [Blender's own Python](#blender-glb-models) instead, so they
 aren't part of this.
+
+### Comparing pictures
+
+To see what a change does to how the game looks, take pictures before and after it:
+
+```sh
+git switch main
+uv run --project tools shots take
+git switch my-branch
+uv run --project tools shots take
+uv run --project tools shots compare main --open
+```
+
+`take` builds the game and opens it. It hosts with three bots, goes through the menus and starts every
+minigame, and closes again after about two minutes. Add `--only racing,lobby` for just the pictures
+with those in their names. Pictures are kept in `screenshots/` (which git ignores), by commit, or in
+`uncommitted` for changes that aren't committed yet.
+
+Most menus look the same every time, so any difference is a change to the game. Minigames are random
+and played live, so their pictures always differ, and are for looking through. So are those of the few
+menus with something random on them.
+
+The game takes the pictures itself, in development builds only: `src/shots.rs` lists what to open
+before each. A new minigame is included by itself; add new menus there.
 
 ### Making a release
 

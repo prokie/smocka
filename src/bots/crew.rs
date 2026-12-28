@@ -76,6 +76,11 @@ impl Plugin for CrewPlugin {
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BotsAtStart(pub usize);
 
+/// Host only: have new bots take the first name that's free, rather than any of them, so that a
+/// session has the same bots every time (see `shots`).
+#[derive(Resource, Debug, Clone, Copy)]
+pub struct BotNamesInOrder;
+
 /// Host only: the bots it has added to the session. Bots leave when they're dropped from it.
 #[derive(Resource, Debug, Default)]
 pub struct Bots {
@@ -170,6 +175,7 @@ impl Command for ChangeBots {
         };
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
         let players: Vec<Player> = world.query::<&Player>().iter(world).cloned().collect();
+        let in_order = world.contains_resource::<BotNamesInOrder>();
         let mut bots = world.resource_mut::<Bots>();
         let wanted = bots
             .count()
@@ -189,11 +195,13 @@ impl Command for ChangeBots {
                         .iter()
                         .any(|player| player.name.eq_ignore_ascii_case(name))
             };
-            let Some(name) = NAMES
-                .into_iter()
-                .filter(|name| !taken(name))
-                .choose(&mut rand::rng())
-            else {
+            let mut free = NAMES.into_iter().filter(|name| !taken(name));
+            let name = if in_order {
+                free.next()
+            } else {
+                free.choose(&mut rand::rng())
+            };
+            let Some(name) = name else {
                 return;
             };
             match Bot::send(name, addr) {

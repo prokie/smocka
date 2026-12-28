@@ -52,7 +52,7 @@ enum Side {
 /// Physical pixels to leave free below the window, for its title bar and a desktop panel.
 const SCREEN_HALF_MARGIN: u32 = 100;
 
-fn main() {
+fn main() -> AppExit {
     // Before any plugin: `MenuPlugin` loads the saved controls while it's built, which reads what
     // every minigame registers.
     minigames::register_all();
@@ -115,6 +115,23 @@ fn main() {
         .find_map(|flag| flag.strip_prefix("--relay="))
         .unwrap_or(DEFAULT_RELAY_ADDR)
         .to_string();
+    // `--shots=<folder>` takes pictures of the menus and minigames, and `--only=racing,lobby` just
+    // those with any of these in their names. See `smocka::shots`; `shots.py` runs it.
+    #[cfg(feature = "dev")]
+    let shots = flags
+        .iter()
+        .find_map(|flag| flag.strip_prefix("--shots="))
+        .map(|folder| {
+            let folder = std::path::PathBuf::from(folder);
+            smocka::profile::keep_settings_in(folder.join("settings"));
+            let only = flags.iter().find_map(|flag| flag.strip_prefix("--only="));
+            smocka::shots::ShotsPlugin {
+                folder,
+                only: only
+                    .map(|names| names.split(',').map(Into::into).collect())
+                    .unwrap_or_default(),
+            }
+        });
     let mut args = positional.into_iter();
     let launch = match args.next().as_deref() {
         Some("host") => Launch::Host,
@@ -228,6 +245,11 @@ fn main() {
         app.add_systems(Update, place_window.run_if(resource_exists::<ScreenHalf>));
     }
 
+    #[cfg(feature = "dev")]
+    if let Some(shots) = shots {
+        app.add_plugins(shots);
+    }
+
     app.add_systems(Startup, move |mut commands: Commands| match launch {
         Launch::Menu => {}
         // A failure stays in the main menu, which shows why.
@@ -240,7 +262,7 @@ fn main() {
         }
     });
 
-    app.run();
+    app.run()
 }
 
 /// Size and move the window to its [`ScreenHalf`]. Monitors are only known a frame or so after
