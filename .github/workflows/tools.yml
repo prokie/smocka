@@ -1,0 +1,39 @@
+# Lints, formatting and types of the Python tools, on every push to main and every pull request that
+# touches them. Apart from ci.yml, so that they don't wait for the game to build, or the other way
+# round.
+name: Tools
+
+on:
+  push:
+    branches: [main]
+    paths: &tools-paths
+      - "tools/src/**"
+      - "tools/pyproject.toml"
+      - "tools/uv.lock"
+      - ".github/workflows/tools.yml"
+  pull_request:
+    paths: *tools-paths
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools
+    steps:
+      - uses: actions/checkout@v7
+
+      # It has no tag for just the major version. uv gets the Python that pyproject.toml asks for.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check
+
+      - name: Format
+        run: uv run ruff format --check
+
+      - name: Types
+        run: uv run ty check
