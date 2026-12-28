@@ -1,10 +1,11 @@
 //! Live 3D twilight diorama behind every menu, lobby, and waiting screen.
 //!
-//! Reuses `smocka`'s own minigame `.glb` models, [`SurfaceGrainMaterial`], [`StylizedWaterMaterial`],
-//! [`WindSwayTarget`], and [`Surroundings`] to stage a floating party island with orbiting race
-//! cars, a jogging runner, swaying pines and medieval banners, flickering braziers, a heroic
-//! knight, a stomping sumo wrestler, and drifting 3D fireflies. Isolated on [`MENU_SCENE_LAYER`]
-//! and automatically deactivated whenever a [`GameplayCamera`] exists so minigames run unhindered.
+//! Reuses `smocka`'s own minigame `.glb` models, [`StylizedWaterMaterial`], [`WindSwayTarget`],
+//! and [`Surroundings`] to stage a lightweight floating party island with orbiting race cars, a
+//! jogging runner, swaying trees and medieval banners, flickering braziers, a heroic knight, a
+//! stomping sumo wrestler, and drifting 3D fireflies. Isolated on [`MENU_SCENE_LAYER`] with
+//! shadows and MSAA disabled for low GPU cost, and automatically deactivated whenever a
+//! [`GameplayCamera`] exists so minigames run unhindered.
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -14,15 +15,14 @@ use bevy::light::NotShadowCaster;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use bevy::world_serialization::WorldAssetRoot;
+use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
 use crate::camera::{
     GameplayCamera, MENU_SCENE_LAYER, MenuBackdropCamera, VignetteBase, default_vignette,
 };
 use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
-use crate::minigames::lighting::{Glow, arena_shadows, brighter, fill_light, sunlight};
+use crate::minigames::lighting::{Glow, brighter, fill_light};
 use crate::minigames::model::Model;
-use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::Surroundings;
 use crate::minigames::water::{StylizedWater, StylizedWaterMaterial};
 use crate::minigames::wind_sway::{WindSway, WindSwayTarget};
@@ -64,21 +64,15 @@ const MENU_SURROUNDINGS: Surroundings = Surroundings {
 
 const CAR_GLB: &str = "minigames/racing/car.glb";
 const TREE_GLB: &str = "minigames/racing/tree.glb";
-const PINE_GLB: &str = "minigames/skiing/pine.glb";
-const ROCK_GLB: &str = "minigames/skiing/rock.glb";
 const CABIN_GLB: &str = "minigames/skiing/cabin.glb";
-const GATE_FLAG_GLB: &str = "minigames/skiing/gate_flag.glb";
 const KNIGHT_GLB: &str = "minigames/melee/knight.glb";
 const LONGSWORD_GLB: &str = "minigames/melee/longsword.glb";
-const SHIELD_GLB: &str = "minigames/melee/heater_shield.glb";
 const BANNER_GLB: &str = "minigames/melee/banner.glb";
 const BRAZIER_GLB: &str = "minigames/melee/brazier.glb";
 const WRESTLER_GLB: &str = "minigames/sumo/wrestler_body.glb";
 const RUNNER_GLB: &str = "minigames/dodge/runner.glb";
-const CANNON_STAND_GLB: &str = "minigames/dodge/cannon_stand.glb";
-const CANNON_BARREL_GLB: &str = "minigames/dodge/cannon_barrel.glb";
 
-const FIREFLY_COUNT: usize = 22;
+const FIREFLY_COUNT: usize = 10;
 const CAMERA_ORBIT_RADIUS: f32 = 17.5;
 const CAMERA_BASE_HEIGHT: f32 = 8.4;
 const CAMERA_ORBIT_SPEED: f32 = 0.048;
@@ -111,7 +105,7 @@ struct OrbitingRunner {
     base_y: f32,
 }
 
-/// A minigame character or prop doing a gentle idle animation (breathing, stomping, or sweeping).
+/// A minigame character doing a gentle idle animation (breathing or stomping).
 #[derive(Component, Clone, Copy)]
 struct IdleCameo {
     base_pos: Vec3,
@@ -154,14 +148,10 @@ pub(super) struct MenuBackgroundPlugin;
 impl Plugin for MenuBackgroundPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_menu_background);
+        app.add_observer(propagate_menu_render_layer_on_ready);
         app.add_systems(
             Update,
-            (
-                propagate_menu_render_layer,
-                animate_menu_camera,
-                animate_menu_diorama,
-            )
-                .run_if(no_gameplay_camera),
+            (animate_menu_camera, animate_menu_diorama).run_if(no_gameplay_camera),
         );
         app.add_systems(PostUpdate, sync_background_visibility);
     }
@@ -175,12 +165,10 @@ fn menu_layer() -> RenderLayers {
     RenderLayers::layer(MENU_SCENE_LAYER)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn spawn_menu_background(
     assets: Option<Res<AssetServer>>,
     mut meshes: Option<ResMut<Assets<Mesh>>>,
     mut materials: Option<ResMut<Assets<StandardMaterial>>>,
-    mut grain_materials: Option<ResMut<Assets<SurfaceGrainMaterial>>>,
     mut water_materials: Option<ResMut<Assets<StylizedWaterMaterial>>>,
     mut commands: Commands,
 ) {
@@ -210,10 +198,11 @@ fn spawn_menu_background(
 
     let layer = menu_layer();
 
-    // Orbiting 3D backdrop camera isolated to MENU_SCENE_LAYER.
+    // Orbiting 3D backdrop camera isolated to MENU_SCENE_LAYER with Msaa::Off for fast fillrate.
     commands.spawn((
         MenuBackdropCamera,
         Camera3d::default(),
+        Msaa::Off,
         Camera {
             order: 0,
             clear_color: ClearColorConfig::Custom(SKY_COLOR),
@@ -230,7 +219,7 @@ fn spawn_menu_background(
         MENU_SURROUNDINGS,
         AmbientLight {
             color: Color::srgb(0.54, 0.62, 0.84),
-            brightness: 380.0,
+            brightness: 400.0,
             ..default()
         },
         DistanceFog {
@@ -248,13 +237,17 @@ fn spawn_menu_background(
         menu_camera_transform(0.0, Vec2::ZERO),
     ));
 
-    let island_model = build_diorama_island();
-    let island_mesh = meshes.add(island_model.build());
+    let island_mesh = meshes.add(build_diorama_island().build());
     let ocean_mesh = meshes.add(Plane3d::default().mesh().size(120.0, 120.0));
     let crystal_mesh = meshes.add(Cone::new(0.46, 2.0).mesh().resolution(6));
     let flame_mesh = meshes.add(Cone::new(0.22, 0.56).mesh().resolution(8));
-    let firefly_mesh = meshes.add(Sphere::new(0.06).mesh().ico(1).unwrap());
+    let firefly_mesh = meshes.add(Sphere::new(0.075).mesh().ico(1).unwrap());
 
+    let island_mat = materials.add(StandardMaterial {
+        perceptual_roughness: 0.68,
+        reflectance: 0.16,
+        ..default()
+    });
     let crystal_mat = materials.add(StandardMaterial {
         base_color: brighter(CRYSTAL_COLOR, 3.2),
         unlit: true,
@@ -272,32 +265,21 @@ fn spawn_menu_background(
             ..default()
         }),
         materials.add(StandardMaterial {
-            base_color: brighter(Color::srgb(0.60, 0.96, 0.78), 4.2),
-            unlit: true,
-            ..default()
-        }),
-        materials.add(StandardMaterial {
-            base_color: brighter(Color::srgb(0.56, 0.88, 1.0), 4.4),
+            base_color: brighter(Color::srgb(0.58, 0.94, 0.92), 4.2),
             unlit: true,
             ..default()
         }),
     ];
 
     let tree_glb = load_glb_scene(assets, TREE_GLB);
-    let pine_glb = load_glb_scene(assets, PINE_GLB);
-    let rock_glb = load_glb_scene(assets, ROCK_GLB);
     let cabin_glb = load_glb_scene(assets, CABIN_GLB);
-    let gate_flag_glb = load_glb_scene(assets, GATE_FLAG_GLB);
     let car_glb = load_glb_scene(assets, CAR_GLB);
     let knight_glb = load_glb_scene(assets, KNIGHT_GLB);
     let sword_glb = load_glb_scene(assets, LONGSWORD_GLB);
-    let shield_glb = load_glb_scene(assets, SHIELD_GLB);
     let banner_glb = load_glb_scene(assets, BANNER_GLB);
     let brazier_glb = load_glb_scene(assets, BRAZIER_GLB);
     let wrestler_glb = load_glb_scene(assets, WRESTLER_GLB);
     let runner_glb = load_glb_scene(assets, RUNNER_GLB);
-    let cannon_stand_glb = load_glb_scene(assets, CANNON_STAND_GLB);
-    let cannon_barrel_glb = load_glb_scene(assets, CANNON_BARREL_GLB);
 
     let root = commands
         .spawn((
@@ -309,9 +291,15 @@ fn spawn_menu_background(
         .id();
 
     commands.entity(root).with_children(|scene| {
-        // Warm golden dusk key light + cool twilight fill light (isolated to menu layer).
+        // Warm golden dusk key light (no shadow maps so the menu stays fast) + cool twilight fill.
         scene.spawn((
-            sunlight(SUN_COLOR, SUN_ILLUMINANCE, SUN_FROM, arena_shadows()),
+            DirectionalLight {
+                color: SUN_COLOR,
+                illuminance: SUN_ILLUMINANCE,
+                shadow_maps_enabled: false,
+                ..default()
+            },
+            Transform::from_translation(SUN_FROM).looking_at(Vec3::ZERO, Vec3::Y),
             layer.clone(),
         ));
         scene.spawn((
@@ -353,35 +341,13 @@ fn spawn_menu_background(
             ));
         }
 
-        // Sculpted floating island with procedural grass grain.
-        if let Some(grain_materials) = grain_materials.as_deref_mut() {
-            let island_mat = grain_materials.add(SurfaceGrainMaterial {
-                base: StandardMaterial {
-                    perceptual_roughness: 0.65,
-                    reflectance: 0.18,
-                    ..default()
-                },
-                extension: SurfaceGrain::grass(),
-            });
-            scene.spawn((
-                Mesh3d(island_mesh),
-                MeshMaterial3d(island_mat),
-                Transform::default(),
-                layer.clone(),
-            ));
-        } else {
-            let fallback_island = materials.add(StandardMaterial {
-                perceptual_roughness: 0.65,
-                reflectance: 0.18,
-                ..default()
-            });
-            scene.spawn((
-                Mesh3d(island_mesh),
-                MeshMaterial3d(fallback_island),
-                Transform::default(),
-                layer.clone(),
-            ));
-        }
+        // Sculpted floating island.
+        scene.spawn((
+            Mesh3d(island_mesh),
+            MeshMaterial3d(island_mat),
+            Transform::default(),
+            layer.clone(),
+        ));
 
         // Central rotating glowing crystal obelisk.
         scene.spawn((
@@ -393,14 +359,12 @@ fn spawn_menu_background(
             layer.clone(),
         ));
 
-        // Swaying meadow trees & alpine pines around the island.
+        // Swaying meadow trees around the island.
         if let Some(tree) = &tree_glb {
             let spots = [
                 (Vec3::new(-4.8, 0.0, -3.4), 1.05, 0.4),
-                (Vec3::new(-5.4, 0.0, 2.2), 0.92, 1.8),
                 (Vec3::new(4.9, 0.0, 3.6), 1.12, 2.9),
                 (Vec3::new(3.2, 0.0, -5.0), 0.96, 4.1),
-                (Vec3::new(-1.8, 0.0, 5.2), 1.0, 5.2),
             ];
             for (pos, scale, yaw) in spots {
                 scene.spawn((
@@ -414,41 +378,8 @@ fn spawn_menu_background(
                 ));
             }
         }
-        if let Some(pine) = &pine_glb {
-            let spots = [
-                (Vec3::new(-3.2, 0.25, -4.6), 0.48, 0.9),
-                (Vec3::new(5.4, 0.0, -2.5), 0.42, 2.4),
-            ];
-            for (pos, scale, yaw) in spots {
-                scene.spawn((
-                    WorldAssetRoot(pine.clone()),
-                    WindSwayTarget(WindSway::tree()),
-                    Transform::from_translation(pos)
-                        .with_rotation(Quat::from_rotation_y(yaw))
-                        .with_scale(Vec3::splat(scale)),
-                    Visibility::default(),
-                    layer.clone(),
-                ));
-            }
-        }
 
-        // Boulders and cozy ski cabin on the northern knoll.
-        if let Some(rock) = &rock_glb {
-            for (pos, scale, yaw) in [
-                (Vec3::new(-5.8, -0.05, -0.6), 0.62, 0.5),
-                (Vec3::new(5.6, -0.05, 0.8), 0.55, 2.1),
-                (Vec3::new(1.5, 0.22, -3.5), 0.45, 3.8),
-            ] {
-                scene.spawn((
-                    WorldAssetRoot(rock.clone()),
-                    Transform::from_translation(pos)
-                        .with_rotation(Quat::from_rotation_y(yaw))
-                        .with_scale(Vec3::splat(scale)),
-                    Visibility::default(),
-                    layer.clone(),
-                ));
-            }
-        }
+        // Cozy ski cabin on the northern knoll.
         if let Some(cabin) = &cabin_glb {
             scene.spawn((
                 WorldAssetRoot(cabin.clone()),
@@ -458,25 +389,6 @@ fn spawn_menu_background(
                 Visibility::default(),
                 layer.clone(),
             ));
-        }
-
-        // Skiing gate flags lining the mini course stretch.
-        if let Some(flag) = &gate_flag_glb {
-            for (pos, color_idx, yaw) in [
-                (Vec3::new(-0.8, 0.0, -5.6), 0usize, 0.15),
-                (Vec3::new(1.0, 0.0, -5.5), 1usize, -0.15),
-            ] {
-                scene.spawn((
-                    WorldAssetRoot(flag.clone()),
-                    TeamColorTint::new(PLAYER_COLORS[color_idx]),
-                    WindSwayTarget(WindSway::tree()),
-                    Transform::from_translation(pos)
-                        .with_rotation(Quat::from_rotation_y(yaw))
-                        .with_scale(Vec3::splat(0.75)),
-                    Visibility::default(),
-                    layer.clone(),
-                ));
-            }
         }
 
         // Medieval banners & flickering braziers flanking the central stone dais.
@@ -518,27 +430,16 @@ fn spawn_menu_background(
                     Transform::from_translation(pos + Vec3::Y * 0.92),
                     layer.clone(),
                 ));
-                scene.spawn((
-                    PointLight {
-                        color: Color::srgb(1.0, 0.62, 0.24),
-                        intensity: 65_000.0,
-                        range: 11.0,
-                        shadow_maps_enabled: false,
-                        ..default()
-                    },
-                    Transform::from_translation(pos + Vec3::Y * 1.4),
-                    layer.clone(),
-                ));
             }
         }
 
-        // Racing cameo: 3 colourful cars orbiting the outer ring road around the island.
+        // Racing cameo: 2 colourful cars orbiting the outer ring road around the island.
         if let Some(car) = &car_glb {
-            for i in 0..3usize {
-                let phase = i as f32 * (TAU / 3.0);
+            for i in 0..2usize {
+                let phase = i as f32 * PI;
                 let orbit = OrbitingCar {
-                    radius: TRACK_RADIUS + (i as f32 - 1.0) * 0.42,
-                    speed: 0.52 + (i as f32) * 0.04,
+                    radius: TRACK_RADIUS + (i as f32 - 0.5) * 0.5,
+                    speed: 0.54 + (i as f32) * 0.05,
                     phase,
                     height: 0.04,
                 };
@@ -554,7 +455,7 @@ fn spawn_menu_background(
             }
         }
 
-        // Medieval Melee cameo: heroic knight with sword & shield beside the central dais.
+        // Medieval Melee cameo: heroic knight with sword beside the central dais.
         if let Some(knight) = &knight_glb {
             let base_pos = Vec3::new(-1.55, 0.95, 0.9);
             let knight_color = PLAYER_COLORS[0];
@@ -594,16 +495,6 @@ fn spawn_menu_background(
                             layer.clone(),
                         ));
                     }
-                    if let Some(shield) = &shield_glb {
-                        hero.spawn((
-                            WorldAssetRoot(shield.clone()),
-                            TeamColorTint::new(knight_color)
-                                .with_finish(MaterialFinish::PolishedMetal),
-                            Transform::from_xyz(-0.42, 0.12, -0.22),
-                            Visibility::default(),
-                            layer.clone(),
-                        ));
-                    }
                 });
         }
 
@@ -630,7 +521,7 @@ fn spawn_menu_background(
             ));
         }
 
-        // Dodge / Obstacle Course cameo: runner jogging & hopping around the inner meadow + cannon.
+        // Dodge / Obstacle Course cameo: runner jogging & hopping around the inner meadow.
         if let Some(runner) = &runner_glb {
             let orbit = OrbitingRunner {
                 radius: 4.1,
@@ -647,49 +538,19 @@ fn spawn_menu_background(
                 layer.clone(),
             ));
         }
-        if let Some(stand) = &cannon_stand_glb {
-            let cannon_pos = Vec3::new(2.2, 0.05, -2.5);
-            scene.spawn((
-                WorldAssetRoot(stand.clone()),
-                Transform::from_translation(cannon_pos)
-                    .with_rotation(Quat::from_rotation_y(-0.8))
-                    .with_scale(Vec3::splat(0.75)),
-                Visibility::default(),
-                layer.clone(),
-            ));
-            if let Some(barrel) = &cannon_barrel_glb {
-                scene.spawn((
-                    IdleCameo {
-                        base_pos: cannon_pos + Vec3::Y * 0.45,
-                        base_yaw: -0.8,
-                        bob_amp: 0.0,
-                        bob_speed: 1.0,
-                        sway_amp: 0.48,
-                        sway_speed: 0.65,
-                        phase: 2.6,
-                    },
-                    WorldAssetRoot(barrel.clone()),
-                    Transform::from_translation(cannon_pos + Vec3::Y * 0.45)
-                        .with_rotation(Quat::from_rotation_y(-0.8))
-                        .with_scale(Vec3::splat(0.75)),
-                    Visibility::default(),
-                    layer.clone(),
-                ));
-            }
-        }
 
         // Warm glowing 3D twilight fireflies drifting around the island.
         for index in 0..FIREFLY_COUNT {
             let f = index as f32;
             let firefly = MenuFirefly {
                 angle: (f * 2.399) % TAU,
-                radius: 3.2 + (f * 1.73 % 6.8),
-                y: 0.5 + (f * 0.87 % 4.6),
+                radius: 3.4 + (f * 1.73 % 6.4),
+                y: 0.6 + (f * 0.93 % 4.4),
                 rise_speed: 0.26 + (index % 4) as f32 * 0.09,
-                orbit_speed: 0.09 + (index % 5) as f32 * 0.03,
-                pulse_speed: 1.4 + (index % 5) as f32 * 0.35,
+                orbit_speed: 0.09 + (index % 4) as f32 * 0.03,
+                pulse_speed: 1.4 + (index % 4) as f32 * 0.35,
                 phase: f * 1.37,
-                base_scale: 0.65 + (index % 3) as f32 * 0.32,
+                base_scale: 0.75 + (index % 3) as f32 * 0.28,
             };
             let pos = firefly_position(firefly, 0.0);
             scene.spawn((
@@ -711,19 +572,19 @@ fn build_diorama_island() -> Model {
 
     // Main grassy meadow island.
     m.add(
-        Cylinder::new(8.8, 0.7).mesh().resolution(36),
+        Cylinder::new(8.8, 0.7).mesh().resolution(24),
         GRASS_COLOR,
         Transform::from_xyz(0.0, -0.35, 0.0),
     );
     // Sandy shore rim.
     m.add(
-        Cylinder::new(9.6, 0.45).mesh().resolution(36),
+        Cylinder::new(9.6, 0.45).mesh().resolution(24),
         SAND_COLOR,
         Transform::from_xyz(0.0, -0.62, 0.0),
     );
     // Tapered rocky cliff base reaching down into the ocean.
     m.add_flat(
-        Cone::new(9.2, 4.2).mesh().resolution(18),
+        Cone::new(9.2, 4.2).mesh().resolution(14),
         CLIFF_COLOR,
         Transform::from_xyz(0.0, -2.7, 0.0).with_rotation(Quat::from_rotation_x(PI)),
     );
@@ -731,19 +592,19 @@ fn build_diorama_island() -> Model {
     m.add(
         Annulus::new(TRACK_RADIUS - 0.95, TRACK_RADIUS + 0.95)
             .mesh()
-            .resolution(48),
+            .resolution(32),
         TRACK_COLOR,
         Transform::from_xyz(0.0, 0.015, 0.0).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
     );
     // Northern grassy knoll under the cabin.
     m.add(
-        Cylinder::new(2.7, 0.45).mesh().resolution(18),
+        Cylinder::new(2.7, 0.45).mesh().resolution(14),
         HILL_COLOR,
         Transform::from_xyz(-2.2, 0.16, -3.5),
     );
     // Central grassy hill + stone dais for the glowing crystal & knight.
     m.add(
-        Cylinder::new(2.8, 0.5).mesh().resolution(20),
+        Cylinder::new(2.8, 0.5).mesh().resolution(16),
         HILL_COLOR,
         Transform::from_xyz(0.0, 0.22, 0.0),
     );
@@ -754,37 +615,45 @@ fn build_diorama_island() -> Model {
     );
     // Mini Sumo clay dohyō pad on the eastern meadow.
     m.add(
-        Cylinder::new(1.65, 0.14).mesh().resolution(24),
+        Cylinder::new(1.65, 0.14).mesh().resolution(18),
         CLAY_COLOR,
         Transform::from_xyz(3.5, 0.07, 0.7),
     );
     m.add(
-        Annulus::new(1.38, 1.50).mesh().resolution(32),
+        Annulus::new(1.38, 1.50).mesh().resolution(24),
         CHALK_COLOR,
         Transform::from_xyz(3.5, 0.15, 0.7).with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
     );
     m
 }
 
-/// Ensure every descendant spawned under [`MenuSceneRoot`] (including asynchronously spawned
-/// `.glb` child meshes) carries [`MENU_SCENE_LAYER`] so nothing leaks into minigame cameras.
-fn propagate_menu_render_layer(
-    roots: Query<Entity, With<MenuSceneRoot>>,
+/// Assign [`MENU_SCENE_LAYER`] to `root` and every descendant beneath it.
+fn assign_menu_render_layer(root: Entity, children: &Query<&Children>, commands: &mut Commands) {
+    let target = menu_layer();
+    let mut stack = vec![root];
+    while let Some(entity) = stack.pop() {
+        commands.entity(entity).insert(target.clone());
+        if let Ok(kids) = children.get(entity) {
+            stack.extend(kids.iter());
+        }
+    }
+}
+
+/// Tag every descendant spawned by a `.glb` under [`MenuSceneRoot`] with [`MENU_SCENE_LAYER`]
+/// once when the scene finishes loading (zero per-frame traversal cost).
+fn propagate_menu_render_layer_on_ready(
+    trigger: On<WorldInstanceReady>,
+    parents: Query<&ChildOf>,
+    menu_roots: Query<(), With<MenuSceneRoot>>,
     children: Query<&Children>,
-    layers: Query<&RenderLayers>,
     mut commands: Commands,
 ) {
-    let target = menu_layer();
-    for root in &roots {
-        let mut stack = vec![root];
-        while let Some(entity) = stack.pop() {
-            if layers.get(entity).ok() != Some(&target) {
-                commands.entity(entity).insert(target.clone());
-            }
-            if let Ok(kids) = children.get(entity) {
-                stack.extend(kids.iter());
-            }
-        }
+    let in_menu = menu_roots.contains(trigger.entity)
+        || parents
+            .iter_ancestors(trigger.entity)
+            .any(|ancestor| menu_roots.contains(ancestor));
+    if in_menu {
+        assign_menu_render_layer(trigger.entity, &children, &mut commands);
     }
 }
 
@@ -867,7 +736,6 @@ fn orbit_car_transform(car: OrbitingCar, elapsed: f32) -> Transform {
     let x = angle.cos() * car.radius;
     let z = angle.sin() * car.radius;
     let bob = (elapsed * 9.0 + car.phase * 3.0).sin() * 0.015;
-    // Tangent direction for increasing `angle` is `(-sin(angle), 0, cos(angle))`.
     let tangent = Vec3::new(-angle.sin(), 0.0, angle.cos());
     let yaw = tangent.x.atan2(tangent.z) - FRAC_PI_2;
     let bank = 0.07 + 0.02 * (elapsed * 2.4 + car.phase).sin();
@@ -988,8 +856,9 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        MenuBackground, MenuFirefly, MenuSceneRoot, OrbitingCar, menu_camera_transform, menu_layer,
-        orbit_car_transform, propagate_menu_render_layer, step_firefly, sync_background_visibility,
+        MenuBackground, MenuFirefly, MenuSceneRoot, OrbitingCar, assign_menu_render_layer,
+        menu_camera_transform, menu_layer, orbit_car_transform, step_firefly,
+        sync_background_visibility,
     };
     use crate::camera::{GameplayCamera, MenuBackdropCamera};
 
@@ -1074,13 +943,17 @@ mod tests {
     }
 
     #[test]
-    fn propagate_menu_render_layer_assigns_layer_to_descendants() {
+    fn assign_menu_render_layer_tags_descendants() {
         let mut world = World::new();
         let root = world.spawn((MenuSceneRoot, menu_layer())).id();
         let child = world.spawn(ChildOf(root)).id();
         let grandchild = world.spawn(ChildOf(child)).id();
 
-        world.run_system_once(propagate_menu_render_layer).unwrap();
+        world
+            .run_system_once(move |children: Query<&Children>, mut commands: Commands| {
+                assign_menu_render_layer(root, &children, &mut commands);
+            })
+            .unwrap();
         assert_eq!(world.get::<RenderLayers>(child), Some(&menu_layer()));
         assert_eq!(world.get::<RenderLayers>(grandchild), Some(&menu_layer()));
     }
