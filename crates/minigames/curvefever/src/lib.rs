@@ -2,6 +2,7 @@
 //! it, grabbing power-ups and trying to box rivals into walls or trails. Every crash awards +1
 //! point to every curve still alive; most points across the match wins.
 
+pub mod bot;
 pub mod config;
 pub mod curve;
 pub mod curve_input;

@@ -3,6 +3,7 @@
 
 pub mod arena;
 pub mod body;
+pub mod bot;
 pub mod config;
 pub mod movement;
 pub mod pickups;

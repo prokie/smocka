@@ -6,15 +6,15 @@ use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use rand::RngExt;
 
-use super::brain::play;
-use crate::controls::AnalogAxis;
-use crate::minigames::Minigame;
-use crate::minigames::countdown::StartTick;
-use crate::minigames::obstacle_course::CourseInput;
-use crate::minigames::obstacle_course::config::RUNNER_RADIUS;
-use crate::minigames::obstacle_course::course::{BuiltCourse, Hazard};
-use crate::minigames::obstacle_course::movement::{run_elapsed_seconds, step_runner};
-use crate::minigames::obstacle_course::runner::{Runner, RunnerState};
+use crate::CourseInput;
+use crate::config::RUNNER_RADIUS;
+use crate::course::{BuiltCourse, Hazard};
+use crate::movement::{run_elapsed_seconds, step_runner};
+use crate::runner::{Runner, RunnerState};
+use smocka_shared::bots::play;
+use smocka_shared::controls::AnalogAxis;
+use smocka_shared::minigames::Minigame;
+use smocka_shared::minigames::countdown::StartTick;
 
 /// How often a bot changes its mind, in ticks.
 const THINK_EVERY: std::ops::RangeInclusive<u32> = 7..=12;
@@ -31,7 +31,7 @@ const RUN_STEPS: usize = 26;
 /// The part of the course a bot looks at, in metres from where it is.
 const SIGHT: f32 = 22.0;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::ObstacleCourse, run);
 }
 
@@ -183,10 +183,10 @@ fn judge(
 #[cfg(test)]
 mod tests {
     use super::{Mind, best_input, nearby};
-    use crate::minigames::obstacle_course::config::{CourseLength, HazardSpeed};
-    use crate::minigames::obstacle_course::course::{BuiltCourse, CourseSpec};
-    use crate::minigames::obstacle_course::movement::step_runner;
-    use crate::minigames::obstacle_course::runner::RunnerState;
+    use crate::config::{CourseLength, HazardSpeed};
+    use crate::course::{BuiltCourse, CourseSpec};
+    use crate::movement::step_runner;
+    use crate::runner::RunnerState;
 
     /// How long a bot takes over the course of `spec`, in seconds, and how often it falls.
     fn run(spec: CourseSpec) -> (f32, u16) {

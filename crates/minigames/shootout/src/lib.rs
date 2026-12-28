@@ -2,6 +2,7 @@
 //! shoot dodgeable paint balls and roll out of their way until one gunner — or one team — is left standing.
 
 pub mod arena;
+pub mod bot;
 pub mod config;
 pub mod gunner;
 pub mod movement;

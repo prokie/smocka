@@ -11,18 +11,18 @@ use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use rand::RngExt;
 
-use super::brain::play;
-use super::look::Look;
-use super::senses::Speeds;
-use super::terrain::{Solid, Terrain, Walker};
-use crate::minigames::Minigame;
-use crate::minigames::shooter3d::arena::{ArenaId, ArenaLayout, RampDirection};
-use crate::minigames::shooter3d::body::{Health, Shooter, ShooterState, SpawnShield, eye_position};
-use crate::minigames::shooter3d::config::{
+use crate::arena::{ArenaId, ArenaLayout, RampDirection};
+use crate::body::{Health, Shooter, ShooterState, SpawnShield, eye_position};
+use crate::config::{
     ARENA_HALF_X, ARENA_HALF_Z, PAINT_BALL_GRAVITY, PAINT_BALL_SPEED, PLAYER_HEIGHT,
 };
-use crate::minigames::shooter3d::pickups::{HeldWeapon, Stock, WeaponPad};
-use crate::minigames::shooter3d::shooter_input::ShooterInput;
+use crate::pickups::{HeldWeapon, Stock, WeaponPad};
+use crate::shooter_input::ShooterInput;
+use smocka_shared::bots::look::Look;
+use smocka_shared::bots::play;
+use smocka_shared::bots::senses::Speeds;
+use smocka_shared::bots::terrain::{Solid, Terrain, Walker};
+use smocka_shared::minigames::Minigame;
 
 /// How fast a bot turns at most, in radians a second.
 const TURN_SPEED: f32 = 6.0;
@@ -43,7 +43,7 @@ const COMFORT: Range<f32> = 7.0..15.0;
 /// How far it goes for a weapon, in metres.
 const WORTH_FETCHING: f32 = 30.0;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::Shooter3d, fight);
 }
 
@@ -280,19 +280,15 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{aim_at, map};
-    use crate::bots::look::Look;
-    use crate::bots::terrain::Walker;
-    use crate::minigames::shooter3d::arena::{ArenaId, spawn_layout_colliders};
-    use crate::minigames::shooter3d::body::{
-        ShooterState, body_center_from_feet, look_direction, player_collider,
-    };
-    use crate::minigames::shooter3d::config::{
-        PAINT_BALL_GRAVITY, PAINT_BALL_SPEED, PLAYER_HEIGHT, WALK_SPEED,
-    };
-    use crate::minigames::shooter3d::movement::step_player;
-    use crate::minigames::shooter3d::shooter_input::ShooterInput;
-    use crate::network::NetworkPlugin;
-    use crate::physics::PhysicsPlugin;
+    use crate::arena::{ArenaId, spawn_layout_colliders};
+    use crate::body::{ShooterState, body_center_from_feet, look_direction, player_collider};
+    use crate::config::{PAINT_BALL_GRAVITY, PAINT_BALL_SPEED, PLAYER_HEIGHT, WALK_SPEED};
+    use crate::movement::{step_player, wish_velocity};
+    use crate::shooter_input::ShooterInput;
+    use smocka_shared::bots::look::Look;
+    use smocka_shared::bots::terrain::Walker;
+    use smocka_shared::network::NetworkPlugin;
+    use smocka_shared::physics::PhysicsPlugin;
 
     const DT: Duration = Duration::from_nanos(7_812_500); // 128 Hz
 
@@ -388,5 +384,33 @@ mod tests {
             ball += flies * dt;
         }
         assert!(nearest < 0.35, "missed by {nearest} m");
+    }
+
+    #[test]
+    fn a_look_at_something_points_at_it() {
+        let from = Vec3::new(1.0, 2.0, 3.0);
+        for to in [
+            Vec3::new(5.0, 3.0, 3.0),
+            Vec3::new(1.0, 0.0, -4.0),
+            Vec3::new(-6.0, 2.0, 9.0),
+        ] {
+            let look = Look::at(from, to);
+            let direction = look_direction(look.yaw, look.pitch);
+            assert!(direction.dot((to - from).normalize()) > 0.999, "{to}");
+        }
+    }
+
+    #[test]
+    fn steering_walks_the_given_way_wherever_one_looks() {
+        for (yaw, way) in [(0.0, Vec2::X), (2.0, Vec2::Y), (-1.0, Vec2::new(0.6, -0.8))] {
+            let (move_x, move_z) = Look { yaw, pitch: 0.0 }.steer(way);
+            let input = ShooterInput {
+                move_x,
+                move_z,
+                ..default()
+            };
+            let walks = wish_velocity(input, yaw).xz() / WALK_SPEED;
+            assert!(walks.distance(way) < 0.05, "{way} became {walks}");
+        }
     }
 }

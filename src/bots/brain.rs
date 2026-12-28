@@ -3,18 +3,17 @@
 
 use std::time::Duration;
 
-use bevy::ecs::schedule::ScheduleConfigs;
-use bevy::ecs::system::ScheduleSystem;
 use bevy::prelude::*;
 use lightyear::input::client::InputSystems;
 use lightyear::prelude::*;
 use rand::RngExt;
+use smocka_shared::bots::Playing;
 
-use super::{
-    board, curvefever, dodge, melee, mimic, minigolf, obstacle_course, pong, pong_royale, racing,
-    shooter3d, shootout, skiing, sumo,
+use super::board;
+use crate::minigames::{
+    curvefever, dodge, melee, mimic, minigolf, obstacle_course, pong_royale, racing, shooter3d,
+    shootout, skiing, sumo, two_player_pong,
 };
-use crate::minigames::Minigame;
 use crate::network::is_host;
 use crate::party::StartParty;
 use crate::players::Player;
@@ -48,42 +47,21 @@ impl Plugin for BrainPlugin {
         );
         app.add_plugins((
             board::plugin,
-            curvefever::plugin,
-            dodge::plugin,
-            melee::plugin,
-            mimic::plugin,
-            minigolf::plugin,
-            obstacle_course::plugin,
-            pong::plugin,
-            pong_royale::plugin,
-            racing::plugin,
-            shooter3d::plugin,
-            shootout::plugin,
-            skiing::plugin,
-            sumo::plugin,
+            curvefever::bot::plugin,
+            dodge::bot::plugin,
+            melee::bot::plugin,
+            mimic::bot::plugin,
+            minigolf::bot::plugin,
+            obstacle_course::bot::plugin,
+            two_player_pong::bot::plugin,
+            pong_royale::bot::plugin,
+            racing::bot::plugin,
+            shooter3d::bot::plugin,
+            shootout::bot::plugin,
+            skiing::bot::plugin,
+            sumo::bot::plugin,
         ));
     }
-}
-
-/// The systems that work a minigame's controls for a bot. After the minigame's own input systems,
-/// so theirs don't overwrite it, and before Lightyear stores the input and sends it. Not while
-/// replaying ticks: those reuse the inputs that were stored for them.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct Playing;
-
-/// Have `systems` work the controls of `game` on every tick it's played.
-pub(super) fn play<M>(
-    app: &mut App,
-    game: Minigame,
-    systems: impl IntoScheduleConfigs<ScheduleSystem, M>,
-) {
-    let systems: ScheduleConfigs<ScheduleSystem> = systems.into_configs();
-    app.add_systems(
-        FixedPreUpdate,
-        systems
-            .in_set(Playing)
-            .run_if(in_state(SessionPhase::Playing(game))),
-    );
 }
 
 /// Vote to skip each waiting screen as soon as it's up, so only people can hold it open. Before

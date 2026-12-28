@@ -7,14 +7,14 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use rand::RngExt;
 
-use super::brain::play;
-use crate::controls::AnalogAxis;
-use crate::minigames::Minigame;
-use crate::minigames::racing::RacingInput;
-use crate::minigames::racing::car::CarState;
-use crate::minigames::racing::config::{BRAKE_DECELERATION, TURN_RATE};
-use crate::minigames::racing::progress::RaceProgress;
-use crate::minigames::racing::track::{Track, TrackId};
+use crate::RacingInput;
+use crate::car::CarState;
+use crate::config::{BRAKE_DECELERATION, TURN_RATE};
+use crate::progress::RaceProgress;
+use crate::track::{Track, TrackId};
+use smocka_shared::bots::play;
+use smocka_shared::controls::AnalogAxis;
+use smocka_shared::minigames::Minigame;
 
 /// Space between the points of a [`RacingLine`], in world units.
 const STEP: f32 = 8.0;
@@ -36,7 +36,7 @@ const LANES: f32 = 0.4;
 /// back for it.
 const MISSED_AFTER: f32 = 0.5;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::Racing, race);
 }
 
@@ -214,10 +214,10 @@ fn drive_along(
 #[cfg(test)]
 mod tests {
     use super::{PACES, RacingLine, drive_along};
-    use crate::config::network::TICK_RATE;
-    use crate::minigames::racing::car::{CarState, drive};
-    use crate::minigames::racing::progress::RaceProgress;
-    use crate::minigames::racing::track::{Surface, TrackId};
+    use crate::car::{CarState, drive};
+    use crate::progress::RaceProgress;
+    use crate::track::{Surface, TrackId};
+    use smocka_shared::config::network::TICK_RATE;
 
     /// How long a bot takes for `laps` laps of `track` from grid slot `slot` in `lane`, in
     /// seconds, and how much of that it spent on the grass.

@@ -3,6 +3,7 @@
 //! gates, pinball bumpers, sand traps, and a castle courtyard. Fewest total strokes wins.
 
 pub mod ball;
+pub mod bot;
 pub mod config;
 pub mod course;
 pub mod minigolf_input;

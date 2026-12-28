@@ -3,8 +3,9 @@
 //! pick), and the [`SessionPhase`](crate::session::SessionPhase) it's played in, called `PHASE`.
 //!
 //! Shared code only knows them as [`Minigame`]s. Adding one takes a variant there (and in
-//! [`Minigame::ALL`]), its crate in `Cargo.toml` and below, its `register` in [`register_all`], and
-//! its plugins in [`MinigamesPlugin`] and [`MinigameVisualsPlugin`].
+//! [`Minigame::ALL`]), its crate in `Cargo.toml` and below, its `register` in [`register_all`], its
+//! plugins in [`MinigamesPlugin`] and [`MinigameVisualsPlugin`], and its bots' brain in
+//! [`BrainPlugin`](crate::bots::BrainPlugin).
 
 pub use smocka_curvefever as curvefever;
 pub use smocka_dodge as dodge;

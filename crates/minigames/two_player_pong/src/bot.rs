@@ -4,14 +4,14 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use rand::RngExt;
 
-use super::brain::play;
-use super::senses::{BallWatch, bounced, push_towards};
-use crate::controls::AnalogAxis;
-use crate::minigames::Minigame;
-use crate::minigames::two_player_pong::PongInput;
-use crate::minigames::two_player_pong::ball::BallPosition;
-use crate::minigames::two_player_pong::config::{BALL_MAX_Y, BALL_SIZE, PADDLE_HEIGHT};
-use crate::minigames::two_player_pong::paddles::PaddlePosition;
+use crate::PongInput;
+use crate::ball::BallPosition;
+use crate::config::{BALL_MAX_Y, BALL_SIZE, PADDLE_HEIGHT};
+use crate::paddles::PaddlePosition;
+use smocka_shared::bots::play;
+use smocka_shared::bots::senses::{BallWatch, bounced, push_towards};
+use smocka_shared::controls::AnalogAxis;
+use smocka_shared::minigames::Minigame;
 
 /// How far from its middle a bot may try to hit the ball with its paddle, as a share of how far
 /// off it can be and still hit it. It never misses at 1...
@@ -22,7 +22,7 @@ const AIM_ERROR_PER_HIT: f32 = 0.1;
 /// A bot slows down this close to where it wants its paddle, in world units.
 const SLACK: f32 = 6.0;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::TwoPlayerPong, play_pong);
 }
 
@@ -80,7 +80,7 @@ mod tests {
     use bevy::prelude::*;
 
     use super::crossing_height;
-    use crate::minigames::two_player_pong::config::BALL_MAX_Y;
+    use crate::config::BALL_MAX_Y;
 
     #[test]
     fn the_ball_is_met_where_it_crosses_even_off_a_wall() {

@@ -1,4 +1,5 @@
 mod boost_visuals;
+pub mod bot;
 mod bump_visuals;
 pub mod bumps;
 mod camera;

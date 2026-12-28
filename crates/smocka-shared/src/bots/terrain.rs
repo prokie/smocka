@@ -35,7 +35,7 @@ const PATIENCE: f32 = 0.5;
 
 /// A box in the arena, or a ramp: a box cut off along a slope.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Solid {
+pub struct Solid {
     min: Vec3,
     max: Vec3,
     /// For a ramp: which way it climbs, as (x, z).
@@ -43,7 +43,7 @@ pub(super) struct Solid {
 }
 
 impl Solid {
-    pub(super) fn block(min: Vec3, max: Vec3) -> Self {
+    pub fn block(min: Vec3, max: Vec3) -> Self {
         Self {
             min,
             max,
@@ -53,7 +53,7 @@ impl Solid {
 
     /// A ramp from `min.y` up to `max.y`, going up along `climbs`: one of the four directions
     /// along X and Z.
-    pub(super) fn ramp(min: Vec3, max: Vec3, climbs: Vec2) -> Self {
+    pub fn ramp(min: Vec3, max: Vec3, climbs: Vec2) -> Self {
         Self {
             min,
             max,
@@ -126,16 +126,16 @@ enum Move {
 
 /// Where to go next on the way somewhere.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Step {
+pub struct Step {
     /// Straight there, as a position of one's feet.
-    pub(super) to: Vec3,
+    pub to: Vec3,
     /// Whether it takes a jump.
-    pub(super) jump: bool,
+    pub jump: bool,
 }
 
 /// A map of a 3D arena.
 #[derive(Debug)]
-pub(super) struct Terrain {
+pub struct Terrain {
     solids: Vec<Solid>,
     /// Half the size of the arena along X and Z, which is centred on zero.
     half: Vec2,
@@ -148,7 +148,7 @@ pub(super) struct Terrain {
 
 impl Terrain {
     /// The map of an arena reaching `half` along X and Z from the middle.
-    pub(super) fn new(half: Vec2, solids: Vec<Solid>) -> Self {
+    pub fn new(half: Vec2, solids: Vec<Solid>) -> Self {
         let mut terrain = Self {
             solids,
             half,
@@ -222,13 +222,13 @@ impl Terrain {
     }
 
     /// Whether one can walk straight from `from` to `to`, as positions of one's feet.
-    pub(super) fn is_walkable(&self, from: Vec3, to: Vec3) -> bool {
+    pub fn is_walkable(&self, from: Vec3, to: Vec3) -> bool {
         self.walk(from, to.xz())
             .is_some_and(|end| (end.y - to.y).abs() < STEP)
     }
 
     /// Whether nothing is in the way of a look, or a shot, straight from `from` to `to`.
-    pub(super) fn is_visible(&self, from: Vec3, to: Vec3) -> bool {
+    pub fn is_visible(&self, from: Vec3, to: Vec3) -> bool {
         !self.solids.iter().any(|solid| solid.is_between(from, to))
     }
 
@@ -362,7 +362,7 @@ impl Terrain {
     }
 
     /// Where to go next to get from `from` to `to`, as positions of one's feet, if there's a way.
-    pub(super) fn way(&self, from: Vec3, to: Vec3) -> Option<Step> {
+    pub fn way(&self, from: Vec3, to: Vec3) -> Option<Step> {
         if self.is_walkable(from, to) {
             return Some(Step { to, jump: false });
         }
@@ -390,7 +390,7 @@ impl Terrain {
 
 /// Walks a body about a [`Terrain`].
 #[derive(Debug, Default)]
-pub(super) struct Walker {
+pub struct Walker {
     step: Option<Step>,
     /// How long ago it last looked for the way, in seconds.
     since: f32,
@@ -404,7 +404,7 @@ pub(super) struct Walker {
 impl Walker {
     /// Which way to walk (as x and z, of length 1) from `feet` towards `goal`, and whether to jump.
     /// Not at all once it's there, or if there's no way.
-    pub(super) fn walk(
+    pub fn walk(
         &mut self,
         terrain: &Terrain,
         feet: Vec3,

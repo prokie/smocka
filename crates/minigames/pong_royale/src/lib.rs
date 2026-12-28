@@ -6,6 +6,7 @@
 //! Like Pong, the host simulates the ball, and each player predicts their own paddle.
 
 pub mod arena;
+pub mod bot;
 pub mod config;
 pub mod paddles;
 pub mod play;

@@ -9,14 +9,14 @@ const AVERAGED_OVER: f32 = 0.12;
 
 /// Works out how fast things move from where they were, since joiners aren't told.
 #[derive(Debug, Default)]
-pub(super) struct Speeds {
+pub struct Speeds {
     seen: EntityHashMap<(Vec3, Vec3)>,
 }
 
 impl Speeds {
     /// See `entity` at `position`, `dt` seconds after the last time, and return its velocity.
     /// A jump further than `teleport` (a respawn, say) isn't movement.
-    pub(super) fn see(&mut self, entity: Entity, position: Vec3, teleport: f32, dt: f32) -> Vec3 {
+    pub fn see(&mut self, entity: Entity, position: Vec3, teleport: f32, dt: f32) -> Vec3 {
         let (last, velocity) = self.seen.entry(entity).or_insert((position, Vec3::ZERO));
         let moved = position - *last;
         *last = position;
@@ -32,7 +32,7 @@ impl Speeds {
 /// Which way a ball flies, worked out from where it's been. Its speed doesn't matter for where it
 /// ends up, so that isn't worked out.
 #[derive(Debug, Default)]
-pub(super) struct BallWatch {
+pub struct BallWatch {
     last: Option<Vec2>,
     direction: Option<Vec2>,
 }
@@ -44,7 +44,7 @@ impl BallWatch {
     const SERVED: f32 = 60.0;
 
     /// See the ball at `position`. Returns the direction it flies in, once that's known.
-    pub(super) fn see(&mut self, position: Vec2) -> Option<Vec2> {
+    pub fn see(&mut self, position: Vec2) -> Option<Vec2> {
         let moved = position - *self.last.get_or_insert(position);
         if moved.length() > Self::SERVED {
             self.direction = None;
@@ -58,7 +58,7 @@ impl BallWatch {
 }
 
 /// `value` bounced back and forth between `-limit` and `limit`, as a ball is by two walls.
-pub(super) fn bounced(value: f32, limit: f32) -> f32 {
+pub fn bounced(value: f32, limit: f32) -> f32 {
     let lap = (value + limit).rem_euclid(4.0 * limit);
     if lap <= 2.0 * limit {
         lap - limit
@@ -69,7 +69,7 @@ pub(super) fn bounced(value: f32, limit: f32) -> f32 {
 
 /// How hard to push to get from `from` to `to`, from -1 to 1: all the way until `slack` away, then
 /// less and less, so it doesn't shake back and forth once it's there.
-pub(super) fn push_towards(from: f32, to: f32, slack: f32) -> f32 {
+pub fn push_towards(from: f32, to: f32, slack: f32) -> f32 {
     ((to - from) / slack).clamp(-1.0, 1.0)
 }
 

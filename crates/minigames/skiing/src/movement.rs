@@ -326,7 +326,7 @@ fn towards_zero(value: f32, amount: f32) -> f32 {
 }
 
 /// Skiing without a player: for bots, and to test the slope with.
-pub mod autopilot {
+pub(crate) mod autopilot {
     use super::{Course, SkiInput, SkierState, step};
     #[cfg(test)]
     use crate::slope::{ObstacleKind, Slope};

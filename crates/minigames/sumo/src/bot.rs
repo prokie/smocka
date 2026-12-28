@@ -5,13 +5,13 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use rand::RngExt;
 
-use super::brain::play;
-use crate::controls::AnalogAxis;
-use crate::minigames::Minigame;
-use crate::minigames::sumo::SumoInput;
-use crate::minigames::sumo::config::{KNOCKBACK_DECELERATION, WRESTLER_RADIUS};
-use crate::minigames::sumo::round::SumoPlatform;
-use crate::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
+use crate::SumoInput;
+use crate::config::{KNOCKBACK_DECELERATION, WRESTLER_RADIUS};
+use crate::round::SumoPlatform;
+use crate::wrestler::{SumoWrestler, SumoWrestlerState};
+use smocka_shared::bots::play;
+use smocka_shared::controls::AnalogAxis;
+use smocka_shared::minigames::Minigame;
 
 /// How close to the edge a bot dares go, in world units.
 const EDGE: f32 = 26.0;
@@ -23,7 +23,7 @@ const CHARGE_RANGE: f32 = 80.0;
 /// back, in seconds.
 const HESITATION: std::ops::Range<f32> = 0.0..1.2;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::Sumo, wrestle);
 }
 
@@ -108,7 +108,7 @@ mod tests {
     use bevy::prelude::*;
 
     use super::fight;
-    use crate::minigames::sumo::wrestler::{SumoWrestlerState, step_wrestler};
+    use crate::wrestler::{SumoWrestlerState, step_wrestler};
 
     fn standing(x: f32, y: f32) -> SumoWrestlerState {
         SumoWrestlerState::standing(Vec2::new(x, y), 0.0)

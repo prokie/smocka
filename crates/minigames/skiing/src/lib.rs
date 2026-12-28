@@ -7,6 +7,7 @@
 //! host simulates the skiers, and everyone in the run predicts all of them (see [`bumps`]). How
 //! it's drawn and heard is local to each peer.
 
+pub mod bot;
 pub mod bumps;
 pub mod config;
 mod moments;

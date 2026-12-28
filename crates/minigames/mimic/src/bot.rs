@@ -7,17 +7,17 @@ use std::f32::consts::TAU;
 use bevy::prelude::*;
 use rand::{Rng, RngExt};
 
-use crate::minigames::mimic::PHASE;
-use crate::minigames::mimic::audio::VoiceClip;
-use crate::minigames::mimic::config::CLIPS;
-use crate::minigames::mimic::round::{MimicRound, load_clip};
-use crate::minigames::mimic::voice::{CannedVoice, VoiceInput};
+use crate::PHASE;
+use crate::audio::VoiceClip;
+use crate::config::CLIPS;
+use crate::round::{MimicRound, load_clip};
+use crate::voice::{CannedVoice, VoiceInput};
 
 /// How much a bot slips up, from attempt to attempt (see [`impression`]): people's own voices
 /// don't come out much like a train either.
 const SLIPS: std::ops::Range<f32> = 0.6..1.8;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     app.add_systems(Update, rehearse.run_if(in_state(PHASE)));
     app.add_systems(OnExit(PHASE), |mut commands: Commands| {
         commands.remove_resource::<VoiceInput>();
@@ -85,10 +85,10 @@ mod tests {
     use rand::{SeedableRng, rngs::StdRng};
 
     use super::impression;
-    use crate::minigames::mimic::analysis::{Features, compare};
-    use crate::minigames::mimic::audio::EncodedVoice;
-    use crate::minigames::mimic::config::CLIPS;
-    use crate::minigames::mimic::round::load_clip;
+    use crate::analysis::{Features, compare};
+    use crate::audio::EncodedVoice;
+    use crate::config::CLIPS;
+    use crate::round::load_clip;
 
     #[test]
     fn impressions_score_something_but_the_sloppier_the_less() {

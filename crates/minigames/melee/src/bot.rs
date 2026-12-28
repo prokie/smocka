@@ -13,24 +13,22 @@ use lightyear::prelude::*;
 use rand::RngExt;
 use rand::seq::IndexedRandom;
 
-use super::brain::play;
-use super::look::Look;
-use super::terrain::{Solid, Terrain, Walker};
-use crate::minigames::Minigame;
-use crate::minigames::melee::arena::{ArenaId, ArenaLayout, PickupOffer, RampDirection};
-use crate::minigames::melee::body::{
-    CombatState, Fighter, FighterState, Gear, Health, eye_position,
-};
-use crate::minigames::melee::config::{
+use crate::arena::{ArenaId, ArenaLayout, PickupOffer, RampDirection};
+use crate::body::{CombatState, Fighter, FighterState, Gear, Health, eye_position};
+use crate::config::{
     ARENA_HALF_X, ARENA_HALF_Z, PICKUP_CLOSE_RANGE, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT,
     PLAYER_RADIUS,
 };
-use crate::minigames::melee::loadout::{Loadout, PickMeleeLoadout};
-use crate::minigames::melee::melee_input::MeleeInput;
-use crate::minigames::melee::pickups::WeaponRack;
-use crate::minigames::melee::wizard::{SpellKind, WizardState};
-use crate::minigames::melee::zone::FireRing;
-use crate::session::SessionPhase;
+use crate::loadout::{Loadout, PickMeleeLoadout};
+use crate::melee_input::MeleeInput;
+use crate::pickups::WeaponRack;
+use crate::wizard::{SpellKind, WizardState};
+use crate::zone::FireRing;
+use smocka_shared::bots::look::Look;
+use smocka_shared::bots::play;
+use smocka_shared::bots::terrain::{Solid, Terrain, Walker};
+use smocka_shared::minigames::Minigame;
+use smocka_shared::session::SessionPhase;
 
 /// How fast a bot turns at most, in radians a second.
 const TURN_SPEED: f32 = 7.0;
@@ -51,7 +49,7 @@ const HEAT: f32 = 1.5;
 const WORTH_FETCHING: f32 = 9.0;
 const UNDISTURBED: f32 = 7.0;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::Melee, fight);
     app.add_systems(
         OnEnter(SessionPhase::Setup(Minigame::Melee)),
@@ -204,10 +202,14 @@ fn fight(
             }
         }
         input.0 = MeleeInput {
-            move_x: crate::controls::AnalogAxis::from_f32(circles.0 * 0.45),
-            move_z: crate::controls::AnalogAxis::from_f32(if horiz > 11.0 { 0.5 } else { 0.0 }),
+            move_x: smocka_shared::controls::AnalogAxis::from_f32(circles.0 * 0.45),
+            move_z: smocka_shared::controls::AnalogAxis::from_f32(if horiz > 11.0 {
+                0.5
+            } else {
+                0.0
+            }),
             yaw: look.yaw,
-            pitch: crate::minigames::melee::body::clamp_wizard_pitch(look.pitch),
+            pitch: crate::body::clamp_wizard_pitch(look.pitch),
             jump: wizard.position.y < 6.0,
             strike,
             block,
@@ -389,7 +391,7 @@ mod tests {
     use bevy::prelude::*;
 
     use super::map;
-    use crate::minigames::melee::arena::{ArenaLayout, CASTLE_YARD, COLOSSEUM};
+    use crate::arena::{ArenaLayout, CASTLE_YARD, COLOSSEUM};
 
     fn hops(layout: &ArenaLayout, from: Vec3, to: Vec3) -> Option<usize> {
         let terrain = map(layout);

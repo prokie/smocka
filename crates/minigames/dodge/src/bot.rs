@@ -8,18 +8,18 @@ use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use rand::RngExt;
 
-use super::brain::play;
-use super::senses::Speeds;
-use crate::controls::AnalogAxis;
-use crate::minigames::Minigame;
-use crate::minigames::countdown::StartTick;
-use crate::minigames::dodge::DodgeInput;
-use crate::minigames::dodge::cannoneer::{CannonAim, Cannoneer};
-use crate::minigames::dodge::config::{ARENA_RADIUS, HUB_RADIUS};
-use crate::minigames::dodge::dodger::{Dodger, DodgerState, Hearts};
-use crate::minigames::dodge::hazards::{Bomb, Cannonball, Lasers, cannon_position, seconds_since};
-use crate::minigames::dodge::heart_pickups::HeartPickup;
-use crate::minigames::dodge::movement::step;
+use crate::DodgeInput;
+use crate::cannoneer::{CannonAim, Cannoneer};
+use crate::config::{ARENA_RADIUS, HUB_RADIUS};
+use crate::dodger::{Dodger, DodgerState, Hearts};
+use crate::hazards::{Bomb, Cannonball, Lasers, cannon_position, seconds_since};
+use crate::heart_pickups::HeartPickup;
+use crate::movement::step;
+use smocka_shared::bots::play;
+use smocka_shared::bots::senses::Speeds;
+use smocka_shared::controls::AnalogAxis;
+use smocka_shared::minigames::Minigame;
+use smocka_shared::minigames::countdown::StartTick;
 
 /// How often a bot changes its mind, in ticks.
 const THINK_EVERY: u32 = 8;
@@ -37,7 +37,7 @@ const HOME: f32 = 0.5 * (ARENA_RADIUS + HUB_RADIUS);
 /// How long a cannonball takes from a bot pressing fire to reaching a dodger, about, in seconds.
 const CANNON_LEAD: f32 = 1.1;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::Dodge, (dodge, fire_cannon));
 }
 
@@ -219,10 +219,10 @@ mod tests {
     use lightyear::prelude::Tick;
 
     use super::{HOME, Outlook, STEP, THINK_EVERY};
-    use crate::minigames::dodge::DodgeInput;
-    use crate::minigames::dodge::dodger::DodgerState;
-    use crate::minigames::dodge::hazards::{Bomb, Cannonball, Lasers};
-    use crate::minigames::dodge::movement::step;
+    use crate::DodgeInput;
+    use crate::dodger::DodgerState;
+    use crate::hazards::{Bomb, Cannonball, Lasers};
+    use crate::movement::step;
 
     const DT: f32 = 1.0 / 128.0;
 

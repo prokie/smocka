@@ -2,6 +2,7 @@
 //! belly, and unleash committed Sumo Charges to shove rivals out of the ring; the last wrestler
 //! inside wins.
 
+pub mod bot;
 pub mod bumps;
 pub mod config;
 pub mod round;

@@ -4,15 +4,15 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use rand::RngExt;
 
-use super::brain::play;
-use super::senses::{BallWatch, bounced, push_towards};
-use crate::controls::AnalogAxis;
-use crate::minigames::Minigame;
-use crate::minigames::pong_royale::RoyaleInput;
-use crate::minigames::pong_royale::arena::ArenaLayout;
-use crate::minigames::pong_royale::config::{BALL_SIZE, PADDLE_LENGTH};
-use crate::minigames::pong_royale::paddles::{Paddle, PaddlePosition};
-use crate::minigames::pong_royale::play::{ArenaState, BallPosition};
+use crate::RoyaleInput;
+use crate::arena::ArenaLayout;
+use crate::config::{BALL_SIZE, PADDLE_LENGTH};
+use crate::paddles::{Paddle, PaddlePosition};
+use crate::play::{ArenaState, BallPosition};
+use smocka_shared::bots::play;
+use smocka_shared::bots::senses::{BallWatch, bounced, push_towards};
+use smocka_shared::controls::AnalogAxis;
+use smocka_shared::minigames::Minigame;
 
 /// How far from its middle a bot may try to hit the ball with its paddle, as a share of how far
 /// off it can be and still hit it. A bit over 1, so it sometimes misses.
@@ -23,7 +23,7 @@ const SLACK: f32 = 6.0;
 /// side towards the ball.
 const SHADOWING: f32 = 0.4;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::PongRoyale, play_royale);
 }
 
@@ -94,7 +94,7 @@ fn crossing_point(layout: ArenaLayout, seat: u8, ball: Vec2, direction: Vec2) ->
 #[cfg(test)]
 mod tests {
     use super::crossing_point;
-    use crate::minigames::pong_royale::arena::ArenaLayout;
+    use crate::arena::ArenaLayout;
 
     #[test]
     fn only_the_player_the_ball_flies_at_goes_for_it() {

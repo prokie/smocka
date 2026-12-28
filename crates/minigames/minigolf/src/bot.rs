@@ -9,15 +9,15 @@ use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use rand::RngExt;
 
-use super::brain::play;
-use crate::minigames::Minigame;
-use crate::minigames::countdown::StartTick;
-use crate::minigames::minigolf::MinigolfInput;
-use crate::minigames::minigolf::ball::{BallPhase, BallState};
-use crate::minigames::minigolf::config::{BALL_RADIUS, CHARGE_RATE};
-use crate::minigames::minigolf::course::{HoleLayout, SurfaceKind, hole_layout};
-use crate::minigames::minigolf::physics::{hole_elapsed_seconds, step_ball};
-use crate::minigames::minigolf::round::GolfMatch;
+use crate::MinigolfInput;
+use crate::ball::{BallPhase, BallState};
+use crate::config::{BALL_RADIUS, CHARGE_RATE};
+use crate::course::{HoleLayout, SurfaceKind, hole_layout};
+use crate::physics::{hole_elapsed_seconds, step_ball};
+use crate::round::GolfMatch;
+use smocka_shared::bots::play;
+use smocka_shared::minigames::Minigame;
+use smocka_shared::minigames::countdown::StartTick;
 
 /// How many putts a bot tries out before each stroke, one each tick.
 const PUTTS: u32 = 100;
@@ -32,7 +32,7 @@ const CHARGE_ERROR: f32 = 0.06;
 /// The weakest and strongest putt a bot tries.
 const CHARGES: std::ops::RangeInclusive<f32> = 0.07..=0.98;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::Minigolf, putt);
 }
 
@@ -302,9 +302,9 @@ impl Mind {
 #[cfg(test)]
 mod tests {
     use super::Mind;
-    use crate::minigames::minigolf::ball::{BallPhase, BallState};
-    use crate::minigames::minigolf::course::HOLES;
-    use crate::minigames::minigolf::physics::step_ball;
+    use crate::ball::{BallPhase, BallState};
+    use crate::course::HOLES;
+    use crate::physics::step_ball;
 
     #[test]
     fn a_bot_plays_a_round_at_about_par() {

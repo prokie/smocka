@@ -6,7 +6,7 @@ use bevy::prelude::*;
 
 /// Which parts of an arena one can walk on, as a grid of squares.
 #[derive(Debug)]
-pub(super) struct WalkMap {
+pub struct WalkMap {
     /// The corner of the arena with the lowest coordinates.
     corner: Vec2,
     /// The size of a square, in world units.
@@ -19,7 +19,7 @@ pub(super) struct WalkMap {
 impl WalkMap {
     /// The map of `area` in squares of `square` world units, `blocked` where that says so for the
     /// middle of a square.
-    pub(super) fn new(area: Rect, square: f32, blocked: impl Fn(Vec2) -> bool) -> Self {
+    pub fn new(area: Rect, square: f32, blocked: impl Fn(Vec2) -> bool) -> Self {
         let columns = (area.width() / square).ceil().max(1.0) as usize;
         let rows = (area.height() / square).ceil().max(1.0) as usize;
         let mut map = Self {
@@ -77,7 +77,7 @@ impl WalkMap {
     }
 
     /// Whether nothing is in the way straight from `from` to `to`.
-    pub(super) fn is_clear(&self, from: Vec2, to: Vec2) -> bool {
+    pub fn is_clear(&self, from: Vec2, to: Vec2) -> bool {
         let steps = (from.distance(to) / (0.5 * self.square)).ceil().max(1.0) as usize;
         (1..=steps).all(|step| {
             let point = from.lerp(to, step as f32 / steps as f32);
@@ -87,7 +87,7 @@ impl WalkMap {
 
     /// Where to walk to from `from` to get to `to`: a point one can walk to in a straight line.
     /// `None` if there's no way.
-    pub(super) fn way(&self, from: Vec2, to: Vec2) -> Option<Vec2> {
+    pub fn way(&self, from: Vec2, to: Vec2) -> Option<Vec2> {
         if self.is_clear(from, to) {
             return Some(to);
         }

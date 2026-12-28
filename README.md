@@ -299,9 +299,9 @@ The game is split into crates, in layers. Nothing may use a layer above its own:
 
 1. `crates/smocka-shared`: what everything else builds on, such as the session, networking,
    players, controls, and the looks and sounds minigames have in common.
-2. `crates/minigames/`: a crate for each minigame. `src/minigames.rs` registers them all and adds
-   their plugins. 3D Shooter uses a few pieces of Shootout.
-3. The rest of `src/`: bots, menus, music and `main.rs`.
+2. `crates/minigames/`: a crate for each minigame, with its bots' brain. `src/minigames.rs`
+   registers them all and adds their plugins. 3D Shooter uses a few pieces of Shootout.
+3. The rest of `src/`: running bots, menus, music and `main.rs`.
 
 `crates/smocka-relay` is the [relay server](#relay-server). The game's crates share the version in
 the root `Cargo.toml`, because it decides who can play together.
@@ -309,8 +309,9 @@ the root `Cargo.toml`, because it decides who can play together.
 Integration tests run real host and client apps headlessly over localhost UDP; add new suites as
 modules in `tests/integration/main.rs`, not as separate files under `tests/`.
 
-Bots live in `src/bots/`, with a brain for each minigame: a new minigame needs one too, or bots
-stand still in it. To see bots play every minigame to the end, in real time (about six minutes):
+Each minigame's crate has a brain for bots in `bot.rs`, and `src/bots/` adds them all and runs the
+bots. A new minigame needs a brain too, or bots stand still in it. To see bots play every minigame
+to the end, in real time (about six minutes):
 
 ```sh
 cargo test --test integration -- --ignored --nocapture bots_play_every_minigame

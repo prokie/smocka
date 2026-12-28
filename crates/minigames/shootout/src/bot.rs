@@ -7,21 +7,21 @@ use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use rand::RngExt;
 
-use super::brain::play;
-use super::map::WalkMap;
-use super::senses::Speeds;
-use crate::controls::AnalogAxis;
-use crate::minigames::Minigame;
-use crate::minigames::shootout::ShootoutInput;
-use crate::minigames::shootout::arena::ArenaId;
-use crate::minigames::shootout::config::{
+use crate::ShootoutInput;
+use crate::arena::ArenaId;
+use crate::config::{
     ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, GUNNER_RADIUS, PAINT_BALL_RADIUS, PAINT_BALL_SPEED,
 };
-use crate::minigames::shootout::gunner::{Gunner, GunnerState, Health};
-use crate::minigames::shootout::pickups::Pickup;
-use crate::minigames::shootout::roll::Roll;
-use crate::minigames::shootout::shots::{PaintBall, PaintBallPosition, can_hit, wall_hit};
-use crate::minigames::shootout::zone::SafeZone;
+use crate::gunner::{Gunner, GunnerState, Health};
+use crate::pickups::Pickup;
+use crate::roll::Roll;
+use crate::shots::{PaintBall, PaintBallPosition, can_hit, wall_hit};
+use crate::zone::SafeZone;
+use smocka_shared::bots::map::WalkMap;
+use smocka_shared::bots::play;
+use smocka_shared::bots::senses::Speeds;
+use smocka_shared::controls::AnalogAxis;
+use smocka_shared::minigames::Minigame;
 
 /// The size of the squares a bot's map of the arena has, in world units.
 const SQUARE: f32 = 12.0;
@@ -40,7 +40,7 @@ const PICKUP_RANGE: f32 = 200.0;
 /// How far inside the safe zone's edge a bot stays, in world units.
 const ZONE_MARGIN: f32 = 16.0;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::Shootout, shoot_it_out);
 }
 
@@ -217,8 +217,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{blocked, dodge, map_of};
-    use crate::minigames::shootout::arena::ArenaId;
-    use crate::minigames::shootout::config::{PAINT_BALL_SPEED, SPAWNS};
+    use crate::arena::ArenaId;
+    use crate::config::{PAINT_BALL_SPEED, SPAWNS};
 
     #[test]
     fn a_bot_finds_its_way_between_any_two_starting_spots_in_every_arena() {

@@ -3,6 +3,7 @@
 
 pub mod app_state;
 pub mod avatars;
+pub mod bots;
 pub mod camera;
 pub mod config;
 pub mod controls;

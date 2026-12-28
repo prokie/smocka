@@ -1,4 +1,5 @@
 pub mod ball;
+pub mod bot;
 mod collisions;
 pub mod config;
 pub mod match_point;

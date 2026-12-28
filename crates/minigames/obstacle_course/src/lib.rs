@@ -3,6 +3,7 @@
 //! stones, swinging pendulum hammers, conveyor/boost lanes with bumper pillars, spinning
 //! turntables, and trampoline bounce pads. First across the finish line wins.
 
+pub mod bot;
 pub mod config;
 pub mod course;
 pub mod course_input;

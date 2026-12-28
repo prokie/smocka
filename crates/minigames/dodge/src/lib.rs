@@ -11,6 +11,7 @@
 //! the host, and a joiner predicting their own dodger ahead of the host, see the same hazard in
 //! the same place on the same tick, and agree on what hits whom.
 
+pub mod bot;
 pub mod cannoneer;
 pub mod config;
 pub mod dodge_input;

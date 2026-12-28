@@ -4,19 +4,19 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use rand::RngExt;
 
-use super::brain::play;
-use crate::minigames::Minigame;
-use crate::minigames::skiing::SkiInput;
-use crate::minigames::skiing::movement::autopilot;
-use crate::minigames::skiing::skier::SkierState;
-use crate::minigames::skiing::slope::Course;
+use crate::SkiInput;
+use crate::movement::autopilot;
+use crate::skier::SkierState;
+use crate::slope::Course;
+use smocka_shared::bots::play;
+use smocka_shared::minigames::Minigame;
 
 /// How long a bot sticks with what it picked, in ticks. The longer, the later it sees a tree.
 const THINK_EVERY: std::ops::RangeInclusive<u32> = 10..=26;
 /// How often a bot stands up although it could stay in its tuck.
 const STANDS_UP: f64 = 0.2;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::Skiing, ski);
 }
 

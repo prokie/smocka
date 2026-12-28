@@ -7,6 +7,7 @@
 
 pub mod analysis;
 pub mod audio;
+pub mod bot;
 pub mod config;
 pub mod microphone;
 mod panel;

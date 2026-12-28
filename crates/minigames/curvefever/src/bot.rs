@@ -6,21 +6,17 @@ use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use rand::RngExt;
 
-use super::brain::play;
-use super::senses::Speeds;
-use crate::config::network::TICK_RATE;
-use crate::controls::AnalogAxis;
-use crate::minigames::Minigame;
-use crate::minigames::curvefever::CurveInput;
-use crate::minigames::curvefever::config::{CurveArena, HEAD_RADIUS, POWERUP_RADIUS};
-use crate::minigames::curvefever::curve::{
-    CurveAlive, CurveEffects, CurveHead, CurveState, hits_wall, step_curve,
-};
-use crate::minigames::curvefever::powerups::Powerup;
-use crate::minigames::curvefever::round::CurveFeverBoard;
-use crate::minigames::curvefever::trails::{
-    LocalTrailStore, NetTrailSegment, point_segment_distance_sq,
-};
+use crate::CurveInput;
+use crate::config::{CurveArena, HEAD_RADIUS, POWERUP_RADIUS};
+use crate::curve::{CurveAlive, CurveEffects, CurveHead, CurveState, hits_wall, step_curve};
+use crate::powerups::Powerup;
+use crate::round::CurveFeverBoard;
+use crate::trails::{LocalTrailStore, NetTrailSegment, point_segment_distance_sq};
+use smocka_shared::bots::play;
+use smocka_shared::bots::senses::Speeds;
+use smocka_shared::config::network::TICK_RATE;
+use smocka_shared::controls::AnalogAxis;
+use smocka_shared::minigames::Minigame;
 
 /// The size of the squares a bot remembers trails in, in world units.
 const SQUARE: f32 = 3.0;
@@ -42,7 +38,7 @@ const RIVAL_MARGIN: f32 = 12.0;
 /// How far a bot looks round itself for room at the end of a way ahead, in world units.
 const ROOM: f32 = 70.0;
 
-pub(super) fn plugin(app: &mut App) {
+pub fn plugin(app: &mut App) {
     play(app, Minigame::CurveFever, steer);
 }
 
@@ -292,11 +288,11 @@ mod tests {
     use lightyear::prelude::{PeerId, Tick};
 
     use super::{THINK_EVERY, TrailGrid, View};
-    use crate::controls::AnalogAxis;
-    use crate::minigames::curvefever::CurveInput;
-    use crate::minigames::curvefever::config::{CurveArena, TRAIL_RADIUS};
-    use crate::minigames::curvefever::curve::{CurveEffects, CurveState, hits_wall, step_curve};
-    use crate::minigames::curvefever::trails::{LocalTrailStore, NetTrailSegment};
+    use crate::CurveInput;
+    use crate::config::{CurveArena, TRAIL_RADIUS};
+    use crate::curve::{CurveEffects, CurveState, hits_wall, step_curve};
+    use crate::trails::{LocalTrailStore, NetTrailSegment};
+    use smocka_shared::controls::AnalogAxis;
 
     const ME: PeerId = PeerId::Netcode(1);
 
