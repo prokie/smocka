@@ -219,8 +219,8 @@ fn spawn_player(
 }
 
 /// Gives every new [`Player`] the component `T`, such as its pick for one minigame. Each minigame
-/// adds `give_new_players::<ItsComponent>` as an observer for its own, so players don't have to know
-/// about minigames.
+/// adds `give_new_players::<ItsComponent>` as an observer for its own, so players don't have to
+/// know about minigames.
 ///
 /// Only on the host, where players have [`Replicate`]: everyone else gets `T` through replication.
 pub fn give_new_players<T: Component + Default>(

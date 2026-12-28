@@ -620,8 +620,17 @@ pub struct Controls(BTreeMap<Minigame, BTreeMap<Verb, Vec<Control>>>);
 impl Default for Controls {
     /// Every action's [`Verb::default_controls`].
     fn default() -> Self {
+        Self::defaults_for(Minigame::ALL)
+    }
+}
+
+impl Controls {
+    /// Every action's [`Verb::default_controls`] in just these minigames, for the tests of a crate
+    /// that doesn't know the others.
+    #[doc(hidden)]
+    pub fn defaults_for(games: impl IntoIterator<Item = Minigame>) -> Self {
         let mut controls = Self(BTreeMap::new());
-        for game in Minigame::ALL {
+        for game in games {
             controls.reset(game);
         }
         controls

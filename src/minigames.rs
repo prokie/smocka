@@ -1,24 +1,24 @@
-//! The minigames. Each one lives in its own folder, with its own plugins, constants
+//! The minigames. Each one is a crate in `crates/minigames/`, with its own plugins, constants
 //! (`config.rs`), a [`MinigameInfo`] called `INFO` (with the [`settings`] the host can
 //! pick), and the [`SessionPhase`](crate::session::SessionPhase) it's played in, called `PHASE`.
 //!
 //! Shared code only knows them as [`Minigame`]s. Adding one takes a variant there (and in
-//! [`Minigame::ALL`]), its module's `register` in [`register_all`], and its plugins in
-//! [`MinigamesPlugin`] and [`MinigameVisualsPlugin`].
+//! [`Minigame::ALL`]), its crate in `Cargo.toml` and below, its `register` in [`register_all`], and
+//! its plugins in [`MinigamesPlugin`] and [`MinigameVisualsPlugin`].
 
-pub mod curvefever;
-pub mod dodge;
-pub mod melee;
-pub mod mimic;
-pub mod minigolf;
-pub mod obstacle_course;
-pub mod pong_royale;
-pub mod racing;
-pub mod shooter3d;
-pub mod shootout;
-pub mod skiing;
-pub mod sumo;
-pub mod two_player_pong;
+pub use smocka_curvefever as curvefever;
+pub use smocka_dodge as dodge;
+pub use smocka_melee as melee;
+pub use smocka_mimic as mimic;
+pub use smocka_minigolf as minigolf;
+pub use smocka_obstacle_course as obstacle_course;
+pub use smocka_pong_royale as pong_royale;
+pub use smocka_racing as racing;
+pub use smocka_shooter3d as shooter3d;
+pub use smocka_shootout as shootout;
+pub use smocka_skiing as skiing;
+pub use smocka_sumo as sumo;
+pub use smocka_two_player_pong as two_player_pong;
 
 pub use smocka_shared::minigames::*;
 

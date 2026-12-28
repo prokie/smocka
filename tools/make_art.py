@@ -6,8 +6,8 @@ drawn at ART_SCALE texture pixels per unit. Shapes are drawn SUPERSAMPLE times b
 then shrunk, for smooth edges.
 
 Shapes that gameplay depends on (the racing track, Pong's paddles) use the same constants as each
-minigame's config.rs (src/minigames/<minigame>/config.rs), and the racing track the same pieces as
-src/minigames/racing/track.rs: keep them in step. Run from the repository root:
+minigame's config.rs (crates/minigames/<minigame>/src/config.rs), and the racing track the same
+pieces as crates/minigames/racing/src/track.rs: keep them in step. Run from the repository root:
 
     python3 tools/make_art.py
 

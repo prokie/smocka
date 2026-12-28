@@ -6,7 +6,7 @@ Usage:
     /snap/bin/blender --background --python tools/make_models.py -- --preview /tmp/melee_preview.png
 
 Exports glTF Binary (`.glb`) files straight into `assets/minigames/melee/`, matching the
-coordinate conventions expected by `src/minigames/melee/visuals/weapons.rs`:
+coordinate conventions expected by `crates/minigames/melee/src/visuals/weapons.rs`:
   - Weapons: grip origin at `(0, 0, 0)`, blade/shaft along Blender `+Z` (`+Y` in Bevy),
     width along `X`, thickness along `Y`.
   - Shields: centred at `(0, 0, 0)`, upright along Blender `+Z` (`+Y` in Bevy),

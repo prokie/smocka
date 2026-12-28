@@ -1,7 +1,7 @@
 //! Which minigames there are, and what the session and the menus need to know about each.
 //!
-//! Shared code looks minigames up here instead of in their modules, which it doesn't know about:
-//! each module [registers](Minigame::register) its own minigame at startup.
+//! Shared code looks minigames up here instead of in their crates, which it doesn't know about:
+//! each crate [registers](Minigame::register) its own minigame at startup.
 
 use std::sync::OnceLock;
 
@@ -16,8 +16,8 @@ use crate::controls::ControlInfo;
 /// A minigame the host can start from the lobby. This is also how peers name it to each other.
 ///
 /// It's played in [`SessionPhase::Playing`](crate::session::SessionPhase::Playing). Adding a
-/// minigame takes a variant here (and in [`ALL`](Self::ALL)), and a module that
-/// [registers](Self::register) it: see [`minigames`](crate::minigames).
+/// minigame takes a variant here (and in [`ALL`](Self::ALL)), and a crate that
+/// [registers](Self::register) it: see the game's `src/minigames.rs`.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Minigame {
     /// Two-player Pong: the two lowest-numbered players play, everyone else watches.
@@ -49,7 +49,7 @@ pub enum Minigame {
     ObstacleCourse,
 }
 
-/// What the session and the menus need to know about a minigame. Each minigame's module has one,
+/// What the session and the menus need to know about a minigame. Each minigame's crate has one,
 /// called `INFO`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MinigameInfo {

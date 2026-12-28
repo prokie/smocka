@@ -39,6 +39,6 @@ open, so the caps come out in the player's colour.
 ## Adding a skin
 
 1. Make a new folder here, named in lowercase (e.g. `planet/`), with the 8 images.
-2. Ask for it to be added to `PaddleSkin` in `src/minigames/paddle_skin.rs`, with a name and a
-   one-line description for the setup screen.
+2. Ask for it to be added to `PaddleSkin` in `crates/smocka-shared/src/minigames/paddle_skin.rs`,
+   with a name and a one-line description for the setup screen.
 3. Run `cargo test` to check every image is there and the right size.

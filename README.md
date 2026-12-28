@@ -203,18 +203,18 @@ things reflect (`crates/smocka-shared/src/minigames/surroundings.rs`). The colou
   `assets/minigames/two_player_pong/skins/` (see its `README.md`). Curve Fever's power-ups use
   `curvefever/powerup_*.png`.
 - **Racing:** 2D simulation rendered as a 3D diorama over `racing/figure_eight.png` and
-  `racing/oval.png`. Track art must match `Layout` in `src/minigames/racing/track.rs` and the copy
-  in `tools/make_art.py`; press `F3` in a race to check alignment. Boost pads are drawn separately
-  from `racing/boost_pad.png`.
-- **3D Shooter:** arenas in `src/minigames/shooter3d/arena.rs` use seamless white/grey textures
-  (`floor.png`, `wall.png`, `crate.png`, `plate.png`, `chevrons.png`, `stripes.png`; `wall.png`
-  tiles horizontally only), tinted per arena in `src/minigames/shooter3d/visuals/scenery.rs`.
-  Characters (`characters.rs`), paint gun (`gun.rs`), weapon pads (`weapons.rs`) and backdrop
-  (`backdrop.rs`) are built in code.
-- **Dodge, Skiing and Sumo:** arenas are built in code (`src/minigames/dodge/visuals.rs`,
-  `skiing/visuals/`, `sumo/visuals.rs`); characters, hazards and slope props use Blender `.glb`
-  models with procedural mesh fallback. Dodge uses `dodge/heart.png` (white) for the HUD
-  and the hearts to pick up; Skiing and Sumo only use their thumbnails.
+  `racing/oval.png`. Track art must match `Layout` in `crates/minigames/racing/src/track.rs` and the
+  copy in `tools/make_art.py`; press `F3` in a race to check alignment. Boost pads are drawn
+  separately from `racing/boost_pad.png`.
+- **3D Shooter:** arenas in `crates/minigames/shooter3d/src/arena.rs` use seamless white/grey
+  textures (`floor.png`, `wall.png`, `crate.png`, `plate.png`, `chevrons.png`, `stripes.png`;
+  `wall.png` tiles horizontally only), tinted per arena in
+  `crates/minigames/shooter3d/src/visuals/scenery.rs`. Characters (`characters.rs`), paint gun
+  (`gun.rs`), weapon pads (`weapons.rs`) and backdrop (`backdrop.rs`) are built in code.
+- **Dodge, Skiing and Sumo:** arenas are built in code (`crates/minigames/dodge/src/visuals.rs`,
+  `skiing/src/visuals/`, `sumo/src/visuals.rs`); characters, hazards and slope props use Blender
+  `.glb` models with procedural mesh fallback. Dodge uses `dodge/heart.png` (white) for the HUD and
+  the hearts to pick up; Skiing and Sumo only use their thumbnails.
 - **Medieval Melee:** arenas are built in code; knights, weapons, shields and arena props use Blender
   `.glb` models with procedural mesh fallback (banners are left out without theirs).
 
@@ -228,7 +228,7 @@ Any material named `TeamColor` (including numbered variants like `TeamColor.001`
 owning player or team colour on spawn.
 
 Skiing's slope props are the exception: there are thousands, so
-`src/minigames/skiing/visuals/props.rs` bakes them into the mountain's own meshes. Only their
+`crates/minigames/skiing/src/visuals/props.rs` bakes them into the mountain's own meshes. Only their
 materials' names and base colours count (`TeamColor` for gates, `Foliage` for trees, `Lamplight` for
 what glows), and changing one shows from the next run on.
 
@@ -267,11 +267,11 @@ the same name. `racing/engine.wav`, `skiing/skis.wav` and `skiing/rumble.wav` lo
 Placeholders are generated with `python3 tools/make_sounds.py` (Python standard library only).
 
 Mimic's reference clips live in `assets/minigames/mimic/`, listed in `CLIPS` in
-`src/minigames/mimic/config.rs`. They are CC0 / Public Domain recordings fetched and trimmed by
-`python3 tools/fetch_mimic_sounds.py` (requires `gst-launch-1.0`; see [CREDITS.md](CREDITS.md) for
-sources and licenses). Replace any clip with a WAV (1–3 s ideal, max 5 s; mono/stereo, 16/24/32-bit
-or float) or add a file plus a `CLIPS` entry. Scoring weights live at the top of
-`src/minigames/mimic/analysis.rs`.
+`crates/minigames/mimic/src/config.rs`. They are CC0 / Public Domain recordings fetched and trimmed
+by `python3 tools/fetch_mimic_sounds.py` (requires `gst-launch-1.0`; see [CREDITS.md](CREDITS.md)
+for sources and licenses). Replace any clip with a WAV (1–3 s ideal, max 5 s; mono/stereo,
+16/24/32-bit or float) or add a file plus a `CLIPS` entry. Scoring weights live at the top of
+`crates/minigames/mimic/src/analysis.rs`.
 
 The **Sound** menu adjusts master, effects and music volumes live and saves them with your other
 settings. In code, play effects via `sound::play_sound` (or spawn a `sound::Sound`) so they follow
@@ -299,7 +299,8 @@ The game is split into crates, in layers. Nothing may use a layer above its own:
 
 1. `crates/smocka-shared`: what everything else builds on, such as the session, networking,
    players, controls, and the looks and sounds minigames have in common.
-2. The minigames, in `src/minigames/`.
+2. `crates/minigames/`: a crate for each minigame. `src/minigames.rs` registers them all and adds
+   their plugins. 3D Shooter uses a few pieces of Shootout.
 3. The rest of `src/`: bots, menus, music and `main.rs`.
 
 `crates/smocka-relay` is the [relay server](#relay-server). The game's crates share the version in

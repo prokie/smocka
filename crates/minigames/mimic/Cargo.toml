@@ -1,0 +1,22 @@
+[package]
+name = "smocka-mimic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Smocka's Mimic minigame."
+
+[features]
+# See the game's `Cargo.toml`. On by default to test this crate on its own.
+default = ["dev"]
+dev = ["smocka-shared/dev"]
+
+[dependencies]
+smocka-shared = { workspace = true }
+bevy = { workspace = true }
+cpal = "0.17.3"
+lightyear = { workspace = true }
+rand = { workspace = true }
+serde = { workspace = true }
+
+[lints]
+workspace = true

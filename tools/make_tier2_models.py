@@ -16,9 +16,9 @@ Blender coordinates with `export_yup=True`:
   - Blender `+Z` = Bevy `+Y` (up)
 Any material named `TeamColor` is automatically tinted by `GltfModelsPlugin` at runtime.
 
-The slope props are baked into the mountain's meshes (`src/minigames/skiing/visuals/props.rs`), which
-only keep each material's name and base colour. `Foliage`, `TeamColor` and `Lamplight` are recoloured
-there, so keep those names.
+The slope props are baked into the mountain's meshes
+(`crates/minigames/skiing/src/visuals/props.rs`), which only keep each material's name and base
+colour. `Foliage`, `TeamColor` and `Lamplight` are recoloured there, so keep those names.
 """
 
 from __future__ import annotations
@@ -121,7 +121,7 @@ def build_palette() -> dict[str, bpy.types.Material]:
             emission_strength=3.6,
         ),
         "PaleStone": make_material("PaleStone", srgb(0.58, 0.54, 0.49), 0.0, 0.90),
-        # The slope's own colours: see `src/minigames/skiing/visuals/scenery.rs`.
+        # The slope's own colours: see `crates/minigames/skiing/src/visuals/scenery.rs`.
         "Snow": make_material("Snow", srgb(0.94, 0.96, 1.0), 0.0, 0.85),
         "Foliage": make_material("Foliage", srgb(0.13, 0.33, 0.24), 0.0, 0.85),
         "Bark": make_material("Bark", srgb(0.34, 0.22, 0.14), 0.0, 0.85),

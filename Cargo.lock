@@ -7801,15 +7801,123 @@ dependencies = [
  "avian3d",
  "bevy",
  "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "smocka-curvefever",
+ "smocka-dodge",
+ "smocka-melee",
+ "smocka-mimic",
+ "smocka-minigolf",
+ "smocka-obstacle-course",
+ "smocka-pong-royale",
+ "smocka-racing",
+ "smocka-relay",
+ "smocka-shared",
+ "smocka-shooter3d",
+ "smocka-shootout",
+ "smocka-skiing",
+ "smocka-sumo",
+ "smocka-two-player-pong",
+ "toml",
+ "winit",
+ "winresource",
+]
+
+[[package]]
+name = "smocka-curvefever"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-dodge"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-melee"
+version = "0.3.4"
+dependencies = [
+ "avian3d",
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-mimic"
+version = "0.3.4"
+dependencies = [
+ "bevy",
  "cpal",
  "lightyear",
  "rand 0.10.5",
  "serde",
- "smocka-relay",
  "smocka-shared",
- "toml",
- "winit",
- "winresource",
+]
+
+[[package]]
+name = "smocka-minigolf"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-obstacle-course"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-pong-royale"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-racing"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
 ]
 
 [[package]]
@@ -7837,6 +7945,68 @@ dependencies = [
  "toml",
  "tracing",
  "ureq",
+]
+
+[[package]]
+name = "smocka-shooter3d"
+version = "0.3.4"
+dependencies = [
+ "avian3d",
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+ "smocka-shootout",
+]
+
+[[package]]
+name = "smocka-shootout"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-skiing"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-sumo"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
+]
+
+[[package]]
+name = "smocka-two-player-pong"
+version = "0.3.4"
+dependencies = [
+ "bevy",
+ "bevy_enhanced_input",
+ "lightyear",
+ "rand 0.10.5",
+ "serde",
+ "smocka-shared",
 ]
 
 [[package]]
