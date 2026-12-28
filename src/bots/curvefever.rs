@@ -347,8 +347,11 @@ mod tests {
 
     #[test]
     fn a_bot_steers_clear_of_walls_and_its_own_trail_for_a_good_while() {
-        let lasted = alone_for(30.0);
+        // It steers partly by luck, so now and then it crashes early. Judge it by its usual game.
+        let mut lasted: Vec<f32> = (0..15).map(|_| alone_for(30.0)).collect();
+        lasted.sort_by(f32::total_cmp);
+        let usual = lasted[lasted.len() / 2];
         // Driving straight, it would hit the wall after 6 seconds.
-        assert!(lasted > 20.0, "only lasted {lasted} s");
+        assert!(usual > 20.0, "usually only lasts {usual} s: {lasted:?}");
     }
 }

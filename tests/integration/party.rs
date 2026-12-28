@@ -607,8 +607,8 @@ fn a_player_leaving_during_planning_does_not_stall_the_round() {
     });
 
     first.leave();
-    update_until(&mut [&mut host, &mut second], |apps| {
-        playing_round(apps[0], 1) && apps[1].phase().is_some_and(SessionPhase::is_minigame)
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        playing_round(apps[0], 1) && apps[2].phase().is_some_and(SessionPhase::is_minigame)
     });
 }
 

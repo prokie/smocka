@@ -93,6 +93,13 @@ fn hold_mouse(app: &mut TestApp, button: MouseButton) {
         .press(button);
 }
 
+fn release_mouse(app: &mut TestApp, button: MouseButton) {
+    app.0
+        .world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .release(button);
+}
+
 fn balls_from(app: &mut TestApp, is_shooter: impl Fn(PeerId) -> bool) -> Vec<PaintBall> {
     let world = app.0.world_mut();
     world
@@ -1044,12 +1051,37 @@ fn team_shootout_keeps_going_after_one_teammate_falls_and_both_teammates_win_tog
     let mut gamepad = Gamepad::default();
     gamepad.analog_mut().set(GamepadAxis::RightStickX, -1.0);
     gamepad.analog_mut().set(GamepadAxis::RightStickY, 0.0);
-    red_foe.0.world_mut().spawn(gamepad);
+    let cy_gamepad = red_foe.0.world_mut().spawn(gamepad).id();
     hold_mouse(&mut red_foe, MouseButton::Left);
 
     update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
         apps.iter_mut()
             .all(|app| health(app, |id| id == bo_id).is_none())
+    });
+
+    // Stop Cy firing and aiming left before staging the second duel on the clear bottom lane, so
+    // neither Cy's held inputs nor a second ball still flying along the top lane can hit host.
+    release_mouse(&mut red_foe, MouseButton::Left);
+    {
+        let mut gamepad = red_foe
+            .0
+            .world_mut()
+            .get_mut::<Gamepad>(cy_gamepad)
+            .unwrap();
+        gamepad.analog_mut().set(GamepadAxis::RightStickX, 0.0);
+        gamepad.analog_mut().set(GamepadAxis::RightStickY, 0.0);
+    }
+    update_until(&mut [&mut host, &mut blue_mate, &mut red_foe], |apps| {
+        let world = apps[0].0.world_mut();
+        world
+            .query::<(
+                &Gunner,
+                &lightyear::prelude::input::native::ActionState<
+                    smocka::minigames::shootout::ShootoutInput,
+                >,
+            )>()
+            .iter(world)
+            .any(|(g, input)| g.owner == cy_id && !input.0.fire && input.0.aim.is_none())
     });
 
     // Round must still be running: Blue (host) and Red (Cy) both have a survivor.
@@ -1058,15 +1090,16 @@ fn team_shootout_keeps_going_after_one_teammate_falls_and_both_teammates_win_tog
         Some(SessionPhase::Playing(Minigame::Shootout))
     );
 
-    // Now line host up behind Cy and knock Cy out: both host and knocked-out Bo win 1st together.
+    // Now line host up behind Cy on the clear bottom lane and knock Cy out: both host and
+    // knocked-out Bo win 1st together.
     {
         let world = host.0.world_mut();
         for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
             if gunner.owner == host_id {
-                state.position = Vec2::new(-100.0, 140.0);
+                state.position = Vec2::new(-100.0, -140.0);
                 state.aim = 0.0;
             } else if gunner.owner == cy_id {
-                state.position = Vec2::new(100.0, 140.0);
+                state.position = Vec2::new(100.0, -140.0);
                 state.aim = 0.0;
             }
         }

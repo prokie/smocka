@@ -259,8 +259,8 @@ fn a_player_who_leaves_shrinks_the_arena_while_the_rest_play_on() {
     });
 
     second.leave();
-    update_until(&mut [&mut host, &mut first], |apps| {
-        apps.iter_mut().all(|app| {
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps[..2].iter_mut().all(|app| {
             let mut seats: Vec<u8> = paddles(app).into_iter().map(|(_, s, ..)| s).collect();
             seats.sort_unstable();
             seats == [0, 1] && arena_state(app).is_some_and(|a| a.players == 2)

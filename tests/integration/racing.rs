@@ -785,6 +785,18 @@ fn a_joiners_car_starts_on_the_same_tick_as_on_the_host() {
             record_first_simulated.after(RacingSystems::Bump),
         );
     }
+    // Wait for Lightyear's initial timeline & RTT handshake so the client's input timeline doesn't
+    // jump mid-race (real matches spend time in the lobby before starting).
+    update_until_within(
+        &mut [&mut host, &mut client],
+        Duration::from_secs(10),
+        |apps| {
+            apps[1].remote_timeline_ready()
+                && apps[1]
+                    .round_trip()
+                    .is_some_and(|rtt| rtt >= Duration::from_millis(70))
+        },
+    );
     // Holding the throttle through the countdown, as players do.
     hold(&mut client, KeyCode::KeyW);
     let (mut host, mut client) = start_race(
