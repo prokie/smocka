@@ -28,10 +28,17 @@ impl Plugin for CameraPlugin {
                 clear_only_without_gameplay,
                 match_gameplay_hdr,
                 match_gameplay_msaa,
-            ),
+            )
+                .in_set(FitUiCamera),
         );
     }
 }
+
+/// When the [`UiCamera`] is fit to the cameras it draws over, in `PostUpdate`. Whatever turns one of
+/// those on or off must run before this. Otherwise they don't match for a frame, and where both are
+/// 2D cameras with a different [`Msaa`], Bevy quits the game over that.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct FitUiCamera;
 
 /// The camera all UI is drawn with: menus, lobby, results, and minigame HUDs.
 #[derive(Component)]

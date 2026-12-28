@@ -18,7 +18,8 @@ use bevy::window::PrimaryWindow;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
 use crate::camera::{
-    GameplayCamera, MENU_SCENE_LAYER, MenuBackdropCamera, VignetteBase, default_vignette,
+    FitUiCamera, GameplayCamera, MENU_SCENE_LAYER, MenuBackdropCamera, VignetteBase,
+    default_vignette,
 };
 use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use crate::minigames::lighting::{Glow, brighter, fill_light};
@@ -153,7 +154,7 @@ impl Plugin for MenuBackgroundPlugin {
             Update,
             (animate_menu_camera, animate_menu_diorama).run_if(no_gameplay_camera),
         );
-        app.add_systems(PostUpdate, sync_background_visibility);
+        app.add_systems(PostUpdate, sync_background_visibility.before(FitUiCamera));
     }
 }
 
@@ -856,11 +857,34 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        MenuBackground, MenuFirefly, MenuSceneRoot, OrbitingCar, assign_menu_render_layer,
-        menu_camera_transform, menu_layer, orbit_car_transform, step_firefly,
-        sync_background_visibility,
+        MenuBackground, MenuBackgroundPlugin, MenuFirefly, MenuSceneRoot, OrbitingCar,
+        assign_menu_render_layer, menu_camera_transform, menu_layer, orbit_car_transform,
+        step_firefly, sync_background_visibility,
     };
-    use crate::camera::{GameplayCamera, MenuBackdropCamera};
+    use crate::camera::{CameraPlugin, GameplayCamera, MenuBackdropCamera, UiCamera};
+
+    /// Bevy quits the game if they differ for even a frame, as they did when Shootout or Mimic
+    /// started.
+    #[test]
+    fn ui_camera_matches_a_2d_minigame_from_its_first_frame() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, CameraPlugin, MenuBackgroundPlugin));
+        // As Bevy's renderer does.
+        app.register_required_components::<Camera, Msaa>();
+        app.world_mut()
+            .spawn((MenuBackdropCamera, Camera::default(), Msaa::Off));
+        app.update();
+        let ui_msaa = |app: &mut App| {
+            let mut ui = app.world_mut().query_filtered::<&Msaa, With<UiCamera>>();
+            *ui.single(app.world()).unwrap()
+        };
+        assert_eq!(ui_msaa(&mut app), Msaa::Off, "over the menu's backdrop");
+
+        app.world_mut()
+            .spawn((GameplayCamera, Camera2d, Msaa::default()));
+        app.update();
+        assert_eq!(ui_msaa(&mut app), Msaa::default(), "over the minigame");
+    }
 
     #[test]
     fn background_hides_only_while_a_gameplay_camera_exists() {
