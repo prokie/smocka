@@ -5,6 +5,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
+use super::scenery::haze;
 use super::{Drawn, FollowSkiers, approach};
 use crate::camera::gameplay_camera_3d;
 use crate::display::{DEFAULT_FOV_DEGREES, DisplaySettings};
@@ -71,7 +72,7 @@ struct SkiCamera {
     done_for: f32,
 }
 
-/// Skiing's camera. The mountain adds its light and haze to it.
+/// Skiing's camera. The mountain adds its light to it.
 pub(super) struct SkiCameraPlugin;
 
 impl Plugin for SkiCameraPlugin {
@@ -96,6 +97,9 @@ fn spawn_camera(mut commands: Commands) {
             samples: 2,
         },
         color_grading(-0.045, 1.06, 1.05),
+        // From the first frame. Without haze everything needs other shaders, and making those for the
+        // few frames until the mountain is built would hold up the ones that are used.
+        haze(),
         Projection::Perspective(PerspectiveProjection {
             fov: f32::from(DEFAULT_FOV_DEGREES).to_radians(),
             ..default()

@@ -297,7 +297,6 @@ fn build_mountain(
             ..default()
         },
         SURROUNDINGS,
-        haze(),
     ));
     let sky = materials.add(StandardMaterial {
         unlit: true,
