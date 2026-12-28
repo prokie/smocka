@@ -4,6 +4,8 @@
 //! world-space phase so nearby props sway organically out of sync, while keeping full PBR lighting,
 //! shadows, and deferred prepass in sync.
 
+use std::collections::HashMap;
+
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
 use bevy::render::render_resource::AsBindGroup;
@@ -69,8 +71,18 @@ impl MaterialExtension for WindSway {
 
 /// Marker placed alongside [`WorldAssetRoot`] so [`WindSwayPlugin`] wraps every spawned descendant
 /// `StandardMaterial` into a [`WindSwayMaterial`] once the `.glb` scene finishes spawning.
+/// Descendants with the same material and the same wind share one.
 #[derive(Component, Debug, Clone, Copy)]
 pub struct WindSwayTarget(pub WindSway);
+
+/// The [`WindSwayMaterial`] made for each `StandardMaterial` and wind (the bits of its
+/// [`params`](WindSway::params)).
+///
+/// [`advance_wind_time`] changes every material every frame, and each has to be sent to the GPU
+/// again, so hundreds of trees can't have their own. These are only IDs: a material goes when the
+/// last thing drawn with it does.
+type SharedWindMaterials =
+    HashMap<(AssetId<StandardMaterial>, [u32; 4]), AssetId<WindSwayMaterial>>;
 
 /// Registers [`WindSwayMaterial`], advances wind time, and upgrades [`WindSwayTarget`] scenes.
 pub struct WindSwayPlugin;
@@ -95,24 +107,37 @@ fn attach_wind_sway_to_scenes(
     mesh_mats: Query<&MeshMaterial3d<StandardMaterial>, With<Mesh3d>>,
     std_materials: Option<Res<Assets<StandardMaterial>>>,
     mut wind_materials: Option<ResMut<Assets<WindSwayMaterial>>>,
+    mut shared: Local<SharedWindMaterials>,
     mut commands: Commands,
 ) {
+    if targets.is_empty() {
+        return;
+    }
     let (Some(std_materials), Some(wind_materials)) =
         (std_materials.as_deref(), wind_materials.as_deref_mut())
     else {
         return;
     };
+    shared.retain(|_, wrapped| wind_materials.contains(*wrapped));
     for (root, target) in &targets {
+        let wind = target.0.params.to_array().map(f32::to_bits);
         let mut stack = vec![root];
         let mut found_any = false;
         while let Some(entity) = stack.pop() {
             if let Ok(mat_handle) = mesh_mats.get(entity)
                 && let Some(base) = std_materials.get(&mat_handle.0)
             {
-                let wrapped = wind_materials.add(WindSwayMaterial {
-                    base: base.clone(),
-                    extension: target.0,
-                });
+                let look = (mat_handle.id(), wind);
+                let wrapped = shared
+                    .get(&look)
+                    .and_then(|wrapped| wind_materials.get_strong_handle(*wrapped))
+                    .unwrap_or_else(|| {
+                        wind_materials.add(WindSwayMaterial {
+                            base: base.clone(),
+                            extension: target.0,
+                        })
+                    });
+                shared.insert(look, wrapped.id());
                 commands
                     .entity(entity)
                     .remove::<MeshMaterial3d<StandardMaterial>>()
@@ -227,5 +252,51 @@ mod tests {
             .get(&handle.0)
             .unwrap();
         assert!((mat.extension.params.x - 0.4).abs() < 1e-5);
+    }
+
+    #[test]
+    fn trees_that_look_the_same_share_a_material_until_the_last_is_gone() {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()));
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<WindSwayMaterial>();
+        app.add_systems(Update, attach_wind_sway_to_scenes);
+
+        let [bark, leaves] = [Color::BLACK, Color::WHITE].map(|color| {
+            app.world_mut()
+                .resource_mut::<Assets<StandardMaterial>>()
+                .add(StandardMaterial::from_color(color))
+        });
+        let plant = |app: &mut App, wind| {
+            let part = |material: &Handle<StandardMaterial>| {
+                (Mesh3d::default(), MeshMaterial3d(material.clone()))
+            };
+            app.world_mut()
+                .spawn((WindSwayTarget(wind), children![part(&bark), part(&leaves)]))
+                .id()
+        };
+        let made = |app: &App| app.world().resource::<Assets<WindSwayMaterial>>().len();
+
+        let mut trees: Vec<Entity> = (0..50).map(|_| plant(&mut app, WindSway::tree())).collect();
+        app.update();
+        assert_eq!(made(&app), 2, "one for the bark and one for the leaves");
+
+        // Models can finish loading over several frames.
+        trees.push(plant(&mut app, WindSway::tree()));
+        app.update();
+        assert_eq!(made(&app), 2);
+
+        trees.push(plant(&mut app, WindSway::banner()));
+        app.update();
+        assert_eq!(made(&app), 4, "another wind needs its own");
+
+        for tree in trees {
+            app.world_mut().despawn(tree);
+        }
+        app.update();
+        assert_eq!(made(&app), 0, "nothing is kept once they're gone");
+        plant(&mut app, WindSway::tree());
+        app.update();
+        assert_eq!(made(&app), 2, "and they can be made again");
     }
 }
