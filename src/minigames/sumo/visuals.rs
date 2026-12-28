@@ -30,6 +30,7 @@ use crate::minigames::lighting::{
     Glow, arena_shadows, brighter, color_grading, fill_light, sunlight,
 };
 use crate::minigames::smoothing::{PreviousTick, Smoothed, remember_previous_tick, smoothed};
+use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::Surroundings;
 use crate::players::{local_peer_id, player_color};
 use effects::EffectsPlugin;
@@ -445,6 +446,7 @@ fn spawn_arena(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
 ) {
     let matte = |materials: &mut Assets<StandardMaterial>, color: Color, roughness: f32| {
         materials.add(StandardMaterial {
@@ -537,9 +539,20 @@ fn spawn_arena(
     }
 
     // Floating circular dohyō scaled in X and Z as the ring shrinks (Y stays 1.0).
-    let clay_main = matte(&mut materials, CLAY_MAIN_COLOR, 0.88);
-    let clay_outer = matte(&mut materials, CLAY_OUTER_COLOR, 0.92);
-    let clay_inner = matte(&mut materials, CLAY_INNER_COLOR, 0.84);
+    let clay =
+        |grain_materials: &mut Assets<SurfaceGrainMaterial>, color: Color, roughness: f32| {
+            grain_materials.add(SurfaceGrainMaterial {
+                base: StandardMaterial {
+                    base_color: color,
+                    perceptual_roughness: roughness,
+                    ..default()
+                },
+                extension: SurfaceGrain::clay(),
+            })
+        };
+    let clay_main = clay(&mut grain_materials, CLAY_MAIN_COLOR, 0.88);
+    let clay_outer = clay(&mut grain_materials, CLAY_OUTER_COLOR, 0.92);
+    let clay_inner = clay(&mut grain_materials, CLAY_INNER_COLOR, 0.84);
     let chalk = matte(&mut materials, CHALK_COLOR, 0.95);
     let tawara = matte(&mut materials, TAWARA_COLOR, 0.72);
     let crimson = matte(&mut materials, CRIMSON_COLOR, 0.68);

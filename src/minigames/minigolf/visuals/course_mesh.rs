@@ -20,6 +20,7 @@ use crate::minigames::minigolf::course::{
 use crate::minigames::minigolf::physics::hole_elapsed_seconds;
 use crate::minigames::minigolf::round::GolfMatch;
 use crate::minigames::model::Model;
+use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 
 /// Marker on every entity belonging to the currently displayed hole so switching holes cleans up
 /// completely.
@@ -65,6 +66,7 @@ fn rebuild_hole_when_changed(
     existing: Query<Entity, With<HoleVisual>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
     mut commands: Commands,
 ) {
     let Some(golf_match) = golf_match else {
@@ -79,13 +81,20 @@ fn rebuild_hole_when_changed(
     }
 
     let hole = hole_layout(golf_match.hole_index);
-    spawn_hole_geometry(hole, &mut meshes, &mut materials, &mut commands);
+    spawn_hole_geometry(
+        hole,
+        &mut meshes,
+        &mut materials,
+        &mut grain_materials,
+        &mut commands,
+    );
 }
 
 fn spawn_hole_geometry(
     hole: &HoleLayout,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
+    grain_materials: &mut Assets<SurfaceGrainMaterial>,
     commands: &mut Commands,
 ) {
     let mut solid = Model::default();
@@ -117,10 +126,13 @@ fn spawn_hole_geometry(
         add_prop(&mut solid, &mut glowing, prop);
     }
 
-    let solid_mat = materials.add(StandardMaterial {
-        perceptual_roughness: 0.68,
-        reflectance: 0.28,
-        ..default()
+    let solid_mat = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            perceptual_roughness: 0.68,
+            reflectance: 0.28,
+            ..default()
+        },
+        extension: SurfaceGrain::turf(),
     });
     commands.spawn((
         HoleVisual,

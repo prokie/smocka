@@ -28,6 +28,7 @@ use crate::minigames::skiing::config::{
     GATE_HALF_WIDTH, PISTE_HALF_WIDTH, POWDER_WIDTH, RAMP_HALF_WIDTH, RAMP_LENGTH, RUN_OUT,
 };
 use crate::minigames::skiing::slope::{Course, Gate, Obstacle, ObstacleKind, Ramp};
+use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::{Surroundings, SurroundingsSystems};
 
 /// How long each piece of the mountain is.
@@ -180,6 +181,7 @@ fn build_mountain(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
     mut effects: ResMut<EffectMaterials>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -192,19 +194,25 @@ fn build_mountain(
     let course: &Course = &course;
     let mut rng = StdRng::seed_from_u64(course.slope().seed ^ 0x5eed);
 
-    let groomed = materials.add(StandardMaterial {
-        base_color_texture: Some(images.add(groomed_texture(&mut rng))),
-        perceptual_roughness: 0.42,
-        reflectance: 0.55,
-        clearcoat: 0.28,
-        clearcoat_perceptual_roughness: 0.30,
-        ..default()
+    let groomed = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color_texture: Some(images.add(groomed_texture(&mut rng))),
+            perceptual_roughness: 0.42,
+            reflectance: 0.55,
+            clearcoat: 0.28,
+            clearcoat_perceptual_roughness: 0.30,
+            ..default()
+        },
+        extension: SurfaceGrain::snow(),
     });
-    let deep = materials.add(StandardMaterial {
-        base_color_texture: Some(images.add(deep_texture(&mut rng))),
-        perceptual_roughness: 0.78,
-        reflectance: 0.30,
-        ..default()
+    let deep = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color_texture: Some(images.add(deep_texture(&mut rng))),
+            perceptual_roughness: 0.78,
+            reflectance: 0.30,
+            ..default()
+        },
+        extension: SurfaceGrain::snow(),
     });
     let painted = materials.add(StandardMaterial {
         perceptual_roughness: 0.85,

@@ -28,6 +28,7 @@ use crate::minigames::lighting::{
     Glow, arena_shadows, brighter, color_grading, fill_light, sunlight,
 };
 use crate::minigames::model::Model;
+use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::Surroundings;
 use crate::party::Party;
 use crate::players::{local_peer_id, player_color};
@@ -755,6 +756,7 @@ fn spawn_board_scene(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
 ) {
     debug!("Spawning 3D party board scene and HUD");
     let start_focus = Vec3::new(0.0, 0.0, 2.0);
@@ -834,7 +836,7 @@ fn spawn_board_scene(
         ..default()
     });
     commands.insert_resource(BoardMaterials {
-        solid: solid_material.clone(),
+        solid: solid_material,
         die_mesh,
         mine_mesh,
         mine_material: neon_material.clone(),
@@ -844,10 +846,18 @@ fn spawn_board_scene(
         bomb_scene,
     });
 
+    let island_material = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            perceptual_roughness: 0.62,
+            reflectance: 0.16,
+            ..default()
+        },
+        extension: SurfaceGrain::grass(),
+    });
     let (solid_island, neon_island) = build_island_models(tree_glb.is_none(), rock_glb.is_none());
     commands.spawn((
         Mesh3d(meshes.add(solid_island.build())),
-        MeshMaterial3d(solid_material),
+        MeshMaterial3d(island_material),
         Transform::default(),
         DespawnOnExit(SessionPhase::Board),
     ));

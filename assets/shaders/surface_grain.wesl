@@ -15,37 +15,39 @@ import bevy_pbr::render::{
 };
 
 struct SurfaceGrainSettings {
-    // x: world-space frequency, y: albedo variation strength, z: roughness variation strength, w: unused
+    // x: world-space frequency, y: albedo variation strength,
+    // z: roughness variation strength, w: optional micro-sparkle strength (e.g. snow)
     params: vec4<f32>,
 }
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100)
 var<uniform> grain: SurfaceGrainSettings;
 
-fn hash3(p: vec3<f32>) -> f32 {
-    var q = fract(p * 0.1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
+fn hash33(p: vec3<f32>) -> vec3<f32> {
+    var q = fract(p * vec3<f32>(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yxx) * q.zyx) * 2.0 - 1.0;
 }
 
-fn value_noise3(p: vec3<f32>) -> f32 {
+// Smooth 3D gradient noise (quintic fade) to avoid value-noise grid artifacts.
+fn grad_noise3(p: vec3<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
-    let u = f * f * (3.0 - 2.0 * f);
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
 
-    let n000 = hash3(i + vec3<f32>(0.0, 0.0, 0.0));
-    let n100 = hash3(i + vec3<f32>(1.0, 0.0, 0.0));
-    let n010 = hash3(i + vec3<f32>(0.0, 1.0, 0.0));
-    let n110 = hash3(i + vec3<f32>(1.0, 1.0, 0.0));
-    let n001 = hash3(i + vec3<f32>(0.0, 0.0, 1.0));
-    let n101 = hash3(i + vec3<f32>(1.0, 0.0, 1.0));
-    let n011 = hash3(i + vec3<f32>(0.0, 1.0, 1.0));
-    let n111 = hash3(i + vec3<f32>(1.0, 1.0, 1.0));
+    let g000 = dot(hash33(i + vec3<f32>(0.0, 0.0, 0.0)), f - vec3<f32>(0.0, 0.0, 0.0));
+    let g100 = dot(hash33(i + vec3<f32>(1.0, 0.0, 0.0)), f - vec3<f32>(1.0, 0.0, 0.0));
+    let g010 = dot(hash33(i + vec3<f32>(0.0, 1.0, 0.0)), f - vec3<f32>(0.0, 1.0, 0.0));
+    let g110 = dot(hash33(i + vec3<f32>(1.0, 1.0, 0.0)), f - vec3<f32>(1.0, 1.0, 0.0));
+    let g001 = dot(hash33(i + vec3<f32>(0.0, 0.0, 1.0)), f - vec3<f32>(0.0, 0.0, 1.0));
+    let g101 = dot(hash33(i + vec3<f32>(1.0, 0.0, 1.0)), f - vec3<f32>(1.0, 0.0, 1.0));
+    let g011 = dot(hash33(i + vec3<f32>(0.0, 1.0, 1.0)), f - vec3<f32>(0.0, 1.0, 1.0));
+    let g111 = dot(hash33(i + vec3<f32>(1.0, 1.0, 1.0)), f - vec3<f32>(1.0, 1.0, 1.0));
 
-    let nx00 = mix(n000, n100, u.x);
-    let nx10 = mix(n010, n110, u.x);
-    let nx01 = mix(n001, n101, u.x);
-    let nx11 = mix(n011, n111, u.x);
+    let nx00 = mix(g000, g100, u.x);
+    let nx10 = mix(g010, g110, u.x);
+    let nx01 = mix(g001, g101, u.x);
+    let nx11 = mix(g011, g111, u.x);
 
     let nxy0 = mix(nx00, nx10, u.y);
     let nxy1 = mix(nx01, nx11, u.y);
@@ -60,17 +62,26 @@ fn fragment(
     var pbr_input = pbr_input_from_standard_material(in, is_front);
 
     let pos = in.world_position.xyz * grain.params.x;
-    let coarse = value_noise3(pos);
-    let fine = value_noise3(pos * 2.7 + vec3<f32>(13.1, 7.3, 19.7));
-    let n = (coarse * 0.65 + fine * 0.35) * 2.0 - 1.0;
+    let coarse = grad_noise3(pos);
+    let fine = grad_noise3(pos * 2.35 + vec3<f32>(13.1, 7.3, 19.7));
+    let n = clamp(coarse * 0.65 + fine * 0.35, -1.0, 1.0);
 
-    let color_factor = 1.0 + n * grain.params.y;
+    var color_factor = 1.0 + n * grain.params.y;
+    var rough_delta = -n * grain.params.z;
+
+    if grain.params.w > 0.0 {
+        let glint_raw = grad_noise3(in.world_position.xyz * (grain.params.x * 5.2));
+        let glint = pow(max(glint_raw, 0.0), 6.0) * grain.params.w;
+        color_factor += glint * 0.35;
+        rough_delta -= glint * 0.45;
+    }
+
     pbr_input.material.base_color = vec4<f32>(
         max(pbr_input.material.base_color.rgb * color_factor, vec3<f32>(0.0)),
         pbr_input.material.base_color.a,
     );
     pbr_input.material.perceptual_roughness = clamp(
-        pbr_input.material.perceptual_roughness - n * grain.params.z,
+        pbr_input.material.perceptual_roughness + rough_delta,
         0.05,
         1.0,
     );

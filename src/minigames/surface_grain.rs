@@ -17,10 +17,11 @@ pub const SHADER_ASSET_PATH: &str = "shaders/surface_grain.wesl";
 /// [`StandardMaterial`] extended with procedural world-space [`SurfaceGrain`].
 pub type SurfaceGrainMaterial = ExtendedMaterial<StandardMaterial, SurfaceGrain>;
 
-/// Subtle world-space noise parameters extending [`StandardMaterial`].
+/// Subtle world-space gradient noise parameters extending [`StandardMaterial`].
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Copy, PartialEq)]
 pub struct SurfaceGrain {
-    /// `x`: world-space frequency, `y`: albedo variation, `z`: roughness variation, `w`: unused.
+    /// `x`: world-space frequency, `y`: albedo variation, `z`: roughness variation, `w`: optional
+    /// high-frequency micro-sparkle strength (for snow/ice).
     #[uniform(100)]
     pub params: Vec4,
 }
@@ -30,6 +31,11 @@ impl SurfaceGrain {
         Self {
             params: Vec4::new(scale, color_strength, roughness_strength, 0.0),
         }
+    }
+
+    pub fn with_sparkle(mut self, sparkle: f32) -> Self {
+        self.params.w = sparkle;
+        self
     }
 
     pub const fn stone() -> Self {
@@ -42,6 +48,24 @@ impl SurfaceGrain {
 
     pub const fn sand() -> Self {
         Self::new(2.8, 0.07, 0.06)
+    }
+
+    pub const fn turf() -> Self {
+        Self::new(2.2, 0.06, 0.08)
+    }
+
+    pub const fn snow() -> Self {
+        Self {
+            params: Vec4::new(1.4, 0.04, 0.07, 0.55),
+        }
+    }
+
+    pub const fn clay() -> Self {
+        Self::new(2.4, 0.07, 0.08)
+    }
+
+    pub const fn grass() -> Self {
+        Self::new(1.5, 0.07, 0.09)
     }
 }
 
@@ -96,10 +120,16 @@ mod tests {
             SurfaceGrain::stone(),
             SurfaceGrain::wall(),
             SurfaceGrain::sand(),
+            SurfaceGrain::turf(),
+            SurfaceGrain::snow(),
+            SurfaceGrain::clay(),
+            SurfaceGrain::grass(),
         ] {
             assert!(preset.params.x > 0.0);
             assert!(preset.params.y > 0.0 && preset.params.y < 0.25);
             assert!(preset.params.z > 0.0 && preset.params.z < 0.25);
+            assert!(preset.params.w >= 0.0 && preset.params.w <= 1.0);
         }
+        assert!(SurfaceGrain::snow().params.w > 0.0);
     }
 }
