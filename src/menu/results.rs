@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
+use super::tweens::{UiScaleTween, UiSlideTween};
 use super::widgets::{
     HINT_COLOR, ShownRows, countdown, label, ranked_player_row, screen, show_rows_with, skip_hint,
 };
@@ -27,7 +28,11 @@ pub(super) fn spawn_results_screen(mut commands: Commands) {
     commands.spawn((
         screen(SessionPhase::Results),
         children![
-            (WinnerText, label("", 48.0, Color::WHITE)),
+            (
+                WinnerText,
+                label("", 48.0, Color::WHITE),
+                UiScaleTween::pop_in(0.78, 0.30, 0.0),
+            ),
             (SummaryText, label("", 24.0, HINT_COLOR)),
             (
                 PlacementList,
@@ -43,6 +48,8 @@ pub(super) fn spawn_results_screen(mut commands: Commands) {
     ));
 }
 
+type ResultRow = (usize, u32, String, u8, bool);
+
 /// The result arrives from the host, possibly after this screen appears, so it's filled in when
 /// it does.
 pub(super) fn update_results_screen(
@@ -51,7 +58,7 @@ pub(super) fn update_results_screen(
     mut winner_text: Single<&mut Text, (With<WinnerText>, Without<SummaryText>)>,
     mut summary_text: Single<&mut Text, (With<SummaryText>, Without<WinnerText>)>,
     list: Single<Entity, With<PlacementList>>,
-    mut shown_rows: Local<ShownRows<(u32, String, u8, bool)>>,
+    mut shown_rows: Local<ShownRows<ResultRow>>,
     mut commands: Commands,
 ) {
     if let Some(result) = result {
@@ -67,8 +74,10 @@ pub(super) fn update_results_screen(
         let rows = result
             .placements
             .iter()
-            .map(|placement| {
+            .enumerate()
+            .map(|(index, placement)| {
                 (
+                    index,
                     placement.place,
                     placement_label(placement, you),
                     placement.color,
@@ -81,8 +90,13 @@ pub(super) fn update_results_screen(
             rows,
             &mut shown_rows,
             &mut commands,
-            |parent, (place, text, color, is_you)| {
-                parent.with_child(ranked_player_row(*place, text, *color, *is_you));
+            |parent, (index, place, text, color, is_you)| {
+                let delay = *index as f32 * 0.055;
+                parent.with_child((
+                    ranked_player_row(*place, text, *color, *is_you),
+                    UiScaleTween::pop_in(0.92, 0.24, delay),
+                    UiSlideTween::slide_in(Vec2::new(0.0, 14.0), 0.24, delay),
+                ));
             },
         );
     }

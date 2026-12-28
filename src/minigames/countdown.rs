@@ -17,6 +17,7 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::menu::hud::HUD_SHADOW;
 use crate::sound::play_sound;
 
 /// How long a minigame counts down before play starts, unless its rules say otherwise.
@@ -29,6 +30,10 @@ const GO_SOUND: &str = "minigames/go.wav";
 const VOLUME: f32 = 0.5;
 /// The countdown's text size, in screen pixels.
 const TEXT_SIZE: f32 = 72.0;
+/// Starting scale and pop duration for each countdown beat ("3", "2", "1", "GO!").
+const POP_START_SCALE: f32 = 1.55;
+const POP_DURATION_SECS: f32 = 0.28;
+const GO_COLOR: Color = Color::srgb(1.0, 0.86, 0.25);
 
 /// The tick play starts on: input counts, and the minigame's clocks run, from it on. One per
 /// minigame being played, spawned by the host and replicated.
@@ -114,7 +119,7 @@ pub struct CountdownVisualsPlugin;
 impl Plugin for CountdownVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, load_sounds);
-        app.add_systems(Update, show_countdown);
+        app.add_systems(Update, (show_countdown, animate_countdown_pop).chain());
     }
 }
 
@@ -122,6 +127,27 @@ impl Plugin for CountdownVisualsPlugin {
 /// never sits over a menu.
 #[derive(Component)]
 pub struct CountdownText;
+
+/// Scale-pop animation retriggered each time the countdown label changes.
+#[derive(Component, Debug, Clone, Copy)]
+struct CountdownPop {
+    elapsed: f32,
+    duration: f32,
+}
+
+impl CountdownPop {
+    fn start() -> Self {
+        Self {
+            elapsed: 0.0,
+            duration: POP_DURATION_SECS,
+        }
+    }
+
+    fn scale(self) -> f32 {
+        let t = (self.elapsed / self.duration).clamp(0.0, 1.0);
+        EasingCurve::new(POP_START_SCALE, 1.0, EaseFunction::BackOut).sample_clamped(t)
+    }
+}
 
 #[derive(Resource)]
 struct CountdownSounds {
@@ -142,7 +168,16 @@ fn show_countdown(
     timeline: Res<LocalTimeline>,
     fixed: Res<Time<Fixed>>,
     start: Option<Single<&StartTick>>,
-    mut texts: Query<(&mut Text, &ChildOf), With<CountdownText>>,
+    mut texts: Query<
+        (
+            &mut Text,
+            &mut TextColor,
+            &mut CountdownPop,
+            &mut UiTransform,
+            &ChildOf,
+        ),
+        With<CountdownText>,
+    >,
     sounds: Res<CountdownSounds>,
     mut commands: Commands,
 ) {
@@ -150,12 +185,15 @@ fn show_countdown(
         .map(|start| countdown_label(start.0, timeline.tick(), fixed.timestep()))
         .unwrap_or_default();
     let before = match texts.single_mut() {
-        Ok((mut text, overlay)) => {
+        Ok((mut text, mut color, mut pop, mut transform, overlay)) => {
             let before = text.0.clone();
             if shown.is_empty() {
                 commands.entity(overlay.parent()).despawn();
             } else if text.0 != shown {
                 text.0.clone_from(&shown);
+                *color = TextColor(countdown_color(&shown));
+                *pop = CountdownPop::start();
+                transform.scale = Vec2::splat(POP_START_SCALE);
             }
             before
         }
@@ -176,6 +214,27 @@ fn show_countdown(
     }
 }
 
+fn countdown_color(label: &str) -> Color {
+    if label == "GO!" {
+        GO_COLOR
+    } else {
+        Color::WHITE
+    }
+}
+
+fn animate_countdown_pop(
+    time: Option<Res<Time<Real>>>,
+    mut texts: Query<(&mut CountdownPop, &mut UiTransform), With<CountdownText>>,
+) {
+    let dt = time.map_or(0.0, |t| t.delta_secs());
+    for (mut pop, mut transform) in &mut texts {
+        if pop.elapsed < pop.duration {
+            pop.elapsed = (pop.elapsed + dt).min(pop.duration);
+            transform.scale = Vec2::splat(pop.scale());
+        }
+    }
+}
+
 fn spawn_overlay(shown: &str, commands: &mut Commands) {
     commands.spawn((
         Node {
@@ -191,12 +250,15 @@ fn spawn_overlay(shown: &str, commands: &mut Commands) {
         GlobalZIndex(2),
         children![(
             CountdownText,
+            CountdownPop::start(),
+            UiTransform::from_scale(Vec2::splat(POP_START_SCALE)),
             Text::new(shown),
             TextFont {
                 font_size: FontSize::Px(TEXT_SIZE),
                 ..default()
             },
-            TextColor(Color::WHITE),
+            TextColor(countdown_color(shown)),
+            HUD_SHADOW,
             Pickable::IGNORE,
         )],
     ));

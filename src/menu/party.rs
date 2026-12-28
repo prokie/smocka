@@ -5,6 +5,7 @@ use bevy::ui_widgets::ScrollArea;
 
 use super::notices::NOTICE_BACKGROUND;
 use super::standings::StandingsList;
+use super::tweens::{UiScaleTween, UiSlideTween};
 use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows_with, skip_hint};
 use crate::config::party::{NEXT_ROUND_DURATION, WINNER_DURATION};
 use crate::minigames::Minigame;
@@ -204,7 +205,11 @@ pub(super) fn spawn_party_over_screen(mut commands: Commands) {
     commands.spawn((
         screen(SessionPhase::PartyOver),
         children![
-            (WinnerLine, label("", 48.0, Color::WHITE)),
+            (
+                WinnerLine,
+                label("", 48.0, Color::WHITE),
+                UiScaleTween::pop_in(0.78, 0.32, 0.0),
+            ),
             (
                 ScrollArea,
                 Node {
@@ -301,7 +306,7 @@ pub(super) fn update_party_over_screen(
     line: Single<(&mut Text, &mut TextColor), With<WinnerLine>>,
     mut section: Single<&mut Node, With<PartyAwardsSection>>,
     list: Single<Entity, With<PartyAwardsList>>,
-    mut shown_awards: Local<ShownRows<PartyAward>>,
+    mut shown_awards: Local<ShownRows<(usize, PartyAward)>>,
     mut commands: Commands,
 ) {
     let (shown, color) = if let Some(board) = board {
@@ -344,13 +349,19 @@ pub(super) fn update_party_over_screen(
     if section.display != expected_display {
         section.display = expected_display;
     }
+    let indexed_awards: Vec<(usize, PartyAward)> = awards.into_iter().enumerate().collect();
     show_rows_with(
         *list,
-        awards,
+        indexed_awards,
         &mut shown_awards,
         &mut commands,
-        |parent, award| {
-            parent.with_child(award_card(award));
+        |parent, (index, award)| {
+            let delay = 0.08 + *index as f32 * 0.07;
+            parent.with_child((
+                award_card(award),
+                UiScaleTween::pop_in(0.86, 0.28, delay),
+                UiSlideTween::slide_in(Vec2::new(0.0, 16.0), 0.28, delay),
+            ));
         },
     );
 }

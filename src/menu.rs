@@ -19,6 +19,7 @@ mod session_menu;
 mod setup;
 mod sound;
 mod standings;
+pub mod tweens;
 mod watching;
 mod widgets;
 
@@ -222,6 +223,7 @@ impl Plugin for MenuPlugin {
             setup::SetupMenuPlugin,
             session_menu::SessionMenuPlugin,
             notices::NoticesPlugin,
+            tweens::UiTweensPlugin,
         ));
 
         app.add_systems(PreStartup, use_ui_font);

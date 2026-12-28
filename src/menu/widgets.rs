@@ -200,6 +200,7 @@ pub fn corner_button(action: MenuButton, text: &str, min_width: f32) -> impl Bun
         Button,
         Hovered::default(),
         TabIndex(0),
+        UiTransform::default(),
         button_node(min_width, 36.0),
         BackgroundColor(BUTTON_COLOR),
         children![label(text, 16.0, HINT_COLOR)],
@@ -231,6 +232,7 @@ pub fn icon_button(action: MenuButton, icon: Handle<Image>) -> impl Bundle {
         Button,
         Hovered::default(),
         TabIndex(0),
+        UiTransform::default(),
         BackgroundColor(BUTTON_COLOR),
         children![(
             ImageNode::new(icon),
@@ -269,6 +271,7 @@ pub fn list_button(action: MenuButton, text: &str, text_width: f32, text_size: f
         Button,
         Hovered::default(),
         TabIndex(0),
+        UiTransform::default(),
         Node {
             border: px(2).all(),
             padding: UiRect::horizontal(px(FITTED_BUTTON_PADDING)),
@@ -318,6 +321,7 @@ pub fn styled_button(
         Hovered::default(),
         // Reachable with `Tab`; `Enter` presses the focused button.
         TabIndex(0),
+        UiTransform::default(),
         button_node(min_width, 48.0),
         BackgroundColor(normal),
         BorderColor::all(Color::NONE),
@@ -681,6 +685,7 @@ type ButtonLook = (
     Option<&'static ButtonStyle>,
     &'static mut BackgroundColor,
     Option<&'static mut BorderColor>,
+    Option<&'static mut UiTransform>,
 );
 
 /// Buttons light up when hovered, or when reached with `Tab` (focus from the keyboard is
@@ -888,22 +893,72 @@ pub(super) fn scroll_focus_into_view(
     commands.trigger(ScrollIntoView { entity });
 }
 
+/// How quickly menu button colours and hover/press scales interpolate per second.
+const BUTTON_JUICE_RATE: f32 = 18.0;
+const BUTTON_HOVER_SCALE: f32 = 1.04;
+const BUTTON_PRESS_SCALE: f32 = 0.97;
+
 pub(super) fn style_buttons(
+    time: Option<Res<Time<Real>>>,
     mut buttons: Query<ButtonLook, With<MenuButton>>,
     focus: Res<InputFocus>,
     focus_visible: Res<InputFocusVisible>,
 ) {
-    for (entity, hovered, pressed, disabled, style, mut background, border) in &mut buttons {
+    let dt = time.map_or(0.0, |t| t.delta_secs());
+    let blend = if dt > 0.0 {
+        1.0 - (-BUTTON_JUICE_RATE * dt).exp()
+    } else {
+        1.0
+    };
+    for (entity, hovered, pressed, disabled, style, mut background, border, transform) in
+        &mut buttons
+    {
         let tabbed_to = focus_visible.0 && focus.get() == Some(entity);
         let (normal, hovered_color, pressed_color, disabled_color) =
             style.copied().unwrap_or_default().colors();
-        let color = match (disabled, pressed, hovered.get() || tabbed_to) {
+        let target_color = match (disabled, pressed, hovered.get() || tabbed_to) {
             (true, _, _) => disabled_color,
             (false, true, _) => pressed_color,
             (false, false, true) => hovered_color,
             (false, false, false) => normal,
         };
-        background.set_if_neq(BackgroundColor(color));
+        let next_color = if blend >= 1.0 {
+            target_color
+        } else {
+            let cur = background.0.to_linear();
+            let dst = target_color.to_linear();
+            let mixed = cur.mix(&dst, blend);
+            if (mixed.red - dst.red).abs()
+                + (mixed.green - dst.green).abs()
+                + (mixed.blue - dst.blue).abs()
+                + (mixed.alpha - dst.alpha).abs()
+                < 1e-3
+            {
+                target_color
+            } else {
+                Color::LinearRgba(mixed)
+            }
+        };
+        background.set_if_neq(BackgroundColor(next_color));
+
+        if let Some(mut transform) = transform {
+            let target_scale = match (disabled, pressed, hovered.get() || tabbed_to) {
+                (false, true, _) => BUTTON_PRESS_SCALE,
+                (false, false, true) => BUTTON_HOVER_SCALE,
+                (true, _, _) | (false, false, false) => 1.0,
+            };
+            let current = transform.scale.x;
+            let next_scale = if blend >= 1.0 || (current - target_scale).abs() < 1e-3 {
+                target_scale
+            } else {
+                current.lerp(target_scale, blend)
+            };
+            let target_vec = Vec2::splat(next_scale);
+            if transform.scale != target_vec {
+                transform.scale = target_vec;
+            }
+        }
+
         // Only touch borders on buttons that opt into `ButtonStyle` so custom-bordered buttons
         // (such as `list_button` on Controls or `BetCard` on NextMatch) keep their own outlines.
         if style.is_some()
