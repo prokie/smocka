@@ -53,8 +53,9 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
 - **Pong Royale:** up to four players, one per side — `W` / `S` / `↑` / `↓` / left stick on left
   or right sides, `A` / `D` / `←` / `→` / left stick on bottom or top.
 - **Sumo:** `W` / `A` / `S` / `D` / arrows / left stick move, `Space` / `Left Shift` / gamepad `A`
-  Sumo Charge to shove rivals off the shrinking *dohyō*. The host picks ring shrink speed, shrink
-  delay and rounds.
+  Sumo Charge to shove rivals off the shrinking *dohyō*. Out, you sit down beside the ring and throw
+  cushions at those still in it: the move controls aim and the charge throws. The host picks ring
+  shrink speed, shrink delay and rounds.
 - **Mimic:** microphone only (uses the system default input). Listen to the clip, then copy it when
   the screen says *Mimic it now!* Bars show loudness over time after half a second of quiet; during
   playback, each avatar takes the stage and sings along. The host scores pitch contour, rhythm,

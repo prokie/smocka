@@ -731,6 +731,26 @@ impl Controls {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// How to play `game` for someone whose part in it has changed: `intro`, and under it the
+    /// first control bound to each of a few actions, with what they do now.
+    pub fn hint(&self, game: Minigame, intro: &str, actions: &[(&[Verb], &str)]) -> String {
+        let bound = |verbs: &[Verb]| {
+            let names: Vec<String> = verbs
+                .iter()
+                .filter_map(|&verb| self.get(ControlAction::new(game, verb)).first())
+                .map(|control| control.name())
+                .collect();
+            names.join(" / ")
+        };
+        let hints: Vec<String> = actions
+            .iter()
+            .map(|&(verbs, what)| (bound(verbs), what))
+            .filter(|(names, _)| !names.is_empty())
+            .map(|(names, what)| format!("{names}: {what}"))
+            .collect();
+        format!("{intro}\n{}", hints.join("    "))
+    }
+
     #[doc(hidden)]
     pub fn get_mut(&mut self, action: ControlAction) -> &mut Vec<Control> {
         self.0

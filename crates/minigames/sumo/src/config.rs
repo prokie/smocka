@@ -40,6 +40,27 @@ pub const CHARGE_SHOVE_BONUS: f32 = 1.25;
 /// How long after a shove going out of the ring still counts as that wrestler's doing.
 pub const SHOVE_CREDIT: Duration = Duration::from_secs(2);
 
+/// How fast the mark of someone throwing cushions from beside the ring moves: faster than those
+/// it's for.
+pub const MARK_SPEED: f32 = 230.0;
+/// How long a cushion is in the air: enough to walk out from under it.
+pub const CUSHION_FLIGHT: Duration = Duration::from_millis(1000);
+/// How long it takes to get hold of another cushion.
+pub const CUSHION_RELOAD: Duration = Duration::from_millis(4000);
+/// How long after going out they can throw for the first time: enough to see where they are.
+pub const FIRST_CUSHION_AFTER: Duration = Duration::from_millis(1500);
+/// How far from where a cushion lands it shoves wrestlers, to their centre.
+pub const CUSHION_REACH: f32 = 34.0;
+/// How fast it shoves those it lands on, and those it only just reaches. Far weaker than a clash.
+pub const CUSHION_SHOVE: (f32, f32) = (110.0, 45.0);
+/// How long a cushion lies there after landing. A joiner may replay ticks it was still in the air
+/// on, and one who only watches sees it later than the host.
+pub const CUSHION_KEPT_FOR: Duration = Duration::from_millis(1000);
+/// How far to the left and right of the ring's centre the seats are, between the braziers, and how
+/// far up or down each row of them is.
+pub const SEAT_SIDE: f32 = 216.0;
+pub const SEAT_ROWS: [f32; 4] = [30.0, -30.0, 90.0, -90.0];
+
 /// Starting radius of the round Sumo *dohyō*, in world units.
 pub const INITIAL_RADIUS: f32 = 172.0;
 /// Smallest radius the ring shrinks down to, forcing close-quarters clashes.

@@ -1,10 +1,11 @@
 //! Sumo: real sumo wrestling on a shrinking *dohyō*. Players move in any direction, clash belly to
 //! belly, and unleash committed Sumo Charges to shove rivals out of the ring; the last wrestler
-//! inside wins.
+//! inside wins. Whoever is out throws cushions at those who aren't.
 
 pub mod bot;
 pub mod bumps;
 pub mod config;
+pub mod cushions;
 pub mod round;
 mod sounds;
 pub mod sumo_input;
@@ -32,7 +33,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Sumo);
 /// once, up to [`MAX_PLAYERS`].
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Sumo",
-    summary: "Knock rivals off the shrinking ring — last wrestler standing wins.",
+    summary: "Knock rivals off the shrinking ring — those who are out throw cushions!",
     goal: "SHOVE THEM OUT!",
     controls_hint: "WASD move · Space charge bash",
     min_players: 2,
@@ -105,10 +106,12 @@ pub const ROUNDS_SETTING: SettingId = SettingId::new(Minigame::Sumo, 2);
 pub enum SumoSystems {
     /// Move every wrestler from this tick's input.
     Move,
+    /// Throw cushions from beside the ring, and shove the wrestlers near those that land.
+    Throw,
     /// Separate touching wrestlers and shove them apart on impact.
     Bump,
     /// Shrink the ring, eliminate wrestlers forced outside the edge, and end the round once at
-    /// most one remains.
+    /// most one remains, or seat those who went out beside the ring.
     Finish,
 }
 
@@ -119,7 +122,13 @@ impl Plugin for SumoPlugin {
     fn build(&self, app: &mut App) {
         app.configure_sets(
             FixedUpdate,
-            (SumoSystems::Move, SumoSystems::Bump, SumoSystems::Finish).chain(),
+            (
+                SumoSystems::Move,
+                SumoSystems::Throw,
+                SumoSystems::Bump,
+                SumoSystems::Finish,
+            )
+                .chain(),
         );
         // Order matters: replicated types must be registered in the same order everywhere.
         app.add_plugins((
@@ -127,6 +136,7 @@ impl Plugin for SumoPlugin {
             wrestler::SumoWrestlerPlugin,
             bumps::SumoBumpPlugin,
             round::SumoRoundPlugin,
+            cushions::CushionPlugin,
         ));
     }
 }

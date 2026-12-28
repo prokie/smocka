@@ -1,9 +1,10 @@
-//! Sumo's sounds: belly-clash slaps, taiko charge stomps, and hyoshigi ring-outs.
+//! Sumo's sounds: belly-clash slaps, taiko charge stomps, hyoshigi ring-outs, and cushions.
 
 use bevy::prelude::*;
 
 use super::bumps::SumoWrestlersClashed;
 use super::config::CHARGE_SPEED;
+use super::visuals::{CushionLanded, CushionThrown};
 use super::wrestler::{SumoWrestlerCharged, SumoWrestlerEliminated};
 use smocka_shared::sound::{play_sound, play_varied_sound};
 
@@ -13,6 +14,9 @@ const RING_OUT_SOUND: &str = "minigames/sumo/ring_out.wav";
 
 const DASH_VOLUME: f32 = 0.60;
 const RING_OUT_VOLUME: f32 = 0.65;
+/// Cushions stomp and slap like wrestlers do, but softly.
+const THROW_VOLUME: f32 = 0.18;
+const CUSHION_VOLUME: f32 = 0.34;
 const CLASH_MAX_VOLUME: f32 = 0.85;
 const CLASH_MIN_IMPACT: f32 = 20.0;
 
@@ -32,6 +36,8 @@ impl Plugin for SumoSoundsPlugin {
         app.add_observer(play_clash_sound);
         app.add_observer(play_charge_sound);
         app.add_observer(play_ring_out_sound);
+        app.add_observer(play_throw_sound);
+        app.add_observer(play_cushion_sound);
     }
 }
 
@@ -81,4 +87,24 @@ fn play_ring_out_sound(
         return;
     };
     play_sound(&mut commands, &sounds.ring_out, RING_OUT_VOLUME);
+}
+
+fn play_throw_sound(
+    _trigger: On<CushionThrown>,
+    sounds: Option<Res<SumoSounds>>,
+    mut commands: Commands,
+) {
+    if let Some(sounds) = sounds {
+        play_varied_sound(&mut commands, &sounds.dash, THROW_VOLUME);
+    }
+}
+
+fn play_cushion_sound(
+    _trigger: On<CushionLanded>,
+    sounds: Option<Res<SumoSounds>>,
+    mut commands: Commands,
+) {
+    if let Some(sounds) = sounds {
+        play_varied_sound(&mut commands, &sounds.clash, CUSHION_VOLUME);
+    }
 }

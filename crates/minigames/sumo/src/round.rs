@@ -133,6 +133,8 @@ pub struct RoundTally {
 #[derive(Resource, Debug, Default)]
 pub struct SumoDirector {
     eliminated: Vec<(SumoWrestler, Tick)>,
+    /// Those who went out and don't have a seat beside the ring yet, and where they went out.
+    waiting: Vec<(SumoWrestler, Vec2)>,
     /// Who shoved each wrestler last, and when.
     shoves: HashMap<PeerId, (PeerId, Tick)>,
     tallies: Vec<RoundTally>,
@@ -142,8 +144,30 @@ pub struct SumoDirector {
 }
 
 impl SumoDirector {
-    pub fn record_elimination(&mut self, wrestler: SumoWrestler, tick: Tick) {
+    /// Record `wrestler` going out on `tick`, at `spot`.
+    pub fn record_elimination(&mut self, wrestler: SumoWrestler, tick: Tick, spot: Vec2) {
+        self.waiting.push((wrestler.clone(), spot));
         self.eliminated.push((wrestler, tick));
+    }
+
+    /// Whether a round is being played, rather than won.
+    pub(super) fn is_round_on(&self) -> bool {
+        !self.over && self.pause_remaining.is_none()
+    }
+
+    /// Whether nobody has gone out this round.
+    pub(super) fn is_everyone_in(&self) -> bool {
+        self.eliminated.is_empty()
+    }
+
+    /// Whether anyone who went out is waiting for a seat (see [`cushions`](super::cushions)).
+    pub(super) fn has_waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Those waiting for a seat, and where they went out. They don't wait any longer.
+    pub(super) fn take_waiting(&mut self) -> Vec<(SumoWrestler, Vec2)> {
+        std::mem::take(&mut self.waiting)
     }
 
     /// Record `by` shoving `victim` on `tick`.
@@ -323,7 +347,7 @@ fn eliminate_fallen_wrestlers(
             if let (Some(stats), Some(by)) = (stats.as_deref_mut(), by) {
                 stats.record_takedown(by, wrestler.owner);
             }
-            director.record_elimination(wrestler.clone(), tick);
+            director.record_elimination(wrestler.clone(), tick, state.position);
             commands.entity(entity).despawn();
         }
     }
@@ -332,14 +356,14 @@ fn eliminate_fallen_wrestlers(
 type ActiveWrestler = (&'static SumoWrestler, &'static mut SumoWrestlerState);
 
 #[derive(SystemParam)]
-struct RoundTiming<'w> {
+pub(super) struct RoundTiming<'w> {
     time: Res<'w, Time>,
     timeline: Res<'w, LocalTimeline>,
     fixed: Res<'w, Time<Fixed>>,
     rules: Res<'w, SumoRules>,
 }
 
-fn end_or_advance_round(
+pub(super) fn end_or_advance_round(
     timing: RoundTiming,
     participants: Single<&Participants>,
     players: Query<(&Player, &ControlledBy)>,
@@ -455,6 +479,7 @@ fn begin_next_round(
     commands: &mut Commands,
 ) {
     director.eliminated.clear();
+    director.waiting.clear();
     director.shoves.clear();
     platform.round += 1;
     platform.radius = INITIAL_RADIUS;

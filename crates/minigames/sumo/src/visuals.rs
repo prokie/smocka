@@ -1,11 +1,13 @@
 //! Local-only 3D visuals for Sumo: an angled diorama of a floating temple *dohyō* with a pulsing
 //! shrink halo, chunky 3D sumo wrestlers (*rikishi*) wearing player-colored *mawashi* belts and
 //! *chonmage* topknots, waddle footwork, double-palm *tsuppari* charge stances, corner fire
-//! braziers over a deep pit, and in `visuals/` the spark/dust/tumbling effects and HUD.
+//! braziers over a deep pit, and in `visuals/` the cushion throwers beside the ring, the
+//! spark/dust/tumbling effects and HUD.
 //!
 //! Simulation stays 2D (`Vec2`); this module maps `(x, y)` to `(x, 0, -y)` scaled by
 //! [`WORLD_SCALE`] so nothing in the netcode or physics changes.
 
+mod cushion_visuals;
 mod effects;
 mod hud;
 
@@ -23,6 +25,8 @@ use super::config::{
 use super::round::SumoPlatform;
 use super::sounds::SumoSoundsPlugin;
 use super::wrestler::{SumoWrestler, SumoWrestlerState};
+use cushion_visuals::CushionVisualsPlugin;
+pub(crate) use cushion_visuals::{CushionLanded, CushionThrown};
 use effects::EffectsPlugin;
 use hud::HudPlugin;
 use smocka_shared::camera::{GameplayCamera, gameplay_camera_3d};
@@ -248,7 +252,12 @@ pub struct SumoVisualsPlugin;
 
 impl Plugin for SumoVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((SumoSoundsPlugin, EffectsPlugin, HudPlugin));
+        app.add_plugins((
+            SumoSoundsPlugin,
+            CushionVisualsPlugin,
+            EffectsPlugin,
+            HudPlugin,
+        ));
         app.add_systems(
             OnEnter(PHASE),
             (load_wrestler_assets, spawn_camera_and_sun, spawn_arena),

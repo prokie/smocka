@@ -11,8 +11,8 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use super::{
-    EffectMaterials, SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D, facing_rotation,
-    spawn_wrestler_meshes, to_world,
+    CushionLanded, EffectMaterials, SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D,
+    facing_rotation, spawn_wrestler_meshes, to_world,
 };
 use crate::PHASE;
 use crate::bumps::SumoWrestlersClashed;
@@ -45,6 +45,13 @@ const DUST_MIN_SLIDE: f32 = 42.0;
 const DUST_COOLDOWN_SECS: f32 = 0.06;
 const DUST_DURATION: f32 = 0.36;
 
+/// How many puffs fly out from under a landing cushion, how fast (metres per second), and the bits
+/// of stuffing it loses.
+const CUSHION_PUFFS: usize = 7;
+const CUSHION_PUFF_SPEED: f32 = 3.0;
+const STUFFING_COLOR: Color = Color::srgb(0.96, 0.94, 0.88);
+
+const SHAKE_ON_CUSHION: f32 = 0.10;
 const SHAKE_ON_RING_OUT: f32 = 0.72;
 const SHAKE_MAX_ON_CLASH: f32 = 0.46;
 
@@ -94,6 +101,7 @@ impl Plugin for EffectsPlugin {
         app.add_observer(spawn_falling_wrestler);
         app.add_observer(spawn_clash_sparks);
         app.add_observer(spawn_charge_dust);
+        app.add_observer(spawn_cushion_dust);
         app.add_systems(
             Update,
             (
@@ -347,6 +355,33 @@ fn spawn_charge_dust(trigger: On<SumoWrestlerCharged>, mut effects: Effects) {
             DUST_DURATION,
         );
     }
+}
+
+fn spawn_cushion_dust(
+    trigger: On<CushionLanded>,
+    mut effects: Effects,
+    mut impact: ResMut<Impact>,
+) {
+    let at = trigger.position + Vec3::Y * 0.12;
+    for index in 0..CUSHION_PUFFS {
+        let out = Vec2::from_angle(index as f32 * TAU / CUSHION_PUFFS as f32) * CUSHION_PUFF_SPEED;
+        effects.puff(
+            at,
+            DUST_COLOR,
+            (0.16, 0.46),
+            Vec3::new(out.x, 0.5, out.y),
+            DUST_DURATION,
+        );
+    }
+    effects.puff(
+        at,
+        trigger.color.with_alpha(0.5),
+        (0.25, 0.9),
+        Vec3::Y * 0.6,
+        0.26,
+    );
+    effects.shards(at, STUFFING_COLOR, 6, (0.8, 2.6), (2.0, 4.4), 0.5);
+    impact.shake(SHAKE_ON_CUSHION);
 }
 
 fn spawn_slide_dust(
