@@ -22,6 +22,7 @@ use super::round::{CurveFeverBoard, CurveFeverDirector};
 use super::{CurveFeverSystems, PHASE};
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::network::is_host;
+use smocka_shared::party::PartyStats;
 use smocka_shared::session::SessionPhase;
 
 /// Ordered, reliable server-to-client channel carrying trail batches, trail clears, and power-up
@@ -466,6 +467,7 @@ fn check_collisions_and_record_trails(
     mut local_trails: ResMut<LocalTrailStore>,
     mut outbox: ResMut<CurveOutbox>,
     mut curves: Query<HostCurve>,
+    mut party_stats: Option<ResMut<PartyStats>>,
     mut commands: Commands,
 ) {
     let (Some(start), Some(board)) = (start, board) else {
@@ -650,6 +652,14 @@ fn check_collisions_and_record_trails(
                     snap.wrapped,
                 );
             }
+        }
+        let cut_off_by = match detail {
+            CrashDetail::Wall => None,
+            CrashDetail::Trail(hit) => Some(hit.owner),
+            CrashDetail::HeadOn { other_owner, .. } => Some(*other_owner),
+        };
+        if let (Some(stats), Some(rival)) = (party_stats.as_deref_mut(), cut_off_by) {
+            stats.record_takedown(rival, snap.head.owner);
         }
         director.record_crash(snap.head.clone(), tick);
         commands.trigger(CurveCrashed {

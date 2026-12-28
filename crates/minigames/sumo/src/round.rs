@@ -1,6 +1,7 @@
 //! Round lifecycle for Sumo: countdown, the shrinking circular *dohyō*, eliminating wrestlers
 //! forced past the *tawara* edge, advancing across multiple rounds, and finishing with standings.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use bevy::ecs::system::SystemParam;
@@ -9,15 +10,18 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::config::{
-    INITIAL_RADIUS, MIN_RADIUS, ROUND_COUNTDOWN, ROUND_PAUSE, shrink_delay, shrink_duration,
+    INITIAL_RADIUS, MIN_RADIUS, ROUND_COUNTDOWN, ROUND_PAUSE, SHOVE_CREDIT, shrink_delay,
+    shrink_duration,
 };
 use super::wrestler::{SumoWrestler, SumoWrestlerState, spawn_pose, spawn_wrestler_for};
 use super::{PHASE, ROUNDS_SETTING, SHRINK_DELAY_SETTING, SHRINK_SPEED_SETTING, SumoSystems};
-use smocka_shared::minigames::countdown::{START_COUNTDOWN, StartTick};
+use smocka_shared::minigames::countdown::{START_COUNTDOWN, StartTick, countdown_ticks};
 use smocka_shared::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use smocka_shared::minigames::settings::MinigameSettings;
 use smocka_shared::network::is_host;
+use smocka_shared::party::PartyStats;
 use smocka_shared::players::Player;
+use smocka_shared::session::undecided;
 
 /// Host only: timing overrides for the next Sumo game. Defaults match production gameplay; tests
 /// shorten them so rounds finish quickly.
@@ -70,7 +74,7 @@ pub struct SumoPlatform {
     pub total_rounds: u32,
     /// Current round-win tallies for every participant.
     pub scores: Vec<SumoScore>,
-    /// Brief announcement shown between rounds (e.g. `"Ada wins Round 1!"`).
+    /// Brief announcement shown after each round (e.g. `"Ada wins Round 1!"`).
     pub round_note: Option<String>,
 }
 
@@ -129,6 +133,10 @@ pub struct RoundTally {
 #[derive(Resource, Debug, Default)]
 pub struct SumoDirector {
     eliminated: Vec<(SumoWrestler, Tick)>,
+    /// Those who went out and don't have a seat beside the ring yet, and where they went out.
+    waiting: Vec<(SumoWrestler, Vec2)>,
+    /// Who shoved each wrestler last, and when.
+    shoves: HashMap<PeerId, (PeerId, Tick)>,
     tallies: Vec<RoundTally>,
     pause_remaining: Option<f32>,
     rounds_finished: u32,
@@ -136,8 +144,42 @@ pub struct SumoDirector {
 }
 
 impl SumoDirector {
-    pub fn record_elimination(&mut self, wrestler: SumoWrestler, tick: Tick) {
+    /// Record `wrestler` going out on `tick`, at `spot`.
+    pub fn record_elimination(&mut self, wrestler: SumoWrestler, tick: Tick, spot: Vec2) {
+        self.waiting.push((wrestler.clone(), spot));
         self.eliminated.push((wrestler, tick));
+    }
+
+    /// Whether a round is being played, rather than won.
+    pub(super) fn is_round_on(&self) -> bool {
+        !self.over && self.pause_remaining.is_none()
+    }
+
+    /// Whether nobody has gone out this round.
+    pub(super) fn is_everyone_in(&self) -> bool {
+        self.eliminated.is_empty()
+    }
+
+    /// Whether anyone who went out is waiting for a seat (see [`cushions`](super::cushions)).
+    pub(super) fn has_waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Those waiting for a seat, and where they went out. They don't wait any longer.
+    pub(super) fn take_waiting(&mut self) -> Vec<(SumoWrestler, Vec2)> {
+        std::mem::take(&mut self.waiting)
+    }
+
+    /// Record `by` shoving `victim` on `tick`.
+    pub fn record_shove(&mut self, by: PeerId, victim: PeerId, tick: Tick) {
+        self.shoves.insert(victim, (by, tick));
+    }
+
+    /// Who gets the credit if `victim` goes out on `tick`: whoever shoved them last, if that was
+    /// no more than [`SHOVE_CREDIT`] ago.
+    pub fn shoved_out_by(&self, victim: PeerId, tick: Tick, timestep: Duration) -> Option<PeerId> {
+        let &(by, shoved_at) = self.shoves.get(&victim)?;
+        (tick - shoved_at <= countdown_ticks(SHOVE_CREDIT, timestep) as i32).then_some(by)
     }
 
     fn record_round(&mut self, survivors: &[SumoWrestler]) {
@@ -195,8 +237,9 @@ impl Plugin for SumoRoundPlugin {
         app.add_systems(
             FixedUpdate,
             (
-                shrink_platform,
-                eliminate_fallen_wrestlers,
+                (shrink_platform, eliminate_fallen_wrestlers)
+                    .chain()
+                    .run_if(undecided),
                 end_or_advance_round,
             )
                 .chain()
@@ -283,9 +326,11 @@ fn shrink_platform(
 
 fn eliminate_fallen_wrestlers(
     timeline: Res<LocalTimeline>,
+    fixed: Res<Time<Fixed>>,
     platform: Single<&SumoPlatform>,
     wrestlers: Query<(Entity, &SumoWrestler, &SumoWrestlerState)>,
     mut director: ResMut<SumoDirector>,
+    mut stats: Option<ResMut<PartyStats>>,
     mut commands: Commands,
 ) {
     if director.pause_remaining.is_some() {
@@ -294,11 +339,15 @@ fn eliminate_fallen_wrestlers(
     let tick = timeline.tick();
     for (entity, wrestler, state) in &wrestlers {
         if platform.is_outside(state.position) {
+            let by = director.shoved_out_by(wrestler.owner, tick, fixed.timestep());
             info!(
-                "{} ({:?}) was ringed out on tick {}",
+                "{} ({:?}) was ringed out on tick {}, last shoved by {by:?}",
                 wrestler.name, wrestler.owner, tick.0
             );
-            director.record_elimination(wrestler.clone(), tick);
+            if let (Some(stats), Some(by)) = (stats.as_deref_mut(), by) {
+                stats.record_takedown(by, wrestler.owner);
+            }
+            director.record_elimination(wrestler.clone(), tick, state.position);
             commands.entity(entity).despawn();
         }
     }
@@ -307,14 +356,14 @@ fn eliminate_fallen_wrestlers(
 type ActiveWrestler = (&'static SumoWrestler, &'static mut SumoWrestlerState);
 
 #[derive(SystemParam)]
-struct RoundTiming<'w> {
+pub(super) struct RoundTiming<'w> {
     time: Res<'w, Time>,
     timeline: Res<'w, LocalTimeline>,
     fixed: Res<'w, Time<Fixed>>,
     rules: Res<'w, SumoRules>,
 }
 
-fn end_or_advance_round(
+pub(super) fn end_or_advance_round(
     timing: RoundTiming,
     participants: Single<&Participants>,
     players: Query<(&Player, &ControlledBy)>,
@@ -380,6 +429,7 @@ fn end_or_advance_round(
     director.record_round(&survivors);
     director.rounds_finished += 1;
     round.1.scores = director.scores();
+    round.1.round_note = Some(round_winner_note(round.1.round, &survivors));
 
     if round.1.total_rounds == 1 {
         director.over = true;
@@ -398,7 +448,6 @@ fn end_or_advance_round(
         return;
     }
 
-    round.1.round_note = Some(round_winner_note(round.1.round, &survivors));
     director.pause_remaining = Some(timing.rules.round_pause.as_secs_f32());
 }
 
@@ -430,6 +479,8 @@ fn begin_next_round(
     commands: &mut Commands,
 ) {
     director.eliminated.clear();
+    director.waiting.clear();
+    director.shoves.clear();
     platform.round += 1;
     platform.radius = INITIAL_RADIUS;
     platform.shrinking = false;
@@ -551,7 +602,7 @@ mod tests {
     use lightyear::prelude::{PeerId, Tick};
 
     use super::{
-        RoundTally, SumoPlatform, SumoWrestler, match_placements, round_winner_note,
+        RoundTally, SumoDirector, SumoPlatform, SumoWrestler, match_placements, round_winner_note,
         sumo_placements, sumo_summary,
     };
     use crate::config::{INITIAL_RADIUS, MIN_RADIUS};
@@ -583,6 +634,23 @@ mod tests {
         assert_eq!(platform.radius, MIN_RADIUS);
         assert!(platform.is_outside(Vec2::new(MIN_RADIUS + 1.0, 0.0)));
         assert!(!platform.is_outside(Vec2::new(MIN_RADIUS - 1.0, 0.0)));
+    }
+
+    #[test]
+    fn a_ring_out_is_down_to_whoever_shoved_last_but_not_long_ago() {
+        let (ada, bo, cy) = (PeerId::Netcode(1), PeerId::Netcode(2), PeerId::Netcode(3));
+        let second = |seconds: i32| Tick(0) + seconds * 128;
+        let timestep = Duration::from_nanos(7_812_500);
+        let mut director = SumoDirector::default();
+        let by = |director: &SumoDirector, seconds| {
+            director.shoved_out_by(bo, second(seconds), timestep)
+        };
+        assert_eq!(by(&director, 1), None);
+        director.record_shove(ada, bo, second(1));
+        assert_eq!(by(&director, 2), Some(ada));
+        director.record_shove(cy, bo, second(2));
+        assert_eq!(by(&director, 4), Some(cy));
+        assert_eq!(by(&director, 5), None);
     }
 
     #[test]

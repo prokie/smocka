@@ -31,6 +31,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Minigolf);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Adventure Minigolf",
     summary: "Simultaneous 3D minigolf across handcrafted courses — fewest strokes wins.",
+    goal: "FEWEST PUTTS WINS!",
     controls_hint: "Mouse aim · Hold Left Click to putt · Space overview",
     min_players: 2,
     max_players: MAX_PLAYERS,
@@ -47,7 +48,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
             name: "Ball bumps",
             min: 0,
             max: BUMPS_LABELS.len() as u32 - 1,
-            default: 0,
+            default: 1,
             labels: &BUMPS_LABELS,
         },
         Setting {

@@ -1509,7 +1509,6 @@ mod tests {
             SessionPhase::NextRound,
             SessionPhase::NextMatch,
             SessionPhase::Results,
-            SessionPhase::Standings,
             SessionPhase::PartyOver,
         ] {
             assert_eq!(current_minigame(Some(phase)), None, "{phase:?}");

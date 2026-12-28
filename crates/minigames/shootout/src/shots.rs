@@ -39,6 +39,7 @@ use smocka_shared::minigames::smoothing::PreviousTick;
 use smocka_shared::minigames::util::normalize_angle;
 use smocka_shared::network::is_host;
 use smocka_shared::party::PartyStats;
+use smocka_shared::session::{WinningMoment, undecided};
 
 /// The channel shootout shots travel on: reliable and unordered, since each shot carries its own
 /// starting tick and flies independently.
@@ -414,12 +415,13 @@ struct ShotHitState<'w, 's> {
     arena: Option<Single<'w, 's, &'static ArenaId>>,
     party_stats: Option<ResMut<'w, PartyStats>>,
     director: Option<ResMut<'w, ShootoutDirector>>,
+    winning_moment: Option<Single<'w, 's, &'static WinningMoment>>,
 }
 
 /// Move every paint ball along its line and check the stretch it covered against the walls,
 /// cover and other gunners. A ball ricochets off walls until it has no
 /// [`bounces_left`](PaintBall::bounces_left), then splats on the next one. Only the host's
-/// authoritative balls reduce [`Health`] and knock gunners out.
+/// authoritative balls reduce [`Health`] and knock gunners out, until the shootout is won.
 fn step_paint_balls(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
@@ -437,6 +439,7 @@ fn step_paint_balls(
         .unwrap_or_default()
         .layout()
         .cover;
+    let undecided = undecided(state.winning_moment);
     for (ball_entity, mut ball, mut position) in &mut balls {
         let start = position.0;
         let end = start + ball.velocity * dt;
@@ -477,6 +480,7 @@ fn step_paint_balls(
                     color: ball.color,
                 });
                 if ball.authoritative
+                    && undecided
                     && let Ok((_, gunner, _, mut health)) = gunners.get_mut(target)
                 {
                     let source = format!("{:?}", ball.shooter);
@@ -490,7 +494,7 @@ fn step_paint_balls(
                         &source,
                     );
                     if let Some(stats) = state.party_stats.as_deref_mut() {
-                        stats.record_shot_hit(ball.shooter, knocked_out);
+                        stats.record_shot_hit(ball.shooter, gunner.owner, knocked_out);
                     }
                 }
             }

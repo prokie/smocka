@@ -14,6 +14,7 @@ use super::round::DodgeDirector;
 use super::{DodgeSystems, PHASE};
 use smocka_shared::minigames::countdown::{StartTick, countdown_ticks, has_started};
 use smocka_shared::party::PartyStats;
+use smocka_shared::session::undecided;
 
 /// Hits dodgers with the hazards each tick.
 pub struct HitsPlugin;
@@ -25,6 +26,7 @@ impl Plugin for HitsPlugin {
             take_hits
                 .in_set(DodgeSystems::Hit)
                 .run_if(in_state(PHASE))
+                .run_if(undecided)
                 .run_if(has_started),
         );
     }
@@ -130,6 +132,10 @@ fn take_hits(
         let Some(director) = director.as_deref_mut() else {
             continue;
         };
+        let fired_by = match hazard {
+            Hazard::Cannonball(owner) => owner,
+            Hazard::Laser | Hazard::Bomb => None,
+        };
         let hazard = hazards.describe(hazard);
         debug!(
             "{} ({:?}) hit by {hazard}: {} of {} hearts left",
@@ -143,6 +149,9 @@ fn take_hits(
                 "{} ({:?}) knocked out by {hazard} on tick {}",
                 dodger.name, dodger.owner, tick.0
             );
+            if let (Some(stats), Some(cannoneer)) = (stats.as_deref_mut(), fired_by) {
+                stats.record_takedown(cannoneer, dodger.owner);
+            }
             director.record_knockout(dodger.clone(), tick, state.ground());
             commands.entity(entity).despawn();
         }

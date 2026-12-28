@@ -348,6 +348,8 @@ fn end_or_advance_round(
     director.record_round_win(winner.as_ref());
     director.rounds_finished += 1;
     round.1.scores.clone_from(&director.scores);
+    // Curves stand still while it's up, after the last round too.
+    round.1.round_note = Some(round_winner_note(round.1.round, winner.as_ref()));
 
     if round.1.total_rounds == 1 {
         director.over = true;
@@ -366,7 +368,6 @@ fn end_or_advance_round(
         return;
     }
 
-    round.1.round_note = Some(round_winner_note(round.1.round, winner.as_ref()));
     director.pause_remaining = Some(timing.rules.round_pause.as_secs_f32());
 }
 

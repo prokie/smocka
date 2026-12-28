@@ -39,6 +39,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::PongRoyale);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Pong Royale",
     summary: "Defend your wall in a shrinking polygon arena — last survivor wins.",
+    goal: "GUARD YOUR WALL!",
     controls_hint: "A / D or Left / Right slide paddle",
     min_players: MIN_PLAYERS,
     max_players: MAX_PLAYERS,

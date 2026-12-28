@@ -67,10 +67,12 @@ pub mod session {
 
     /// The fewest players the host can start a minigame with.
     pub const MIN_PLAYERS: usize = 2;
-    /// How long the results of a minigame stay up before the standings.
-    pub const RESULTS_DURATION: Duration = Duration::from_secs(5);
-    /// How long the standings stay up before everyone goes back to the lobby.
-    pub const STANDINGS_DURATION: Duration = Duration::from_secs(5);
+    /// How long a won minigame stays on screen before its results, so everyone sees the knockout,
+    /// goal or finish that decided it.
+    pub const WINNING_MOMENT_DURATION: Duration = Duration::from_millis(1500);
+    /// How long the results of a minigame, with everyone's standings next to them, stay up before
+    /// the session moves on.
+    pub const RESULTS_DURATION: Duration = Duration::from_secs(7);
     /// How long the screen before each tournament match stays up, unless
     /// [`TournamentRules`](crate::tournament::TournamentRules) says otherwise. Leaves time to bet.
     pub const NEXT_MATCH_DURATION: Duration = Duration::from_secs(6);
@@ -86,6 +88,9 @@ pub mod party {
     pub const MIN_ROUNDS: u32 = 1;
     /// The most rounds the host can pick.
     pub const MAX_ROUNDS: u32 = 20;
+    /// The most players for whom a party still picks a minigame played as a tournament, such as
+    /// Pong. With more, everyone would mostly watch: eight players take seven matches.
+    pub const MAX_TOURNAMENT_PLAYERS: usize = 4;
     /// How long the coming round's minigame is announced before it starts.
     pub const NEXT_ROUND_DURATION: Duration = Duration::from_secs(4);
     /// How long the party's winner is shown before everyone goes back to the lobby.

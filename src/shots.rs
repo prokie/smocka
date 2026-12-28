@@ -379,10 +379,6 @@ fn after_a_minigame() -> Vec<Step> {
         Step::until_phase(SessionPhase::Results),
         Step::Run(SETTLE),
         Step::still("results"),
-        Step::run(|world| go_to(world, SessionPhase::Standings)),
-        Step::until_phase(SessionPhase::Standings),
-        Step::Run(SETTLE),
-        Step::still("standings"),
     ];
     steps.extend(back_to_the_lobby());
     steps

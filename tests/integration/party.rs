@@ -34,8 +34,8 @@ fn quick_party(
 ) {
     let world = host.0.world_mut();
     world.insert_resource(SessionRules {
+        winning_moment: Duration::ZERO,
         results: Duration::ZERO,
-        standings: Duration::ZERO,
     });
     world.insert_resource(PartyRules {
         rounds,

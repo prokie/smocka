@@ -110,6 +110,10 @@ jobs:
   release:
     needs: [build, build-relay]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       # The whole history and its tags, so git-cliff can find the commits since the last release.
       - uses: actions/checkout@v7
@@ -124,6 +128,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          (cd dist && sha256sum smocka-* > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/smocka-*
 
       # Download links for each platform, then the changes since the previous tag (see cliff.toml).
       - name: Write the release notes
@@ -143,7 +157,10 @@ jobs:
             echo "| Linux (x86-64) | [smocka-$tag-linux-x86_64]($base/smocka-$tag-linux-x86_64) |"
             echo "| Relay server (Linux x86-64) | [smocka-relay-$tag-linux-x86_64.zip]($base/smocka-relay-$tag-linux-x86_64.zip) |"
             echo
+            echo "On Windows, SmartScreen may warn on first launch because the binary isn't code-signed: click **More info → Run anyway**."
             echo "On Linux and macOS, mark the downloaded file executable (\`chmod +x smocka-*\`). macOS also blocks apps from unidentified developers: right-click the file and choose **Open** the first time."
+            echo
+            echo "Verify downloads with [SHA256SUMS.txt]($base/SHA256SUMS.txt) or GitHub build provenance (\`gh attestation verify smocka-* --repo $GITHUB_REPOSITORY\`)."
             echo
             git cliff --latest --strip all
             previous=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)

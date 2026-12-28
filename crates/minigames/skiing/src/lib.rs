@@ -37,6 +37,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Skiing);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Skiing",
     summary: "Carve downhill through the forest ahead of an avalanche — first down wins.",
+    goal: "SKI TO THE BOTTOM!",
     controls_hint: "A / D carve · W tuck · S brake · Space jump",
     min_players: 2,
     max_players: MAX_PLAYERS,

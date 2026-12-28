@@ -17,7 +17,7 @@ use smocka::minigames::two_player_pong::PongRules;
 use smocka::network::{HostSession, JoinSession, LagPreset, LeaveSession, SimulatedLag};
 use smocka::players::{Player, PlayerLeft};
 use smocka::profile::LocalProfile;
-use smocka::session::{SessionPhase, StartMinigame};
+use smocka::session::{SessionPhase, SessionRules, StartMinigame};
 
 /// A headless app with the network plugin, plus queries for its connection state.
 pub struct TestApp(pub App);
@@ -52,6 +52,11 @@ impl TestApp {
         app.insert_resource(RoyaleRules {
             countdown: Duration::ZERO,
             reshape_pause: Duration::ZERO,
+        });
+        // Nor do they wait for a won minigame's winning moment, except the tests of it.
+        app.insert_resource(SessionRules {
+            winning_moment: Duration::ZERO,
+            ..default()
         });
         // `App::run` normally calls these; lightyear inserts resources in `finish`.
         app.init_resource::<Departures>();

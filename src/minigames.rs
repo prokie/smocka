@@ -133,6 +133,22 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn every_minigame_with_a_countdown_says_what_to_do_in_a_few_words() {
+        register_all();
+        for game in Minigame::ALL {
+            let goal = game.info().goal;
+            if game == Minigame::Mimic {
+                assert_eq!(goal, "", "Mimic has no countdown to show it in");
+                continue;
+            }
+            assert!((2..=4).contains(&goal.split(' ').count()), "{goal}");
+            assert!(goal.ends_with('!'), "{goal}");
+            assert_eq!(goal, goal.to_uppercase());
+        }
+    }
+
     use super::settings::SettingValues;
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;

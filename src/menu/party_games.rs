@@ -12,9 +12,11 @@ use bevy::ui_widgets::Button;
 use super::MenuButton;
 use super::lobby::player_count_badge;
 use super::widgets::{BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, label, menu_button};
+use crate::bots::MAX_SEATS;
+use crate::config::party::MAX_TOURNAMENT_PLAYERS;
 use crate::minigames::Minigame;
 use crate::network::is_host;
-use crate::party::{PartyGames, PartyRules};
+use crate::party::{PartyGames, PartyRules, too_long_a_tournament};
 use crate::session::SessionPhase;
 use crate::ui::OverlayMenu;
 
@@ -67,6 +69,18 @@ pub fn party_games_subtitle(selected: usize, total: usize) -> String {
     }
 }
 
+/// What a minigame's card says on its right: how many can play it, and whether bigger parties
+/// leave it out.
+fn party_games_badge(game: Minigame) -> String {
+    let info = game.info();
+    let badge = player_count_badge(info.min_players, info.max_players);
+    if too_long_a_tournament(game, MAX_SEATS) {
+        format!("{badge}, skipped with {}+", MAX_TOURNAMENT_PLAYERS + 1)
+    } else {
+        badge
+    }
+}
+
 /// Command: open the Party Games overlay screen over the lobby, unless it is already open.
 #[derive(Debug, Clone, Copy)]
 pub struct OpenPartyGames;
@@ -103,7 +117,7 @@ fn open_party_games(world: &mut World, hosting: bool) {
 
     for (index, game) in Minigame::ALL.into_iter().enumerate() {
         let info = game.info();
-        let badge = player_count_badge(info.min_players, info.max_players);
+        let badge = party_games_badge(game);
         let card = world
             .spawn((
                 PartyGameToggle(game),
@@ -373,7 +387,7 @@ mod tests {
 
     use super::{
         ClosePartyGames, OpenPartyGames, PartyGameCheck, PartyGamesScreen, PartyGamesSubtitle,
-        open_party_games, party_games_subtitle, update_party_games_screen,
+        open_party_games, party_games_badge, party_games_subtitle, update_party_games_screen,
     };
     use crate::menu::MenuButton;
     use crate::minigames::{Minigame, register_all};
@@ -384,6 +398,19 @@ mod tests {
             .query_filtered::<(), With<PartyGamesScreen>>()
             .iter(world)
             .count()
+    }
+
+    #[test]
+    fn only_pongs_card_says_bigger_parties_skip_it() {
+        register_all();
+        assert_eq!(
+            party_games_badge(Minigame::TwoPlayerPong),
+            "2P, skipped with 5+"
+        );
+        for game in Minigame::ALL {
+            let skipped = party_games_badge(game).contains("skipped");
+            assert_eq!(skipped, game == Minigame::TwoPlayerPong, "{game:?}");
+        }
     }
 
     #[test]

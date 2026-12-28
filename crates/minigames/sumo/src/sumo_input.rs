@@ -13,18 +13,21 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
+use super::cushions::CushionThrower;
 use super::wrestler::SumoWrestler;
 use smocka_shared::controls::{AnalogAxis, actions, analog_vec2, fired, strength};
 use smocka_shared::minigames::mark_controlled;
 
-/// What a player is doing with their Sumo wrestler this tick.
+/// What a player is doing with their Sumo wrestler this tick, or with their cushions once they're
+/// out (see [`cushions`](super::cushions)).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default, Reflect)]
 pub struct SumoInput {
     /// Horizontal movement: `+1.0` right, `-1.0` left, `0.0` neither.
     pub move_x: AnalogAxis,
     /// Vertical movement: `+1.0` up (away from the camera), `-1.0` down (toward the camera).
     pub move_y: AnalogAxis,
-    /// Triggers a forward Sumo Charge (*tachiai* / *tsuppari*) when off cooldown.
+    /// Triggers a forward Sumo Charge (*tachiai* / *tsuppari*) when off cooldown. It throws
+    /// cushions.
     pub dash: bool,
 }
 
@@ -82,6 +85,7 @@ impl Plugin for SumoInputPlugin {
             >,
         );
         app.add_observer(mark_controlled::<SumoWrestler, SumoInput>);
+        app.add_observer(mark_controlled::<CushionThrower, SumoInput>);
     }
 }
 
@@ -96,15 +100,19 @@ struct SumoActions<'w, 's> {
 
 fn buffer_sumo_input(
     actions: SumoActions,
-    mut wrestler: Single<&mut ActionState<SumoInput>, With<InputMarker<SumoInput>>>,
+    mut own: Query<&mut ActionState<SumoInput>, With<InputMarker<SumoInput>>>,
 ) {
-    wrestler.0 = SumoInput::from_analog(
+    let input = SumoInput::from_analog(
         strength(actions.up.0, actions.up.1),
         strength(actions.down.0, actions.down.1),
         strength(actions.left.0, actions.left.1),
         strength(actions.right.0, actions.right.1),
         fired(&actions.dash),
     );
+    // A wrestler or a seat, and for a moment both as one makes way for the other.
+    for mut state in &mut own {
+        state.0 = input;
+    }
 }
 
 #[cfg(test)]

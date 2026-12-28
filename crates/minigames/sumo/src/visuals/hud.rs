@@ -1,16 +1,25 @@
 //! Sumo's screen-space HUD: projected name and Sumo Charge bars over every 3D wrestler, the
-//! `"RING SHRINKING!"` banner, and the multi-round HUD.
+//! `"RING SHRINKING!"` banner, the multi-round HUD, names over those beside the ring, and how to
+//! throw cushions for one of them.
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
+use lightyear::prelude::input::native::InputMarker;
 
+use super::cushion_visuals::Sitter;
 use super::{CAMERA_EYE, WRESTLER_TOP_HEIGHT, WrestlerVisual};
 use crate::PHASE;
+use crate::cushions::CushionThrower;
 use crate::round::SumoPlatform;
+use crate::sumo_input::SumoInput;
 use crate::wrestler::{SumoWrestler, SumoWrestlerState};
 use smocka_shared::camera::GameplayCamera;
+use smocka_shared::controls::{Controls, Verb};
+use smocka_shared::minigames::Minigame;
 use smocka_shared::players::player_color;
-use smocka_shared::ui::hud::{HUD_EDGE_MARGIN, HUD_SHADOW};
+use smocka_shared::ui::hud::{
+    HUD_BOTTOM_SAFE, HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, HUD_SHADOW,
+};
 
 const HUD_MARGIN: f32 = HUD_EDGE_MARGIN;
 const ROUND_HUD_FONT_SIZE: f32 = 22.0;
@@ -50,10 +59,15 @@ struct RoundHud;
 #[derive(Component)]
 struct ScoresHud;
 
+/// How to throw cushions, shown to a player beside the ring.
+#[derive(Component)]
+struct ThrowHint;
+
+/// The name over a wrestler, with how soon they can charge again, or over a cushion thrower.
 #[derive(Component)]
 struct WrestlerTag {
     wrestler: Entity,
-    charge_fill: Entity,
+    charge_fill: Option<Entity>,
 }
 
 #[derive(Component)]
@@ -67,10 +81,20 @@ pub(super) struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(PHASE), (spawn_shrink_banner, spawn_round_hud));
+        app.add_systems(
+            OnEnter(PHASE),
+            (spawn_shrink_banner, spawn_round_hud, spawn_throw_hint),
+        );
         app.add_systems(
             Update,
-            (attach_wrestler_tags, update_shrink_banner, update_round_hud).run_if(in_state(PHASE)),
+            (
+                attach_wrestler_tags,
+                attach_thrower_tags,
+                update_shrink_banner,
+                update_round_hud,
+                show_throw_hint,
+            )
+                .run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
@@ -172,7 +196,6 @@ type NewWrestlers<'w, 's> =
 
 fn attach_wrestler_tags(wrestlers: NewWrestlers, mut commands: Commands) {
     for (entity, wrestler) in &wrestlers {
-        commands.entity(entity).insert(Tagged);
         let charge_fill = commands
             .spawn((
                 ChargeFill,
@@ -186,46 +209,75 @@ fn attach_wrestler_tags(wrestlers: NewWrestlers, mut commands: Commands) {
                 BackgroundColor(CHARGE_BAR_READY_COLOR),
             ))
             .id();
+        spawn_tag(
+            &mut commands,
+            entity,
+            &wrestler.name,
+            wrestler.color,
+            Some(charge_fill),
+        );
+    }
+}
 
-        commands
-            .spawn((
-                WrestlerTag {
-                    wrestler: entity,
-                    charge_fill,
-                },
-                DespawnOnExit(PHASE),
-                Visibility::Hidden,
+type NewThrowers<'w, 's> =
+    Query<'w, 's, (Entity, &'static CushionThrower), (With<Sitter>, Without<Tagged>)>;
+
+/// Put a name over everyone who sits down beside the ring.
+fn attach_thrower_tags(throwers: NewThrowers, mut commands: Commands) {
+    for (entity, thrower) in &throwers {
+        spawn_tag(&mut commands, entity, &thrower.name, thrower.color, None);
+    }
+}
+
+/// Put `name` over `wrestler`, and under it the bar with `charge_fill` in it, if any.
+fn spawn_tag(
+    commands: &mut Commands,
+    wrestler: Entity,
+    name: &str,
+    color: u8,
+    charge_fill: Option<Entity>,
+) {
+    commands.entity(wrestler).insert(Tagged);
+    commands
+        .spawn((
+            WrestlerTag {
+                wrestler,
+                charge_fill,
+            },
+            DespawnOnExit(PHASE),
+            Visibility::Hidden,
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                width: px(TAG_WIDTH),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+        ))
+        .with_children(|tag| {
+            tag.spawn((
                 Pickable::IGNORE,
                 Node {
-                    position_type: PositionType::Absolute,
-                    width: px(TAG_WIDTH),
-                    justify_content: JustifyContent::Center,
+                    flex_direction: FlexDirection::Column,
+                    align_items: AlignItems::Center,
+                    row_gap: px(3.0),
+                    padding: UiRect::axes(px(7.0), px(3.0)),
+                    border_radius: BorderRadius::all(px(6.0)),
                     ..default()
                 },
+                BackgroundColor(TAG_BACKGROUND),
             ))
-            .with_children(|tag| {
-                tag.spawn((
+            .with_children(|pill| {
+                pill.spawn((
                     Pickable::IGNORE,
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        row_gap: px(3.0),
-                        padding: UiRect::axes(px(7.0), px(3.0)),
-                        border_radius: BorderRadius::all(px(6.0)),
+                    Text::new(name),
+                    TextFont {
+                        font_size: FontSize::Px(13.0),
                         ..default()
                     },
-                    BackgroundColor(TAG_BACKGROUND),
-                ))
-                .with_children(|pill| {
-                    pill.spawn((
-                        Pickable::IGNORE,
-                        Text::new(wrestler.name.clone()),
-                        TextFont {
-                            font_size: FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(player_color(wrestler.color)),
-                    ));
+                    TextColor(player_color(color)),
+                ));
+                if let Some(charge_fill) = charge_fill {
                     pill.spawn((
                         Pickable::IGNORE,
                         Node {
@@ -237,9 +289,9 @@ fn attach_wrestler_tags(wrestlers: NewWrestlers, mut commands: Commands) {
                         BackgroundColor(CHARGE_BAR_BACK_COLOR),
                     ))
                     .add_child(charge_fill);
-                });
+                }
             });
-    }
+        });
 }
 
 type WrestlerTagParts = (
@@ -254,7 +306,7 @@ type ChargeFillFilter = (With<ChargeFill>, Without<WrestlerTag>);
 
 fn follow_wrestlers(
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
-    wrestlers: Query<(&GlobalTransform, &SumoWrestlerState), With<SumoWrestler>>,
+    wrestlers: Query<(&GlobalTransform, Option<&SumoWrestlerState>)>,
     mut tags: Query<WrestlerTagParts>,
     mut fills: Query<ChargeFillParts, ChargeFillFilter>,
     mut commands: Commands,
@@ -279,7 +331,9 @@ fn follow_wrestlers(
         visibility.set_if_neq(Visibility::Inherited);
         z_index.set_if_neq(ZIndex(-(CAMERA_EYE.distance(pos) * 10.0) as i32));
 
-        if let Ok((mut fill_node, mut fill_color)) = fills.get_mut(tag.charge_fill) {
+        if let (Some(state), Some(fill)) = (state, tag.charge_fill)
+            && let Ok((mut fill_node, mut fill_color)) = fills.get_mut(fill)
+        {
             let fraction = if state.is_charging() {
                 1.0
             } else {
@@ -371,5 +425,72 @@ fn update_round_hud(
         None => {
             banner.1.set_if_neq(Visibility::Hidden);
         }
+    }
+}
+
+fn spawn_throw_hint(mut commands: Commands) {
+    commands.spawn((
+        ThrowHint,
+        DespawnOnExit(PHASE),
+        Visibility::Hidden,
+        Pickable::IGNORE,
+        Text::default(),
+        TextFont::from_font_size(18.0),
+        TextColor(Color::srgb(0.88, 0.90, 1.0)),
+        Node {
+            position_type: PositionType::Absolute,
+            // In the corner over "Esc: menu", clear of the ring.
+            left: px(HUD_MARGIN),
+            bottom: px(HUD_BOTTOM_SAFE),
+            padding: UiRect::axes(px(14), px(8)),
+            border_radius: BorderRadius::all(px(HUD_PANEL_RADIUS)),
+            ..default()
+        },
+        BackgroundColor(HUD_PANEL_BG),
+    ));
+}
+
+/// Tell this player how to throw cushions for as long as they sit beside the ring.
+fn show_throw_hint(
+    controls: Res<Controls>,
+    own: Query<(), (With<CushionThrower>, With<InputMarker<SumoInput>>)>,
+    hint: Single<(&mut Text, &mut Visibility), With<ThrowHint>>,
+) {
+    let (mut text, mut visibility) = hint.into_inner();
+    if own.is_empty() {
+        visibility.set_if_neq(Visibility::Hidden);
+    } else if *visibility == Visibility::Hidden || controls.is_changed() {
+        text.0 = throw_hint(&controls);
+        *visibility = Visibility::Inherited;
+    }
+}
+
+/// How to aim and throw a cushion, with the first control bound to each.
+fn throw_hint(controls: &Controls) -> String {
+    controls.hint(
+        Minigame::Sumo,
+        "You're out, but you have cushions!",
+        &[
+            (&[Verb::Up, Verb::Left, Verb::Down, Verb::Right], "aim"),
+            (&[Verb::Dash], "throw"),
+        ],
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::throw_hint;
+    use smocka_shared::controls::Controls;
+    use smocka_shared::minigames::Minigame;
+
+    #[test]
+    fn the_hint_beside_the_ring_names_the_bound_controls() {
+        crate::register();
+        let controls = Controls::defaults_for([Minigame::Sumo]);
+        let hint = throw_hint(&controls);
+        assert_eq!(
+            hint.lines().last(),
+            Some("W / A / S / D: aim    Space: throw")
+        );
     }
 }

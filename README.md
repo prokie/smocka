@@ -42,7 +42,7 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
 
 - **Pong:** `W` / `S` / `↑` / `↓` / left stick move. While waiting for your match, bet on who wins
   the next one with `←` / `→`, `A` / `D`, gamepad LB / RB, or a click: a right call is worth a
-  point.
+  point. Parties of five or more skip it, unless it's the only minigame picked.
 - **Racing:** `W` / `↑` / right trigger accelerate, `S` / `↓` / left trigger brake and reverse,
   `A` / `D` / `←` / `→` / left stick steer. Two tracks; press `F3` to draw road edges, checkpoints
   and boost pads over the track.
@@ -53,8 +53,9 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
 - **Pong Royale:** up to four players, one per side — `W` / `S` / `↑` / `↓` / left stick on left
   or right sides, `A` / `D` / `←` / `→` / left stick on bottom or top.
 - **Sumo:** `W` / `A` / `S` / `D` / arrows / left stick move, `Space` / `Left Shift` / gamepad `A`
-  Sumo Charge to shove rivals off the shrinking *dohyō*. The host picks ring shrink speed, shrink
-  delay and rounds.
+  Sumo Charge to shove rivals off the shrinking *dohyō*. Out, you sit down beside the ring and throw
+  cushions at those still in it: the move controls aim and the charge throws. The host picks ring
+  shrink speed, shrink delay and rounds.
 - **Mimic:** microphone only (uses the system default input). Listen to the clip, then copy it when
   the screen says *Mimic it now!* Bars show loudness over time after half a second of quiet; during
   playback, each avatar takes the stage and sings along. The host scores pitch contour, rhythm,
@@ -85,8 +86,9 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
   `S` / `↑` / `↓` tilt camera, hold and release left click / right trigger to charge and putt,
   right click / left trigger to cancel a shot, `Space` / gamepad `A` for Course Overview.
   Simultaneous 3D miniature golf across up to 9 handcrafted adventure holes with ramps, spinning
-  windmills, water jumps, sliding gates, pinball bumpers, sand traps, and optional ball bumps.
-  Fewest total strokes wins.
+  windmills, water jumps, sliding gates, pinball bumpers, and sand traps. Balls knock each other
+  about once they're off the tee, unless the host turns *Ball bumps* off. Fewest total strokes
+  wins.
 - **Obstacle Course:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump,
   `E` / gamepad `X` dive. Race across a floating 3D sky-parkour gauntlet of sweeper bars, wall
   pistons, moving stepping stones, swinging pendulum hammers, conveyor/boost lanes, spinning
@@ -95,8 +97,7 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
 
 ### Session controls
 
-- `Tab` (or gamepad Back): hold during a minigame, tournament wait, or results screen to view
-  standings.
+- `Tab` (or gamepad Back): hold during a minigame or tournament wait to view standings.
 - `1`–`4` (or gamepad D-pad, or click the corner emote bar between minigames): pop a quick emote.
 - `Space`, `Enter`, or gamepad `A`: vote to skip waiting screens (moves on once everyone agrees).
 - `Esc`: open the in-session menu (Resume, Controls, Display, Sound, **Back to lobby** for the host

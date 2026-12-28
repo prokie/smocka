@@ -1,14 +1,17 @@
-//! The results screen: who won, how the minigame ended, and everyone's place.
+//! The results screen: who won, how the minigame ended and everyone's place in it, next to what that
+//! makes the standings.
 
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
+use super::standings::{standings_captions, standings_list};
 use super::tweens::{UiScaleTween, UiSlideTween};
 use super::widgets::{
     HINT_COLOR, ShownRows, countdown, label, ranked_player_row, screen, show_rows_with, skip_hint,
 };
 use crate::config::session::RESULTS_DURATION;
 use crate::minigames::outcome::{MinigameResult, Placement, ordinal};
+use crate::party::Party;
 use crate::players::local_peer_id;
 use crate::session::SessionPhase;
 
@@ -24,7 +27,15 @@ pub struct SummaryText;
 #[derive(Component)]
 pub struct PlacementList;
 
-pub(super) fn spawn_results_screen(mut commands: Commands) {
+/// How long after the placements the standings pop up, in seconds, so they're read in that order.
+const STANDINGS_DELAY: f32 = 0.6;
+
+/// Behind each of the two lists.
+const PANEL_COLOR: Color = Color::srgba(0.08, 0.08, 0.11, 0.72);
+
+/// In a [`Party`], it says which round was just played, and what comes next.
+pub(super) fn spawn_results_screen(party: Option<Single<&Party>>, mut commands: Commands) {
+    let (standings_title, next) = standings_captions(party.as_deref().copied());
     commands.spawn((
         screen(SessionPhase::Results),
         children![
@@ -35,17 +46,56 @@ pub(super) fn spawn_results_screen(mut commands: Commands) {
             ),
             (SummaryText, label("", 24.0, HINT_COLOR)),
             (
-                PlacementList,
                 Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(6),
+                    max_width: percent(96),
+                    flex_wrap: FlexWrap::Wrap,
+                    justify_content: JustifyContent::Center,
+                    column_gap: px(28),
+                    row_gap: px(16),
                     ..default()
                 },
+                children![
+                    (
+                        results_column(),
+                        children![
+                            label("This game", 20.0, HINT_COLOR),
+                            (
+                                PlacementList,
+                                Node {
+                                    flex_direction: FlexDirection::Column,
+                                    row_gap: px(6),
+                                    ..default()
+                                },
+                            ),
+                        ],
+                    ),
+                    (
+                        results_column(),
+                        UiScaleTween::pop_in(0.01, 0.28, STANDINGS_DELAY),
+                        children![label(standings_title, 20.0, HINT_COLOR), standings_list(),],
+                    ),
+                ],
             ),
-            countdown(RESULTS_DURATION, "Standings in"),
+            countdown(RESULTS_DURATION, next),
             skip_hint(),
         ],
     ));
+}
+
+/// One of the two lists on the results screen, under its title, on a panel that keeps it readable
+/// over the menus' backdrop.
+fn results_column() -> impl Bundle {
+    (
+        Node {
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            row_gap: px(10),
+            padding: UiRect::axes(px(18), px(14)),
+            border_radius: BorderRadius::all(px(10)),
+            ..default()
+        },
+        BackgroundColor(PANEL_COLOR),
+    )
 }
 
 type ResultRow = (usize, u32, String, u8, bool);

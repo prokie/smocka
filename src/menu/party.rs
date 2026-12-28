@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 
 use super::notices::NOTICE_BACKGROUND;
-use super::standings::StandingsList;
+use super::standings::standings_list;
 use super::tweens::{UiScaleTween, UiSlideTween};
 use super::widgets::{HINT_COLOR, ShownRows, countdown, label, screen, show_rows_with, skip_hint};
 use crate::config::party::{NEXT_ROUND_DURATION, WINNER_DURATION};
@@ -42,17 +42,6 @@ pub struct PartyAwardsSection;
 /// Horizontal row of [`PartyAward`] cards inside [`PartyAwardsSection`].
 #[derive(Component)]
 pub struct PartyAwardsList;
-
-fn standings_list() -> impl Bundle {
-    (
-        StandingsList,
-        Node {
-            flex_direction: FlexDirection::Column,
-            row_gap: px(6),
-            ..default()
-        },
-    )
-}
 
 /// Preview card on [`SessionPhase::NextRound`] showing the upcoming minigame's thumbnail,
 /// summary, and controls hint once picked.

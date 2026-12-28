@@ -3,7 +3,7 @@
 //!
 //! The host starts a party from the lobby with [`StartParty`]. Each round goes: simultaneous
 //! turns on the board ([`SessionPhase::Board`]), the round's minigame announcement
-//! ([`SessionPhase::NextRound`]), the minigame, its results, the standings, then back to the
+//! ([`SessionPhase::NextRound`]), the minigame, its results with the standings, then back to the
 //! board. After the last round, [`SessionPhase::PartyOver`] shows who won, and everyone goes back
 //! to the lobby. A minigame that can't go on (a player left) is played again with a new pick;
 //! with fewer than two players left, the party ends.
@@ -27,7 +27,9 @@ use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
-use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS, NEXT_ROUND_DURATION, ROUNDS, WINNER_DURATION};
+use crate::config::party::{
+    MAX_ROUNDS, MAX_TOURNAMENT_PLAYERS, MIN_ROUNDS, NEXT_ROUND_DURATION, ROUNDS, WINNER_DURATION,
+};
 use crate::config::session::MIN_PLAYERS;
 use crate::emotes::EmoteReceived;
 use crate::minigames::Minigame;
@@ -37,6 +39,7 @@ use crate::players::Player;
 use crate::session::{CurrentPhase, MoveOnAfter, SessionPhase, Then, can_start};
 use crate::shuffle_bag::ShuffleBag;
 use crate::standings::{Points, standings};
+use crate::tournament::needs_tournament;
 
 /// A party being played. One at most, spawned by the host when it starts and replicated; it goes
 /// when the session is back in the lobby.
@@ -70,6 +73,13 @@ impl Party {
     /// The round being played, or coming up next: 1 for the first.
     pub fn round(&self) -> u32 {
         self.played + 1
+    }
+
+    /// How many rounds' minigames have ended. The host only adds one to [`played`](Self::played)
+    /// as its results appear, so this counts it before then too, while it's still
+    /// [`next`](Self::next).
+    pub fn rounds_ended(&self) -> u32 {
+        self.played + u32::from(self.next.is_some())
     }
 
     /// Whether every round has been played.
@@ -117,6 +127,27 @@ pub struct PartyGames(pub Vec<Minigame>);
 /// Whether at least one game in `games` can be played with `players` players.
 pub fn has_playable_party_game(games: &[Minigame], players: usize) -> bool {
     games.iter().any(|game| players >= game.info().min_players)
+}
+
+/// Whether a party with `players` players leaves `game` out because it would be too long a
+/// tournament.
+pub fn too_long_a_tournament(game: Minigame, players: usize) -> bool {
+    players > MAX_TOURNAMENT_PLAYERS && needs_tournament(game, players)
+}
+
+/// The minigames in `games` that a round with `players` players picks from: any that can be
+/// started with that many, except [`too_long_a_tournament`]s, unless there's nothing else.
+pub fn games_for(games: &[Minigame], players: usize) -> Vec<Minigame> {
+    let playable = games
+        .iter()
+        .copied()
+        .filter(|game| players >= game.info().min_players);
+    let (long, mut picks): (Vec<Minigame>, Vec<Minigame>) =
+        playable.partition(|game| too_long_a_tournament(*game, players));
+    if picks.is_empty() {
+        picks = long;
+    }
+    picks
 }
 
 /// Command: include or exclude `.0` from the next party's minigame pool, keeping [`PartyRules::games`]
@@ -256,19 +287,15 @@ impl Command for StartParty {
     }
 }
 
-/// One of `games` for a round with `players` players: any that can be started with that many,
-/// but not `last` again unless it's the only one. `None` if none can.
+/// One of `games` for a round with `players` players: any of [`games_for`] that many, but not
+/// `last` again unless it's the only one. `None` if none can.
 pub fn pick_minigame(
     games: &[Minigame],
     players: usize,
     last: Option<Minigame>,
     rng: &mut impl Rng,
 ) -> Option<Minigame> {
-    let playable: Vec<Minigame> = games
-        .iter()
-        .copied()
-        .filter(|game| players >= game.info().min_players)
-        .collect();
+    let playable = games_for(games, players);
     let fresh: Vec<Minigame> = playable
         .iter()
         .copied()
@@ -384,8 +411,9 @@ fn start_round(
     let game = match bag.as_deref_mut() {
         Some(bag) => {
             bag.0.sync_pool(&rules.games);
+            let playable = games_for(&rules.games, count);
             bag.0
-                .draw_matching(|g| count >= g.info().min_players, &mut rng)
+                .draw_matching(|game| playable.contains(game), &mut rng)
         }
         None => pick_minigame(&rules.games, count, party.last, &mut rng),
     };

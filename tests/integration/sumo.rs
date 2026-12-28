@@ -11,10 +11,11 @@ use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::settings::{ChangeSetting, PublishedSettings};
 use smocka::minigames::sumo::ROUNDS_SETTING;
 use smocka::minigames::sumo::config::{INITIAL_RADIUS, MAX_SPEED, SPAWN_RADIUS};
+use smocka::minigames::sumo::cushions::{Cushion, CushionAim, CushionThrower};
 use smocka::minigames::sumo::round::{SumoPlatform, SumoRules};
 use smocka::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
-use smocka::party::PartyRules;
-use smocka::session::SessionPhase;
+use smocka::party::{PartyRules, PartyStats};
+use smocka::session::{SessionPhase, SessionRules};
 
 use crate::common::{TestApp, connected_pair, update_for, update_until, update_until_within};
 
@@ -136,6 +137,14 @@ fn wrestlers_wait_for_the_countdown() {
 #[test]
 fn charging_into_the_other_wrestler_shoves_them_out_of_the_ring_to_win() {
     let (mut host, mut client) = sumo_pair(fast_rules());
+    // This is a party, and the host has taken the joiner out twice already.
+    let ids = wrestlers(&mut host).into_iter().map(|(owner, ..)| owner);
+    let (host_id, joiner_id): (Vec<_>, Vec<_>) = ids.partition(|id| hosts(*id));
+    let mut stats = PartyStats::default();
+    for _ in 0..2 {
+        stats.record_takedown(host_id[0], joiner_id[0]);
+    }
+    host.0.insert_resource(stats);
     // Host spawns at (-SPAWN_RADIUS, 0) facing +X; holding D walks right into the joiner.
     hold(&mut host, KeyCode::KeyD);
     update_until_within(
@@ -145,6 +154,14 @@ fn charging_into_the_other_wrestler_shoves_them_out_of_the_ring_to_win() {
             apps.iter_mut()
                 .all(|app| app.phase() == Some(SessionPhase::Results))
         },
+    );
+
+    let players = host.player_list();
+    let stats = host.0.world().resource::<PartyStats>();
+    let award = &stats.pick_awards(&players)[0];
+    assert_eq!(
+        (award.title.as_str(), award.player),
+        ("Nemesis", host_id[0])
     );
 
     for app in [&mut host, &mut client] {
@@ -160,6 +177,40 @@ fn charging_into_the_other_wrestler_shoves_them_out_of_the_ring_to_win() {
         assert_eq!(result.placements[1].place, 2);
         assert!(joiners(result.placements[1].player));
     }
+}
+
+#[test]
+fn the_winner_cant_be_ringed_out_during_the_winning_moment() {
+    let (mut host, mut client) = sumo_pair(fast_rules());
+    host.0
+        .world_mut()
+        .resource_mut::<SessionRules>()
+        .winning_moment = Duration::from_millis(1500);
+    let put_out = |host: &mut TestApp, is_player: fn(PeerId) -> bool| {
+        let world = host.0.world_mut();
+        let mut q = world.query::<(&SumoWrestler, &mut SumoWrestlerState)>();
+        for (w, mut state) in q.iter_mut(world) {
+            if is_player(w.owner) {
+                *state = SumoWrestlerState::standing(Vec2::X * (INITIAL_RADIUS + 50.0), 0.0);
+            }
+        }
+    };
+    put_out(&mut host, joiners);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            wrestlers(app).len() == 1
+                && platform(app).is_some_and(|platform| platform.round_note.is_some())
+        })
+    });
+
+    put_out(&mut host, hosts);
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(150));
+    assert_eq!(host.phase(), Some(SessionPhase::Playing(Minigame::Sumo)));
+    assert_eq!(wrestlers(&mut host).len(), 1, "the winner is still in");
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter()
+            .all(|app| app.phase() == Some(SessionPhase::Results))
+    });
 }
 
 #[test]
@@ -300,6 +351,107 @@ fn a_joiner_launches_sumo_charge_past_top_speed_and_enters_cooldown_on_every_pee
             })
         },
     );
+}
+
+fn count<C: Component>(app: &mut TestApp) -> usize {
+    let world = app.0.world_mut();
+    world.query::<&C>().iter(world).count()
+}
+
+fn thrower(app: &mut TestApp) -> Option<(CushionThrower, CushionAim, bool)> {
+    let world = app.0.world_mut();
+    world
+        .query::<(&CushionThrower, &CushionAim, Has<Predicted>)>()
+        .iter(world)
+        .next()
+        .map(|(thrower, aim, predicted)| (thrower.clone(), *aim, predicted))
+}
+
+/// Put `is_player`'s wrestler at `position`, on the host.
+fn put(host: &mut TestApp, is_player: impl Fn(PeerId) -> bool, position: Vec2) {
+    let world = host.0.world_mut();
+    let mut wrestlers = world.query::<(&SumoWrestler, &mut SumoWrestlerState)>();
+    for (wrestler, mut state) in wrestlers.iter_mut(world) {
+        if is_player(wrestler.owner) {
+            *state = SumoWrestlerState::standing(position, 0.0);
+        }
+    }
+}
+
+#[test]
+fn whoever_is_ringed_out_throws_cushions_until_the_next_round() {
+    let (mut host, mut bo, addr) = connected_pair();
+    let slow = Duration::from_secs(15);
+    update_until_within(&mut [&mut host, &mut bo], slow, |apps| {
+        apps[0].players() == 2
+    });
+    let bo_id = host.player_list()[1].id;
+    let mut cy = TestApp::join(addr);
+    update_until_within(&mut [&mut host, &mut bo, &mut cy], slow, |apps| {
+        apps[0].players() == 3
+    });
+    let cy_id = host.player_list()[2].id;
+    *host.0.world_mut().resource_mut::<SumoRules>() = SumoRules {
+        rounds_override: Some(2),
+        ..fast_rules()
+    };
+    host.start_minigame(Minigame::Sumo);
+    update_until_within(&mut [&mut host, &mut bo, &mut cy], slow, |apps| {
+        apps.iter_mut().all(|app| wrestlers(app).len() == 3)
+    });
+
+    put(&mut host, |id| id == bo_id, Vec2::X * 2.0 * INITIAL_RADIUS);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut().all(|app| {
+            wrestlers(app).len() == 2
+                && thrower(app).is_some_and(|(thrower, ..)| thrower.owner == bo_id)
+        })
+    });
+    assert!(thrower(&mut bo).unwrap().2, "they predict their own mark");
+    assert!(!thrower(&mut cy).unwrap().2, "nobody else does");
+
+    // They aim with the keys they wrestled with.
+    let (_, before, _) = thrower(&mut host).unwrap();
+    hold(&mut bo, KeyCode::KeyA);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut()
+            .all(|app| thrower(app).unwrap().1.mark.x < before.mark.x - 10.0)
+    });
+    bo.0.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::KeyA);
+    let settled = Duration::from_millis(300);
+    update_for(&mut [&mut host, &mut bo, &mut cy], settled);
+
+    // The charge throws, and shoves whoever is there on every peer.
+    let target = Vec2::new(0.0, 60.0);
+    put(&mut host, |id| id == cy_id, target + Vec2::X * 5.0);
+    for app in [&mut host, &mut bo] {
+        let world = app.0.world_mut();
+        let mut aims = world.query::<&mut CushionAim>();
+        aims.single_mut(world).unwrap().mark = target;
+    }
+    hold(&mut bo, KeyCode::Space);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut().all(|app| count::<Cushion>(app) == 1)
+    });
+    let is_cy = |id| id == cy_id;
+    let stood = wrestler(&mut cy, is_cy).unwrap().position;
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut()
+            .all(|app| wrestler(app, is_cy).unwrap().position.x > stood.x + 5.0)
+    });
+
+    // The next round has everyone back in the ring, and nobody beside it.
+    put(&mut host, is_cy, Vec2::X * 2.0 * INITIAL_RADIUS);
+    update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
+        apps.iter_mut().all(|app| {
+            platform(app).is_some_and(|platform| platform.round == 2)
+                && wrestlers(app).len() == 3
+                && count::<CushionThrower>(app) == 0
+                && count::<Cushion>(app) == 0
+        })
+    });
 }
 
 #[test]

@@ -39,6 +39,7 @@ use smocka_shared::minigames::smoothing::PreviousTick;
 use smocka_shared::network::is_host;
 use smocka_shared::party::PartyStats;
 use smocka_shared::players::local_peer_id;
+use smocka_shared::session::{WinningMoment, undecided};
 use smocka_shootout::pickups::BuffKind;
 use smocka_shootout::shots::DrawnShot;
 
@@ -515,6 +516,7 @@ struct HostHitBookkeeping<'w, 's> {
     party_stats: Option<ResMut<'w, PartyStats>>,
     hit_links: RemoteHitLinks<'w, 's>,
     local_client: Query<'w, 's, &'static LocalId, (With<Client>, With<Connected>)>,
+    winning_moment: Option<Single<'w, 's, &'static WinningMoment>>,
 }
 
 type ShooterTarget<'w> = (
@@ -528,7 +530,7 @@ type ShooterTarget<'w> = (
 
 /// Step every paint ball with gravity and test its swept segment against arena colliders and
 /// players. Authoritative balls (host) use Avian's [`SpatialQuery`] against both arena and player
-/// colliders and deal damage; cosmetic balls (joiners) use [`SpatialQuery`] against arena
+/// colliders and deal damage until the round is won; cosmetic balls (joiners) use [`SpatialQuery`] against arena
 /// colliders and a capsule check against interpolated opponents.
 fn step_paint_balls(
     time: Res<Time>,
@@ -545,6 +547,7 @@ fn step_paint_balls(
     let arena_and_players = LayerMask::from([ShooterLayer::Arena, ShooterLayer::Player]);
     let arena_only = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
     let host_owner = local_peer_id(&host.local_client);
+    let undecided = undecided(host.winning_moment);
 
     for (ball_entity, mut ball, mut position) in &mut balls {
         if ball.ticks_left == 0 {
@@ -584,7 +587,7 @@ fn step_paint_balls(
                             position: hit.position,
                             color: ball.color,
                         });
-                        if shield.active(tick) {
+                        if shield.active(tick) || !undecided {
                             continue;
                         }
                         let knocked_out = apply_damage(
@@ -599,7 +602,7 @@ fn step_paint_balls(
                             respawn_delay_ticks,
                         );
                         if let Some(stats) = host.party_stats.as_deref_mut() {
-                            stats.record_shot_hit(ball.shooter, knocked_out);
+                            stats.record_shot_hit(ball.shooter, target_shooter.owner, knocked_out);
                         }
                         if Some(ball.shooter) == host_owner {
                             commands.trigger(LocalHitConfirmed {

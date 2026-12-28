@@ -24,6 +24,7 @@ use super::round::MeleeDirector;
 use super::{MeleeSystems, PHASE};
 use smocka_shared::network::is_host;
 use smocka_shared::party::PartyStats;
+use smocka_shared::session::undecided;
 
 /// Reliable ordered channel for Medieval Melee hit feedback and pickup events.
 pub struct MeleeChannel;
@@ -74,7 +75,10 @@ impl Plugin for CombatPlugin {
 
         app.add_systems(
             FixedUpdate,
-            (step_combat_states, resolve_melee_hits.run_if(is_host))
+            (
+                step_combat_states,
+                resolve_melee_hits.run_if(is_host).run_if(undecided),
+            )
                 .chain()
                 .in_set(MeleeSystems::Combat)
                 .run_if(in_state(PHASE)),
@@ -533,7 +537,7 @@ fn resolve_melee_hits(
                     d_combat.blocking = false;
                     director.record_elimination(defender.fighter.clone(), tick.0);
                     if let Some(stats) = party_stats.as_mut() {
-                        stats.record_shot_hit(attacker.owner, true);
+                        stats.record_shot_hit(attacker.owner, defender.owner, true);
                     }
                     info!(
                         "{} ({:?}) knocked out {} ({:?}) with {}",
@@ -546,7 +550,7 @@ fn resolve_melee_hits(
                 } else if outcome.hp_damage > 0
                     && let Some(stats) = party_stats.as_mut()
                 {
-                    stats.record_shot_hit(attacker.owner, false);
+                    stats.record_shot_hit(attacker.owner, defender.owner, false);
                 }
             }
 

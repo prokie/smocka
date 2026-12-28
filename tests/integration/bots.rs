@@ -191,8 +191,8 @@ fn bots_play_every_minigame_to_the_end() {
             scope.spawn(move || {
                 let mut host = self_playing(game);
                 host.0.insert_resource(SessionRules {
+                    winning_moment: Duration::ZERO,
                     results: Duration::ZERO,
-                    standings: Duration::ZERO,
                 });
                 host.0.add_observer(move |ended: On<MinigameEnded>| {
                     println!("{game:?}: {:?}", ended.event());

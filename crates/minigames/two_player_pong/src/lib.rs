@@ -33,6 +33,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::TwoPlayerPong);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Pong",
     summary: "Classic 1v1 paddle duel — first to reach the goal limit wins.",
+    goal: "SCORE GOALS!",
     controls_hint: "W / S or Up / Down move paddle",
     min_players: 2,
     max_players: 2,

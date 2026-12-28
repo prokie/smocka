@@ -16,7 +16,7 @@ use crate::dodge_input::DodgeInput;
 use crate::dodger::{Dodger, DodgerKnockedOut, Hearts};
 use crate::round::{EndTick, clock};
 use smocka_shared::camera::GameplayCamera;
-use smocka_shared::controls::{ControlAction, Controls, Verb};
+use smocka_shared::controls::{Controls, Verb};
 use smocka_shared::minigames::Minigame;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::players::{local_peer_id, player_color};
@@ -360,30 +360,14 @@ fn show_own_cannon(
 
 /// How to aim and fire a cannon, with the first control bound to each.
 fn cannon_hint(controls: &Controls) -> String {
-    let bound = |verbs: &[Verb]| {
-        let names: Vec<String> = verbs
-            .iter()
-            .filter_map(|&verb| {
-                let action = ControlAction::new(Minigame::Dodge, verb);
-                controls.get(action).first()
-            })
-            .map(|control| control.name())
-            .collect();
-        names.join(" / ")
-    };
-    let hints = [
-        (
-            bound(&[Verb::Up, Verb::Left, Verb::Down, Verb::Right]),
-            "aim",
-        ),
-        (bound(&[Verb::Jump]), "fire"),
-    ];
-    let hints: Vec<String> = hints
-        .into_iter()
-        .filter(|(names, _)| !names.is_empty())
-        .map(|(names, what)| format!("{names}: {what}"))
-        .collect();
-    format!("You're out, but you have a cannon!\n{}", hints.join("    "))
+    controls.hint(
+        Minigame::Dodge,
+        "You're out, but you have a cannon!",
+        &[
+            (&[Verb::Up, Verb::Left, Verb::Down, Verb::Right], "aim"),
+            (&[Verb::Jump], "fire"),
+        ],
+    )
 }
 
 /// Put `line` where this player's hearts were.

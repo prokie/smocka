@@ -235,10 +235,6 @@ impl Plugin for MenuPlugin {
             results::spawn_results_screen,
         );
         app.add_systems(
-            OnEnter(SessionPhase::Standings),
-            standings::spawn_standings_screen,
-        );
-        app.add_systems(
             OnEnter(SessionPhase::NextMatch),
             next_match::spawn_next_match_screen,
         );
@@ -287,8 +283,8 @@ impl Plugin for MenuPlugin {
                 (cancel_connecting_on_escape, update_connecting_elapsed)
                     .run_if(in_state(AppState::Connecting)),
                 results::update_results_screen.run_if(in_state(SessionPhase::Results)),
-                standings::update_standings_screen.run_if(
-                    in_state(SessionPhase::Standings)
+                standings::update_standings_list.run_if(
+                    in_state(SessionPhase::Results)
                         .or_else(in_state(SessionPhase::NextRound))
                         .or_else(in_state(SessionPhase::PartyOver)),
                 ),

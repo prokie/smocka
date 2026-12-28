@@ -1,9 +1,11 @@
 //! Picking a party's minigames by how many players each one takes.
 
 use bevy::prelude::*;
+use smocka::config::party::MAX_TOURNAMENT_PLAYERS;
 use smocka::minigames::{Minigame, register_all};
 use smocka::party::{
-    PartyRules, SetAllPartyGames, TogglePartyGame, has_playable_party_game, pick_minigame,
+    PartyRules, SetAllPartyGames, TogglePartyGame, games_for, has_playable_party_game,
+    pick_minigame,
 };
 
 #[test]
@@ -88,6 +90,28 @@ fn picks_every_minigame_sometimes() {
             "{game:?} never picked"
         );
     }
+}
+
+#[test]
+fn leaves_pong_out_of_parties_too_big_for_its_tournament() {
+    register_all();
+    let picks_pong =
+        |players| games_for(&Minigame::ALL, players).contains(&Minigame::TwoPlayerPong);
+    assert!(picks_pong(2));
+    assert!(picks_pong(MAX_TOURNAMENT_PLAYERS));
+    assert!(!picks_pong(MAX_TOURNAMENT_PLAYERS + 1));
+    assert!(!picks_pong(8));
+
+    // Everything else stays in, however many play.
+    assert_eq!(games_for(&Minigame::ALL, 8).len(), Minigame::ALL.len() - 1);
+}
+
+#[test]
+fn plays_pong_in_a_big_party_if_the_host_picked_nothing_else() {
+    register_all();
+    let only = [Minigame::TwoPlayerPong];
+    assert_eq!(games_for(&only, 8), only);
+    assert!(has_playable_party_game(&only, 8));
 }
 
 #[test]
