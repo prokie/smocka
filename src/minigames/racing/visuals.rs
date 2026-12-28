@@ -32,6 +32,7 @@ use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scen
 use crate::minigames::lighting::brighter;
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
+use crate::minigames::wind_sway::{WindSway, WindSwayTarget};
 use crate::players::{local_peer_id, player_color};
 
 /// Metres per 2D world unit (20 2D units = 1.0 m).
@@ -603,6 +604,7 @@ fn spawn_scenery(
             if let Some(scene) = &tree_glb {
                 commands.spawn((
                     bevy::world_serialization::WorldAssetRoot(scene.clone()),
+                    WindSwayTarget(WindSway::tree()),
                     Transform::from_translation(base).with_scale(Vec3::splat(scale)),
                     Visibility::default(),
                     DespawnOnExit(PHASE),

@@ -16,6 +16,7 @@ use crate::minigames::melee::pickups::WeaponRack;
 use crate::minigames::melee::zone::FireRing;
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::teams::Team;
+use crate::minigames::wind_sway::{WindSway, WindSwayTarget};
 
 const BRAZIER_GLB: &str = "minigames/melee/brazier.glb";
 const WEAPON_RACK_GLB: &str = "minigames/melee/weapon_rack.glb";
@@ -182,6 +183,7 @@ fn spawn_arena_visuals(
                 DespawnOnExit(PHASE),
                 WorldAssetRoot(scene.clone()),
                 TeamColorTint::new(team.color()),
+                WindSwayTarget(WindSway::banner()),
                 at,
             ));
         }

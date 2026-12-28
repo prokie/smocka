@@ -30,6 +30,7 @@ use crate::minigames::skiing::config::{
 use crate::minigames::skiing::slope::{Course, Gate, Obstacle, ObstacleKind, Ramp};
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::{Surroundings, SurroundingsSystems};
+use crate::minigames::wind_sway::{WindSway, WindSwayMaterial};
 
 /// How long each piece of the mountain is.
 const PIECE: f32 = 60.0;
@@ -182,6 +183,7 @@ fn build_mountain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
+    mut wind_materials: ResMut<Assets<WindSwayMaterial>>,
     mut effects: ResMut<EffectMaterials>,
     mut images: ResMut<Assets<Image>>,
 ) {
@@ -219,6 +221,14 @@ fn build_mountain(
         reflectance: 0.2,
         ..default()
     });
+    let swaying = wind_materials.add(WindSwayMaterial {
+        base: StandardMaterial {
+            perceptual_roughness: 0.85,
+            reflectance: 0.2,
+            ..default()
+        },
+        extension: WindSway::pine(),
+    });
 
     let on_piste: Vec<f32> = {
         let columns = (PISTE_HALF_WIDTH / COLUMN).round() as i32;
@@ -228,8 +238,8 @@ fn build_mountain(
     };
     let right: Vec<f32> = BESIDE.to_vec();
     let left: Vec<f32> = BESIDE.iter().rev().map(|offset| -offset).collect();
-    let (things, glowing) = things_on(course, &props, &mut rng);
-    for (index, things) in things.into_iter().enumerate() {
+    let (things, swaying_things, glowing) = things_on(course, &props, &mut rng);
+    for (index, (things, sway_piece)) in things.into_iter().zip(swaying_things).enumerate() {
         let from = index as f32 * PIECE - ABOVE;
         let rows = from..from + PIECE;
         for (offsets, material) in [(&on_piste, &groomed), (&left, &deep), (&right, &deep)] {
@@ -245,6 +255,14 @@ fn build_mountain(
                 Mountain,
                 Mesh3d(meshes.add(things.build())),
                 MeshMaterial3d(painted.clone()),
+                DespawnOnExit(PHASE),
+            ));
+        }
+        if !sway_piece.positions.is_empty() {
+            commands.spawn((
+                Mountain,
+                Mesh3d(meshes.add(sway_piece.build())),
+                MeshMaterial3d(swaying.clone()),
                 DespawnOnExit(PHASE),
             ));
         }
@@ -455,22 +473,32 @@ fn deep_texture(rng: &mut StdRng) -> Image {
     texture(move |x, y| 0.84 + 0.08 * soft(x, y) + 0.06 * rough(x, y) + 0.02 * fine(x, y))
 }
 
-/// What's on each piece of the mountain, from the top down, and everything on it that glows. There's
-/// so little of that, that it's all in one.
-fn things_on(course: &Course, props: &Props, rng: &mut StdRng) -> (Vec<Model>, Model) {
+/// What's on each piece of the mountain, split into static props, wind-swaying pines/gates, and
+/// everything on it that glows.
+fn things_on(course: &Course, props: &Props, rng: &mut StdRng) -> (Vec<Model>, Vec<Model>, Model) {
     let mut glowing = Model::default();
     let pieces = ((ABOVE + course.length() + BELOW) / PIECE).ceil() as usize;
     let mut things = vec![Model::default(); pieces];
+    let mut swaying = vec![Model::default(); pieces];
     let mut add = |down: f32, thing: Model| {
         let piece = ((down + ABOVE) / PIECE).max(0.0) as usize;
         things[piece.min(pieces - 1)].append(thing);
     };
+    let mut add_swaying = |down: f32, thing: Model| {
+        let piece = ((down + ABOVE) / PIECE).max(0.0) as usize;
+        swaying[piece.min(pieces - 1)].append(thing);
+    };
     for obstacle in course.obstacles() {
-        add(obstacle.down, obstacle_model(course, props, *obstacle, rng));
+        let model = obstacle_model(course, props, *obstacle, rng);
+        if obstacle.kind == ObstacleKind::Tree {
+            add_swaying(obstacle.down, model);
+        } else {
+            add(obstacle.down, model);
+        }
     }
     for (index, gate) in course.gates().iter().enumerate() {
         let color = if index % 2 == 0 { RED } else { BLUE };
-        add(gate.down, gate_model(course, props, *gate, color));
+        add_swaying(gate.down, gate_model(course, props, *gate, color));
     }
     for ramp in course.ramps() {
         add(ramp.down, ramp_model(course, *ramp, &mut glowing));
@@ -497,7 +525,7 @@ fn things_on(course: &Course, props: &Props, rng: &mut StdRng) -> (Vec<Model>, M
                     height * 0.17,
                     FAR_PINE,
                 );
-                add(down, tree);
+                add_swaying(down, tree);
             }
         }
         down += 4.5;
@@ -531,7 +559,7 @@ fn things_on(course: &Course, props: &Props, rng: &mut StdRng) -> (Vec<Model>, M
         let place = Vec3::new(x, course.snow(x, down), -down);
         add(down, snowman(place, -side * 0.8));
     }
-    (things, glowing)
+    (things, swaying, glowing)
 }
 
 fn obstacle_model(course: &Course, props: &Props, obstacle: Obstacle, rng: &mut StdRng) -> Model {
@@ -1091,12 +1119,28 @@ mod tests {
         });
         // Built in code, and with the Blender models.
         for props in [Props::default(), load_real_props()] {
-            let (pieces, _) = things_on(&course, &props, &mut StdRng::seed_from_u64(1));
-            for (index, piece) in pieces.iter().enumerate() {
-                assert!(!piece.positions.is_empty(), "nothing on piece {index}");
+            let (static_pieces, swaying_pieces, _) =
+                things_on(&course, &props, &mut StdRng::seed_from_u64(1));
+            for (index, (static_piece, swaying_piece)) in
+                static_pieces.iter().zip(&swaying_pieces).enumerate()
+            {
+                assert!(
+                    !static_piece.positions.is_empty() || !swaying_piece.positions.is_empty(),
+                    "nothing on piece {index}"
+                );
                 let down = |corner: &Vec3| -corner.z;
-                let first = piece.positions.iter().map(down).fold(f32::MAX, f32::min);
-                let last = piece.positions.iter().map(down).fold(f32::MIN, f32::max);
+                let first = static_piece
+                    .positions
+                    .iter()
+                    .chain(&swaying_piece.positions)
+                    .map(down)
+                    .fold(f32::MAX, f32::min);
+                let last = static_piece
+                    .positions
+                    .iter()
+                    .chain(&swaying_piece.positions)
+                    .map(down)
+                    .fold(f32::MIN, f32::max);
                 assert!(
                     last - first < PIECE + 20.0,
                     "piece {index}: {first} to {last}"

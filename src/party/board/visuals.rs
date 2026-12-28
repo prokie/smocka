@@ -31,6 +31,7 @@ use crate::minigames::model::Model;
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::Surroundings;
 use crate::minigames::water::{StylizedWater, StylizedWaterMaterial};
+use crate::minigames::wind_sway::{WindSway, WindSwayTarget};
 use crate::party::Party;
 use crate::players::{local_peer_id, player_color};
 use crate::session::SessionPhase;
@@ -895,6 +896,7 @@ fn spawn_board_scene(
             let yaw = i as f32 * 1.37;
             commands.spawn((
                 WorldAssetRoot(scene.clone()),
+                WindSwayTarget(WindSway::tree()),
                 Transform::from_translation(pos)
                     .with_rotation(Quat::from_rotation_y(yaw))
                     .with_scale(Vec3::splat(scale)),

@@ -37,6 +37,7 @@ mod tabletop;
 pub mod teams;
 pub mod two_player_pong;
 pub mod water;
+pub mod wind_sway;
 pub mod world_bar;
 
 use bevy::prelude::*;
@@ -230,6 +231,7 @@ impl Plugin for MinigameVisualsPlugin {
             surroundings::SurroundingsPlugin,
             surface_grain::SurfaceGrainPlugin,
             water::WaterPlugin,
+            wind_sway::WindSwayPlugin,
             world_bar::WorldBarPlugin,
             gltf_models::GltfModelsPlugin,
             tabletop::TabletopPlugin,
