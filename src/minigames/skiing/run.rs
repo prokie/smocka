@@ -15,8 +15,8 @@ use super::slope::{Course, Slope};
 use super::{AVALANCHE_SETTING, LENGTH_SETTING, OBSTACLES_SETTING, PHASE, SkiingSystems};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick, countdown_ticks};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
-use crate::minigames::racing::race::lap_time_label;
 use crate::minigames::settings::MinigameSettings;
+use crate::minigames::util::lap_time_label;
 use crate::network::is_host;
 
 /// How a skier's run is going. On each skier, decided by the host and replicated.

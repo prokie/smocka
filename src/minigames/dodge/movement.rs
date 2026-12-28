@@ -13,7 +13,7 @@ use super::dodge_input::DodgeInput;
 use super::dodger::{Dodger, DodgerState, Hearts};
 use super::{DodgeSystems, PHASE};
 use crate::minigames::countdown::has_started;
-use crate::minigames::shootout::gunner::normalize_angle;
+use crate::minigames::util::normalize_angle;
 
 /// Separation passes per tick: resolves chains of dodgers pushed against each other or the rim.
 const SEPARATION_PASSES: usize = 3;

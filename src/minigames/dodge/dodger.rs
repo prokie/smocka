@@ -13,7 +13,7 @@ use super::round::DodgeDirector;
 use super::{HEARTS_SETTING, PHASE};
 use crate::minigames::outcome::Participants;
 use crate::minigames::settings::MinigameSettings;
-use crate::minigames::shootout::gunner::lerp_angle;
+use crate::minigames::util::lerp_angle;
 use crate::network::is_host;
 use crate::players::{Player, local_peer_id};
 use crate::session::SessionPhase;

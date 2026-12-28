@@ -16,6 +16,7 @@ use super::{LAPS_SETTING, PHASE, RacingSystems, TRACK_SETTING};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
 use crate::minigames::settings::MinigameSettings;
+use crate::minigames::util::lap_time_label;
 use crate::network::is_host;
 
 /// Where the race is. One replicated entity per race, spawned by the host.
@@ -313,18 +314,6 @@ pub fn race_summary(fastest_lap: Option<&FastestLap>) -> String {
     }
 }
 
-/// A lap time to the hundredth of a second: "7.42 s", or "1:02.35" from a minute up.
-pub fn lap_time_label(time: Duration) -> String {
-    let hundredths = (time.as_millis() + 5) / 10;
-    let (minutes, seconds, hundredths) =
-        (hundredths / 6000, hundredths / 100 % 60, hundredths % 100);
-    if minutes == 0 {
-        format!("{seconds}.{hundredths:02} s")
-    } else {
-        format!("{minutes}:{seconds:02}.{hundredths:02}")
-    }
-}
-
 /// The final order: the finishers in the order they finished, then the cars that didn't finish
 /// (marked "DNF"), in [`running_order`].
 pub fn race_placements(
@@ -356,8 +345,8 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        Car, FastestLap, RaceDirector, RaceRules, RaceStatus, lap_time_label, race_placements,
-        race_summary, status_label,
+        Car, FastestLap, RaceDirector, RaceRules, RaceStatus, race_placements, race_summary,
+        status_label,
     };
     use crate::minigames::countdown::countdown_ticks;
     use crate::minigames::racing::progress::RaceProgress;
@@ -440,20 +429,6 @@ mod tests {
         };
         assert_eq!(race_summary(Some(&lap)), "Fastest lap: Ada, 7.42 s");
         assert_eq!(race_summary(None), "");
-    }
-
-    #[test]
-    fn lap_times() {
-        let shown: Vec<String> = [0, 7_423, 7_425, 59_994, 59_996, 62_350]
-            .into_iter()
-            .map(|ms| lap_time_label(Duration::from_millis(ms)))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                "0.00 s", "7.42 s", "7.43 s", "59.99 s", "1:00.00", "1:02.35"
-            ]
-        );
     }
 
     /// The race's status turns to [`RaceStatus::Racing`] on the race's

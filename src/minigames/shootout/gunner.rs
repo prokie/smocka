@@ -2,8 +2,6 @@
 //! spawn point. A joiner predicts their own gunner and interpolates everyone else's. The host
 //! does neither: it holds every gunner as it really is.
 
-use std::f32::consts::{PI, TAU};
-
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -15,6 +13,7 @@ use super::team::{PlayerShootoutTeam, ShootoutMode, Team, TeamPick, assign_teams
 use super::{HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING, PHASE};
 use crate::minigames::outcome::Participants;
 use crate::minigames::settings::MinigameSettings;
+use crate::minigames::util::lerp_angle;
 use crate::network::is_host;
 use crate::party::Party;
 use crate::players::{Player, local_peer_id};
@@ -74,17 +73,6 @@ impl Ease for GunnerState {
             aim: lerp_angle(start.aim, end.aim, t),
         })
     }
-}
-
-/// Wrap `angle` into `-π..π`.
-pub fn normalize_angle(angle: f32) -> f32 {
-    (angle + PI).rem_euclid(TAU) - PI
-}
-
-/// From `start` to `end` the short way round, `t` of the way (0 to 1). In `-π..π`.
-pub fn lerp_angle(start: f32, end: f32, t: f32) -> f32 {
-    let turn = normalize_angle(end - start);
-    normalize_angle(start + turn * t)
 }
 
 /// How many hits this gunner can still take before being knocked out. Authoritative on the host,
@@ -261,36 +249,20 @@ fn spawn_gunners(
 
 #[cfg(test)]
 mod tests {
-    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    use std::f32::consts::FRAC_PI_2;
 
     use bevy::math::Vec2;
 
-    use super::{GunnerState, lerp_angle, normalize_angle};
+    use super::GunnerState;
 
     fn close(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-5
     }
 
     #[test]
-    fn angles_wrap_into_range() {
-        assert!(close(normalize_angle(0.0), 0.0));
-        assert!(close(normalize_angle(TAU + FRAC_PI_2), FRAC_PI_2));
-        assert!(close(normalize_angle(-TAU - FRAC_PI_2), -FRAC_PI_2));
-        assert!(close(normalize_angle(PI), -PI));
-    }
-
-    #[test]
     fn a_new_gunner_aims_at_the_middle() {
         assert!(close(GunnerState::at(Vec2::new(-100.0, 0.0)).aim, 0.0));
         assert!(close(GunnerState::at(Vec2::new(0.0, -50.0)).aim, FRAC_PI_2));
-    }
-
-    #[test]
-    fn aim_turns_the_short_way_round() {
-        // From just below "left" to just above it: through left, not through right.
-        let halfway = lerp_angle(PI - 0.1, -PI + 0.1, 0.5);
-        assert!(close(halfway.abs(), PI), "{halfway}");
-        assert!(close(lerp_angle(0.0, FRAC_PI_2, 0.5), FRAC_PI_2 / 2.0));
     }
 
     #[test]

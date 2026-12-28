@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::RacingSystems;
 use super::car::{Car, CarState};
-use super::race::{RaceDirector, lap_time_label};
+use super::race::RaceDirector;
 use super::track::Track;
 use crate::minigames::outcome::ordinal;
+use crate::minigames::util::lap_time_label;
 use crate::network::is_host;
 
 /// How far round the track a car has got. Replicated, not predicted: it only changes on the host.

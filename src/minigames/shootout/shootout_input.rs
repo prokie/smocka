@@ -12,11 +12,12 @@ use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
-use super::gunner::{Gunner, GunnerState, normalize_angle};
+use super::gunner::{Gunner, GunnerState};
 use crate::camera::GameplayCamera;
 use crate::controls::{AnalogAxis, actions, analog_vec2, fired, strength};
 use crate::minigames::impact::ShakyCamera;
 use crate::minigames::mark_controlled;
+use crate::minigames::util::normalize_angle;
 
 /// How far the right stick must be pushed to aim (0 to 1). Smaller than
 /// [`ACTUATION`](crate::controls::ACTUATION) so aiming feels responsive, while ignoring drift at

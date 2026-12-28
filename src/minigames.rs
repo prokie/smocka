@@ -38,6 +38,7 @@ pub(crate) mod surroundings;
 mod tabletop;
 pub mod teams;
 pub mod two_player_pong;
+pub mod util;
 pub mod water;
 pub mod wind_sway;
 pub mod world_bar;

@@ -28,7 +28,7 @@ use super::config::{
     FIRE_COOLDOWN_TICKS, MUZZLE_OFFSET, PAINT_BALL_BOUNCES, PAINT_BALL_SPEED,
     RAPID_FIRE_COOLDOWN_TICKS, SPREAD_ANGLE,
 };
-use super::gunner::{Gunner, GunnerState, Health, NextShot, normalize_angle};
+use super::gunner::{Gunner, GunnerState, Health, NextShot};
 use super::pickups::{BuffKind, GunnerBuff};
 use super::round::{ShootoutDirector, apply_damage};
 use super::shootout_input::ShootoutInput;
@@ -36,6 +36,7 @@ use super::team::Team;
 use super::{PHASE, ShootoutSystems, paint_ball_bounces};
 use crate::minigames::settings::{MinigameSettings, PublishedSettings};
 use crate::minigames::smoothing::PreviousTick;
+use crate::minigames::util::normalize_angle;
 use crate::network::is_host;
 use crate::party::PartyStats;
 

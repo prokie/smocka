@@ -21,7 +21,7 @@ use crate::minigames::obstacle_course::runner::{Runner, RunnerState};
 use crate::minigames::obstacle_course::sounds::RunnerCue;
 use crate::minigames::obstacle_course::spectate::Watched;
 use crate::minigames::outcome::ordinal;
-use crate::minigames::racing::race::lap_time_label;
+use crate::minigames::util::lap_time_label;
 use crate::players::{local_peer_id, player_color};
 use crate::ui::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_SHADOW, hud_panel_node};
 

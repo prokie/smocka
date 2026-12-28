@@ -18,7 +18,7 @@ use smocka::minigames::shootout::config::{
     ARENA_HALF_HEIGHT, GUNNER_RADIUS, HITS_TO_KNOCK_OUT, PAINT_BALL_RADIUS, PICKUP_SPOTS,
     ROLL_COOLDOWN_SECONDS, ROLL_SECONDS, ROLL_SPEED, SPAWNS,
 };
-use smocka::minigames::shootout::gunner::{Gunner, GunnerState, Health, normalize_angle};
+use smocka::minigames::shootout::gunner::{Gunner, GunnerState, Health};
 use smocka::minigames::shootout::pickups::{BuffKind, GunnerBuff, Pickup, PickupKind};
 use smocka::minigames::shootout::roll::GunnerRolled;
 use smocka::minigames::shootout::round::ShootoutRules;
@@ -30,6 +30,7 @@ use smocka::minigames::shootout::zone::SafeZone;
 use smocka::minigames::shootout::{
     ARENA_SETTING, BOUNCE_SETTING, HITS_TO_KNOCK_OUT_SETTING, MODE_SETTING,
 };
+use smocka::minigames::util::normalize_angle;
 use smocka::network::LagPreset;
 use smocka::party::PartyRules;
 use smocka::players::Player;

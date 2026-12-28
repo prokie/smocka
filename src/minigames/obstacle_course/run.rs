@@ -16,8 +16,8 @@ use super::runner::{Runner, RunnerState};
 use super::{BUMPS_SETTING, HAZARDS_SETTING, LENGTH_SETTING, ObstacleSystems, PHASE};
 use crate::minigames::countdown::{START_COUNTDOWN, StartTick, countdown_ticks};
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
-use crate::minigames::racing::race::lap_time_label;
 use crate::minigames::settings::MinigameSettings;
+use crate::minigames::util::lap_time_label;
 use crate::network::is_host;
 
 /// How a runner's run is going, replicated on each [`Runner`] entity.
