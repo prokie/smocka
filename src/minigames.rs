@@ -25,6 +25,7 @@ pub mod pong_paddle;
 pub mod pong_royale;
 pub mod racing;
 pub mod settings;
+pub mod shader_preload;
 pub mod shooter3d;
 pub mod shootout;
 pub mod skiing;
@@ -238,6 +239,7 @@ impl Plugin for MinigameVisualsPlugin {
             bursts::BurstsPlugin,
             paddle_model::PaddleModelPlugin,
             countdown::CountdownVisualsPlugin,
+            shader_preload::ShaderPreloadPlugin,
         ));
         app.add_plugins((
             two_player_pong::PongVisualsPlugin,

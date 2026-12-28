@@ -6,6 +6,7 @@ mod avalanche;
 mod camera;
 mod effects;
 mod hud;
+mod preload;
 mod props;
 mod scenery;
 mod skier_model;
@@ -22,8 +23,10 @@ use super::skier::{Skier, SkierState};
 use super::slope::Course;
 use super::sounds::SkiingSoundsPlugin;
 use super::{PHASE, SkiInput};
+use crate::minigames::Minigame;
 use crate::minigames::countdown::StartTick;
 use crate::minigames::impact::{ShakeCameras, unfrozen};
+use crate::minigames::shader_preload::PreloadShaders;
 use crate::minigames::smoothing::{PreviousTick, remember_previous_tick, smoothed};
 
 /// The skier this machine's player skis with: the one that takes its input.
@@ -96,6 +99,7 @@ impl Plugin for SkiingVisualsPlugin {
             hud::HudPlugin,
             SkiingSoundsPlugin,
         ));
+        app.preload_shaders(Minigame::Skiing, preload::one_of_each);
         app.add_systems(
             FixedFirst,
             remember_previous_tick::<SkierState>.run_if(in_state(PHASE)),

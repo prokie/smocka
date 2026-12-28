@@ -57,27 +57,40 @@ impl Plugin for AvalanchePlugin {
     }
 }
 
-fn build_avalanche(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-) {
-    let ball = meshes.add(Sphere::new(1.0).mesh().uv(18, 12));
-    let snow = materials.add(StandardMaterial {
+/// The balls and clouds of snow it's made of.
+pub(super) fn ball() -> Mesh {
+    Sphere::new(1.0).mesh().uv(18, 12)
+}
+
+pub(super) fn ball_material() -> StandardMaterial {
+    StandardMaterial {
         base_color: SNOW,
         perceptual_roughness: 1.0,
         reflectance: 0.0,
         emissive: SNOW.to_linear() * 0.12,
         ..default()
-    });
-    let cloud = materials.add(StandardMaterial {
+    }
+}
+
+pub(super) fn cloud_material() -> StandardMaterial {
+    StandardMaterial {
         base_color: CLOUD,
         alpha_mode: AlphaMode::Blend,
         perceptual_roughness: 1.0,
         reflectance: 0.0,
         emissive: SNOW.to_linear() * 0.2,
         ..default()
-    });
+    }
+}
+
+fn build_avalanche(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let ball = meshes.add(ball());
+    let snow = materials.add(ball_material());
+    let cloud = materials.add(cloud_material());
     let mut rng = rand::rng();
     for index in 0..BALLS + CLOUDS {
         let is_cloud = index >= BALLS;

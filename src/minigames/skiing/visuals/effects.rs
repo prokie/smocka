@@ -73,11 +73,26 @@ struct Spray {
 }
 
 #[derive(Resource)]
-struct SnowAssets {
-    puff: Handle<Mesh>,
-    flake: Handle<Mesh>,
-    puff_material: Handle<StandardMaterial>,
-    flake_material: Handle<StandardMaterial>,
+pub(super) struct SnowAssets {
+    pub(super) puff: Handle<Mesh>,
+    pub(super) flake: Handle<Mesh>,
+    pub(super) puff_material: Handle<StandardMaterial>,
+    pub(super) flake_material: Handle<StandardMaterial>,
+}
+
+impl SnowAssets {
+    pub(super) fn new(
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+        effects: &mut EffectMaterials,
+    ) -> Self {
+        Self {
+            puff: meshes.add(Sphere::new(1.0).mesh().uv(8, 5)),
+            flake: meshes.add(Sphere::new(1.0).mesh().uv(5, 4)),
+            puff_material: effects.lit(materials, SNOW, PUFF_SHINE),
+            flake_material: effects.glowing(materials, brighter(SNOW, FLAKE_BRIGHTNESS)),
+        }
+    }
 }
 
 /// Draws snow in the air.
@@ -115,12 +130,7 @@ fn start_snowfall(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut effects: ResMut<EffectMaterials>,
 ) {
-    let assets = SnowAssets {
-        puff: meshes.add(Sphere::new(1.0).mesh().uv(8, 5)),
-        flake: meshes.add(Sphere::new(1.0).mesh().uv(5, 4)),
-        puff_material: effects.lit(&mut materials, SNOW, PUFF_SHINE),
-        flake_material: effects.glowing(&mut materials, brighter(SNOW, FLAKE_BRIGHTNESS)),
-    };
+    let assets = SnowAssets::new(&mut meshes, &mut materials, &mut effects);
     let mut rng = rand::rng();
     for _ in 0..FLAKES {
         let place = Vec3::from_array([(); 3].map(|()| rng.random_range(-1.0..1.0))) * FLAKES_BOX;

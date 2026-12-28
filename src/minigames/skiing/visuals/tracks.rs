@@ -58,6 +58,15 @@ impl Plugin for TracksPlugin {
     }
 }
 
+pub(super) fn track_material() -> StandardMaterial {
+    StandardMaterial {
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 1.0,
+        reflectance: 0.0,
+        ..default()
+    }
+}
+
 fn start_tracks(
     skiers: Query<Entity, (With<Skier>, Without<HasTrack>)>,
     mut commands: Commands,
@@ -73,12 +82,7 @@ fn start_tracks(
                 in_air: false,
             },
             Mesh3d(meshes.add(track_mesh(&[]))),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                alpha_mode: AlphaMode::Blend,
-                perceptual_roughness: 1.0,
-                reflectance: 0.0,
-                ..default()
-            })),
+            MeshMaterial3d(materials.add(track_material())),
             NotShadowCaster,
             // It keeps changing shape.
             NoFrustumCulling,

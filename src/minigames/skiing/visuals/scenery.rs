@@ -29,7 +29,7 @@ use crate::minigames::skiing::config::{
 };
 use crate::minigames::skiing::slope::{Course, Gate, Obstacle, ObstacleKind, Ramp};
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
-use crate::minigames::surroundings::{Surroundings, SurroundingsSystems};
+use crate::minigames::surroundings::Surroundings;
 use crate::minigames::wind_sway::{WindSway, WindSwayMaterial};
 
 /// How long each piece of the mountain is.
@@ -125,7 +125,7 @@ struct Sky;
 #[derive(Component)]
 struct SkyDome;
 
-/// Draws the mountain, its light and its sky. Expects skiing's [`GameplayCamera`].
+/// Draws the mountain, its sun and its sky.
 pub(super) struct SceneryPlugin;
 
 impl Plugin for SceneryPlugin {
@@ -135,9 +135,7 @@ impl Plugin for SceneryPlugin {
         app.add_systems(
             Update,
             (
-                build_mountain
-                    .before(SurroundingsSystems)
-                    .run_if(not(any_with_component::<Mountain>)),
+                build_mountain.run_if(not(any_with_component::<Mountain>)),
                 sync_sky_dome_visibility,
             )
                 .run_if(in_state(PHASE)),
@@ -149,6 +147,87 @@ impl Plugin for SceneryPlugin {
                 .before(TransformSystems::Propagate)
                 .run_if(in_state(PHASE)),
         );
+    }
+}
+
+/// The light from the sky, the forest and the snow, for skiing's camera.
+pub(super) fn light_from_all_around() -> impl Bundle {
+    (
+        AmbientLight {
+            color: SHADE_COLOR,
+            brightness: SHADE_BRIGHTNESS,
+            ..default()
+        },
+        SURROUNDINGS,
+    )
+}
+
+/// The sun.
+pub(super) fn sun() -> impl Bundle {
+    sunlight(
+        SUN_COLOR,
+        SUNLIGHT,
+        TOWARD_SUN,
+        shadows(SHARP_SHADOW_DISTANCE, SHADOW_DISTANCE),
+    )
+}
+
+/// Light off the slopes opposite the [`sun`].
+pub(super) fn light_from_opposite() -> impl Bundle {
+    fill_light(SHADE_COLOR, FILL_ILLUMINANCE, FILL_FROM)
+}
+
+/// The snow on the run.
+pub(super) fn groomed_snow(texture: Option<Handle<Image>>) -> SurfaceGrainMaterial {
+    SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color_texture: texture,
+            perceptual_roughness: 0.42,
+            reflectance: 0.55,
+            clearcoat: 0.28,
+            clearcoat_perceptual_roughness: 0.30,
+            ..default()
+        },
+        extension: SurfaceGrain::snow(),
+    }
+}
+
+/// The snow beside it.
+pub(super) fn deep_snow(texture: Option<Handle<Image>>) -> SurfaceGrainMaterial {
+    SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color_texture: texture,
+            perceptual_roughness: 0.78,
+            reflectance: 0.30,
+            ..default()
+        },
+        extension: SurfaceGrain::snow(),
+    }
+}
+
+/// For what's on the mountain, which has its colours at its corners.
+pub(super) fn painted() -> StandardMaterial {
+    StandardMaterial {
+        perceptual_roughness: 0.85,
+        reflectance: 0.2,
+        ..default()
+    }
+}
+
+/// The same for what sways in the wind.
+pub(super) fn swaying() -> WindSwayMaterial {
+    WindSwayMaterial {
+        base: painted(),
+        extension: WindSway::pine(),
+    }
+}
+
+/// For the sky and the peaks.
+pub(super) fn sky() -> StandardMaterial {
+    StandardMaterial {
+        unlit: true,
+        fog_enabled: false,
+        ..default()
     }
 }
 
@@ -177,7 +256,6 @@ fn forget_props(mut commands: Commands) {
 #[allow(clippy::too_many_arguments)]
 fn build_mountain(
     course: Option<Single<&Course>>,
-    camera: Option<Single<Entity, With<GameplayCamera>>>,
     prop_assets: PropAssets,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -187,7 +265,7 @@ fn build_mountain(
     mut effects: ResMut<EffectMaterials>,
     mut images: ResMut<Assets<Image>>,
 ) {
-    let (Some(course), Some(camera)) = (course, camera) else {
+    let Some(course) = course else {
         return;
     };
     let Some(props) = prop_assets.props(&meshes) else {
@@ -196,39 +274,12 @@ fn build_mountain(
     let course: &Course = &course;
     let mut rng = StdRng::seed_from_u64(course.slope().seed ^ 0x5eed);
 
-    let groomed = grain_materials.add(SurfaceGrainMaterial {
-        base: StandardMaterial {
-            base_color_texture: Some(images.add(groomed_texture(&mut rng))),
-            perceptual_roughness: 0.42,
-            reflectance: 0.55,
-            clearcoat: 0.28,
-            clearcoat_perceptual_roughness: 0.30,
-            ..default()
-        },
-        extension: SurfaceGrain::snow(),
-    });
-    let deep = grain_materials.add(SurfaceGrainMaterial {
-        base: StandardMaterial {
-            base_color_texture: Some(images.add(deep_texture(&mut rng))),
-            perceptual_roughness: 0.78,
-            reflectance: 0.30,
-            ..default()
-        },
-        extension: SurfaceGrain::snow(),
-    });
-    let painted = materials.add(StandardMaterial {
-        perceptual_roughness: 0.85,
-        reflectance: 0.2,
-        ..default()
-    });
-    let swaying = wind_materials.add(WindSwayMaterial {
-        base: StandardMaterial {
-            perceptual_roughness: 0.85,
-            reflectance: 0.2,
-            ..default()
-        },
-        extension: WindSway::pine(),
-    });
+    let groomed_texture = images.add(groomed_texture(&mut rng));
+    let groomed = grain_materials.add(groomed_snow(Some(groomed_texture)));
+    let deep_texture = images.add(deep_texture(&mut rng));
+    let deep = grain_materials.add(deep_snow(Some(deep_texture)));
+    let painted = materials.add(painted());
+    let swaying = wind_materials.add(swaying());
 
     let on_piste: Vec<f32> = {
         let columns = (PISTE_HALF_WIDTH / COLUMN).round() as i32;
@@ -277,32 +328,9 @@ fn build_mountain(
         DespawnOnExit(PHASE),
     ));
 
-    commands.spawn((
-        sunlight(
-            SUN_COLOR,
-            SUNLIGHT,
-            TOWARD_SUN,
-            shadows(SHARP_SHADOW_DISTANCE, SHADOW_DISTANCE),
-        ),
-        DespawnOnExit(PHASE),
-    ));
-    commands.spawn((
-        fill_light(SHADE_COLOR, FILL_ILLUMINANCE, FILL_FROM),
-        DespawnOnExit(PHASE),
-    ));
-    commands.entity(*camera).insert((
-        AmbientLight {
-            color: SHADE_COLOR,
-            brightness: SHADE_BRIGHTNESS,
-            ..default()
-        },
-        SURROUNDINGS,
-    ));
-    let sky = materials.add(StandardMaterial {
-        unlit: true,
-        fog_enabled: false,
-        ..default()
-    });
+    commands.spawn((sun(), DespawnOnExit(PHASE)));
+    commands.spawn((light_from_opposite(), DespawnOnExit(PHASE)));
+    let sky = materials.add(sky());
     commands.spawn((
         Sky,
         SkyDome,
@@ -352,7 +380,12 @@ fn keep_sky_around_camera(
 }
 
 /// The snow between two places down the slope, with corners `offsets` from the middle of the run.
-fn snow_mesh(course: &Course, rows: Range<f32>, offsets: &[f32], rng: &mut StdRng) -> Mesh {
+pub(super) fn snow_mesh(
+    course: &Course,
+    rows: Range<f32>,
+    offsets: &[f32],
+    rng: &mut StdRng,
+) -> Mesh {
     const NEAR: f32 = 0.25;
     let count = ((rows.end - rows.start) / ROW).round() as u32;
     let width = offsets.len() as u32;

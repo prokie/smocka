@@ -50,8 +50,14 @@ const FLASHES: f32 = 6.0;
 /// A skier's parts, and how they're posed.
 #[derive(Component)]
 struct SkierVisual {
+    parts: SkierParts,
+    pose: Pose,
+    last_heading: f32,
+}
+
+pub(super) struct SkierParts {
     /// Everything, which tilts and tumbles.
-    body: Entity,
+    pub(super) body: Entity,
     /// Left, right.
     skis: [Entity; 2],
     legs: Entity,
@@ -59,8 +65,6 @@ struct SkierVisual {
     upper: Entity,
     /// Left, right.
     arms: [Entity; 2],
-    pose: Pose,
-    last_heading: f32,
 }
 
 /// How a skier holds themselves. Each part goes smoothly from one pose to the next.
@@ -117,52 +121,13 @@ fn build_skiers(
 ) {
     for (entity, skier, drawn) in &skiers {
         let color = player_color(skier.color);
-        let material = materials.add(StandardMaterial {
-            perceptual_roughness: 0.36,
-            reflectance: 0.45,
-            clearcoat: 0.45,
-            clearcoat_perceptual_roughness: 0.22,
-            ..default()
-        });
-        let mut part = |glb: &str, model: &dyn Fn() -> Model, at: Vec3| {
-            let part = commands
-                .spawn((Transform::from_translation(at), Visibility::default()))
-                .id();
-            attach_glb_or_mesh(
-                &mut commands,
-                &assets,
-                part,
-                glb,
-                TeamColorTint::new(color).with_finish(MaterialFinish::GlossyPaint),
-                || meshes.add(model().build()),
-                material.clone(),
-            );
-            part
-        };
-        let skis = [-1.0, 1.0].map(|side| {
-            let at = Vec3::new(side * 0.17, 0.0, 0.0);
-            part(SKI_GLB, &|| ski(color), at)
-        });
-        let legs = part(LEGS_GLB, &legs, Vec3::ZERO);
-        let upper = part(UPPER_GLB, &|| upper(color), Vec3::Y * HIPS.0);
-        let arms = [(-1.0, ARM_GLBS[0]), (1.0, ARM_GLBS[1])].map(|(side, glb)| {
-            let at = Vec3::new(side * 0.25, 0.47, 0.0);
-            part(glb, &|| arm(side, color), at)
-        });
-        let body = commands
-            .spawn((Transform::default(), Visibility::default()))
-            .add_children(&[skis[0], skis[1], legs, upper])
-            .id();
-        commands.entity(upper).add_children(&arms);
+        let parts = spawn_parts(&mut commands, &assets, &mut meshes, &mut materials, color);
+        let body = parts.body;
         commands
             .entity(entity)
             .insert((
                 SkierVisual {
-                    body,
-                    skis,
-                    legs,
-                    upper,
-                    arms,
+                    parts,
                     pose: Pose::default(),
                     last_heading: drawn.0.heading,
                 },
@@ -172,6 +137,60 @@ fn build_skiers(
                 DisableReplicateHierarchy,
             ))
             .add_child(body);
+    }
+}
+
+/// Spawn a skier in `color`, standing up straight.
+pub(super) fn spawn_parts(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    color: Color,
+) -> SkierParts {
+    let material = materials.add(StandardMaterial {
+        perceptual_roughness: 0.36,
+        reflectance: 0.45,
+        clearcoat: 0.45,
+        clearcoat_perceptual_roughness: 0.22,
+        ..default()
+    });
+    let mut part = |glb: &str, model: &dyn Fn() -> Model, at: Vec3| {
+        let part = commands
+            .spawn((Transform::from_translation(at), Visibility::default()))
+            .id();
+        attach_glb_or_mesh(
+            commands,
+            assets,
+            part,
+            glb,
+            TeamColorTint::new(color).with_finish(MaterialFinish::GlossyPaint),
+            || meshes.add(model().build()),
+            material.clone(),
+        );
+        part
+    };
+    let skis = [-1.0, 1.0].map(|side| {
+        let at = Vec3::new(side * 0.17, 0.0, 0.0);
+        part(SKI_GLB, &|| ski(color), at)
+    });
+    let legs = part(LEGS_GLB, &legs, Vec3::ZERO);
+    let upper = part(UPPER_GLB, &|| upper(color), Vec3::Y * HIPS.0);
+    let arms = [(-1.0, ARM_GLBS[0]), (1.0, ARM_GLBS[1])].map(|(side, glb)| {
+        let at = Vec3::new(side * 0.25, 0.47, 0.0);
+        part(glb, &|| arm(side, color), at)
+    });
+    let body = commands
+        .spawn((Transform::default(), Visibility::default()))
+        .add_children(&[skis[0], skis[1], legs, upper])
+        .id();
+    commands.entity(upper).add_children(&arms);
+    SkierParts {
+        body,
+        skis,
+        legs,
+        upper,
+        arms,
     }
 }
 
@@ -382,11 +401,11 @@ fn pose_skiers(
         let tumbling = Quat::from_rotation_x(-spin) * Quat::from_rotation_z(spin * 0.35 * fallen);
         let tilt = Quat::from_rotation_x(pose.pitch) * Quat::from_rotation_z(-pose.lean);
         set(
-            visual.body,
+            visual.parts.body,
             Transform::from_translation(middle * 1.2 - tumbling * middle)
                 .with_rotation(tilt * tumbling),
         );
-        for (side, ski) in [-1.0, 1.0].into_iter().zip(visual.skis) {
+        for (side, ski) in [-1.0, 1.0].into_iter().zip(visual.parts.skis) {
             let apart = 0.17 + 0.10 * pose.plough + 0.03 * pose.spread;
             set(
                 ski,
@@ -395,15 +414,15 @@ fn pose_skiers(
             );
         }
         set(
-            visual.legs,
+            visual.parts.legs,
             Transform::from_scale(Vec3::new(1.0, hips / HIPS.0, 1.0 + 0.5 * pose.crouch)),
         );
         set(
-            visual.upper,
+            visual.parts.upper,
             Transform::from_xyz(0.0, hips, 0.05 + 0.10 * pose.crouch)
                 .with_rotation(Quat::from_rotation_x(-bend)),
         );
-        for (side, arm) in [-1.0, 1.0].into_iter().zip(visual.arms) {
+        for (side, arm) in [-1.0, 1.0].into_iter().zip(visual.parts.arms) {
             let out = side * (0.10 + 0.75 * pose.spread + 0.5 * fallen);
             let up = bend * 0.75 - 0.25 * pose.crouch + FRAC_PI_2 * 0.25 * pose.spread;
             set(
@@ -417,7 +436,7 @@ fn pose_skiers(
         let flash_off =
             state.safe > 0.0 && state.tumble <= 0.0 && (state.safe * FLASHES).fract() < 0.35;
         let hidden = *status == RunStatus::Buried || flash_off;
-        if let Ok((_, mut visibility)) = parts.get_mut(visual.body) {
+        if let Ok((_, mut visibility)) = parts.get_mut(visual.parts.body) {
             visibility.set_if_neq(if hidden {
                 Visibility::Hidden
             } else {

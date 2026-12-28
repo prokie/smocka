@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
-use super::scenery::haze;
+use super::scenery::{haze, light_from_all_around};
 use super::{Drawn, FollowSkiers, approach};
 use crate::camera::gameplay_camera_3d;
 use crate::display::{DEFAULT_FOV_DEGREES, DisplaySettings};
@@ -72,7 +72,7 @@ struct SkiCamera {
     done_for: f32,
 }
 
-/// Skiing's camera. The mountain adds its light to it.
+/// Skiing's camera.
 pub(super) struct SkiCameraPlugin;
 
 impl Plugin for SkiCameraPlugin {
@@ -90,6 +90,15 @@ fn spawn_camera(mut commands: Commands) {
         SkiCamera::default(),
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(SHAKE_REACH),
+        look(),
+        Transform::from_xyz(0.0, 5.0, 8.0).looking_at(Vec3::new(0.0, -3.0, -10.0), Vec3::Y),
+    ));
+}
+
+/// How skiing looks through its camera, from the first frame. Each of these can take other shaders,
+/// and making some for the few frames until the mountain is built would hold up the ones it needs.
+pub(super) fn look() -> impl Bundle {
+    (
         GLOW,
         OpenSky,
         SpeedBlur {
@@ -97,15 +106,13 @@ fn spawn_camera(mut commands: Commands) {
             samples: 2,
         },
         color_grading(-0.045, 1.06, 1.05),
-        // From the first frame. Without haze everything needs other shaders, and making those for the
-        // few frames until the mountain is built would hold up the ones that are used.
+        light_from_all_around(),
         haze(),
         Projection::Perspective(PerspectiveProjection {
             fov: f32::from(DEFAULT_FOV_DEGREES).to_radians(),
             ..default()
         }),
-        Transform::from_xyz(0.0, 5.0, 8.0).looking_at(Vec3::new(0.0, -3.0, -10.0), Vec3::Y),
-    ));
+    )
 }
 
 /// Which skier to watch: this player's own, until they've been buried for a moment, and otherwise

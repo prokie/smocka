@@ -232,7 +232,7 @@ fn light_mesh() -> Mesh {
 }
 
 /// A soft radial disk on the XY plane (unit diameter) for camera-facing billboard puffs.
-fn puff_mesh() -> Mesh {
+pub(crate) fn puff_mesh() -> Mesh {
     let corners = 20u32;
     let (mut positions, mut colors, mut indices) = (Vec::new(), Vec::new(), Vec::new());
     for (ring, (out, left)) in LIGHT_FALLOFF.into_iter().enumerate() {

@@ -20,7 +20,7 @@ use bevy::prelude::*;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 
 use super::surroundings::SurroundingsSystems;
-use crate::camera::GameplayCamera;
+use crate::camera::{GameplayCamera, PreloadCamera};
 use crate::display::DisplaySettings;
 
 /// How far from the camera [`arena_shadows`] reach, in metres.
@@ -131,11 +131,14 @@ fn apply_shadows(
     }
 }
 
+/// Cameras that draw a minigame, or preload its shaders, which depend on the settings too.
+type DrawsMinigame = Or<(With<GameplayCamera>, With<PreloadCamera>)>;
+
 type HighQualityCameras<'w, 's> = Query<
     'w,
     's,
     (Entity, Has<HighQualityApplied>, Option<&'static SpeedBlur>),
-    (With<GameplayCamera>, With<Camera3d>),
+    (DrawsMinigame, With<Camera3d>),
 >;
 
 /// Toggle SSAO, contact shadows, screen-space reflections, SMAA, CAS
@@ -226,14 +229,14 @@ type OpenSkyCameras<'w, 's> = Query<
     'w,
     's,
     (Entity, &'static Camera, Has<AtmosphereSettings>),
-    (With<GameplayCamera>, With<Camera3d>, With<OpenSky>),
+    (DrawsMinigame, With<Camera3d>, With<OpenSky>),
 >;
 
 type AtmosphereCameras<'w, 's> = Query<
     'w,
     's,
     (Entity, &'static Camera, Has<OpenSky>),
-    (With<GameplayCamera>, With<AtmosphereSettings>),
+    (DrawsMinigame, With<AtmosphereSettings>),
 >;
 
 /// Attach procedural [`Atmosphere`] scattering to active [`OpenSky`] 3D cameras while

@@ -4,7 +4,7 @@
 //! pick its own zoom, or a 3D camera and lights, without affecting the menus or other minigames.
 
 use bevy::camera::visibility::RenderLayers;
-use bevy::camera::{Hdr, ScalingMode};
+use bevy::camera::{Hdr, RenderTarget, ScalingMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
@@ -37,6 +37,14 @@ pub struct UiCamera;
 /// A minigame's camera for its world (sprites, gizmos, `Text2d`). Drawn under the [`UiCamera`].
 #[derive(Component)]
 pub struct GameplayCamera;
+
+/// A 3D camera that draws what a [`GameplayCamera`] would, but nowhere, so that the shaders for it
+/// are made before the minigame starts (see [`shader_preload`](crate::minigames::shader_preload)).
+#[derive(Component)]
+pub struct PreloadCamera;
+
+/// How big a picture a [`PreloadCamera`] draws, in pixels.
+const PRELOAD_SIZE: UVec2 = UVec2::splat(64);
 
 fn spawn_ui_camera(mut commands: Commands) {
     commands.spawn((
@@ -112,6 +120,29 @@ pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
     (
         GameplayCamera,
         DespawnOnExit(phase),
+        SpatialListener::new(1.0),
+        effects_3d(),
+    )
+}
+
+/// A [`PreloadCamera`]. It needs whatever the minigame adds to its [`gameplay_camera_3d`] that
+/// changes how things are drawn.
+pub fn preload_camera_3d() -> impl Bundle {
+    (
+        PreloadCamera,
+        // Bevy only draws for a camera without a target if it doesn't clear.
+        Camera {
+            clear_color: ClearColorConfig::None,
+            ..default()
+        },
+        RenderTarget::None { size: PRELOAD_SIZE },
+        effects_3d(),
+    )
+}
+
+/// What every 3D camera draws with.
+fn effects_3d() -> impl Bundle {
+    (
         Camera3d::default(),
         Tonemapping::AgX,
         ChromaticAberration {
@@ -121,7 +152,6 @@ pub fn gameplay_camera_3d<S: States>(phase: S) -> impl Bundle {
         },
         default_vignette(),
         VignetteBase::DEFAULT,
-        SpatialListener::new(1.0),
     )
 }
 
