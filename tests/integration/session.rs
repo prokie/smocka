@@ -1,11 +1,11 @@
 //! The host decides the session phase and every peer follows it: the lobby until the host starts,
-//! the minigame, its results, the standings, and back to the lobby.
+//! the minigame, its results with the standings, and back to the lobby.
 
 use std::time::Duration;
 
 use bevy::prelude::*;
 use lightyear::prelude::PeerId;
-use smocka::config::session::{RESULTS_DURATION, STANDINGS_DURATION};
+use smocka::config::session::RESULTS_DURATION;
 use smocka::minigames::Minigame;
 use smocka::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
 use smocka::minigames::two_player_pong::GOALS_TO_WIN_SETTING;
@@ -152,7 +152,7 @@ fn a_joiner_cannot_start() {
 }
 
 #[test]
-fn winning_shows_the_result_then_the_standings_then_returns_to_the_lobby() {
+fn winning_shows_the_result_and_the_standings_then_returns_to_the_lobby() {
     let (mut host, mut client, _) = connected_pair();
     host.set_setting(GOALS_TO_WIN_SETTING, 1);
     update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
@@ -189,27 +189,19 @@ fn winning_shows_the_result_then_the_standings_then_returns_to_the_lobby() {
         assert_eq!(result.summary, if host_won { "1 - 0" } else { "0 - 1" });
     }
 
-    // Beating one player is worth one point.
-    update_until_within(
-        &mut [&mut host, &mut client],
-        RESULTS_DURATION + Duration::from_secs(5),
-        |apps| {
-            apps.iter_mut()
-                .all(|app| app.phase() == Some(SessionPhase::Standings))
-        },
-    );
+    // Beating one player is worth one point, which the standings next to the result show.
     let expected = if host_won {
         [(1, 1), (0, 0)]
     } else {
         [(0, 0), (1, 1)]
     };
-    for app in [&mut host, &mut client] {
-        assert_eq!(points(app), expected);
-    }
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| points(app) == expected)
+    });
 
     update_until_within(
         &mut [&mut host, &mut client],
-        STANDINGS_DURATION + Duration::from_secs(5),
+        RESULTS_DURATION + Duration::from_secs(5),
         |apps| {
             apps.iter_mut()
                 .all(|app| app.phase() == Some(SessionPhase::Lobby) && result(app).is_none())
@@ -324,7 +316,6 @@ fn a_waiting_screen_skips_early_once_everyone_agrees() {
     host.0.world_mut().insert_resource(SessionRules {
         winning_moment: Duration::ZERO,
         results: Duration::from_secs(60),
-        standings: Duration::from_secs(60),
     });
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut().all(|app| app.players() == 2)
@@ -353,20 +344,8 @@ fn a_waiting_screen_skips_early_once_everyone_agrees() {
     assert_eq!(host.phase(), Some(SessionPhase::Results));
     assert_eq!(client.phase(), Some(SessionPhase::Results));
 
-    // Once the joiner also agrees, both move straight on to Standings with fresh votes.
-    let results_gen = skip_votes(&mut host).unwrap().generation;
+    // Once the joiner also agrees, both move straight on to the lobby.
     vote_skip(&mut client);
-    update_until(&mut [&mut host, &mut client], |apps| {
-        apps.iter_mut().all(|app| {
-            app.phase() == Some(SessionPhase::Standings)
-                && skip_votes(app)
-                    .is_some_and(|votes| votes.generation > results_gen && votes.voters.is_empty())
-        })
-    });
-
-    // Both agreeing again skips Standings straight back to the lobby.
-    vote_skip(&mut client);
-    vote_skip(&mut host);
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter()
             .all(|app| app.phase() == Some(SessionPhase::Lobby))
@@ -380,7 +359,6 @@ fn a_non_voter_leaving_lets_the_remaining_voters_skip() {
     host.0.world_mut().insert_resource(SessionRules {
         winning_moment: Duration::ZERO,
         results: Duration::from_secs(60),
-        standings: Duration::from_secs(60),
     });
     update_until(&mut [&mut host, &mut first, &mut second], |apps| {
         apps.iter_mut().all(|app| app.players() == 3)
@@ -410,7 +388,6 @@ fn a_non_voter_leaving_lets_the_remaining_voters_skip() {
     // Once the third player leaves, the two remaining players already agree and move on.
     second.leave();
     update_until(&mut [&mut host, &mut first, &mut second], |apps| {
-        apps[0].phase() == Some(SessionPhase::Standings)
-            && apps[1].phase() == Some(SessionPhase::Standings)
+        apps[0].phase() == Some(SessionPhase::Lobby) && apps[1].phase() == Some(SessionPhase::Lobby)
     });
 }

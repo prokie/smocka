@@ -91,7 +91,7 @@ mod tests {
         ));
         assert!(!minigame_won(
             Some(SessionPhase::Results),
-            Some(SessionPhase::Standings)
+            Some(SessionPhase::Lobby)
         ));
     }
 }

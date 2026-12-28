@@ -100,9 +100,7 @@ pub fn track_for_state(
             Some(SessionPhase::NextMatch | SessionPhase::NextRound) => {
                 Some(MusicTrackId::Tournament)
             }
-            Some(SessionPhase::Results | SessionPhase::Standings | SessionPhase::PartyOver) => {
-                Some(MusicTrackId::Results)
-            }
+            Some(SessionPhase::Results | SessionPhase::PartyOver) => Some(MusicTrackId::Results),
             Some(SessionPhase::Playing(game)) => match game {
                 Minigame::TwoPlayerPong => Some(MusicTrackId::Pong),
                 Minigame::Racing => Some(MusicTrackId::Racing),
@@ -221,11 +219,7 @@ mod tests {
             track_for_state(AppState::InSession, Some(SessionPhase::NextMatch), None),
             Some(MusicTrackId::Tournament)
         );
-        for phase in [
-            SessionPhase::Results,
-            SessionPhase::Standings,
-            SessionPhase::PartyOver,
-        ] {
+        for phase in [SessionPhase::Results, SessionPhase::PartyOver] {
             assert_eq!(
                 track_for_state(AppState::InSession, Some(phase), None),
                 Some(MusicTrackId::Results)

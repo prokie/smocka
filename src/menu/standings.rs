@@ -1,5 +1,5 @@
-//! The standings screen after each result, and the hold-`Tab` (or gamepad Back) standings overlay
-//! during a minigame, tournament wait, or results screen.
+//! Everyone's standings: the list on the [`results`](super::results) and party screens, and the
+//! hold-`Tab` (or gamepad Back) overlay during a minigame or tournament wait.
 
 use bevy::ecs::system::SystemParam;
 use bevy::picking::Pickable;
@@ -10,11 +10,8 @@ use super::controls::ControlsScreen;
 use super::display::DisplayScreen;
 use super::session_menu::SessionMenuScreen;
 use super::sound::SoundScreen;
-use super::widgets::{
-    HINT_COLOR, ShownRows, countdown, label, ranked_player_row, screen, show_rows_with, skip_hint,
-};
+use super::widgets::{HINT_COLOR, ShownRows, label, ranked_player_row, show_rows_with};
 use crate::app_state::AppState;
-use crate::config::session::STANDINGS_DURATION;
 use crate::minigames::Minigame;
 use crate::minigames::outcome::ordinal;
 use crate::party::{BoardStanding, BoardState, Party, board_standings};
@@ -43,42 +40,39 @@ pub struct StandingsOverlayCaption;
 #[derive(Component)]
 pub struct StandingsOverlayList;
 
-/// In a [`Party`], it says which round was just played, and what comes next.
-pub(super) fn spawn_standings_screen(party: Option<Single<&Party>>, mut commands: Commands) {
-    let party = party.map(|party| (*party).clone());
-    let (progress, next) = standings_captions(party.as_ref());
-    commands.spawn((
-        screen(SessionPhase::Standings),
-        children![
-            label("Standings", 48.0, Color::WHITE),
-            label(progress, 20.0, HINT_COLOR),
-            (
-                StandingsList,
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    row_gap: px(6),
-                    ..default()
-                },
-            ),
-            countdown(STANDINGS_DURATION, next),
-            skip_hint(),
-        ],
-    ));
+/// An empty [`StandingsList`], which [`update_standings_list`] fills in.
+pub(super) fn standings_list() -> impl Bundle {
+    (
+        StandingsList,
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: px(6),
+            ..default()
+        },
+    )
 }
 
-/// The line under the headline (how far the party is), and what the countdown counts down to.
+/// On the results screen: the title over the standings, which says how far a party is, and what the
+/// countdown counts down to.
 pub fn standings_captions(party: Option<&Party>) -> (String, &'static str) {
     match party {
-        None => (String::new(), "Back to the lobby in"),
-        Some(party) if party.is_over() => ("After the final round".into(), "The winner in"),
+        None => ("Standings".into(), "Back to the lobby in"),
+        Some(party) if party.rounds_ended() >= party.rounds => {
+            ("Standings after the final round".into(), "The winner in")
+        }
         Some(party) => (
-            format!("After round {} of {}", party.played, party.rounds),
+            format!(
+                "Standings after round {} of {}",
+                party.rounds_ended(),
+                party.rounds
+            ),
             "Back to the board in",
         ),
     }
 }
 
-pub(super) fn update_standings_screen(
+/// Fill in the [`StandingsList`] on screen: by batteries and bolts in a [`Party`], or by points.
+pub(super) fn update_standings_list(
     board: Option<Single<&BoardState>>,
     players: Query<(&Player, &Points)>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
@@ -191,7 +185,7 @@ pub fn overlay_allowed(phase: SessionPhase) -> bool {
     matches!(
         phase,
         SessionPhase::Playing(game) if game != Minigame::Shooter3d
-    ) || matches!(phase, SessionPhase::NextMatch | SessionPhase::Results)
+    ) || phase == SessionPhase::NextMatch
 }
 
 /// The line under "Standings" on [`StandingsOverlay`]: which round of a party is being played, or
@@ -271,8 +265,8 @@ pub(super) struct OverlayUi<'w, 's> {
     modals: Query<'w, 's, (), ModalFilter>,
 }
 
-/// Show [`StandingsOverlay`] while `Tab` (or gamepad Back) is held during a minigame, tournament
-/// wait, or results screen (unless an Escape/settings modal is open), and keep its rows up to date
+/// Show [`StandingsOverlay`] while `Tab` (or gamepad Back) is held during a minigame or tournament
+/// wait (unless an Escape/settings modal is open), and keep its rows up to date
 /// while visible.
 pub(super) fn update_standings_overlay(
     keys: Res<ButtonInput<KeyCode>>,
@@ -387,18 +381,34 @@ mod tests {
     fn in_a_party_says_how_far_it_is() {
         assert_eq!(
             standings_captions(None),
-            (String::new(), "Back to the lobby in")
+            ("Standings".into(), "Back to the lobby in")
         );
         let mut party = Party::new(3);
         party.played = 1;
         assert_eq!(
             standings_captions(Some(&party)),
-            ("After round 1 of 3".into(), "Back to the board in")
+            (
+                "Standings after round 1 of 3".into(),
+                "Back to the board in"
+            )
         );
         party.played = 3;
         assert_eq!(
             standings_captions(Some(&party)),
-            ("After the final round".into(), "The winner in")
+            ("Standings after the final round".into(), "The winner in")
+        );
+
+        // The results can appear before the host has counted the round.
+        party.played = 1;
+        party.next = Some(Minigame::Sumo);
+        assert_eq!(
+            standings_captions(Some(&party)).0,
+            "Standings after round 2 of 3"
+        );
+        party.played = 2;
+        assert_eq!(
+            standings_captions(Some(&party)).0,
+            "Standings after the final round"
         );
     }
 
@@ -458,7 +468,6 @@ mod tests {
         assert!(overlay_allowed(SessionPhase::Playing(Minigame::Shootout)));
         assert!(!overlay_allowed(SessionPhase::Playing(Minigame::Shooter3d)));
         assert!(overlay_allowed(SessionPhase::NextMatch));
-        assert!(overlay_allowed(SessionPhase::Results));
         assert!(!overlay_allowed(SessionPhase::Lobby));
         assert!(!overlay_allowed(SessionPhase::Setup(
             Minigame::TwoPlayerPong
@@ -466,7 +475,7 @@ mod tests {
         assert!(!overlay_allowed(SessionPhase::Setup(
             Minigame::TwoPlayerPong
         )));
-        assert!(!overlay_allowed(SessionPhase::Standings));
+        assert!(!overlay_allowed(SessionPhase::Results));
         assert!(!overlay_allowed(SessionPhase::NextRound));
         assert!(!overlay_allowed(SessionPhase::PartyOver));
     }

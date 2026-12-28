@@ -8,9 +8,7 @@ use lightyear::prelude::{
 use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
-use crate::config::session::{
-    MIN_PLAYERS, RESULTS_DURATION, STANDINGS_DURATION, WINNING_MOMENT_DURATION,
-};
+use crate::config::session::{MIN_PLAYERS, RESULTS_DURATION, WINNING_MOMENT_DURATION};
 use crate::minigames::Minigame;
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use crate::network::is_host;
@@ -40,10 +38,9 @@ pub enum SessionPhase {
     Playing(Minigame),
     /// Between a tournament's matches: who plays next, and how the last match went.
     NextMatch,
-    /// Showing how everyone placed in the last minigame.
+    /// Showing how everyone placed in the last minigame, and everyone's points so far, before the
+    /// next round of a [`Party`] or the lobby.
     Results,
-    /// Showing everyone's points so far, before the next round of a [`Party`] or the lobby.
-    Standings,
     /// After a [`Party`]'s last round: who won it, before going back to the lobby.
     PartyOver,
 }
@@ -60,7 +57,6 @@ impl SessionPhase {
         matches!(
             self,
             SessionPhase::Results
-                | SessionPhase::Standings
                 | SessionPhase::NextMatch
                 | SessionPhase::NextRound
                 | SessionPhase::PartyOver
@@ -268,10 +264,8 @@ pub struct SessionRules {
     /// How long a won minigame stays up before its result. Defaults to
     /// [`WINNING_MOMENT_DURATION`].
     pub winning_moment: Duration,
-    /// How long a minigame's result stays up. Defaults to [`RESULTS_DURATION`].
+    /// How long a minigame's result and the standings stay up. Defaults to [`RESULTS_DURATION`].
     pub results: Duration,
-    /// How long the standings stay up. Defaults to [`STANDINGS_DURATION`].
-    pub standings: Duration,
 }
 
 impl Default for SessionRules {
@@ -279,7 +273,6 @@ impl Default for SessionRules {
         Self {
             winning_moment: WINNING_MOMENT_DURATION,
             results: RESULTS_DURATION,
-            standings: STANDINGS_DURATION,
         }
     }
 }
@@ -325,18 +318,7 @@ impl Plugin for SessionPlugin {
         );
         app.add_systems(
             OnEnter(SessionPhase::Results),
-            (|rules: Res<SessionRules>, mut commands: Commands| {
-                commands.queue(MoveOnAfter {
-                    during: SessionPhase::Results,
-                    wait: rules.results,
-                    then: Then::Phase(SessionPhase::Standings),
-                });
-            })
-            .run_if(is_host),
-        );
-        app.add_systems(
-            OnEnter(SessionPhase::Standings),
-            start_standings_timer.run_if(is_host),
+            start_results_timer.run_if(is_host),
         );
         app.add_systems(
             Update,
@@ -644,21 +626,21 @@ pub fn show_result(
     phase.0 = SessionPhase::Results;
 }
 
-/// Host only: show the standings for a while, then go back to the lobby, or in a [`Party`] on to
-/// the next round or (after the last) the winner.
-fn start_standings_timer(
+/// Host only: show the result and the standings for a while, then go back to the lobby, or in a
+/// [`Party`] on to the next round or (after the last) the winner.
+fn start_results_timer(
     rules: Res<SessionRules>,
     party: Option<Single<&Party>>,
     mut commands: Commands,
 ) {
     let then = match party {
         None => SessionPhase::Lobby,
-        Some(party) if party.is_over() => SessionPhase::PartyOver,
+        Some(party) if party.rounds_ended() >= party.rounds => SessionPhase::PartyOver,
         Some(_) => SessionPhase::Board,
     };
     commands.queue(MoveOnAfter {
-        during: SessionPhase::Standings,
-        wait: rules.standings,
+        during: SessionPhase::Results,
+        wait: rules.results,
         then: Then::Phase(then),
     });
 }
@@ -792,7 +774,6 @@ mod tests {
         assert!(!SessionPhase::Board.is_waiting());
         assert!(!SessionPhase::Playing(Minigame::Shootout).is_waiting());
         assert!(SessionPhase::Results.is_waiting());
-        assert!(SessionPhase::Standings.is_waiting());
         assert!(SessionPhase::NextMatch.is_waiting());
         assert!(SessionPhase::NextRound.is_waiting());
         assert!(SessionPhase::PartyOver.is_waiting());
@@ -814,7 +795,6 @@ mod tests {
         assert!(!SessionPhase::Lobby.is_minigame());
         assert!(!SessionPhase::Board.is_minigame());
         assert!(!SessionPhase::Results.is_minigame());
-        assert!(!SessionPhase::Standings.is_minigame());
         assert!(!SessionPhase::NextMatch.is_minigame());
         assert!(!SessionPhase::NextRound.is_minigame());
         assert!(!SessionPhase::PartyOver.is_minigame());

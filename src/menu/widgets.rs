@@ -393,7 +393,7 @@ fn player_swatch(color: u8) -> impl Bundle {
     )
 }
 
-/// Medal accent colour for 1st, 2nd, and 3rd place on results and standings screens.
+/// Medal accent colour for 1st, 2nd, and 3rd place on the results screen and in standings.
 pub fn medal_color(place: u32) -> Color {
     match place {
         1 => Color::srgb(1.0, 0.85, 0.35),

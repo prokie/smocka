@@ -3,7 +3,7 @@
 //!
 //! The host starts a party from the lobby with [`StartParty`]. Each round goes: simultaneous
 //! turns on the board ([`SessionPhase::Board`]), the round's minigame announcement
-//! ([`SessionPhase::NextRound`]), the minigame, its results, the standings, then back to the
+//! ([`SessionPhase::NextRound`]), the minigame, its results with the standings, then back to the
 //! board. After the last round, [`SessionPhase::PartyOver`] shows who won, and everyone goes back
 //! to the lobby. A minigame that can't go on (a player left) is played again with a new pick;
 //! with fewer than two players left, the party ends.
@@ -70,6 +70,13 @@ impl Party {
     /// The round being played, or coming up next: 1 for the first.
     pub fn round(&self) -> u32 {
         self.played + 1
+    }
+
+    /// How many rounds' minigames have ended. The host only adds one to [`played`](Self::played)
+    /// as its results appear, so this counts it before then too, while it's still
+    /// [`next`](Self::next).
+    pub fn rounds_ended(&self) -> u32 {
+        self.played + u32::from(self.next.is_some())
     }
 
     /// Whether every round has been played.

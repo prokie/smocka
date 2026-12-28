@@ -70,10 +70,9 @@ pub mod session {
     /// How long a won minigame stays on screen before its results, so everyone sees the knockout,
     /// goal or finish that decided it.
     pub const WINNING_MOMENT_DURATION: Duration = Duration::from_millis(1500);
-    /// How long the results of a minigame stay up before the standings.
-    pub const RESULTS_DURATION: Duration = Duration::from_secs(5);
-    /// How long the standings stay up before everyone goes back to the lobby.
-    pub const STANDINGS_DURATION: Duration = Duration::from_secs(5);
+    /// How long the results of a minigame, with everyone's standings next to them, stay up before
+    /// the session moves on.
+    pub const RESULTS_DURATION: Duration = Duration::from_secs(7);
     /// How long the screen before each tournament match stays up, unless
     /// [`TournamentRules`](crate::tournament::TournamentRules) says otherwise. Leaves time to bet.
     pub const NEXT_MATCH_DURATION: Duration = Duration::from_secs(6);

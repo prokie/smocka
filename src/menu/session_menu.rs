@@ -450,7 +450,6 @@ mod tests {
             SessionPhase::NextRound,
             SessionPhase::NextMatch,
             SessionPhase::Results,
-            SessionPhase::Standings,
             SessionPhase::PartyOver,
         ] {
             assert!(can_return_to_lobby(true, Some(phase)), "{phase:?}");

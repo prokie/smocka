@@ -36,7 +36,6 @@ fn quick_party(
     world.insert_resource(SessionRules {
         winning_moment: Duration::ZERO,
         results: Duration::ZERO,
-        standings: Duration::ZERO,
     });
     world.insert_resource(PartyRules {
         rounds,

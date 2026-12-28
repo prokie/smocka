@@ -95,8 +95,7 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
 
 ### Session controls
 
-- `Tab` (or gamepad Back): hold during a minigame, tournament wait, or results screen to view
-  standings.
+- `Tab` (or gamepad Back): hold during a minigame or tournament wait to view standings.
 - `1`–`4` (or gamepad D-pad, or click the corner emote bar between minigames): pop a quick emote.
 - `Space`, `Enter`, or gamepad `A`: vote to skip waiting screens (moves on once everyone agrees).
 - `Esc`: open the in-session menu (Resume, Controls, Display, Sound, **Back to lobby** for the host
