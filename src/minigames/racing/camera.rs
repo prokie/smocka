@@ -1,6 +1,8 @@
-//! Racing's 3D angled follow camera: glides over the track looking down at your car (or the race
-//! leader for spectators) with velocity look-ahead so upcoming corners come into view in time,
-//! clamped to the track's bounds so the meadow never runs empty.
+//! Racing's 3D chase camera: rides behind your car (or the race leader for spectators), smoothly
+//! turning with its heading, pulling back and widening FOV with speed, and leaning gently into
+//! corners so left/right steering always matches the screen.
+
+use std::f32::consts::{PI, TAU};
 
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
@@ -8,30 +10,42 @@ use lightyear::prelude::input::native::InputMarker;
 use super::PHASE;
 use super::RacingInput;
 use super::car::{Car, CarState};
+use super::config::{BOOST_MAX_SPEED, MAX_SPEED};
 use super::progress::{RaceProgress, running_order};
 use super::track::TrackId;
 use super::visuals::{from_world, sync_car_transform, to_world};
 use crate::camera::gameplay_camera_3d;
-use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
+use crate::display::{DEFAULT_FOV_DEGREES, DisplaySettings};
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
 use crate::minigames::lighting::{
     Glow, OpenSky, SpeedBlur, color_grading, fill_light, shadows, sunlight,
 };
 use crate::minigames::surroundings::Surroundings;
 
-/// How far ahead (in seconds of current velocity) the camera looks.
-const LOOK_AHEAD_TIME: f32 = 0.35;
-/// Furthest the camera looks ahead of the car, in 2D world units, so boosted cars stay in view.
-const MAX_LOOK_AHEAD: f32 = 90.0;
-/// Exponential follow rate (per second): higher tracks tighter, lower glides softer.
-const FOLLOW_RATE: f32 = 7.0;
-/// How far a hard bump can shake the camera, in metres.
-const SHAKE_REACH: f32 = 0.35;
+/// How far behind the car the camera rides, standing still and at boosted top speed (metres).
+const BEHIND: (f32, f32) = (3.1, 3.8);
+/// Height of the camera above the track plane (metres). Kept clear of the start gantry beam.
+const ABOVE: f32 = 1.85;
+/// How far ahead of the car the camera looks, and how high above the track plane (metres).
+const LOOK_AHEAD: f32 = 3.2;
+const LOOK_ABOVE: f32 = 0.35;
 
-/// Camera offset from the ground focus point in 3D metres (pitch ≈ 53.7°).
-pub(super) const CAMERA_OFFSET: Vec3 = Vec3::new(0.0, 17.0, 12.5);
-/// Vertical field of view of the angled diorama camera, in degrees.
-const CAMERA_FOV_DEGREES: f32 = 44.0;
+/// Exponential follow rate for the camera's ground focus point (per second).
+const POSITION_FOLLOW_RATE: f32 = 22.0;
+/// Exponential follow rate for the camera's heading behind the car (per second).
+const HEADING_FOLLOW_RATE: f32 = 9.0;
+/// How quickly speed-based pullback and FOV widening react (per second).
+const WIDEN_RATE: f32 = 3.5;
+/// Extra vertical FOV added at boosted top speed (degrees), on top of
+/// [`DisplaySettings::fov_degrees`].
+const WIDER_FOV_DEGREES: f32 = 14.0;
+/// Bank angle per radian of yaw lag into a corner, capped at [`MAX_LEAN_RAD`].
+const LEAN_PER_YAW_LAG: f32 = 0.12;
+const MAX_LEAN_RAD: f32 = 0.045;
+const LEAN_RATE: f32 = 8.0;
+/// How far a hard bump can shake the camera, in metres.
+const SHAKE_REACH: f32 = 0.22;
+
 const SKY_COLOR: Color = Color::srgb(0.42, 0.68, 0.92);
 /// Together with the sun and the fill light, just enough for the grass to be about as bright as in
 /// the track's picture. Much more, and tonemapping fades every colour towards white.
@@ -54,10 +68,10 @@ const GLOW: Glow = Glow {
 const SATURATION: f32 = 1.45;
 
 /// The haze things fade into, from the first of these distances from the camera to the second, in
-/// metres. The cars are nearer than the first. The camera looks down, so it never sees further
-/// than about a third of the way.
+/// metres. Far enough that upcoming bends stay crisp while the distant meadow blends smoothly into
+/// the horizon.
 const HAZE_COLOR: Color = Color::srgb(0.66, 0.82, 0.95);
-const HAZE: (f32, f32) = (25.0, 95.0);
+const HAZE: (f32, f32) = (30.0, 120.0);
 /// What the cars' paint reflects: a clear sky over the trees and the meadow.
 const SURROUNDINGS: Surroundings = Surroundings {
     sky: Color::srgb(0.30, 0.56, 0.92),
@@ -68,19 +82,25 @@ const SURROUNDINGS: Surroundings = Surroundings {
     sun_glow: Color::linear_rgb(1.6, 1.5, 1.3),
     toward_sun: SUN_FROM,
 };
-const SHADOW_DISTANCE: f32 = 85.0;
-const SHARP_SHADOW_DISTANCE: f32 = 32.0;
+const SHADOW_DISTANCE: f32 = 75.0;
+const SHARP_SHADOW_DISTANCE: f32 = 18.0;
 
-/// Racing's 3D gameplay camera and its smooth ground-tracking state.
+/// Racing's 3D chase camera and its smoothed tracking state.
 #[derive(Component, Default)]
 pub struct RacingCamera {
     initialized: bool,
     snapped_to_own: bool,
     /// Current smoothed 2D focus point on the track plane.
     focus: Vec2,
+    /// Current smoothed chase heading in 2D simulation radians (`0` = `+x`, anticlockwise).
+    heading: f32,
+    /// How much wider and further back the camera sits for speed, from `0.0` to `1.0`.
+    wide: f32,
+    /// Current smoothed roll angle (radians) leaning into corners.
+    lean: f32,
 }
 
-/// Spawns and updates the 3D racing camera and outdoor sunlight. Added by
+/// Spawns and updates the 3D racing chase camera and outdoor sunlight. Added by
 /// [`RacingVisualsPlugin`](super::RacingVisualsPlugin).
 pub struct RacingCameraPlugin;
 
@@ -98,7 +118,7 @@ impl Plugin for RacingCameraPlugin {
 }
 
 fn spawn_camera(mut commands: Commands) {
-    debug!("Spawning the 3D racing camera and sunlight");
+    debug!("Spawning the 3D racing chase camera and sunlight");
     commands.spawn((
         RacingCamera::default(),
         gameplay_camera_3d(PHASE),
@@ -110,7 +130,7 @@ fn spawn_camera(mut commands: Commands) {
         },
         color_grading(0.02, SATURATION, 1.06),
         Projection::Perspective(PerspectiveProjection {
-            fov: CAMERA_FOV_DEGREES.to_radians(),
+            fov: f32::from(DEFAULT_FOV_DEGREES).to_radians(),
             ..default()
         }),
         Camera {
@@ -132,7 +152,7 @@ fn spawn_camera(mut commands: Commands) {
             ..default()
         },
         GLOW,
-        Transform::from_translation(CAMERA_OFFSET).looking_at(Vec3::ZERO, Vec3::Y),
+        chase_transform(Vec2::ZERO, 0.0, 0.0, 0.0),
     ));
     commands.spawn((
         sunlight(
@@ -149,16 +169,47 @@ fn spawn_camera(mut commands: Commands) {
     ));
 }
 
-/// Where the camera wants to aim for a car at `position` moving at `velocity`: slightly ahead of
-/// the car so upcoming bends are visible sooner.
-pub fn camera_target(position: Vec2, velocity: Vec2) -> Vec2 {
-    position + (velocity * LOOK_AHEAD_TIME).clamp_length_max(MAX_LOOK_AHEAD)
+fn approach(rate: f32, dt: f32) -> f32 {
+    1.0 - (-rate * dt.max(0.0)).exp()
+}
+
+fn wrap_angle(angle: f32) -> f32 {
+    (angle + PI).rem_euclid(TAU) - PI
 }
 
 /// Move `current` smoothly toward `target` over `dt` seconds with frame-rate-independent damping.
 pub fn step_camera(current: Vec2, target: Vec2, dt: f32) -> Vec2 {
-    let alpha = 1.0 - (-FOLLOW_RATE * dt.max(0.0)).exp();
-    current.lerp(target, alpha)
+    current.lerp(target, approach(POSITION_FOLLOW_RATE, dt))
+}
+
+/// Turn `current` smoothly toward `target` the short way round over `dt` seconds.
+pub fn step_heading(current: f32, target: f32, dt: f32) -> f32 {
+    wrap_angle(current + wrap_angle(target - current) * approach(HEADING_FOLLOW_RATE, dt))
+}
+
+/// How much speed widening (`0.0..=1.0`) a car moving at `speed` earns.
+pub fn speed_widen(speed: f32) -> f32 {
+    let start = MAX_SPEED * 0.2;
+    ((speed - start) / (BOOST_MAX_SPEED - start)).clamp(0.0, 1.0)
+}
+
+/// Recover the 2D anticlockwise heading from a car's 3D Y-axis rotation.
+fn heading_from_rotation(rotation: Quat) -> f32 {
+    let forward = rotation * Vec3::X;
+    (-forward.z).atan2(forward.x)
+}
+
+/// Build the 3D chase camera transform behind `focus` (in 2D simulation units), facing `heading`,
+/// pulled back by `wide` (`0.0..=1.0`) and banked by `lean` radians.
+pub fn chase_transform(focus: Vec2, heading: f32, wide: f32, lean: f32) -> Transform {
+    let ground = to_world(focus, 0.0);
+    let forward = Vec3::new(heading.cos(), 0.0, -heading.sin());
+    let behind = BEHIND.0.lerp(BEHIND.1, wide);
+    let eye = ground - forward * behind + Vec3::Y * ABOVE;
+    let target = ground + forward * LOOK_AHEAD + Vec3::Y * LOOK_ABOVE;
+    let mut view = Transform::from_translation(eye).looking_at(target, Vec3::Y);
+    view.rotate_local_z(lean);
+    view
 }
 
 /// Each car's state, progress, smoothed transform, and whether it is this player's own.
@@ -169,56 +220,13 @@ type FocusCar = (
     Has<InputMarker<RacingInput>>,
 );
 
-/// How far from the camera's ground focus point the perspective frustum reaches on the `y = 0`
-/// plane, in 2D simulation world units: `(half_width, south_reach, north_reach)`.
-pub fn ground_view_reach(fov: f32, aspect: f32) -> (f32, f32, f32) {
-    use super::visuals::WORLD_SCALE;
-
-    let forward = (-CAMERA_OFFSET).normalize();
-    let right = Vec3::X;
-    let up = right.cross(forward);
-    let tan_v = (fov * 0.5).tan();
-    let half_width = (CAMERA_OFFSET.length() * tan_v * aspect) / WORLD_SCALE;
-
-    let near_dir = forward - tan_v * up;
-    let t_near = -CAMERA_OFFSET.y / near_dir.y;
-    let south_reach = (CAMERA_OFFSET.z + t_near * near_dir.z).max(0.0) / WORLD_SCALE;
-
-    let far_dir = forward + tan_v * up;
-    let t_far = -CAMERA_OFFSET.y / far_dir.y;
-    let north_reach = -(CAMERA_OFFSET.z + t_far * far_dir.z).min(0.0) / WORLD_SCALE;
-
-    (half_width, south_reach, north_reach)
-}
-
-/// Clamp `target` so the tilted camera's ground footprint `(half_width, south, north)` stays
-/// inside a track of `track_size` centred on `(0, 0)`.
-pub fn clamp_camera_to_ground(
-    target: Vec2,
-    track_size: Vec2,
-    half_width: f32,
-    south: f32,
-    north: f32,
-) -> Vec2 {
-    let max_x = (track_size.x * 0.5 - half_width).max(0.0);
-    let x = target.x.clamp(-max_x, max_x);
-    let min_y = -track_size.y * 0.5 + south;
-    let max_y = track_size.y * 0.5 - north;
-    let y = if min_y >= max_y {
-        0.0
-    } else {
-        target.y.clamp(min_y, max_y)
-    };
-    Vec2::new(x, y)
-}
-
-/// Pan the 3D racing camera to follow this player's car (or the race leader for spectators),
-/// smoothly with velocity look-ahead and clamped to the ground area the camera actually sees.
+/// Follow this player's car (or the race leader for spectators) from a smooth 3D chase view.
 fn follow_car(
     time: Res<Time>,
+    display: Option<Res<DisplaySettings>>,
     track: Option<Single<&TrackId>>,
     cars: Query<FocusCar, With<Car>>,
-    camera: Single<(&mut Transform, &mut RacingCamera, Option<&Projection>), Without<Car>>,
+    camera: Single<(&mut Transform, &mut RacingCamera, Option<&mut Projection>), Without<Car>>,
 ) {
     let Some(track) = track.map(|id| id.track()) else {
         return;
@@ -239,40 +247,40 @@ fn follow_car(
     };
 
     let (mut cam_transform, mut follow, projection) = camera.into_inner();
-    let (fov, aspect) = match projection {
-        Some(Projection::Perspective(perspective)) => (perspective.fov, perspective.aspect_ratio),
-        _ => (CAMERA_FOV_DEGREES.to_radians(), VIEW_WIDTH / VIEW_HEIGHT),
-    };
-    let (half_width, south, north) = ground_view_reach(fov, aspect);
-    let desired = clamp_camera_to_ground(
-        camera_target(from_world(car_transform.translation), state.velocity()),
-        track.size(),
-        half_width,
-        south,
-        north,
-    );
+    let dt = time.delta_secs();
+    let car_pos = from_world(car_transform.translation);
+    let car_heading = heading_from_rotation(car_transform.rotation);
+    let target_wide = speed_widen(state.speed);
 
-    let next = if !follow.initialized || (is_own && !follow.snapped_to_own) {
+    if !follow.initialized || (is_own && !follow.snapped_to_own) {
         follow.initialized = true;
         follow.snapped_to_own = is_own;
-        desired
+        follow.focus = car_pos;
+        follow.heading = car_heading;
+        follow.wide = target_wide;
+        follow.lean = 0.0;
     } else {
-        clamp_camera_to_ground(
-            step_camera(follow.focus, desired, time.delta_secs()),
-            track.size(),
-            half_width,
-            south,
-            north,
-        )
-    };
-    follow.focus = next;
-    let ground = to_world(next, 0.0);
-    *cam_transform =
-        Transform::from_translation(ground + CAMERA_OFFSET).looking_at(ground, Vec3::Y);
+        follow.focus = step_camera(follow.focus, car_pos, dt);
+        follow.heading = step_heading(follow.heading, car_heading, dt);
+        follow.wide = follow.wide.lerp(target_wide, approach(WIDEN_RATE, dt));
+        let yaw_lag = wrap_angle(car_heading - follow.heading);
+        let target_lean = (yaw_lag * LEAN_PER_YAW_LAG).clamp(-MAX_LEAN_RAD, MAX_LEAN_RAD);
+        follow.lean = follow.lean.lerp(target_lean, approach(LEAN_RATE, dt));
+    }
+
+    *cam_transform = chase_transform(follow.focus, follow.heading, follow.wide, follow.lean);
+
+    if let Some(mut projection) = projection
+        && let Projection::Perspective(perspective) = &mut *projection
+    {
+        let base_fov = display.map_or(DEFAULT_FOV_DEGREES, |display| display.fov_degrees);
+        perspective.fov = (f32::from(base_fov) + WIDER_FOV_DEGREES * follow.wide).to_radians();
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::{FRAC_PI_2, PI};
     use std::time::Duration;
 
     use bevy::ecs::system::RunSystemOnce;
@@ -281,25 +289,48 @@ mod tests {
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        CAMERA_FOV_DEGREES, CAMERA_OFFSET, LOOK_AHEAD_TIME, MAX_LOOK_AHEAD, RacingCamera,
-        camera_target, clamp_camera_to_ground, follow_car, ground_view_reach, step_camera,
+        ABOVE, BEHIND, RacingCamera, WIDER_FOV_DEGREES, chase_transform, follow_car,
+        heading_from_rotation, speed_widen, step_camera, step_heading,
     };
+    use crate::display::DEFAULT_FOV_DEGREES;
     use crate::minigames::racing::RacingInput;
     use crate::minigames::racing::car::{Car, CarState};
+    use crate::minigames::racing::config::{BOOST_MAX_SPEED, MAX_SPEED};
     use crate::minigames::racing::progress::RaceProgress;
     use crate::minigames::racing::track::TrackId;
-    use crate::minigames::racing::visuals::to_world;
+    use crate::minigames::racing::visuals::{car_rotation, to_world};
 
     #[test]
-    fn look_ahead_leads_the_car_and_caps_at_max() {
-        assert_eq!(
-            camera_target(Vec2::new(10.0, 20.0), Vec2::ZERO),
-            Vec2::new(10.0, 20.0)
-        );
-        let moving = camera_target(Vec2::ZERO, Vec2::new(200.0, 0.0));
-        assert!((moving.x - 200.0 * LOOK_AHEAD_TIME).abs() < 1e-3);
-        let fast = camera_target(Vec2::ZERO, Vec2::new(1000.0, 0.0));
-        assert!((fast.x - MAX_LOOK_AHEAD).abs() < 1e-3);
+    fn heading_round_trips_through_car_rotation() {
+        for heading in [0.0, 0.4, FRAC_PI_2, PI - 0.1, -PI + 0.1, -FRAC_PI_2, -1.1] {
+            let recovered = heading_from_rotation(car_rotation(heading));
+            assert!(
+                (recovered - heading).abs() < 1e-4,
+                "heading {heading}, got {recovered}"
+            );
+        }
+    }
+
+    #[test]
+    fn chase_transform_sits_behind_the_car_and_looks_forward_over_it() {
+        for heading in [0.0, FRAC_PI_2, PI, -FRAC_PI_2, 0.7] {
+            let pos = Vec2::new(40.0, -30.0);
+            let ground = to_world(pos, 0.0);
+            let forward = Vec3::new(heading.cos(), 0.0, -heading.sin());
+            let view = chase_transform(pos, heading, 0.0, 0.0);
+
+            assert!((view.translation.y - ABOVE).abs() < 1e-4);
+            let offset = view.translation - ground;
+            assert!(
+                (offset.dot(-forward) - BEHIND.0).abs() < 1e-4,
+                "heading {heading}: offset {offset}"
+            );
+            assert!(
+                view.forward().dot(forward) > 0.9,
+                "heading {heading}: forward {}",
+                *view.forward()
+            );
+        }
     }
 
     #[test]
@@ -312,6 +343,23 @@ mod tests {
         assert!(after_second.x > 99.0 && after_second.x <= target.x);
     }
 
+    #[test]
+    fn step_heading_turns_the_short_way_across_pi() {
+        let start = PI - 0.1;
+        let target = -PI + 0.1;
+        let next = step_heading(start, target, 1.0 / 60.0);
+        assert!(next.abs() > PI - 0.15, "turned the long way: {next}");
+    }
+
+    #[test]
+    fn speed_widen_scales_from_zero_at_rest_to_one_at_boost() {
+        assert_eq!(speed_widen(0.0), 0.0);
+        assert_eq!(speed_widen(-50.0), 0.0);
+        let cruise = speed_widen(MAX_SPEED);
+        assert!(cruise > 0.5 && cruise < 0.9, "{cruise}");
+        assert_eq!(speed_widen(BOOST_MAX_SPEED), 1.0);
+    }
+
     fn camera_world(dt: f32) -> (World, Entity) {
         let mut world = World::new();
         let mut time = Time::<()>::default();
@@ -319,15 +367,23 @@ mod tests {
         world.insert_resource(time);
         world.spawn(TrackId::FigureEight);
         let camera = world
-            .spawn((RacingCamera::default(), Transform::default()))
+            .spawn((
+                RacingCamera::default(),
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection {
+                    fov: f32::from(DEFAULT_FOV_DEGREES).to_radians(),
+                    ..default()
+                }),
+            ))
             .id();
         (world, camera)
     }
 
     #[test]
-    fn camera_snaps_to_own_car_on_first_frame_then_follows_smoothly() {
+    fn camera_snaps_behind_own_car_on_first_frame_then_follows_smoothly() {
         let (mut world, camera) = camera_world(1.0 / 60.0);
         let start = Vec2::new(-120.0, -80.0);
+        let heading = 0.0;
         let car = world
             .spawn((
                 Car {
@@ -335,40 +391,53 @@ mod tests {
                     name: "Ada".into(),
                     color: 0,
                 },
-                CarState::parked(start, 0.0),
+                CarState::parked(start, heading),
                 RaceProgress::on_grid(),
                 InputMarker::<RacingInput>::default(),
-                Transform::from_translation(to_world(start, 0.0)),
+                Transform::from_translation(to_world(start, 0.0))
+                    .with_rotation(car_rotation(heading)),
             ))
             .id();
 
         world.run_system_once(follow_car).unwrap();
-        let expected_start = to_world(start, 0.0) + CAMERA_OFFSET;
+        let expected_start = chase_transform(start, heading, 0.0, 0.0);
         assert!(
             world
                 .get::<Transform>(camera)
                 .unwrap()
                 .translation
-                .distance(expected_start)
+                .distance(expected_start.translation)
                 < 1e-4
         );
 
-        // Move the car forward: next frame pans smoothly rather than teleporting.
+        // Move and turn the car: next frame glides smoothly rather than teleporting.
         let moved = start + Vec2::new(80.0, 0.0);
-        world.get_mut::<Transform>(car).unwrap().translation = to_world(moved, 0.0);
-        world.get_mut::<CarState>(car).unwrap().speed = 200.0;
+        let turned = 0.6;
+        *world.get_mut::<Transform>(car).unwrap() =
+            Transform::from_translation(to_world(moved, 0.0)).with_rotation(car_rotation(turned));
+        world.get_mut::<CarState>(car).unwrap().speed = BOOST_MAX_SPEED;
         world.run_system_once(follow_car).unwrap();
-        let cam_x = world.get::<Transform>(camera).unwrap().translation.x;
-        let start_x = to_world(start, 0.0).x;
-        let moved_x = to_world(moved, 0.0).x;
-        assert!(cam_x > start_x && cam_x < moved_x, "{cam_x}");
+
+        let follow = world.get::<RacingCamera>(camera).unwrap();
+        assert!(follow.focus.x > start.x && follow.focus.x < moved.x);
+        assert!(follow.heading > 0.0 && follow.heading < turned);
+        assert!(follow.wide > 0.0);
+        let Projection::Perspective(perspective) = world.get::<Projection>(camera).unwrap() else {
+            panic!("expected perspective projection");
+        };
+        assert!(
+            perspective.fov > f32::from(DEFAULT_FOV_DEGREES).to_radians()
+                && perspective.fov
+                    <= (f32::from(DEFAULT_FOV_DEGREES) + WIDER_FOV_DEGREES).to_radians()
+        );
     }
 
     #[test]
-    fn spectator_camera_follows_the_race_leader() {
+    fn spectator_camera_chases_the_race_leader() {
         let (mut world, camera) = camera_world(1.0 / 60.0);
         let behind_pos = Vec2::new(-200.0, -80.0);
         let leader_pos = Vec2::new(150.0, 40.0);
+        let leader_heading = FRAC_PI_2;
         world.spawn((
             Car {
                 owner: PeerId::Netcode(1),
@@ -377,7 +446,8 @@ mod tests {
             },
             CarState::parked(behind_pos, 0.0),
             RaceProgress::on_grid(),
-            Transform::from_translation(to_world(behind_pos, 0.0)),
+            Transform::from_translation(to_world(behind_pos, 0.0))
+                .with_rotation(car_rotation(0.0)),
         ));
         world.spawn((
             Car {
@@ -385,55 +455,24 @@ mod tests {
                 name: "Bo".into(),
                 color: 1,
             },
-            CarState::parked(leader_pos, 0.0),
+            CarState::parked(leader_pos, leader_heading),
             RaceProgress {
                 laps: 1,
                 ..RaceProgress::on_grid()
             },
-            Transform::from_translation(to_world(leader_pos, 0.0)),
+            Transform::from_translation(to_world(leader_pos, 0.0))
+                .with_rotation(car_rotation(leader_heading)),
         ));
 
         world.run_system_once(follow_car).unwrap();
-        let expected = to_world(leader_pos, 0.0) + CAMERA_OFFSET;
+        let expected = chase_transform(leader_pos, leader_heading, 0.0, 0.0);
         assert!(
             world
                 .get::<Transform>(camera)
                 .unwrap()
                 .translation
-                .distance(expected)
+                .distance(expected.translation)
                 < 1e-4
         );
-    }
-
-    #[test]
-    fn outer_track_edges_stay_inside_the_tilted_frustum_at_16_9_and_4_3() {
-        let track_size = TrackId::Oval.track().size();
-        let fov = CAMERA_FOV_DEGREES.to_radians();
-        for aspect in [16.0 / 9.0, 4.0 / 3.0] {
-            let (half_width, south, north) = ground_view_reach(fov, aspect);
-            let tan_v = (fov * 0.5).tan();
-            for edge in [
-                Vec2::new(track_size.x * 0.5, 0.0),
-                Vec2::new(-track_size.x * 0.5, 0.0),
-                Vec2::new(0.0, track_size.y * 0.5),
-                Vec2::new(0.0, -track_size.y * 0.5),
-            ] {
-                let focus = clamp_camera_to_ground(edge, track_size, half_width, south, north);
-                let ground = to_world(focus, 0.0);
-                let cam =
-                    Transform::from_translation(ground + CAMERA_OFFSET).looking_at(ground, Vec3::Y);
-                let local = cam
-                    .to_matrix()
-                    .inverse()
-                    .transform_point3(to_world(edge, 0.0));
-                assert!(local.z < 0.0, "behind camera: aspect={aspect} edge={edge}");
-                let ndc_x = (local.x / -local.z) / (tan_v * aspect);
-                let ndc_y = (local.y / -local.z) / tan_v;
-                assert!(
-                    ndc_x.abs() <= 1.001 && ndc_y.abs() <= 1.001,
-                    "aspect={aspect} edge={edge} out of view: ndc=({ndc_x:.3}, {ndc_y:.3})"
-                );
-            }
-        }
     }
 }

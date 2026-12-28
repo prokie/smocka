@@ -357,9 +357,9 @@ fn spawn_track(
         DespawnOnExit(PHASE),
     ));
 
-    // Surrounding meadow skirt so the angled camera never reveals void past the track edge.
-    let skirt_x = (layout.size.x + 1800.0) * WORLD_SCALE;
-    let skirt_y = (layout.size.y + 1800.0) * WORLD_SCALE;
+    // Wide surrounding meadow skirt so the chase camera never sees void before the horizon haze.
+    let skirt_x = (layout.size.x + 8000.0) * WORLD_SCALE;
+    let skirt_y = (layout.size.y + 8000.0) * WORLD_SCALE;
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(skirt_x, skirt_y))),
         MeshMaterial3d(meadow_mat),
@@ -471,7 +471,7 @@ fn spawn_start_gantry(
 ) {
     let layout = track.layout();
     let half_span = (layout.road_half_width + 6.0) * WORLD_SCALE;
-    let arch_h = 1.9;
+    let arch_h = 2.65;
     let root = commands
         .spawn((
             Transform::from_translation(to_world(layout.start_line, 0.0))
@@ -558,8 +558,8 @@ fn spawn_scenery(
         )
     });
 
-    let bounds_x = layout.size.x * 0.5 + 360.0;
-    let bounds_y = layout.size.y * 0.5 + 320.0;
+    let bounds_x = layout.size.x * 0.5 + 520.0;
+    let bounds_y = layout.size.y * 0.5 + 460.0;
     let cell = 84.0_f32;
     let cols = (2.0 * bounds_x / cell) as i32;
     let rows = (2.0 * bounds_y / cell) as i32;
@@ -578,11 +578,10 @@ fn spawn_scenery(
             if ((seed >> 16) & 0x3) == 0 {
                 continue;
             }
-            // Keep trees clear of the road AND avoid placing them directly south of a road where
-            // the angled camera would look through them at cars.
+            // Keep trees clear of the road in every direction so the chase camera swings cleanly
+            // around bends without clipping through trunks or foliage.
             let dist = track.distance_from_centre_line(pos);
-            let north_dist = track.distance_from_centre_line(pos + Vec2::new(0.0, 24.0));
-            if dist < half_road + 26.0 || north_dist < half_road + 12.0 {
+            if dist < half_road + 32.0 {
                 continue;
             }
             // Avoid crowding the trackside grandstands north of the start straight.
