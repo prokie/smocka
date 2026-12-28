@@ -9,10 +9,13 @@ use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::*;
 
 use super::arena::MeleeLayer;
-use super::body::{CombatState, Fighter, FighterState, Gear, Health};
+use super::body::{CombatState, Fighter, FighterState, Gear, Health, SwingPhase};
+use super::combat::ticks_for;
 use super::config::{
-    GRAVITY, GROUND_PROBE_DISTANCE, JUMP_SPEED, KNOCKBACK_DECAY, MAX_SLOPE_ANGLE, PLAYER_HEIGHT,
-    PLAYER_RADIUS, RAMP_SNAP_DISTANCE, STAGGER_MOVE_SHARE, SWING_MOVE_SHARE, WALK_SPEED,
+    GRAVITY, GROUND_PROBE_DISTANCE, JUMP_SPEED, JUMP_STAMINA_COST, KNOCKBACK_DECAY,
+    MAX_SLOPE_ANGLE, PLAYER_HEIGHT, PLAYER_RADIUS, RAMP_SNAP_DISTANCE, STAGGER_MOVE_SHARE,
+    STAMINA_REGEN_DELAY_SECS, SWING_ACTIVE_MOVE_SHARE, SWING_RECOVERY_MOVE_SHARE,
+    SWING_WINDUP_MOVE_SHARE, WALK_SPEED,
 };
 use super::melee_input::MeleeInput;
 use super::{MeleeSystems, PHASE};
@@ -53,8 +56,12 @@ fn speed_multiplier(gear: Gear, combat: CombatState, tick: Tick, dt: f32) -> f32
         mult *= STAGGER_MOVE_SHARE;
     } else if combat.blocking {
         mult *= gear.shield.map_or(0.80, |s| s.block_move_share());
-    } else if combat.is_swinging(tick, dt) {
-        mult *= SWING_MOVE_SHARE;
+    } else if let Some(phase) = combat.swing_phase(tick, dt) {
+        mult *= match phase {
+            SwingPhase::Windup(_) => SWING_WINDUP_MOVE_SHARE,
+            SwingPhase::Active(_) => SWING_ACTIVE_MOVE_SHARE,
+            SwingPhase::Recovery(_) => SWING_RECOVERY_MOVE_SHARE,
+        };
     }
     mult
 }
@@ -68,8 +75,10 @@ fn step_fighter(
     state: FighterState,
     input: MeleeInput,
     speed_scale: f32,
+    lunge: Vec3,
+    can_jump: bool,
     delta: Duration,
-) -> (Vec3, Quat, Vec3, FighterState) {
+) -> (Vec3, Quat, Vec3, FighterState, bool) {
     let dt = delta.as_secs_f32();
     let yaw = input.yaw_angle().unwrap_or(state.yaw);
     let pitch = input.pitch_angle().unwrap_or(state.pitch);
@@ -79,8 +88,8 @@ fn step_fighter(
     let config = MoveAndSlideConfig::default();
 
     let knockback = state.knockback * (-KNOCKBACK_DECAY * dt).exp();
-    let horiz = wish_velocity(input, yaw, speed_scale) + state.knockback.with_y(0.0);
-    let jumping = state.grounded && input.jump;
+    let horiz = wish_velocity(input, yaw, speed_scale) + lunge + state.knockback.with_y(0.0);
+    let jumping = state.grounded && input.jump && can_jump;
 
     let mut pos = position;
     let mut vertical_speed = if jumping {
@@ -179,6 +188,7 @@ fn step_fighter(
         rotation,
         Vec3::new(horiz.x, vertical_speed, horiz.z),
         next_state,
+        jumping,
     )
 }
 
@@ -226,6 +236,7 @@ type WriteFighter<'w, 's> = Query<
         &'static mut Rotation,
         &'static mut LinearVelocity,
         &'static mut FighterState,
+        &'static mut CombatState,
     ),
     (With<Fighter>, Without<Interpolated>),
 >;
@@ -241,7 +252,7 @@ fn move_fighters(
     let dt = delta.as_secs_f32();
     let tick = timeline.tick();
 
-    let updates: Vec<(Entity, Vec3, Quat, Vec3, FighterState)> = {
+    let updates: Vec<(Entity, Vec3, Quat, Vec3, FighterState, bool)> = {
         let (move_and_slide, fighters) = params.p0();
         let mut results = Vec::new();
         for (entity, collider, pos, vel, state, gear, combat, health, action) in &fighters {
@@ -250,7 +261,17 @@ fn move_fighters(
             }
             let input = action.map(|a| a.0).unwrap_or_default();
             let scale = speed_multiplier(*gear, *combat, tick, dt);
-            let (next_pos, next_rot, next_vel, next_state) = step_fighter(
+            let yaw = input.yaw_angle().unwrap_or(state.yaw);
+            let lunge = if !combat.is_staggered(tick)
+                && let Some(SwingPhase::Active(t)) = combat.swing_phase(tick, dt)
+            {
+                let forward = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
+                forward * (combat.swing_weapon.stats().lunge_speed * (1.0 - t))
+            } else {
+                Vec3::ZERO
+            };
+            let can_jump = !combat.is_staggered(tick) && combat.has_stamina_for(JUMP_STAMINA_COST);
+            let (next_pos, next_rot, next_vel, next_state, jumped) = step_fighter(
                 &move_and_slide,
                 collider,
                 pos.0,
@@ -258,20 +279,26 @@ fn move_fighters(
                 *state,
                 input,
                 scale,
+                lunge,
+                can_jump,
                 delta,
             );
-            results.push((entity, next_pos, next_rot, next_vel, next_state));
+            results.push((entity, next_pos, next_rot, next_vel, next_state, jumped));
         }
         results
     };
 
     let mut writers = params.p1();
-    for (entity, next_pos, next_rot, next_vel, next_state) in updates {
-        if let Ok((mut pos, mut rot, mut vel, mut state)) = writers.get_mut(entity) {
+    let delay_ticks = ticks_for(STAMINA_REGEN_DELAY_SECS, dt);
+    for (entity, next_pos, next_rot, next_vel, next_state, jumped) in updates {
+        if let Ok((mut pos, mut rot, mut vel, mut state, mut combat)) = writers.get_mut(entity) {
             pos.set_if_neq(Position(next_pos));
             rot.set_if_neq(Rotation(next_rot));
             vel.set_if_neq(LinearVelocity(next_vel));
             state.set_if_neq(next_state);
+            if jumped {
+                combat.spend_stamina(JUMP_STAMINA_COST, tick, delay_ticks);
+            }
         }
     }
 }

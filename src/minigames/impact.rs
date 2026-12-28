@@ -84,6 +84,12 @@ impl Impact {
         }
     }
 
+    /// Brief hitstop freeze for weighty melee hits/parries, then shake without full knockout flash.
+    pub fn hitstop(&mut self, freeze_secs: f32, shake: f32) {
+        self.freeze = self.freeze.max(freeze_secs.clamp(0.0, 0.1));
+        self.shake(shake);
+    }
+
     /// Someone was knocked out: hold the picture for a moment, then shake at least this much.
     pub fn knockout(&mut self, shake: f32) {
         self.freeze = FREEZE_SECONDS;
@@ -650,5 +656,36 @@ mod tests {
         let recovered = app.world().get::<Vignette>(camera).unwrap();
         assert!((recovered.intensity - custom_base.intensity).abs() < 1e-5);
         assert_eq!(recovered.color, custom_color);
+    }
+
+    #[test]
+    fn hitstop_freezes_briefly_then_shakes_without_knockout_chromatic() {
+        use bevy::post_process::effect_stack::ChromaticAberration;
+
+        let (mut app, camera) = app_with_camera();
+        app.world_mut()
+            .entity_mut(camera)
+            .insert(ChromaticAberration {
+                intensity: 0.0,
+                ..default()
+            });
+
+        app.world_mut().resource_mut::<Impact>().hitstop(0.03, 0.35);
+        app.update();
+        assert!(app.world().resource::<Impact>().is_frozen());
+        assert_eq!(drawn_at(&app, camera), PLACE);
+
+        // After 2 frames (~32 ms), freeze ends and camera shakes without knockout chromatic spike.
+        app.update();
+        app.update();
+        assert!(!app.world().resource::<Impact>().is_frozen());
+        assert_ne!(drawn_at(&app, camera), PLACE);
+        assert!(
+            app.world()
+                .get::<ChromaticAberration>(camera)
+                .unwrap()
+                .intensity
+                < 1e-6
+        );
     }
 }

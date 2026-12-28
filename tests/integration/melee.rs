@@ -11,6 +11,7 @@ use smocka::minigames::melee::arena::ArenaCollider;
 use smocka::minigames::melee::body::{
     CombatState, Fighter, FighterState, Gear, Health, body_center_from_feet,
 };
+use smocka::minigames::melee::config::STAMINA_MAX;
 use smocka::minigames::melee::loadout::{
     Loadout, MeleeMode, PickMeleeTeam, Team, TeamPick, WeaponKind,
 };
@@ -146,7 +147,18 @@ fn melee_joiner_strikes_and_knocks_out_host_to_win_ffa() {
     }
     update_for(&mut [&mut host, &mut client], Duration::from_millis(120));
 
-    hold_mouse(&mut client, MouseButton::Left);
+    // Click each strike distinctly (holding LMB intentionally no longer auto-spams swings).
+    for _ in 0..6 {
+        if host.phase() == Some(SessionPhase::Results)
+            && client.phase() == Some(SessionPhase::Results)
+        {
+            break;
+        }
+        hold_mouse(&mut client, MouseButton::Left);
+        update_for(&mut [&mut host, &mut client], Duration::from_millis(80));
+        release_mouse(&mut client, MouseButton::Left);
+        update_for(&mut [&mut host, &mut client], Duration::from_millis(620));
+    }
     update_until(&mut [&mut host, &mut client], |apps| {
         apps.iter_mut()
             .all(|app| app.phase() == Some(SessionPhase::Results))
@@ -388,8 +400,19 @@ fn melee_team_mode_blocks_friendly_fire_and_teammates_win_together() {
         .resource_mut::<smocka::minigames::melee::LookAngles>()
         .set(0.0, 0.0);
 
-    // Host strikes straight through Bo (Blue teammate) and hits Cy (Red).
-    hold_mouse(&mut host, MouseButton::Left);
+    // Host strikes straight through Bo (Blue teammate) and hits Cy (Red) with distinct clicks.
+    for _ in 0..6 {
+        if host.phase() == Some(SessionPhase::Results)
+            && bo.phase() == Some(SessionPhase::Results)
+            && cy.phase() == Some(SessionPhase::Results)
+        {
+            break;
+        }
+        hold_mouse(&mut host, MouseButton::Left);
+        update_for(&mut [&mut host, &mut bo, &mut cy], Duration::from_millis(80));
+        release_mouse(&mut host, MouseButton::Left);
+        update_for(&mut [&mut host, &mut bo, &mut cy], Duration::from_millis(620));
+    }
     update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
         apps.iter_mut()
             .all(|app| app.phase() == Some(SessionPhase::Results))
@@ -520,4 +543,149 @@ fn melee_joiner_walks_and_turns() {
             "expected joiner yaw near {target_yaw} on {label}, got {yaw}"
         );
     }
+}
+
+#[test]
+fn melee_holding_strike_only_swings_once_and_drains_stamina() {
+    let (mut host, mut client) = melee_pair(MeleeMode::FreeForAll, 1);
+    {
+        let world = host.0.world_mut();
+        for (fighter, mut pos, mut state) in world
+            .query::<(&Fighter, &mut Position, &mut FighterState)>()
+            .iter_mut(world)
+        {
+            if hosts(fighter.owner) {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, -9.0));
+                state.yaw = std::f32::consts::PI;
+                state.pitch = 0.0;
+            } else {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, -7.2));
+                state.yaw = 0.0;
+                state.pitch = 0.0;
+            }
+        }
+    }
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(120));
+
+    // Hold LMB continuously for well over two full Longsword swing cycles (~1.3s).
+    hold_mouse(&mut client, MouseButton::Left);
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(320));
+    let stamina_after_swing = host
+        .0
+        .world_mut()
+        .query::<(&Fighter, &CombatState)>()
+        .iter(host.0.world())
+        .find(|(f, _)| joiners(f.owner))
+        .unwrap()
+        .1
+        .stamina;
+    assert!(
+        stamina_after_swing < STAMINA_MAX,
+        "expected swing to drain stamina, got {stamina_after_swing}"
+    );
+
+    // Keep holding LMB across another full cycle; no second swing should trigger.
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(1000));
+    release_mouse(&mut client, MouseButton::Left);
+
+    let host_hp = fighters(&mut host)
+        .into_iter()
+        .find(|(owner, ..)| hosts(*owner))
+        .unwrap()
+        .2
+        .remaining;
+    assert_eq!(
+        host_hp,
+        100 - WeaponKind::Longsword.stats().damage,
+        "holding strike should land exactly one swing, not spam"
+    );
+
+    // After releasing and waiting, stamina regenerates back toward full.
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(800));
+    let stamina_recovered = host
+        .0
+        .world_mut()
+        .query::<(&Fighter, &CombatState)>()
+        .iter(host.0.world())
+        .find(|(f, _)| joiners(f.owner))
+        .unwrap()
+        .1
+        .stamina;
+    assert!(
+        stamina_recovered > stamina_after_swing,
+        "expected stamina to regenerate ({stamina_recovered} vs {stamina_after_swing})"
+    );
+}
+
+#[test]
+fn melee_rapid_block_tapping_cannot_spam_parry() {
+    let (mut host, mut client) = melee_pair(MeleeMode::FreeForAll, 1);
+    {
+        let world = host.0.world_mut();
+        for (fighter, mut pos, mut state) in world
+            .query::<(&Fighter, &mut Position, &mut FighterState)>()
+            .iter_mut(world)
+        {
+            if hosts(fighter.owner) {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, -9.0));
+                state.yaw = std::f32::consts::PI;
+                state.pitch = 0.0;
+            } else {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, -7.2));
+                state.yaw = 0.0;
+                state.pitch = 0.0;
+            }
+        }
+    }
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(100));
+
+    // Joiner taps block on and off, waiting until host observes both transitions so the
+    // parry-spam cooldown is definitely armed before the incoming strike.
+    let joiner_blocking = |app: &mut TestApp| -> bool {
+        app.0
+            .world_mut()
+            .query::<(&Fighter, &CombatState)>()
+            .iter(app.0.world())
+            .any(|(f, c)| joiners(f.owner) && c.blocking)
+    };
+    hold_mouse(&mut client, MouseButton::Right);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        joiner_blocking(apps[0])
+    });
+    release_mouse(&mut client, MouseButton::Right);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        !joiner_blocking(apps[0])
+    });
+
+    let before_shield = fighters(&mut host)
+        .into_iter()
+        .find(|(owner, ..)| joiners(*owner))
+        .unwrap()
+        .3
+        .shield_hp;
+
+    // Host swings and joiner immediately re-raises block inside the parry cooldown window.
+    hold_mouse(&mut host, MouseButton::Left);
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(80));
+    hold_mouse(&mut client, MouseButton::Right);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        fighters(apps[0])
+            .into_iter()
+            .find(|(owner, ..)| joiners(*owner))
+            .is_some_and(|(_, _, _, gear, _)| gear.shield_hp < before_shield)
+    });
+    release_mouse(&mut host, MouseButton::Left);
+    release_mouse(&mut client, MouseButton::Right);
+
+    let tick = host.0.world().resource::<LocalTimeline>().tick();
+    let host_staggered = host
+        .0
+        .world_mut()
+        .query::<(&Fighter, &CombatState)>()
+        .iter(host.0.world())
+        .any(|(f, c)| hosts(f.owner) && c.is_staggered(tick));
+    assert!(
+        !host_staggered,
+        "rapidly re-raising block during parry cooldown must block normally, not parry"
+    );
 }

@@ -24,8 +24,12 @@ pub const EYE_HEIGHT: f32 = 1.55;
 
 /// Base horizontal walking speed.
 pub const WALK_SPEED: f32 = 6.2;
-/// Speed multiplier while winding up or swinging a weapon.
-pub const SWING_MOVE_SHARE: f32 = 0.82;
+/// Speed multiplier while winding up a weapon swing.
+pub const SWING_WINDUP_MOVE_SHARE: f32 = 0.72;
+/// Speed multiplier during a swing's active strike frames.
+pub const SWING_ACTIVE_MOVE_SHARE: f32 = 0.48;
+/// Speed multiplier during a swing's recovery frames.
+pub const SWING_RECOVERY_MOVE_SHARE: f32 = 0.55;
 /// Speed multiplier while staggered after a parry or shield break.
 pub const STAGGER_MOVE_SHARE: f32 = 0.35;
 /// Initial upward speed when jumping.
@@ -78,6 +82,27 @@ pub const SHIELD_BREAK_STAGGER_SECS: f32 = 0.90;
 pub const PARRY_KNOCKBACK: f32 = 5.5;
 /// Knockback speed applied when a strike is blocked on a shield.
 pub const BLOCK_KNOCKBACK: f32 = 3.2;
+
+/// Maximum fighter stamina in tenths of a point (`1000 == 100.0`).
+pub const STAMINA_MAX: u16 = 1000;
+/// Base stamina regenerated per second (in tenths) when not swinging or blocking.
+pub const STAMINA_REGEN_PER_SEC: f32 = 280.0;
+/// Share of base stamina regeneration kept while holding block.
+pub const STAMINA_BLOCK_REGEN_SHARE: f32 = 0.25;
+/// Pause (seconds) after spending stamina before regeneration resumes.
+pub const STAMINA_REGEN_DELAY_SECS: f32 = 0.55;
+/// Extra regeneration delay (seconds) added when a swing whiffs completely.
+pub const WHIFF_REGEN_EXTRA_SECS: f32 = 0.30;
+/// Stamina cost (in tenths) to jump.
+pub const JUMP_STAMINA_COST: u16 = 140;
+/// Stamina refunded (in tenths) to a defender on a successful timed parry.
+pub const PARRY_STAMINA_REFUND: u16 = 250;
+/// Stagger duration (seconds) when blocking drains a defender's stamina to zero.
+pub const GUARD_BREAK_STAGGER_SECS: f32 = 0.70;
+/// Input buffer window (seconds) for a fresh strike click during late recovery.
+pub const STRIKE_BUFFER_SECS: f32 = 0.14;
+/// Cooldown (seconds) after dropping block before raising block grants a fresh parry window.
+pub const PARRY_COOLDOWN_SECS: f32 = 0.55;
 
 /// Distance (metres) within which a fighter can pick up an item from a weapon rack.
 pub const PICKUP_RANGE: f32 = 2.2;

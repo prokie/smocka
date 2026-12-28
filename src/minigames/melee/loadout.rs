@@ -23,6 +23,8 @@ pub struct WeaponStats {
     pub knockback: f32,
     pub shield_damage: u32,
     pub two_handed: bool,
+    pub stamina_cost: u16,
+    pub lunge_speed: f32,
 }
 
 impl WeaponStats {
@@ -75,6 +77,8 @@ impl WeaponKind {
                 knockback: 4.0,
                 shield_damage: 24,
                 two_handed: false,
+                stamina_cost: 220,
+                lunge_speed: 3.4,
             },
             Self::BattleAxe => WeaponStats {
                 damage: 40,
@@ -86,6 +90,8 @@ impl WeaponKind {
                 knockback: 5.5,
                 shield_damage: 48,
                 two_handed: true,
+                stamina_cost: 320,
+                lunge_speed: 3.6,
             },
             Self::Spear => WeaponStats {
                 damage: 24,
@@ -97,6 +103,8 @@ impl WeaponKind {
                 knockback: 4.6,
                 shield_damage: 22,
                 two_handed: false,
+                stamina_cost: 200,
+                lunge_speed: 4.6,
             },
             Self::Mace => WeaponStats {
                 damage: 32,
@@ -108,6 +116,8 @@ impl WeaponKind {
                 knockback: 6.2,
                 shield_damage: 38,
                 two_handed: false,
+                stamina_cost: 260,
+                lunge_speed: 3.2,
             },
             Self::Greatsword => WeaponStats {
                 damage: 48,
@@ -119,6 +129,8 @@ impl WeaponKind {
                 knockback: 6.4,
                 shield_damage: 44,
                 two_handed: true,
+                stamina_cost: 350,
+                lunge_speed: 3.8,
             },
             Self::Halberd => WeaponStats {
                 damage: 44,
@@ -130,6 +142,8 @@ impl WeaponKind {
                 knockback: 6.8,
                 shield_damage: 42,
                 two_handed: true,
+                stamina_cost: 330,
+                lunge_speed: 3.8,
             },
         }
     }
@@ -421,5 +435,7 @@ mod tests {
         assert!(!WeaponKind::Longsword.is_two_handed());
         assert!(ShieldKind::Buckler.parry_window_secs() > ShieldKind::Tower.parry_window_secs());
         assert!(ShieldKind::Tower.max_hp() > ShieldKind::Heater.max_hp());
+        assert!(WeaponKind::Greatsword.stats().stamina_cost > WeaponKind::Longsword.stats().stamina_cost);
+        assert!(WeaponKind::Spear.stats().lunge_speed > WeaponKind::Longsword.stats().lunge_speed);
     }
 }

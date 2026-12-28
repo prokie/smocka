@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::arena::{ArenaId, MeleeLayer};
 use super::config::{
     DEFAULT_PITCH, EYE_HEIGHT, FALL_RESCUE_Y, MAX_PITCH, MIN_PITCH, PLAYER_CAPSULE_LENGTH,
-    PLAYER_HEIGHT, PLAYER_RADIUS, health_from_setting,
+    PLAYER_HEIGHT, PLAYER_RADIUS, STAMINA_MAX, health_from_setting,
 };
 use super::loadout::{
     Loadout, MeleeMode, PlayerMeleeLoadout, PlayerMeleeTeam, ShieldKind, Team, TeamPick,
@@ -129,8 +129,19 @@ impl Ease for FighterState {
     }
 }
 
-/// Predicted swing, block and stagger state for a fighter.
-#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Phase of an in-progress weapon swing with normalized `0.0..=1.0` progress within that phase.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SwingPhase {
+    /// Pulling weapon back / telegraphing (`0.0..=1.0`).
+    Windup(f32),
+    /// Fast strike snap across the arc (`0.0..=1.0`).
+    Active(f32),
+    /// Follow-through & return to guard (`0.0..=1.0`).
+    Recovery(f32),
+}
+
+/// Predicted swing, block, stagger and stamina state for a fighter.
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CombatState {
     pub swing_start: Option<Tick>,
     pub swing_weapon: WeaponKind,
@@ -138,13 +149,73 @@ pub struct CombatState {
     pub swing_side: i8,
     pub blocking: bool,
     pub block_start: Option<Tick>,
+    /// Earliest tick at which raising block grants a fresh parry window (anti parry-spam).
+    pub parry_cooldown_until: Option<Tick>,
     pub stagger_until: Option<Tick>,
+    /// Remaining stamina in tenths of a point (`0..=STAMINA_MAX`, where `1000 == 100.0`).
+    pub stamina: u16,
+    /// Earliest tick at which stamina regeneration may resume after spending stamina.
+    pub stamina_regen_at: Option<Tick>,
+    /// Previous tick's `strike` input (rising-edge detection so holding LMB cannot spam-chain).
+    pub prev_strike: bool,
+    /// Buffered fresh strike press valid until this tick (inclusive).
+    pub strike_buffer_until: Option<Tick>,
+}
+
+impl Default for CombatState {
+    fn default() -> Self {
+        Self {
+            swing_start: None,
+            swing_weapon: WeaponKind::default(),
+            swing_side: 0,
+            blocking: false,
+            block_start: None,
+            parry_cooldown_until: None,
+            stagger_until: None,
+            stamina: STAMINA_MAX,
+            stamina_regen_at: None,
+            prev_strike: false,
+            strike_buffer_until: None,
+        }
+    }
 }
 
 impl CombatState {
     /// Whether this fighter is currently staggered on `tick`.
     pub fn is_staggered(self, tick: Tick) -> bool {
         self.stagger_until.is_some_and(|until| tick < until)
+    }
+
+    /// Swing phase at `elapsed_secs` after `swing_start`, or `None` once the swing finishes.
+    pub fn swing_phase_at(self, elapsed_secs: f32) -> Option<SwingPhase> {
+        let _ = self.swing_start?;
+        let stats = self.swing_weapon.stats();
+        if elapsed_secs < 0.0 {
+            return Some(SwingPhase::Windup(0.0));
+        }
+        if elapsed_secs < stats.windup_secs {
+            let t = (elapsed_secs / stats.windup_secs.max(1e-4)).clamp(0.0, 1.0);
+            return Some(SwingPhase::Windup(t));
+        }
+        let active_end = stats.windup_secs + stats.active_secs;
+        if elapsed_secs < active_end {
+            let t = ((elapsed_secs - stats.windup_secs) / stats.active_secs.max(1e-4))
+                .clamp(0.0, 1.0);
+            return Some(SwingPhase::Active(t));
+        }
+        let total = stats.total_secs();
+        if elapsed_secs < total {
+            let t = ((elapsed_secs - active_end) / stats.recovery_secs.max(1e-4)).clamp(0.0, 1.0);
+            return Some(SwingPhase::Recovery(t));
+        }
+        None
+    }
+
+    /// Current swing phase on `tick`, or `None` if not swinging.
+    pub fn swing_phase(self, tick: Tick, dt: f32) -> Option<SwingPhase> {
+        let start = self.swing_start?;
+        let elapsed = (tick - start).max(0) as f32 * dt;
+        self.swing_phase_at(elapsed)
     }
 
     /// Elapsed fraction of the active swing (`0.0..=1.0`), if swinging on `tick`.
@@ -175,6 +246,31 @@ impl CombatState {
         };
         let elapsed = (tick - start).max(0) as f32 * dt;
         elapsed >= self.swing_weapon.stats().total_secs()
+    }
+
+    /// Remaining stamina as a normalized `0.0..=1.0` fraction.
+    pub fn stamina_fraction(self) -> f32 {
+        (self.stamina as f32 / STAMINA_MAX as f32).clamp(0.0, 1.0)
+    }
+
+    /// Whether this fighter has enough stamina to pay `cost`.
+    pub fn has_stamina_for(self, cost: u16) -> bool {
+        self.stamina >= cost
+    }
+
+    /// Spend `cost` stamina (saturating at 0) and push out regeneration until `tick + delay_ticks`.
+    pub fn spend_stamina(&mut self, cost: u16, tick: Tick, delay_ticks: i32) {
+        self.stamina = self.stamina.saturating_sub(cost);
+        let until = tick + delay_ticks;
+        self.stamina_regen_at = Some(match self.stamina_regen_at {
+            Some(existing) if existing > until => existing,
+            _ => until,
+        });
+    }
+
+    /// Restore up to `amount` stamina, clamped to [`STAMINA_MAX`].
+    pub fn refund_stamina(&mut self, amount: u16) {
+        self.stamina = self.stamina.saturating_add(amount).min(STAMINA_MAX);
     }
 }
 
@@ -580,5 +676,67 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn swing_phase_tracks_windup_active_recovery_and_done() {
+        use super::{CombatState, SwingPhase};
+        use crate::minigames::melee::loadout::WeaponKind;
+        use lightyear::prelude::Tick;
+
+        let stats = WeaponKind::Longsword.stats();
+        let combat = CombatState {
+            swing_start: Some(Tick(10)),
+            swing_weapon: WeaponKind::Longsword,
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            combat.swing_phase_at(0.0),
+            Some(SwingPhase::Windup(t)) if t == 0.0
+        ));
+        assert!(matches!(
+            combat.swing_phase_at(stats.windup_secs * 0.5),
+            Some(SwingPhase::Windup(t)) if (t - 0.5).abs() < 1e-4
+        ));
+        assert!(matches!(
+            combat.swing_phase_at(stats.windup_secs + stats.active_secs * 0.5),
+            Some(SwingPhase::Active(t)) if (t - 0.5).abs() < 1e-4
+        ));
+        assert!(matches!(
+            combat.swing_phase_at(stats.windup_secs + stats.active_secs + stats.recovery_secs * 0.5),
+            Some(SwingPhase::Recovery(t)) if (t - 0.5).abs() < 1e-4
+        ));
+        assert_eq!(combat.swing_phase_at(stats.total_secs() + 0.01), None);
+    }
+
+    #[test]
+    fn stamina_spend_refund_and_clamping() {
+        use super::CombatState;
+        use crate::minigames::melee::config::STAMINA_MAX;
+        use lightyear::prelude::Tick;
+
+        let mut combat = CombatState::default();
+        assert_eq!(combat.stamina, STAMINA_MAX);
+        assert!((combat.stamina_fraction() - 1.0).abs() < 1e-5);
+        assert!(combat.has_stamina_for(220));
+
+        combat.spend_stamina(300, Tick(10), 30);
+        assert_eq!(combat.stamina, STAMINA_MAX - 300);
+        assert_eq!(combat.stamina_regen_at, Some(Tick(40)));
+
+        // Shorter delay does not pull back an existing later regen tick.
+        combat.spend_stamina(200, Tick(12), 10);
+        assert_eq!(combat.stamina, STAMINA_MAX - 500);
+        assert_eq!(combat.stamina_regen_at, Some(Tick(40)));
+
+        // Spending more than remaining saturates at 0.
+        combat.spend_stamina(2000, Tick(50), 15);
+        assert_eq!(combat.stamina, 0);
+        assert!(!combat.has_stamina_for(1));
+
+        // Refund clamps at STAMINA_MAX.
+        combat.refund_stamina(STAMINA_MAX + 500);
+        assert_eq!(combat.stamina, STAMINA_MAX);
     }
 }

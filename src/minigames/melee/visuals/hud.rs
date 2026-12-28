@@ -1,6 +1,7 @@
 //! Medieval Melee HUD: crosshair, hit/parry marker, HP & shield bars, active gear, weapon-rack
 //! interact prompt, alive/team counter, sudden-death banner, and spectator hint.
 
+use bevy::ecs::system::SystemParam;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use lightyear::prelude::{Client, Connected, LocalId};
@@ -8,7 +9,7 @@ use lightyear::prelude::{Client, Connected, LocalId};
 use crate::controls::InputDevice;
 use crate::menu::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS, HUD_SHADOW};
 use crate::minigames::melee::PHASE;
-use crate::minigames::melee::body::{Fighter, FighterState, Gear, Health};
+use crate::minigames::melee::body::{CombatState, Fighter, FighterState, Gear, Health};
 use crate::minigames::melee::combat::{HitKind, MeleeCombatFeedback};
 use crate::minigames::melee::loadout::Team;
 use crate::minigames::melee::pickups::{WeaponRack, find_nearby_rack};
@@ -18,6 +19,8 @@ use crate::players::local_peer_id;
 
 const HP_COLOR: Color = Color::srgb(0.86, 0.26, 0.26);
 const SHIELD_COLOR: Color = Color::srgb(0.45, 0.72, 1.0);
+const STAMINA_COLOR: Color = Color::srgb(0.42, 0.84, 0.42);
+const STAMINA_LOW_COLOR: Color = Color::srgb(0.88, 0.56, 0.20);
 
 #[derive(Resource, Default)]
 struct HitMarker {
@@ -51,6 +54,9 @@ struct HpFill;
 
 #[derive(Component)]
 struct ShieldFill;
+
+#[derive(Component)]
+struct StaminaFill;
 
 pub(super) struct HudPlugin;
 
@@ -235,6 +241,27 @@ fn spawn_hud(mut commands: Commands) {
                 )],
             ),
             (
+                Node {
+                    width: px(220),
+                    height: px(8),
+                    border_radius: BorderRadius::all(px(4)),
+                    overflow: Overflow::clip(),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba(0.10, 0.22, 0.12, 0.85)),
+                Pickable::IGNORE,
+                children![(
+                    StaminaFill,
+                    Pickable::IGNORE,
+                    Node {
+                        width: percent(100),
+                        height: percent(100),
+                        ..default()
+                    },
+                    BackgroundColor(STAMINA_COLOR),
+                )],
+            ),
+            (
                 GearText,
                 Pickable::IGNORE,
                 Text::new(""),
@@ -289,13 +316,31 @@ type PromptTextFilter = (
     Without<GearText>,
 );
 
+type HpBarFilter = (With<HpFill>, Without<ShieldFill>, Without<StaminaFill>);
+type ShieldBarFilter = (With<ShieldFill>, Without<HpFill>, Without<StaminaFill>);
+type StaminaBarFilter = (With<StaminaFill>, Without<HpFill>, Without<ShieldFill>);
+
+#[derive(SystemParam)]
+struct HudBars<'w, 's> {
+    hp: Query<'w, 's, &'static mut Node, HpBarFilter>,
+    shield: Query<'w, 's, &'static mut Node, ShieldBarFilter>,
+    stamina: Query<'w, 's, (&'static mut Node, &'static mut BackgroundColor), StaminaBarFilter>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn update_hud(
     time: Res<Time>,
     device: Option<Res<InputDevice>>,
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
-    fighters: Query<(&Fighter, &FighterState, &Health, &Gear, &Transform)>,
+    fighters: Query<(
+        &Fighter,
+        &FighterState,
+        &Health,
+        &Gear,
+        &CombatState,
+        &Transform,
+    )>,
     racks: Query<(Entity, &WeaponRack)>,
     ring: Option<Single<&FireRing>>,
     mut marker: ResMut<HitMarker>,
@@ -305,8 +350,7 @@ fn update_hud(
     mut status_q: Query<&mut Text, StatusTextFilter>,
     mut gear_q: Query<&mut Text, GearTextFilter>,
     mut prompt_q: Query<&mut Text, PromptTextFilter>,
-    mut hp_q: Query<&mut Node, (With<HpFill>, Without<ShieldFill>)>,
-    mut shield_q: Query<&mut Node, (With<ShieldFill>, Without<HpFill>)>,
+    mut bars: HudBars,
 ) {
     let dt = time.delta_secs();
     marker.remaining = (marker.remaining - dt).max(0.0);
@@ -323,24 +367,24 @@ fn update_hud(
     let own_alive = you.is_some_and(|you| {
         fighters
             .iter()
-            .any(|(f, _, h, _, _)| f.owner == you && h.is_alive())
+            .any(|(f, _, h, ..)| f.owner == you && h.is_alive())
     });
 
     let team_mode = fighters.iter().any(|(f, ..)| f.team.is_some());
     let top_label = if team_mode {
         let blue = fighters
             .iter()
-            .filter(|(f, _, h, _, _)| f.team == Some(Team::Blue) && h.is_alive())
+            .filter(|(f, _, h, ..)| f.team == Some(Team::Blue) && h.is_alive())
             .count();
         let red = fighters
             .iter()
-            .filter(|(f, _, h, _, _)| f.team == Some(Team::Red) && h.is_alive())
+            .filter(|(f, _, h, ..)| f.team == Some(Team::Red) && h.is_alive())
             .count();
         format!("Blue {blue}  —  Red {red}")
     } else {
         let alive = fighters
             .iter()
-            .filter(|(_, _, h, _, _)| h.is_alive())
+            .filter(|(_, _, h, ..)| h.is_alive())
             .count();
         format!("{alive} fighters standing")
     };
@@ -359,12 +403,12 @@ fn update_hud(
         };
     }
 
-    let viewed = fighters.iter().find(|(f, _, h, _, _)| {
+    let viewed = fighters.iter().find(|(f, _, h, ..)| {
         h.is_alive() && watched.sees_through(f, Some(f.owner) == you, own_alive)
     });
-    if let Some((fighter, state, health, gear, tf)) = viewed {
+    if let Some((fighter, state, health, gear, combat, tf)) = viewed {
         let hp_pct = (health.remaining as f32 / health.max.max(1) as f32 * 100.0).clamp(0.0, 100.0);
-        for mut node in &mut hp_q {
+        for mut node in &mut bars.hp {
             node.width = percent(hp_pct);
         }
         let sh_pct = if gear.shield_max_hp > 0 {
@@ -372,8 +416,18 @@ fn update_hud(
         } else {
             0.0
         };
-        for mut node in &mut shield_q {
+        for mut node in &mut bars.shield {
             node.width = percent(sh_pct);
+        }
+        let stam_pct = (combat.stamina_fraction() * 100.0).clamp(0.0, 100.0);
+        let stam_color = if combat.has_stamina_for(gear.weapon.stats().stamina_cost) {
+            STAMINA_COLOR
+        } else {
+            STAMINA_LOW_COLOR
+        };
+        for (mut node, mut bg) in &mut bars.stamina {
+            node.width = percent(stam_pct);
+            bg.0 = stam_color;
         }
         let status = if own_alive {
             format!("HP {}/{}", health.remaining, health.max)

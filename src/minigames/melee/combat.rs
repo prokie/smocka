@@ -13,8 +13,10 @@ use super::body::{
 };
 use super::config::{
     BLADE_GUARD_DAMAGE_SHARE, BLADE_PARRY_WINDOW_SECS, BLOCK_ARC_HALF_DEG, BLOCK_KNOCKBACK,
-    PARRY_KNOCKBACK, PARRY_STAGGER_SECS, PLAYER_CAPSULE_LENGTH, PLAYER_RADIUS,
-    SHIELD_BREAK_STAGGER_SECS,
+    GUARD_BREAK_STAGGER_SECS, PARRY_COOLDOWN_SECS, PARRY_KNOCKBACK, PARRY_STAGGER_SECS,
+    PARRY_STAMINA_REFUND, PLAYER_CAPSULE_LENGTH, PLAYER_RADIUS, SHIELD_BREAK_STAGGER_SECS,
+    STAMINA_BLOCK_REGEN_SHARE, STAMINA_MAX, STAMINA_REGEN_DELAY_SECS, STAMINA_REGEN_PER_SEC,
+    STRIKE_BUFFER_SECS, WHIFF_REGEN_EXTRA_SECS,
 };
 use super::loadout::WeaponKind;
 use super::melee_input::MeleeInput;
@@ -86,11 +88,11 @@ impl Plugin for CombatPlugin {
     }
 }
 
-fn ticks_for(secs: f32, dt: f32) -> i32 {
+pub(super) fn ticks_for(secs: f32, dt: f32) -> i32 {
     (secs / dt).ceil().max(1.0) as i32
 }
 
-/// Deterministic swing/block update run on host and predicted owner.
+/// Deterministic swing/block/stamina update run on host and predicted owner.
 fn step_combat_states(
     time: Res<Time<Fixed>>,
     timeline: Res<LocalTimeline>,
@@ -106,28 +108,54 @@ fn step_combat_states(
 ) {
     let dt = time.delta_secs();
     let tick = timeline.tick();
+    let parry_cd_ticks = ticks_for(PARRY_COOLDOWN_SECS, dt);
+    let regen_delay_ticks = ticks_for(STAMINA_REGEN_DELAY_SECS, dt);
+    let buffer_ticks = ticks_for(STRIKE_BUFFER_SECS, dt);
+
     for (fighter, health, gear, mut combat, action) in &mut fighters {
+        let input = action.0;
         if !health.is_alive() {
             combat.swing_start = None;
             combat.blocking = false;
             combat.block_start = None;
+            combat.strike_buffer_until = None;
+            combat.prev_strike = false;
             continue;
         }
         if combat.is_staggered(tick) {
+            if combat.blocking {
+                combat.parry_cooldown_until = Some(tick + parry_cd_ticks);
+            }
             combat.blocking = false;
             combat.block_start = None;
+            combat.strike_buffer_until = None;
+            combat.prev_strike = input.strike;
             continue;
         }
 
-        let input = action.0;
+        let strike_just_pressed = input.strike && !combat.prev_strike;
+        combat.prev_strike = input.strike;
+        if strike_just_pressed {
+            combat.strike_buffer_until = Some(tick + buffer_ticks);
+        }
+        let wants_strike = combat.strike_buffer_until.is_some_and(|until| tick <= until);
+        let stats = gear.weapon.stats();
         let swinging = combat.is_swinging(tick, dt);
 
-        if input.strike && combat.can_swing(tick, dt) {
+        if wants_strike
+            && combat.can_swing(tick, dt)
+            && combat.has_stamina_for(stats.stamina_cost)
+        {
+            if combat.blocking {
+                combat.parry_cooldown_until = Some(tick + parry_cd_ticks);
+            }
             combat.swing_start = Some(tick);
             combat.swing_weapon = gear.weapon;
             combat.swing_side = if combat.swing_side >= 0 { -1 } else { 1 };
             combat.blocking = false;
             combat.block_start = None;
+            combat.strike_buffer_until = None;
+            combat.spend_stamina(stats.stamina_cost, tick, regen_delay_ticks);
             if rollback.is_none() {
                 commands.trigger(SwingStarted {
                     fighter: fighter.owner,
@@ -137,11 +165,28 @@ fn step_combat_states(
         } else if input.block && !swinging {
             if !combat.blocking {
                 combat.blocking = true;
-                combat.block_start = Some(tick);
+                let can_parry = combat
+                    .parry_cooldown_until
+                    .is_none_or(|until| tick >= until);
+                combat.block_start = can_parry.then_some(tick);
             }
-        } else {
+        } else if combat.blocking {
             combat.blocking = false;
             combat.block_start = None;
+            combat.parry_cooldown_until = Some(tick + parry_cd_ticks);
+        }
+
+        if combat.swing_phase(tick, dt).is_none()
+            && combat.stamina < STAMINA_MAX
+            && combat.stamina_regen_at.is_none_or(|at| tick >= at)
+        {
+            let rate = if combat.blocking {
+                STAMINA_REGEN_PER_SEC * STAMINA_BLOCK_REGEN_SHARE
+            } else {
+                STAMINA_REGEN_PER_SEC
+            };
+            let gain = (rate * dt).round().max(1.0) as u16;
+            combat.stamina = combat.stamina.saturating_add(gain).min(STAMINA_MAX);
         }
     }
 }
@@ -208,6 +253,7 @@ pub struct StrikeOutcome {
     pub shield_damage: u32,
     pub shield_broken: bool,
     pub parry: bool,
+    pub block_stamina_cost: u16,
     pub knockback_dir: Vec3,
     pub knockback_speed: f32,
 }
@@ -240,6 +286,7 @@ pub fn evaluate_strike(
                 shield_damage: 0,
                 shield_broken: false,
                 parry: true,
+                block_stamina_cost: 0,
                 knockback_dir: -kb_dir,
                 knockback_speed: PARRY_KNOCKBACK,
             };
@@ -258,6 +305,7 @@ pub fn evaluate_strike(
                     shield_damage: defender_gear.shield_hp,
                     shield_broken: true,
                     parry: false,
+                    block_stamina_cost: 0,
                     knockback_dir: kb_dir,
                     knockback_speed: stats.knockback,
                 };
@@ -268,6 +316,7 @@ pub fn evaluate_strike(
                 shield_damage: stats.shield_damage,
                 shield_broken: false,
                 parry: false,
+                block_stamina_cost: (stats.shield_damage as u16).saturating_mul(6),
                 knockback_dir: kb_dir,
                 knockback_speed: BLOCK_KNOCKBACK,
             };
@@ -285,6 +334,7 @@ pub fn evaluate_strike(
             shield_damage: 0,
             shield_broken: false,
             parry: false,
+            block_stamina_cost: (stats.damage as u16).saturating_mul(7),
             knockback_dir: kb_dir,
             knockback_speed: BLOCK_KNOCKBACK,
         };
@@ -301,6 +351,7 @@ pub fn evaluate_strike(
         shield_damage: 0,
         shield_broken: false,
         parry: false,
+        block_stamina_cost: 0,
         knockback_dir: kb_dir,
         knockback_speed: stats.knockback,
     }
@@ -375,6 +426,7 @@ fn resolve_melee_hits(
         // makes narrow attacks (like the spear) whiff into the floor.
         let attack_origin = attacker.pos + Vec3::Y * 0.25;
         let dir = look_direction(attacker.state.yaw, 0.0);
+        let mut hit_any = false;
 
         for defender in &snapshots {
             if defender.entity == attacker.entity || !defender.alive {
@@ -417,6 +469,7 @@ fn resolve_melee_hits(
                 continue;
             }
 
+            hit_any = true;
             let outcome = evaluate_strike(
                 attacker.combat.swing_weapon,
                 defender.gear,
@@ -429,6 +482,8 @@ fn resolve_melee_hits(
                 current_hp,
             );
 
+            let mut event_kind = outcome.kind;
+
             if outcome.parry {
                 if let Ok((_, _, _, mut a_state, _, mut a_combat, _, _)) =
                     fighters.get_mut(attacker.entity)
@@ -436,6 +491,10 @@ fn resolve_melee_hits(
                     a_combat.swing_start = None;
                     a_combat.stagger_until = Some(tick + ticks_for(PARRY_STAGGER_SECS, dt));
                     a_state.knockback = outcome.knockback_dir * outcome.knockback_speed;
+                }
+                if let Ok((_, _, _, _, _, mut d_combat, _, _)) = fighters.get_mut(defender.entity) {
+                    d_combat.refund_stamina(PARRY_STAMINA_REFUND);
+                    d_combat.parry_cooldown_until = None;
                 }
             } else if let Ok((_, _, _, mut d_state, mut d_gear, mut d_combat, mut d_health, _)) =
                 fighters.get_mut(defender.entity)
@@ -448,9 +507,26 @@ fn resolve_melee_hits(
                     d_gear.shield_max_hp = 0;
                     d_combat.blocking = false;
                     d_combat.block_start = None;
+                    d_combat.parry_cooldown_until = Some(tick + ticks_for(PARRY_COOLDOWN_SECS, dt));
                     d_combat.stagger_until = Some(tick + ticks_for(SHIELD_BREAK_STAGGER_SECS, dt));
                 } else if outcome.shield_damage > 0 {
                     d_gear.shield_hp = d_gear.shield_hp.saturating_sub(outcome.shield_damage);
+                }
+                if outcome.block_stamina_cost > 0 && !outcome.shield_broken && d_health.is_alive() {
+                    d_combat.spend_stamina(
+                        outcome.block_stamina_cost,
+                        tick,
+                        ticks_for(STAMINA_REGEN_DELAY_SECS, dt),
+                    );
+                    if d_combat.stamina == 0 {
+                        d_combat.blocking = false;
+                        d_combat.block_start = None;
+                        d_combat.parry_cooldown_until =
+                            Some(tick + ticks_for(PARRY_COOLDOWN_SECS, dt));
+                        d_combat.stagger_until =
+                            Some(tick + ticks_for(GUARD_BREAK_STAGGER_SECS, dt));
+                        event_kind = HitKind::ShieldBroken;
+                    }
                 }
                 if !d_health.is_alive() {
                     d_combat.swing_start = None;
@@ -475,7 +551,7 @@ fn resolve_melee_hits(
             }
 
             let event = MeleeHitEvent {
-                kind: outcome.kind,
+                kind: event_kind,
                 attacker: attacker.owner,
                 defender: defender.owner,
                 weapon: attacker.combat.swing_weapon,
@@ -484,6 +560,14 @@ fn resolve_melee_hits(
             };
             events_to_send.push(event);
             commands.trigger(MeleeCombatFeedback(event));
+        }
+
+        if !hit_any
+            && let Ok((_, _, _, _, _, mut a_combat, _, _)) = fighters.get_mut(attacker.entity)
+        {
+            let extra_ticks = ticks_for(WHIFF_REGEN_EXTRA_SECS, dt);
+            let base = a_combat.stamina_regen_at.unwrap_or(tick);
+            a_combat.stamina_regen_at = Some(base + extra_ticks);
         }
     }
 
@@ -544,8 +628,9 @@ mod tests {
         assert_eq!(parry.kind, HitKind::Parried);
         assert!(parry.parry);
         assert_eq!(parry.hp_damage, 0);
+        assert_eq!(parry.block_stamina_cost, 0);
 
-        // Late block absorbs damage into shield.
+        // Late block absorbs damage into shield and costs defender stamina.
         let blocked = evaluate_strike(
             WeaponKind::Longsword,
             knight,
@@ -563,6 +648,39 @@ mod tests {
             blocked.shield_damage,
             WeaponKind::Longsword.stats().shield_damage
         );
+        assert!(blocked.block_stamina_cost > 0);
+
+        // Blade guard (no shield) takes chip damage and costs stamina.
+        let berserker = Gear::from_loadout(Loadout::Berserker);
+        let blade_block = evaluate_strike(
+            WeaponKind::Longsword,
+            berserker,
+            true,
+            0.40,
+            false,
+            true,
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, -2.0),
+            100,
+        );
+        assert_eq!(blade_block.kind, HitKind::Blocked);
+        assert!(blade_block.hp_damage > 0);
+        assert!(blade_block.block_stamina_cost > 0);
+
+        // Clean unblocked hit costs no block stamina.
+        let clean = evaluate_strike(
+            WeaponKind::Longsword,
+            knight,
+            false,
+            f32::INFINITY,
+            false,
+            true,
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, -2.0),
+            100,
+        );
+        assert_eq!(clean.kind, HitKind::Clean);
+        assert_eq!(clean.block_stamina_cost, 0);
 
         // Battle axe breaks a low-HP shield and deals overflow damage.
         let worn = Gear {
