@@ -24,6 +24,7 @@ import webbrowser
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Self
 
 from PIL import Image, ImageChops
 
@@ -69,16 +70,16 @@ class Version:
     about: dict[str, str]
 
     @classmethod
-    def load(cls, folder: Path) -> Version:
+    def load(cls, folder: Path) -> Self:
         pictures = {}
-        for line in (folder / "pictures.txt").read_text().splitlines():
+        for line in (folder / "pictures.txt").read_text(encoding="utf-8").splitlines():
             name, _, kind = line.partition(" ")
             pictures[name] = kind == "random"
         about = folder / "about.json"
-        return cls(folder, pictures, json.loads(about.read_text()) if about.exists() else {})
+        return cls(folder, pictures, json.loads(about.read_text(encoding="utf-8")) if about.exists() else {})
 
     @classmethod
-    def find(cls, name: str) -> Version:
+    def find(cls, name: str) -> Self:
         """The pictures of the commit, branch or tag called `name`, or `uncommitted`."""
         folder = SHOTS / (name if name == UNCOMMITTED else folder_name(name))
         if not (folder / "pictures.txt").exists():
@@ -90,8 +91,8 @@ class Version:
 
     def save(self) -> None:
         lines = [f"{name} random" if random else name for name, random in self.pictures.items()]
-        (self.folder / "pictures.txt").write_text("\n".join(lines) + "\n")
-        (self.folder / "about.json").write_text(json.dumps(self.about, indent=2) + "\n")
+        (self.folder / "pictures.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (self.folder / "about.json").write_text(json.dumps(self.about, indent=2) + "\n", encoding="utf-8")
 
     def picture(self, name: str) -> Path | None:
         return self.folder / f"{name}.png" if name in self.pictures else None
@@ -155,7 +156,7 @@ def take(only: str | None) -> None:
 
 
 def end_of(log: Path, lines: int = 15) -> str:
-    return "\n".join(log.read_text(errors="replace").splitlines()[-lines:])
+    return "\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-lines:])
 
 
 # Comparing them
@@ -222,7 +223,7 @@ def compare(before_name: str, after_name: str | None, show: bool) -> None:
         raise Problem("They have no pictures in common. Take them again without `--only`.")
 
     page = out / "index.html"
-    page.write_text(make_page(before, after, comparisons))
+    page.write_text(make_page(before, after, comparisons), encoding="utf-8")
     for comparison in comparisons:
         if comparison.status == "changed":
             print(f"  changed  {comparison.name} ({percent(comparison.changed)} of it)")

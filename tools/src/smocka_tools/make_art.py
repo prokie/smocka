@@ -25,6 +25,7 @@ from typing import Final
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 type RGBA = tuple[int, int, int, int]
+type Vec3 = tuple[float, float, float]
 
 ART_SCALE: Final[int] = 3  # config::display::ART_SCALE
 SUPERSAMPLE: Final[int] = 4
@@ -1219,8 +1220,6 @@ SHOOTER3D_HALF_Z: Final[float] = 18.0  # ARENA_HALF_Z
 SHOOTER3D_WALL_HEIGHT: Final[float] = 5.2  # WALL_HEIGHT
 SHOOTER3D_PLAYER_RADIUS: Final[float] = 0.4  # PLAYER_RADIUS
 SHOOTER3D_PLAYER_HEIGHT: Final[float] = 1.8  # PLAYER_HEIGHT
-
-type Vec3 = tuple[float, float, float]
 
 
 @dataclass(frozen=True)

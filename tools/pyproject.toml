@@ -4,7 +4,8 @@
 name = "smocka-tools"
 version = "0.1.0"
 description = "Tools for making Smocka: its placeholder art and sounds, and pictures of what changed"
-requires-python = ">=3.15"
+# The Python that Blender comes with, so that all the scripts here use the same one.
+requires-python = ">=3.13"
 dependencies = ["pillow>=13"]
 
 [project.scripts]
@@ -22,7 +23,7 @@ dev = ["ruff>=0.17.8", "ty>=1.5.0"]
 
 [tool.ruff]
 line-length = 120
-# Blender's Python is older, and has modules that only exist there.
+# The Blender scripts aren't checked yet.
 extend-exclude = ["make_*models.py"]
 
 [tool.ruff.lint]
