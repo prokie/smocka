@@ -113,7 +113,7 @@ fn notice_rolls(
         };
         if noticed
             .0
-            .is_none_or(|last| tick - last >= ROLL_TICKS as i32)
+            .is_none_or(|last| tick - last >= ROLL_COOLDOWN_TICKS as i32)
         {
             noticed.0 = started;
             debug!("{} dodge rolled", gunner.name);
@@ -226,6 +226,7 @@ mod tests {
         assert_eq!(rolls_after(started(START)), 1);
         assert_eq!(rolls_after(started(START)), 1);
         assert_eq!(rolls_after(started(START + 3)), 1);
+        assert_eq!(rolls_after(started(START + ROLL_TICKS as i32 + 5)), 1);
         assert_eq!(rolls_after(started(START + ROLL_COOLDOWN_TICKS as i32)), 2);
     }
 }

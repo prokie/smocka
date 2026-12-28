@@ -28,6 +28,12 @@ impl Plugin for MovementPlugin {
                 .in_set(ShootoutSystems::Walk)
                 .run_if(in_state(PHASE)),
         );
+        app.add_systems(
+            Update,
+            separate_from_interpolated
+                .after(InterpolationSystems::Interpolate)
+                .run_if(in_state(PHASE)),
+        );
     }
 }
 
@@ -108,6 +114,33 @@ fn separate_gunners(
                 if position != state.position {
                     state.position = position;
                 }
+            }
+        }
+    }
+}
+
+/// Joiners only: after Lightyear interpolates remote gunners in `Update`, push the local predicted
+/// gunner out of any interpolated gunner that just advanced into it. [`separate_gunners`] ran
+/// earlier in `FixedUpdate` against the previous frame's interpolated positions, so on slow frames
+/// an interpolated gunner could otherwise step into the local gunner before rendering.
+fn separate_from_interpolated(
+    arena: Option<Single<&ArenaId>>,
+    mut predicted: Query<&mut GunnerState, (With<Predicted>, Without<Interpolated>)>,
+    interpolated: Query<&GunnerState, With<Interpolated>>,
+) {
+    if predicted.is_empty() || interpolated.is_empty() {
+        return;
+    }
+    let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
+    let others: Vec<Vec2> = interpolated.iter().map(|state| state.position).collect();
+    for _ in 0..SEPARATION_PASSES {
+        for mut state in &mut predicted {
+            let mut position = state.position;
+            for &other in &others {
+                position = push_out_of_gunner(position, other, cover);
+            }
+            if position != state.position {
+                state.position = position;
             }
         }
     }
@@ -405,6 +438,35 @@ mod tests {
         assert!(
             (pushed.distance(Vec2::new(0.0, 120.0)) - 2.0 * GUNNER_RADIUS).abs() < 1e-3,
             "{pushed}"
+        );
+    }
+
+    #[test]
+    fn predicted_gunner_is_pushed_out_after_interpolated_gunner_advances() {
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::prelude::*;
+        use lightyear::prelude::{Interpolated, Predicted};
+
+        use super::separate_from_interpolated;
+
+        let mut world = World::new();
+        let remote = world
+            .spawn((GunnerState::at(Vec2::new(4.0, 140.0)), Interpolated))
+            .id();
+        let local = world
+            .spawn((GunnerState::at(Vec2::new(17.0, 140.0)), Predicted))
+            .id();
+
+        world.run_system_once(separate_from_interpolated).unwrap();
+
+        assert_eq!(
+            world.get::<GunnerState>(remote).unwrap().position,
+            Vec2::new(4.0, 140.0)
+        );
+        let local_pos = world.get::<GunnerState>(local).unwrap().position;
+        assert!(
+            (local_pos.distance(Vec2::new(4.0, 140.0)) - 2.0 * GUNNER_RADIUS).abs() < 1e-3,
+            "{local_pos}"
         );
     }
 }
