@@ -346,6 +346,12 @@ const MAX_ROLLBACK_TICKS: u16 = 64;
 fn prediction_manager() -> PredictionManager {
     PredictionManager {
         rollback_policy: RollbackPolicy {
+            // Rebroadcast inputs are still stored in remote entities' InputBuffers and used during
+            // state rollbacks, but triggering `Rollback::FromInputs` before a predicted entity's
+            // `confirmed_tick` hits a Lightyear 0.31 bug that restores `Confirmed(T)` right before
+            // replaying tick `T`, double-stepping the entity by +1 tick until a state rollback
+            // corrects it.
+            input: RollbackMode::Disabled,
             max_rollback_ticks: MAX_ROLLBACK_TICKS,
             ..default()
         },
