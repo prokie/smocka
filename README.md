@@ -169,7 +169,7 @@ Sprites are placed by world-unit size, so image resolution never changes gamepla
 player-coloured parts in white or grey so the game can tint them.
 
 - **Sprites:** live in `assets/minigames/<minigame>/`. Replace any PNG in place at 3× its world
-  size (e.g. a 16×10 car is 48×30 px; a full-screen background is 1920×1080).
+  size (e.g. a 16×56 paddle is 48×168 px; a full-screen background is 1920×1080).
 - **Avatars:** live in `assets/avatars/` (listed in `AVATARS` in
   `crates/smocka-shared/src/avatars.rs`, matching the player colour order): a white `<name>.png`
   body (tinted per player), `<name>_face.png` drawn as is, and a shared `mouth.png` that opens and
@@ -204,8 +204,8 @@ things reflect (`crates/smocka-shared/src/minigames/surroundings.rs`). The colou
   `curvefever/powerup_*.png`.
 - **Racing:** 2D simulation rendered as a 3D diorama over `racing/figure_eight.png` and
   `racing/oval.png`. Track art must match `Layout` in `crates/minigames/racing/src/track.rs` and the
-  copy in `tools/make_art.py`; press `F3` in a race to check alignment. Boost pads are drawn
-  separately from `racing/boost_pad.png`.
+  copy in `tools/make_art.py`; press `F3` in a race to check alignment. Boost pads aren't
+  in the art: `boost_visuals.rs` builds them.
 - **3D Shooter:** arenas in `crates/minigames/shooter3d/src/arena.rs` use seamless white/grey
   textures (`floor.png`, `wall.png`, `crate.png`, `plate.png`, `chevrons.png`, `stripes.png`;
   `wall.png` tiles horizontally only), tinted per arena in

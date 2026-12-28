@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use smocka_shared::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 
-/// Car length (nose to tail) in world units. Draw `car.png` with the same proportions.
+/// Car length (nose to tail) in world units.
 pub const CAR_LENGTH: f32 = 16.0;
-/// Car width in world units. Draw `car.png` with the same proportions.
+/// Car width in world units.
 pub const CAR_WIDTH: f32 = 10.0;
 
 /// Top speed going forwards.
@@ -52,7 +52,7 @@ pub const BOOST_MAX_SPEED: f32 = 270.0;
 pub const BOOST_ACCELERATION: f32 = 700.0;
 /// How long a boost lasts after the car was last on a boost pad, in seconds.
 pub const BOOST_TIME: f32 = 1.0;
-/// A boost pad's size along the road. Draw `boost_pad.png` with the same proportions.
+/// A boost pad's size along the road.
 pub const BOOST_PAD_LENGTH: f32 = 28.0;
 /// A boost pad's size across the road: wider than a car, but well short of the road, so taking it
 /// is a choice of line.

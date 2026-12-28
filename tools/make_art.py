@@ -113,21 +113,12 @@ OVAL: Final[TrackLayout] = TrackLayout(
 )
 TRACKS: Final[list[TrackLayout]] = [FIGURE_EIGHT, OVAL]
 
-# Keep in step with minigames::racing::checkpoint_guide::CHEVRON_SIZE.
-CHEVRON_SIZE: Final[tuple[float, float]] = (10.0, 12.0)
-# Keep in step with minigames::racing::config::BOOST_PAD_LENGTH and BOOST_PAD_WIDTH.
-BOOST_PAD_SIZE: Final[tuple[float, float]] = (28.0, 18.0)
-# Keep in step with minigames::racing::boost_visuals::FLAME_SIZE and SLIPSTREAM_SIZE.
-FLAME_SIZE: Final[tuple[float, float]] = (10.0, 7.0)
-SLIPSTREAM_SIZE: Final[tuple[float, float]] = (24.0, 16.0)
-
 # Keep in step with minigames::pong_royale::config.
 ROYALE_ARENA_HALF: Final[float] = 172.0  # ARENA_HALF
 ROYALE_CORNER: Final[float] = 40.0  # CORNER_SIZE
 ROYALE_PADDLE_DISTANCE: Final[float] = ROYALE_ARENA_HALF - 14.0  # PADDLE_DISTANCE
 
 # Keep in step with minigames::two_player_pong::config.
-WALL_THICKNESS: Final[float] = 4.0  # WALL_THICKNESS
 PADDLE_WIDTH: Final[float] = 8.0  # PADDLE_WIDTH
 PADDLE_HEIGHT: Final[float] = 48.0  # PADDLE_HEIGHT
 BALL_SIZE: Final[float] = 8.0  # BALL_SIZE
@@ -180,10 +171,6 @@ ROAD: Final[RGBA] = (78, 80, 92, 255)
 KERB_RED: Final[RGBA] = (226, 70, 70, 255)
 KERB_WHITE: Final[RGBA] = (245, 245, 245, 255)
 LINE_DARK: Final[RGBA] = (30, 30, 36, 255)
-ARENA: Final[RGBA] = (24, 24, 32, 255)
-ARENA_WALL: Final[RGBA] = (96, 100, 124, 255)
-ARENA_MARK: Final[RGBA] = (52, 54, 70, 255)
-ARENA_OUTSIDE: Final[RGBA] = (16, 16, 22, 255)
 FLOOR_A: Final[RGBA] = (62, 58, 54, 255)
 FLOOR_B: Final[RGBA] = (66, 62, 57, 255)
 FLOOR_LINE: Final[RGBA] = (54, 50, 47, 255)
@@ -191,13 +178,6 @@ WALL: Final[RGBA] = (112, 104, 96, 255)
 WALL_TOP: Final[RGBA] = (138, 129, 119, 255)
 BARREL: Final[RGBA] = (44, 44, 50, 255)
 BOX_JUNCTION: Final[RGBA] = (240, 196, 64, 255)
-BOOST_PAD: Final[RGBA] = (48, 40, 38, 255)
-BOOST_RIM: Final[RGBA] = (255, 176, 48, 255)
-# The boost pad's chevrons, back to front: brighter towards the way it pushes.
-BOOST_CHEVRONS: Final[list[RGBA]] = [(196, 104, 36, 255), (232, 144, 44, 255), (255, 196, 64, 255)]
-FLAME_OUTER: Final[RGBA] = (255, 128, 32, 255)
-FLAME_INNER: Final[RGBA] = (255, 228, 112, 255)
-
 ASSETS: Final[Path] = Path("assets/minigames")
 MENU_ASSETS: Final[Path] = Path("assets/menu")
 EMOTE_ASSETS: Final[Path] = Path("assets/emotes")
@@ -291,10 +271,15 @@ class Canvas:
             width=round(width * self.scale),
         )
 
-    def save(self, path: Path) -> None:
+    def finished(self) -> Image.Image:
+        """The drawing at the size it's used at: ART_SCALE pixels per world unit."""
         size = (round(self.width * ART_SCALE), round(self.height * ART_SCALE))
-        self.image.resize(size, Image.Resampling.LANCZOS).save(path)
-        print(f"Wrote {path} ({size[0]}x{size[1]})")
+        return self.image.resize(size, Image.Resampling.LANCZOS)
+
+    def save(self, path: Path) -> None:
+        image = self.finished()
+        image.save(path)
+        print(f"Wrote {path} ({image.width}x{image.height})")
 
 
 # Racing
@@ -461,84 +446,9 @@ def draw_track(track: TrackLayout) -> None:
     canvas.save(ASSETS / f"racing/{track.name}.png")
 
 
-def draw_chevron() -> None:
-    """Pointing right. White, tinted per player in the game, with a dark outline so it shows on
-    the road and the grass."""
-    length, width = CHEVRON_SIZE
-    canvas = Canvas(length, width)
-    x, y = length / 2 - 0.6, width / 2 - 0.6
-    arm = 4.0
-    canvas.polygon(
-        [(-x, y), (-x + arm, y), (x, 0.0), (-x + arm, -y), (-x, -y), (x - arm, 0.0)],
-        WHITE,
-        outline=OUTLINE,
-        width=0.8,
-    )
-    canvas.save(ASSETS / "racing/chevron.png")
-
-
-def draw_boost_pad() -> None:
-    """Pointing right, the way it pushes cars: three chevrons on a dark pad with a glowing rim."""
-    length, width = BOOST_PAD_SIZE
-    canvas = Canvas(length, width)
-    half_l, half_w = length / 2, width / 2
-    canvas.rect(
-        -half_l + 0.5,
-        -half_w + 0.5,
-        half_l - 0.5,
-        half_w - 0.5,
-        BOOST_PAD,
-        radius=3.0,
-        outline=BOOST_RIM,
-        width=1.0,
-    )
-    arm, span, y = 3.0, 7.0, half_w - 3.0
-    for colour, x in zip(BOOST_CHEVRONS, (-10.5, -3.5, 3.5)):
-        canvas.polygon(
-            [(x, y), (x + arm, y), (x + span, 0.0), (x + arm, -y), (x, -y), (x + span - arm, 0.0)],
-            colour,
-        )
-    canvas.save(ASSETS / "racing/boost_pad.png")
-
-
-def draw_flame() -> None:
-    """Pointing left: drawn behind the tail of a boosted car pointing right. A teardrop, round
-    at the car's end."""
-    length, width = FLAME_SIZE
-    canvas = Canvas(length, width)
-    half_l, half_w = length / 2, width / 2
-    for colour, tip, radius in ((FLAME_OUTER, -half_l + 0.3, half_w - 0.3), (FLAME_INNER, -1.5, 1.8)):
-        centre = half_l - half_w
-        canvas.polygon([(tip, 0.0), (centre, radius), (centre, -radius)], colour)
-        canvas.ellipse(centre - radius, -radius, centre + radius, radius, colour, colour, 0.0)
-    canvas.save(ASSETS / "racing/flame.png")
-
-
-def draw_slipstream() -> None:
-    """Streaks of wind beside and behind a car pointing right, fading away behind it. Drawn
-    under the car, centred 8 units behind its middle."""
-    length, width = SLIPSTREAM_SIZE
-    canvas = Canvas(length, width)
-    half_l = length / 2
-    # (y, from x, to x): two along the car's sides, two shorter ones behind it.
-    streaks = [
-        (6.5, -half_l + 1.0, half_l - 1.0),
-        (-6.5, -half_l + 1.0, half_l - 1.0),
-        (2.5, -half_l + 1.0, -1.0),
-        (-2.5, -half_l + 3.0, -3.0),
-    ]
-    pieces = 8
-    for y, start, end in streaks:
-        step = (end - start) / pieces
-        for i in range(pieces):
-            alpha = round(190 * (i + 1) / pieces)
-            x0 = start + i * step
-            canvas.line(x0, y, x0 + step, y, (255, 255, 255, alpha), 0.8)
-    canvas.save(ASSETS / "racing/slipstream.png")
-
-
-def draw_car() -> None:
-    """Pointing right. White and light grey parts are tinted per player."""
+def car_sprite() -> Image.Image:
+    """A car from above, for the thumbnails. Pointing right. White and light grey parts are tinted
+    per player."""
     canvas = Canvas(CAR_LENGTH, CAR_WIDTH)
     half_l, half_w = CAR_LENGTH / 2, CAR_WIDTH / 2
     for x0, x1 in ((-5.6, -2.6), (2.4, 5.4)):
@@ -557,65 +467,10 @@ def draw_car() -> None:
     canvas.rect(-3.6, -0.8, 1.6, 0.8, LIGHT)  # roof stripe
     canvas.rect(1.6, -2.9, 3.9, 2.9, GLASS, radius=0.8)  # windscreen
     canvas.rect(-5.0, -2.5, -3.7, 2.5, GLASS, radius=0.5)  # rear window
-    canvas.save(ASSETS / "racing/car.png")
+    return canvas.finished()
 
 
 # Pong
-
-
-def draw_arena() -> None:
-    canvas = Canvas(VIEW_W, VIEW_H, ARENA)
-    for sign in (1, -1):
-        canvas.rect(-VIEW_W / 2, sign * VIEW_H / 2, VIEW_W / 2, sign * (VIEW_H / 2 - WALL_THICKNESS), ARENA_WALL)
-    # Centre line and circle.
-    dash, gap = 12.0, 10.0
-    y = VIEW_H / 2 - WALL_THICKNESS - gap / 2
-    while y - dash > -VIEW_H / 2 + WALL_THICKNESS:
-        canvas.rect(-1.5, y - dash, 1.5, y, ARENA_MARK, radius=1.5)
-        y -= dash + gap
-    canvas.ellipse(-40, -40, 40, 40, None, ARENA_MARK, 3.0)
-    canvas.save(ASSETS / "two_player_pong/arena.png")
-
-
-def draw_royale_arena() -> None:
-    """A square arena in the middle, a goal on each side and a block in each corner. The walls
-    that close goals are drawn by the game, in ARENA_WALL like the corner blocks."""
-    half, corner = ROYALE_ARENA_HALF, ROYALE_CORNER
-    canvas = Canvas(VIEW_W, VIEW_H, ARENA_OUTSIDE)
-    canvas.rect(-half, -half, half, half, ARENA)
-    # A dashed line along each goal, between the corner blocks.
-    dash, gap = 10.0, 8.0
-    goal = half - corner
-    for sign in (1, -1):
-        along = -goal + gap / 2
-        while along + dash < goal:
-            line = half - 1.0
-            canvas.rect(sign * line - 1.0, along, sign * line + 1.0, along + dash, ARENA_MARK)
-            canvas.rect(along, sign * line - 1.0, along + dash, sign * line + 1.0, ARENA_MARK)
-            along += dash + gap
-    for x in (-1, 1):
-        for y in (-1, 1):
-            canvas.rect(x * half, y * half, x * (half - corner), y * (half - corner), ARENA_WALL, radius=3.0)
-    canvas.ellipse(-36, -36, 36, 36, None, ARENA_MARK, 3.0)
-    canvas.save(ASSETS / "pong_royale/arena.png")
-
-
-def draw_paddle() -> None:
-    """Tinted per side in the game."""
-    canvas = Canvas(PADDLE_WIDTH, PADDLE_HEIGHT)
-    half_w, half_h = PADDLE_WIDTH / 2, PADDLE_HEIGHT / 2
-    canvas.rect(
-        -half_w + 0.3,
-        -half_h + 0.3,
-        half_w - 0.3,
-        half_h - 0.3,
-        WHITE,
-        radius=3.0,
-        outline=OUTLINE,
-        width=0.9,
-    )
-    canvas.rect(-1.0, -half_h + 5, 1.0, half_h - 5, LIGHT, radius=1.0)
-    canvas.save(ASSETS / "two_player_pong/paddle.png")
 
 
 PADDLE_SHAPES: Final[tuple[str, ...]] = ("classic", "bumper", "wedge", "split")  # PaddleShape
@@ -754,13 +609,6 @@ def draw_wood_skin() -> None:
         art.draw = ImageDraw.Draw(art.image)
         paddle_silhouette(art, shape, None, OUTLINE, 0.9)
         art.save(folder / f"{shape}.png")
-
-
-def draw_ball() -> None:
-    canvas = Canvas(BALL_SIZE, BALL_SIZE)
-    half = BALL_SIZE / 2 - 0.3
-    canvas.ellipse(-half, -half, half, half, WHITE, OUTLINE, 0.9)
-    canvas.save(ASSETS / "two_player_pong/ball.png")
 
 
 # Shootout
@@ -1054,10 +902,10 @@ def save_thumbnail(base: Image.Image, path: Path) -> None:
 
 
 def draw_racing_thumbnails() -> None:
-    """Needs each track's art and car.png. Racing's lobby tile shows the picked track's:
+    """Needs each track's art. Racing's lobby tile shows the picked track's:
     <track>_thumbnail.png (see Layout::thumbnail in track.rs)."""
     folder = ASSETS / "racing"
-    car = Image.open(folder / "car.png").convert("RGBA")
+    car = car_sprite()
     for track in TRACKS:
         base = Image.open(folder / f"{track.name}.png").convert("RGBA")
         scale = THUMBNAIL_SPRITE_SCALE * (track.size[0] / VIEW_W)
@@ -2381,108 +2229,10 @@ CURVE_BOTTOM: Final[float] = -168.0
 CURVE_TOP: Final[float] = 148.0
 CURVE_POWERUP_RADIUS: Final[float] = 9.0
 
-CURVE_OUTER_BG: Final[RGBA] = (14, 16, 26, 255)
-CURVE_HEADER_BG: Final[RGBA] = (18, 22, 36, 255)
-CURVE_ARENA_BG: Final[RGBA] = (20, 23, 36, 255)
-CURVE_GRID_MINOR: Final[RGBA] = (28, 33, 52, 255)
-CURVE_GRID_MAJOR: Final[RGBA] = (35, 42, 66, 255)
-CURVE_BORDER_GLOW: Final[RGBA] = (84, 152, 224, 96)
-CURVE_BORDER: Final[RGBA] = (138, 204, 248, 255)
-
-
-def draw_curvefever_backdrop() -> None:
-    """Dark synth-arcade arena with subtle grid, glowing playfield frame, and clean top HUD strip."""
-    canvas = Canvas(VIEW_W, VIEW_H, CURVE_OUTER_BG, supersample=2)
-    half_w, half_h = VIEW_W / 2.0, VIEW_H / 2.0
-
-    # Dedicated top header strip for round & score pills (above CURVE_TOP).
-    canvas.rect(-half_w, CURVE_TOP + 3.0, half_w, half_h, CURVE_HEADER_BG)
-    canvas.line(-half_w, CURVE_TOP + 3.0, half_w, CURVE_TOP + 3.0, CURVE_GRID_MAJOR, 1.0)
-
-    # Playfield interior + subtle geometric grid.
-    canvas.rect(CURVE_LEFT, CURVE_BOTTOM, CURVE_RIGHT, CURVE_TOP, CURVE_ARENA_BG)
-    cx = (CURVE_LEFT + CURVE_RIGHT) * 0.5
-    cy = (CURVE_BOTTOM + CURVE_TOP) * 0.5
-    step = 24.0
-    x = cx
-    idx = 0
-    while x <= CURVE_RIGHT - 1.0:
-        color = CURVE_GRID_MAJOR if idx % 2 == 0 else CURVE_GRID_MINOR
-        canvas.line(x, CURVE_BOTTOM, x, CURVE_TOP, color, 0.7)
-        if idx > 0:
-            canvas.line(2.0 * cx - x, CURVE_BOTTOM, 2.0 * cx - x, CURVE_TOP, color, 0.7)
-        x += step
-        idx += 1
-    y = cy
-    idx = 0
-    while y <= CURVE_TOP - 1.0:
-        color = CURVE_GRID_MAJOR if idx % 2 == 0 else CURVE_GRID_MINOR
-        canvas.line(CURVE_LEFT, y, CURVE_RIGHT, y, color, 0.7)
-        if idx > 0:
-            canvas.line(CURVE_LEFT, 2.0 * cy - y, CURVE_RIGHT, 2.0 * cy - y, color, 0.7)
-        y += step
-        idx += 1
-
-    # Subtle centre reticle ring.
-    canvas.ellipse(cx - 28.0, cy - 28.0, cx + 28.0, cy + 28.0, None, CURVE_GRID_MAJOR, 1.0)
-
-    # Crisp neon wall border (outer soft glow + bright solid wall line).
-    canvas.rect(
-        CURVE_LEFT - 1.5,
-        CURVE_BOTTOM - 1.5,
-        CURVE_RIGHT + 1.5,
-        CURVE_TOP + 1.5,
-        None,
-        radius=3.5,
-        outline=CURVE_BORDER_GLOW,
-        width=4.5,
-    )
-    canvas.rect(
-        CURVE_LEFT,
-        CURVE_BOTTOM,
-        CURVE_RIGHT,
-        CURVE_TOP,
-        None,
-        radius=2.5,
-        outline=CURVE_BORDER,
-        width=1.8,
-    )
-
-    (ASSETS / "curvefever").mkdir(parents=True, exist_ok=True)
-    canvas.save(ASSETS / "curvefever/backdrop.png")
-
-
-def draw_curvefever_sprites() -> None:
-    """Curve head, directional aim chevron, crash starburst, and 7 color-coded power-up orbs."""
+def draw_curvefever_powerups() -> None:
+    """7 color-coded power-up orbs."""
     folder = ASSETS / "curvefever"
     folder.mkdir(parents=True, exist_ok=True)
-
-    # Curve head (white for player tinting, with subtle highlight core).
-    head = Canvas(8.0, 8.0)
-    head.ellipse(-3.3, -3.3, 3.3, 3.3, WHITE, OUTLINE, 0.65)
-    head.ellipse(-1.4, -0.6, 1.4, 2.2, (255, 255, 255, 255), None, 0.0)
-    head.save(folder / "head.png")
-
-    # Directional aim chevron pointing right (+x).
-    arrow = Canvas(12.0, 10.0)
-    arrow.polygon(
-        [(5.0, 0.0), (-3.8, 4.0), (-1.4, 0.0), (-3.8, -4.0)],
-        WHITE,
-        OUTLINE,
-        0.8,
-    )
-    arrow.save(folder / "aim_arrow.png")
-
-    # Crash starburst (white for player tinting).
-    burst = Canvas(22.0, 22.0)
-    burst.ellipse(-9.4, -9.4, 9.4, 9.4, None, (255, 255, 255, 210), 1.4)
-    pts: list[tuple[float, float]] = []
-    for i in range(16):
-        ang = math.pi * i / 8.0
-        r = 8.4 if i % 2 == 0 else 3.6
-        pts.append((math.cos(ang) * r, math.sin(ang) * r))
-    burst.polygon(pts, WHITE)
-    burst.save(folder / "crash_burst.png")
 
     # Helper to draw a crisp circular power-up badge.
     def orb(fill: RGBA, rim: RGBA) -> Canvas:
@@ -3243,17 +2993,8 @@ def draw_icon() -> None:
 def main() -> None:
     for track in TRACKS:
         draw_track(track)
-    draw_car()
-    draw_chevron()
-    draw_boost_pad()
-    draw_flame()
-    draw_slipstream()
-    draw_arena()
-    draw_royale_arena()
-    draw_paddle()
     draw_paddle_shapes()
     draw_wood_skin()
-    draw_ball()
     draw_shootout_arenas()
     draw_gunner()
     draw_paint_ball()
@@ -3261,8 +3002,7 @@ def main() -> None:
     draw_pickups()
     draw_buff_ring()
     draw_mimic_backdrop()
-    draw_curvefever_backdrop()
-    draw_curvefever_sprites()
+    draw_curvefever_powerups()
     draw_heart()
     draw_shooter3d_tiles()
     draw_avatars()

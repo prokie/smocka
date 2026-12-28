@@ -55,7 +55,7 @@ mod tests {
             "EMBEDDED_ASSETS must be strictly sorted for binary_search"
         );
         assert!(get("menu/background.png").is_some());
-        assert!(get("minigames/two_player_pong/ball.png").is_some());
+        assert!(get("minigames/two_player_pong/paddle_classic.png").is_some());
     }
 
     #[test]
