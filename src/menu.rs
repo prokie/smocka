@@ -1,6 +1,7 @@
 //! All local UI: one file per screen, plus the shared widgets they are built from.
 
 mod background;
+pub mod callouts;
 mod controls;
 mod display;
 mod emotes;
@@ -230,6 +231,7 @@ impl Plugin for MenuPlugin {
             notices::NoticesPlugin,
             tweens::UiTweensPlugin,
         ));
+        app.add_plugins(callouts::CalloutsPlugin);
 
         app.add_systems(PreStartup, use_ui_font);
         app.add_systems(OnEnter(AppState::Connecting), spawn_connecting_screen);

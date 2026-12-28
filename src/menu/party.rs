@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use bevy::ui_widgets::ScrollArea;
 
+use super::callouts::{PrettyText, TextEffect, pretty_text_node};
 use super::notices::NOTICE_BACKGROUND;
 use super::standings::StandingsList;
 use super::tweens::{UiScaleTween, UiSlideTween};
@@ -273,7 +274,15 @@ fn award_card(award: &PartyAward) -> impl Bundle {
         BackgroundColor(NOTICE_BACKGROUND),
         BorderColor::all(accent),
         children![
-            label(award.title.clone(), 18.0, AWARD_TITLE_COLOR),
+            (
+                pretty_text_node(),
+                PrettyText::new(
+                    award.title.clone(),
+                    18.0,
+                    AWARD_TITLE_COLOR,
+                    TextEffect::award()
+                ),
+            ),
             (
                 Node {
                     column_gap: px(8),

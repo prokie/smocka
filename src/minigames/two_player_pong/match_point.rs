@@ -1,6 +1,7 @@
 //! Match point presentation for two-player Pong: a pulsing `"MATCH POINT"` banner and a gently
 //! zoomed-in camera that leans toward the ball on the deciding goal while keeping the arena framed.
 
+use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use super::ball::Ball;
@@ -10,6 +11,7 @@ use super::visuals::{camera_at_rest, sync_ball_transform};
 use super::{GOALS_TO_WIN_SETTING, PHASE};
 use crate::camera::GameplayCamera;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
+use crate::menu::callouts::{PrettyGlyph, PrettyText, TextEffect};
 use crate::minigames::impact::ShakeCameras;
 use crate::minigames::settings::PublishedSettings;
 use crate::minigames::tabletop::{FitViews, TableView, from_world, to_world};
@@ -58,20 +60,22 @@ fn spawn_match_point_banner(mut commands: Commands) {
         MatchPointBanner,
         DespawnOnExit(PHASE),
         Visibility::Hidden,
-        Text::new("MATCH POINT"),
-        TextFont {
-            font_size: FontSize::Px(BANNER_FONT_SIZE),
-            ..default()
-        },
-        TextColor(Color::srgba(r, g, b, 0.92)),
+        PrettyText::new(
+            "MATCH POINT",
+            BANNER_FONT_SIZE,
+            Color::srgba(r, g, b, 0.92),
+            TextEffect::match_point(),
+        ),
         Node {
             position_type: PositionType::Absolute,
             bottom: px(BANNER_BOTTOM_MARGIN),
             width: percent(100.0),
+            flex_direction: FlexDirection::Row,
+            align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             ..default()
         },
-        TextLayout::justify(Justify::Center),
+        Pickable::IGNORE,
     ));
 }
 
@@ -90,13 +94,21 @@ fn update_match_point_banner(
     time: Res<Time>,
     score: Option<Single<&PongScore>>,
     settings: Option<Single<&PublishedSettings>>,
-    mut banner: Single<(&mut Visibility, &mut TextColor), With<MatchPointBanner>>,
+    mut banner: Single<(&mut Visibility, Option<&Children>), With<MatchPointBanner>>,
+    mut glyphs: Query<&mut TextColor, With<PrettyGlyph>>,
 ) {
     if is_match_point(score, settings) {
         banner.0.set_if_neq(Visibility::Inherited);
         let alpha = 0.72 + 0.28 * (time.elapsed_secs() * BANNER_PULSE_SPEED).sin().abs();
         let (r, g, b) = BANNER_RGB;
-        banner.1.0 = Color::srgba(r, g, b, alpha);
+        let color = Color::srgba(r, g, b, alpha);
+        if let Some(children) = banner.1 {
+            for child in children.iter() {
+                if let Ok(mut text_color) = glyphs.get_mut(child) {
+                    text_color.0 = color;
+                }
+            }
+        }
     } else {
         banner.0.set_if_neq(Visibility::Hidden);
     }

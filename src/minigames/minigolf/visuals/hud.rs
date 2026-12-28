@@ -8,6 +8,9 @@ use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
 use super::balls::power_color;
 use crate::controls::InputDevice;
+use crate::menu::callouts::{
+    PrettyText, TextEffect, WorldPopupSpec, pretty_text_node, spawn_world_popup,
+};
 use crate::menu::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_SHADOW, HUD_TOP_SAFE, hud_panel_node};
 use crate::minigames::minigolf::PHASE;
 use crate::minigames::minigolf::ball::{BallPhase, BallState, GolfBall};
@@ -62,7 +65,7 @@ impl Plugin for HudVisualsPlugin {
         app.add_systems(OnExit(PHASE), |mut callout: ResMut<SinkCallout>| {
             *callout = SinkCallout::default();
         });
-        app.add_observer(on_own_sink);
+        app.add_observer(on_ball_sunk);
         app.add_systems(
             Update,
             (
@@ -76,22 +79,46 @@ impl Plugin for HudVisualsPlugin {
     }
 }
 
-fn on_own_sink(
+fn on_ball_sunk(
     trigger: On<BallCue>,
     golf_match: Option<Single<&GolfMatch>>,
     mut callout: ResMut<SinkCallout>,
+    mut commands: Commands,
 ) {
-    let BallCue::Sunk { strokes, own, .. } = *trigger.event() else {
+    let BallCue::Sunk {
+        position,
+        strokes,
+        own,
+        ..
+    } = *trigger.event()
+    else {
         return;
     };
+    let par = golf_match.map_or(3, |m| hole_layout(m.hole_index).par);
+    let label = stroke_callout(strokes, par);
+    let accent = if strokes == 1 || strokes + 2 <= par {
+        Color::srgb(1.0, 0.88, 0.26)
+    } else if strokes < par {
+        Color::srgb(0.45, 1.0, 0.55)
+    } else if strokes == par {
+        Color::srgb(0.85, 0.96, 1.0)
+    } else {
+        Color::srgb(0.95, 0.82, 0.68)
+    };
+    spawn_world_popup(
+        &mut commands,
+        PHASE,
+        WorldPopupSpec::new(label, position + Vec3::Y * 0.55, accent)
+            .with_font_size(24.0)
+            .with_duration(1.55)
+            .with_rise_speed(1.3)
+            .with_effect(TextEffect::pop_wave()),
+    );
     if !own {
         return;
     }
-    let par = golf_match.map_or(3, |m| hole_layout(m.hole_index).par);
     callout.text = format!(
-        "{}  ({} stroke{})",
-        stroke_callout(strokes, par),
-        strokes,
+        "{label}  ({strokes} stroke{})",
         if strokes == 1 { "" } else { "s" }
     );
     callout.remaining = 2.4;
@@ -233,16 +260,8 @@ fn spawn_hud(mut commands: Commands) {
         DespawnOnExit(PHASE),
         children![(
             CenterBannerText,
-            Text::new(""),
-            TextFont {
-                font_size: FontSize::Px(34.0),
-                ..default()
-            },
-            TextColor(Color::srgb(1.0, 0.92, 0.38)),
-            TextShadow {
-                offset: Vec2::splat(2.0),
-                color: Color::srgba(0.0, 0.0, 0.0, 0.65),
-            },
+            pretty_text_node(),
+            PrettyText::new("", 34.0, Color::srgb(1.0, 0.92, 0.38), TextEffect::None),
             Pickable::IGNORE,
         )],
     ));
@@ -449,19 +468,20 @@ fn update_center_banner(
     time: Res<Time>,
     golf_match: Option<Single<&GolfMatch>>,
     mut callout: ResMut<SinkCallout>,
-    mut banner: Single<&mut Text, With<CenterBannerText>>,
+    mut banner: Single<&mut PrettyText, With<CenterBannerText>>,
 ) {
     if callout.remaining > 0.0 {
         callout.remaining = (callout.remaining - time.delta_secs()).max(0.0);
     }
-    let shown = if let Some(note) = golf_match.and_then(|m| m.hole_note.as_deref()) {
-        note.to_string()
+    let (shown, effect) = if let Some(note) = golf_match.and_then(|m| m.hole_note.as_deref()) {
+        (note.to_string(), TextEffect::None)
     } else if callout.remaining > 0.0 {
-        callout.text.clone()
+        (callout.text.clone(), TextEffect::pop_wave())
     } else {
-        String::new()
+        (String::new(), TextEffect::None)
     };
-    if banner.0 != shown {
-        banner.0 = shown;
+    if banner.content != shown || banner.effect != effect {
+        banner.content = shown;
+        banner.effect = effect;
     }
 }

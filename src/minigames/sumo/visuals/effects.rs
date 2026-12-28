@@ -13,6 +13,7 @@ use super::{
     EffectMaterials, SumoWrestlerAssets, WORLD_SCALE, WRESTLER_RADIUS_3D, facing_rotation,
     spawn_wrestler_meshes, to_world,
 };
+use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
@@ -248,6 +249,19 @@ fn spawn_falling_wrestler(
         95_000.0,
         8.5,
         0.42,
+    );
+    spawn_world_popup(
+        &mut effects.commands,
+        PHASE,
+        WorldPopupSpec::new(
+            "RING OUT!",
+            origin + Vec3::Y * 1.1,
+            Color::srgb(1.0, 0.84, 0.26),
+        )
+        .with_font_size(24.0)
+        .with_duration(1.35)
+        .with_rise_speed(1.65)
+        .with_effect(TextEffect::impact_shake()),
     );
     impact.knockout(SHAKE_ON_RING_OUT);
 }

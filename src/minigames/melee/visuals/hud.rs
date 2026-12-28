@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use lightyear::prelude::{Client, Connected, LocalId};
 
 use crate::controls::InputDevice;
+use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_screen_callout, spawn_world_popup};
 use crate::menu::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS, HUD_SHADOW};
 use crate::minigames::melee::PHASE;
 use crate::minigames::melee::body::{CombatState, Fighter, FighterState, Gear, Health};
@@ -48,6 +49,9 @@ struct TopCounterText;
 
 #[derive(Component)]
 struct SuddenDeathBanner;
+
+#[derive(Component)]
+struct MeleeCallout;
 
 #[derive(Component)]
 struct HpFill;
@@ -275,20 +279,89 @@ fn spawn_hud(mut commands: Commands) {
 fn on_combat_feedback(
     trigger: On<MeleeCombatFeedback>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    existing_callouts: Query<Entity, With<MeleeCallout>>,
     mut marker: ResMut<HitMarker>,
+    mut commands: Commands,
 ) {
     let event = trigger.event().0;
-    if local_peer_id(&local_client) != Some(event.attacker) {
-        return;
+    let you = local_peer_id(&local_client);
+
+    if you == Some(event.attacker) {
+        marker.remaining = 0.22;
+        marker.color = match event.kind {
+            HitKind::Clean => Color::WHITE,
+            HitKind::Blocked => Color::srgb(0.65, 0.80, 1.0),
+            HitKind::Parried => Color::srgb(1.0, 0.88, 0.25),
+            HitKind::ShieldBroken => Color::srgb(1.0, 0.55, 0.18),
+            HitKind::KnockedOut => Color::srgb(1.0, 0.25, 0.25),
+        };
     }
-    marker.remaining = 0.22;
-    marker.color = match event.kind {
-        HitKind::Clean => Color::WHITE,
-        HitKind::Blocked => Color::srgb(0.65, 0.80, 1.0),
-        HitKind::Parried => Color::srgb(1.0, 0.88, 0.25),
-        HitKind::ShieldBroken => Color::srgb(1.0, 0.55, 0.18),
-        HitKind::KnockedOut => Color::srgb(1.0, 0.25, 0.25),
-    };
+
+    if you == Some(event.attacker) || you == Some(event.defender) {
+        let banner = match event.kind {
+            HitKind::Parried => Some(("PARRY!", 42.0, Color::srgb(1.0, 0.90, 0.28), 1.05)),
+            HitKind::ShieldBroken => {
+                Some(("SHIELD BREAK!", 38.0, Color::srgb(1.0, 0.56, 0.18), 1.15))
+            }
+            HitKind::Clean | HitKind::Blocked | HitKind::KnockedOut => None,
+        };
+        if let Some((text, size, color, duration)) = banner {
+            for entity in &existing_callouts {
+                commands.entity(entity).despawn();
+            }
+            spawn_screen_callout(
+                &mut commands,
+                PHASE,
+                MeleeCallout,
+                text,
+                size,
+                color,
+                TextEffect::impact_shake(),
+                duration,
+                24.0,
+            );
+        }
+    }
+
+    if you != Some(event.defender) {
+        let popup = match event.kind {
+            HitKind::Parried => Some(
+                WorldPopupSpec::new(
+                    "PARRY!",
+                    event.position + Vec3::Y * 0.55,
+                    Color::srgb(1.0, 0.90, 0.28),
+                )
+                .with_font_size(20.0)
+                .with_duration(1.0)
+                .with_effect(TextEffect::impact_shake()),
+            ),
+            HitKind::ShieldBroken => Some(
+                WorldPopupSpec::new(
+                    "GUARD BREAK!",
+                    event.position + Vec3::Y * 0.55,
+                    Color::srgb(1.0, 0.56, 0.18),
+                )
+                .with_font_size(20.0)
+                .with_duration(1.1)
+                .with_effect(TextEffect::impact_shake()),
+            ),
+            HitKind::KnockedOut => Some(
+                WorldPopupSpec::new(
+                    "KO!",
+                    event.position + Vec3::Y * 0.65,
+                    Color::srgb(1.0, 0.30, 0.28),
+                )
+                .with_font_size(24.0)
+                .with_duration(1.35)
+                .with_rise_speed(1.6)
+                .with_effect(TextEffect::impact_shake()),
+            ),
+            HitKind::Clean | HitKind::Blocked => None,
+        };
+        if let Some(spec) = popup {
+            spawn_world_popup(&mut commands, PHASE, spec);
+        }
+    }
 }
 
 type TopTextFilter = (

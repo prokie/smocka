@@ -21,6 +21,7 @@ use super::{
 };
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::menu::MenuOverlay;
+use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray, Throw};
 use crate::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use crate::minigames::impact::{Impact, ShakyCamera};
@@ -2515,6 +2516,19 @@ fn react_to_board_events(
                 },
             );
             bursts.confetti(at + Vec3::Y * 0.4, 34, 6.2, Some(BATTERY_CORE_COLOR));
+            spawn_world_popup(
+                &mut commands,
+                SessionPhase::Board,
+                WorldPopupSpec::new(
+                    "BATTERY!",
+                    tile_world(at_tile, 1.65),
+                    Color::srgb(0.45, 0.96, 1.0),
+                )
+                .with_font_size(26.0)
+                .with_duration(1.65)
+                .with_rise_speed(1.7)
+                .with_effect(TextEffect::pop_wave()),
+            );
         }
         BoardEvent::BoltsChanged {
             tile: at_tile,
@@ -2548,6 +2562,18 @@ fn react_to_board_events(
                     },
                 );
                 bursts.ring(tile_world(at_tile, 0.2), green, (0.3, 2.0), 0.4);
+                let unit = if delta == 1 { "Bolt!" } else { "Bolts!" };
+                spawn_world_popup(
+                    &mut commands,
+                    SessionPhase::Board,
+                    WorldPopupSpec::new(
+                        format!("+{delta} {unit}"),
+                        tile_world(at_tile, 1.35),
+                        Color::srgb(1.0, 0.88, 0.28),
+                    )
+                    .with_font_size(22.0)
+                    .with_effect(TextEffect::pop_wave()),
+                );
             } else if delta < 0 {
                 if let Some(sounds) = sounds {
                     play_sound(&mut commands, &sounds.lose, 0.5);
@@ -2562,6 +2588,18 @@ fn react_to_board_events(
                         towards: Vec2::ZERO,
                         lasts: 0.4,
                     },
+                );
+                let unit = if delta == -1 { "Bolt" } else { "Bolts" };
+                spawn_world_popup(
+                    &mut commands,
+                    SessionPhase::Board,
+                    WorldPopupSpec::new(
+                        format!("{delta} {unit}"),
+                        tile_world(at_tile, 1.35),
+                        Color::srgb(1.0, 0.42, 0.40),
+                    )
+                    .with_font_size(20.0)
+                    .with_effect(TextEffect::impact_shake()),
                 );
             }
         }
@@ -2592,7 +2630,11 @@ fn react_to_board_events(
             bursts.ring(tile_world(at_tile, 0.2), cyan, (0.3, 2.0), 0.4);
             bursts.light(at, cyan, (0.3, 1.6), 0.35);
         }
-        BoardEvent::Damaged { tile: at_tile, .. } => {
+        BoardEvent::Damaged {
+            tile: at_tile,
+            amount,
+            ..
+        } => {
             if let Some(sounds) = sounds {
                 play_sound(&mut commands, &sounds.damage, 0.6);
             }
@@ -2612,6 +2654,17 @@ fn react_to_board_events(
                 },
             );
             bursts.light(at, fire, (0.35, 2.0), 0.35);
+            spawn_world_popup(
+                &mut commands,
+                SessionPhase::Board,
+                WorldPopupSpec::new(
+                    format!("-{amount} HP"),
+                    tile_world(at_tile, 1.35),
+                    Color::srgb(1.0, 0.46, 0.22),
+                )
+                .with_font_size(20.0)
+                .with_effect(TextEffect::impact_shake()),
+            );
         }
         BoardEvent::TileClash { tile: at_tile } => {
             if let Some(sounds) = sounds {
@@ -2655,6 +2708,18 @@ fn react_to_board_events(
             );
             bursts.ring(tile_world(at_tile, 0.2), blast, (0.4, 3.4), 0.6);
             bursts.light(at, blast, (0.5, 2.6), 0.5);
+            spawn_world_popup(
+                &mut commands,
+                SessionPhase::Board,
+                WorldPopupSpec::new(
+                    "KO!",
+                    tile_world(at_tile, 1.55),
+                    Color::srgb(1.0, 0.28, 0.28),
+                )
+                .with_font_size(26.0)
+                .with_duration(1.45)
+                .with_effect(TextEffect::impact_shake()),
+            );
         }
     }
 }

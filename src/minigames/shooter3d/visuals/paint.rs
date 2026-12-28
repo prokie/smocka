@@ -8,6 +8,7 @@ use rand::RngExt;
 
 use super::gun::Muzzle;
 use crate::camera::GameplayCamera;
+use crate::menu::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::unfrozen;
@@ -314,6 +315,19 @@ fn burst_on_knockout(
         110_000.0,
         9.0,
         0.38,
+    );
+    spawn_world_popup(
+        &mut bursts.commands,
+        PHASE,
+        WorldPopupSpec::new(
+            "KO!",
+            at.translation() + Vec3::Y * 1.15,
+            Color::srgb(1.0, 0.30, 0.28),
+        )
+        .with_font_size(24.0)
+        .with_duration(1.25)
+        .with_rise_speed(1.5)
+        .with_effect(TextEffect::impact_shake()),
     );
 }
 

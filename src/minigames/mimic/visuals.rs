@@ -19,6 +19,7 @@ use super::stage::{AvatarAssets, load_avatars, update_stage};
 use super::voice::VoiceInput;
 use crate::camera::gameplay_camera_2d;
 use crate::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
+use crate::menu::callouts::{PrettyText, TextEffect, pretty_text_node};
 use crate::minigames::outcome::Participants;
 use crate::players::{Player, local_peer_id, player_color};
 use crate::sound::play_sound;
@@ -78,8 +79,6 @@ pub(super) struct StageView {
 enum HudText {
     /// "Round 1 / 3", top left.
     Round,
-    /// What's going on, big in the middle.
-    Title,
     /// The line under the title.
     Subtitle,
     /// Why this player can't record, if they can't.
@@ -87,6 +86,10 @@ enum HudText {
     /// Everyone's points, top right.
     Totals,
 }
+
+/// Big centered headline (`"Mimic it now!"`, `"Listen!"`, etc.) rendered with [`PrettyText`].
+#[derive(Component)]
+struct MimicTitle;
 
 /// Which part of a meter this is: the microphone's level, or how much recording time is used.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,7 +255,11 @@ fn spawn_hud(mut images: ResMut<Assets<Image>>, mut commands: Commands) {
             ..default()
         },
         children![
-            (HudText::Title, text("", TITLE_FONT_SIZE, TEXT_COLOR)),
+            (
+                MimicTitle,
+                pretty_text_node(),
+                PrettyText::new("", TITLE_FONT_SIZE, TEXT_COLOR, TextEffect::None),
+            ),
             (HudText::Subtitle, text("", SUBTITLE_FONT_SIZE, DIM_COLOR)),
             panel_node,
             meter(MeterPart::LevelBar, MeterPart::LevelFill, LEVEL_COLOR),
@@ -433,6 +440,7 @@ fn set_text(text: &mut Text, content: String) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_hud(
     round: Option<Single<&MimicRound>>,
     participants: Single<&Participants>,
@@ -440,6 +448,7 @@ fn update_hud(
     local: Query<&LocalId, (With<Client>, With<Connected>)>,
     voice: Option<Res<VoiceInput>>,
     view: Res<StageView>,
+    mut title_pretty: Single<&mut PrettyText, With<MimicTitle>>,
     mut texts: Query<(&mut Text, &HudText)>,
 ) {
     let Some(round) = round else {
@@ -448,6 +457,19 @@ fn update_hud(
     let playing = local_peer_id(&local).is_some_and(|me| participants.contains(me));
     let present: Vec<PeerId> = players.iter().map(|player| player.id).collect();
     let (title, subtitle) = headline(&round, &present, view.elapsed, playing, view.revealed);
+    let (title_color, title_effect) = match round.stage {
+        MimicStage::Record if playing => (Color::srgb(1.0, 0.88, 0.30), TextEffect::pop_wave()),
+        MimicStage::Ready if playing => (Color::srgb(0.62, 0.90, 1.0), TextEffect::award()),
+        _ => (TEXT_COLOR, TextEffect::None),
+    };
+    if title_pretty.content != title
+        || title_pretty.color != title_color
+        || title_pretty.effect != title_effect
+    {
+        title_pretty.content = title;
+        title_pretty.color = title_color;
+        title_pretty.effect = title_effect;
+    }
     let mut totals: Vec<_> = round.totals.iter().collect();
     totals.sort_by_key(|total| std::cmp::Reverse(total.points));
     let lines: Vec<String> = totals
@@ -465,7 +487,6 @@ fn update_hud(
     for (mut text, which) in &mut texts {
         let content = match which {
             HudText::Round => format!("Round {} / {}", round.round, round.total_rounds),
-            HudText::Title => title.clone(),
             HudText::Subtitle => subtitle.clone(),
             HudText::Problem => problem.clone(),
             HudText::Totals => format!("Points\n{}", lines.join("\n")),
