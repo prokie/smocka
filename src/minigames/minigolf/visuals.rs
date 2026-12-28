@@ -35,10 +35,14 @@ use hud::HudVisualsPlugin;
 const SKY_COLOR: Color = Color::srgb(0.46, 0.74, 0.96);
 const HAZE_COLOR: Color = Color::srgb(0.68, 0.85, 0.96);
 const SUN_COLOR: Color = Color::srgb(1.0, 0.95, 0.84);
-const SUN_ILLUMINANCE: f32 = 13_500.0;
+const SUN_ILLUMINANCE: f32 = 6_800.0;
 const FILL_COLOR: Color = Color::srgb(0.55, 0.72, 0.98);
-const FILL_ILLUMINANCE: f32 = 2_600.0;
-const AMBIENT_BRIGHTNESS: f32 = 440.0;
+const FILL_ILLUMINANCE: f32 = 1_300.0;
+/// Together with the sun and the fill light, just enough for things to be about as bright as their
+/// colours. Much more, and tonemapping fades every colour towards white.
+const AMBIENT_BRIGHTNESS: f32 = 220.0;
+/// Makes up for the colour that tonemapping takes away.
+const SATURATION: f32 = 1.25;
 const TOWARD_SUN: Vec3 = Vec3::new(18.0, 32.0, 14.0);
 
 /// What the balls reflect: a sunny sky over the hills and the grass.
@@ -100,7 +104,7 @@ fn spawn_camera_and_park(
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
         OpenSky,
-        color_grading(0.025, 1.08, 1.04),
+        color_grading(0.025, SATURATION, 1.04),
         Projection::Perspective(PerspectiveProjection {
             fov: (fov as f32).to_radians(),
             near: 0.05,

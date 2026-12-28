@@ -70,6 +70,8 @@ const GLOW: Glow = Glow {
     above: 2.6,
     strength: 0.35,
 };
+/// Makes up for the colour that tonemapping takes away.
+const SATURATION: f32 = 1.45;
 /// How far a full shake turns the camera (radians).
 const SHAKE_ANGLE: f32 = 2.5_f32.to_radians();
 /// Offset from the capsule centre to the player's eye level.
@@ -259,7 +261,7 @@ fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
         gameplay_camera_3d(PHASE),
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
-        color_grading(0.0, 1.08, 1.06),
+        color_grading(0.0, SATURATION, 1.06),
         Projection::Perspective(PerspectiveProjection {
             fov: display.fov_radians(),
             ..default()

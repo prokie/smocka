@@ -76,13 +76,15 @@ const EYE_COLOR: Color = Color::srgb(0.09, 0.09, 0.12);
 const CHARGE_AURA_COLOR: Color = Color::srgba(1.0, 0.68, 0.18, 0.78);
 const SHADOW_COLOR: Color = Color::srgba(0.02, 0.02, 0.04, 0.55);
 
-const AMBIENT_BRIGHTNESS: f32 = 340.0;
+/// Together with the sun and the fill light, dim enough that the wrestlers' belts keep their players'
+/// colours. Much more, and tonemapping fades every colour towards white.
+const AMBIENT_BRIGHTNESS: f32 = 155.0;
 const SUN_COLOR: Color = Color::srgb(1.0, 0.96, 0.89);
-const SUN_ILLUMINANCE: f32 = 9_800.0;
+const SUN_ILLUMINANCE: f32 = 4_400.0;
 const SUN_FROM: Vec3 = Vec3::new(6.0, 22.0, 8.0);
 /// Moonlight on the side of the wrestlers away from the sun.
 const FILL_COLOR: Color = Color::srgb(0.50, 0.64, 1.0);
-const FILL_ILLUMINANCE: f32 = 2_200.0;
+const FILL_ILLUMINANCE: f32 = 1_000.0;
 const FILL_FROM: Vec3 = Vec3::new(-12.0, 9.0, 4.0);
 
 /// What lights the wrestlers from all around: a night sky, the glow of the braziers, and the clay.
@@ -96,11 +98,14 @@ const SURROUNDINGS: Surroundings = Surroundings {
     toward_sun: SUN_FROM,
 };
 
-/// What's brighter than this glows: a little more than chalk in the sun.
+/// What's brighter than this glows: well over chalk in the sun, so the braziers' glow stays close to
+/// them.
 const GLOW: Glow = Glow {
     above: 4.0,
     strength: 0.35,
 };
+/// Makes up for the colour that tonemapping takes away.
+const SATURATION: f32 = 1.30;
 /// How much brighter than their colours the things that glow are.
 const EMBER_GLOW: f32 = 7.0;
 const CHARGE_AURA_GLOW: f32 = 6.0;
@@ -386,7 +391,7 @@ fn spawn_camera_and_sun(mut commands: Commands) {
     commands.spawn((
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(CAMERA_SHAKE_REACH),
-        color_grading(0.035, 1.06, 1.05),
+        color_grading(0.035, SATURATION, 1.05),
         Projection::Perspective(PerspectiveProjection {
             fov: view_angle(VIEW_ASPECT),
             ..default()

@@ -19,7 +19,7 @@ use super::spectate::Watched;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::display::DisplaySettings;
 use crate::minigames::impact::{ShakeCameras, ShakyCamera};
-use crate::minigames::lighting::{Glow, OpenSky, color_grading, fill_light, shadows, sunlight};
+use crate::minigames::lighting::{Glow, brighter, color_grading, fill_light, shadows, sunlight};
 use crate::minigames::model::Model;
 use crate::minigames::surroundings::Surroundings;
 use crate::players::local_peer_id;
@@ -28,13 +28,20 @@ use effects::EffectsVisualsPlugin;
 use hud::HudVisualsPlugin;
 use runners::RunnersVisualsPlugin;
 
-const SKY_COLOR: Color = Color::srgb(0.42, 0.75, 0.98);
+/// A deeper blue than it looks, as drawing it on the screen pales it.
+const SKY_COLOR: Color = Color::srgb(0.10, 0.52, 0.96);
+/// How bright the sky is, as a multiple of its colour: drawing it on the screen dulls it too.
+const SKY_BRIGHTNESS: f32 = 1.6;
 const HAZE_COLOR: Color = Color::srgb(0.76, 0.90, 0.99);
 const SUN_COLOR: Color = Color::srgb(1.0, 0.96, 0.88);
-const SUN_ILLUMINANCE: f32 = 13_500.0;
+const SUN_ILLUMINANCE: f32 = 6_000.0;
 const FILL_COLOR: Color = Color::srgb(0.55, 0.74, 1.0);
-const FILL_ILLUMINANCE: f32 = 2_800.0;
-const AMBIENT_BRIGHTNESS: f32 = 460.0;
+const FILL_ILLUMINANCE: f32 = 1_250.0;
+/// Together with the sun and the fill light, just enough for things to be about as bright as their
+/// colours. Much more, and tonemapping fades every colour towards white.
+const AMBIENT_BRIGHTNESS: f32 = 205.0;
+/// Makes up for the colour that tonemapping takes away.
+const SATURATION: f32 = 1.45;
 const TOWARD_SUN: Vec3 = Vec3::new(22.0, 38.0, 18.0);
 
 /// What lights the course from all around. It floats in the open, so there's sky on every side, and
@@ -92,15 +99,15 @@ fn spawn_camera_and_clouds(
         gameplay_camera_3d(PHASE),
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
-        OpenSky,
-        color_grading(0.01, 1.10, 1.05),
+        // Not `OpenSky`: that draws the ground below the horizon, and there's only sky below here.
+        color_grading(0.01, SATURATION, 1.05),
         Projection::Perspective(PerspectiveProjection {
             fov: (fov as f32).to_radians(),
             near: 0.05,
             ..default()
         }),
         Camera {
-            clear_color: ClearColorConfig::Custom(SKY_COLOR),
+            clear_color: ClearColorConfig::Custom(brighter(SKY_COLOR, SKY_BRIGHTNESS)),
             ..default()
         },
         DistanceFog {

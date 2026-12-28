@@ -134,13 +134,17 @@ const ROCK_SPOTS: [(Vec3, f32); 5] = [
 ];
 
 const SUN_COLOR: Color = Color::srgb(1.0, 0.97, 0.90);
-const SUN_ILLUMINANCE: f32 = 9_500.0;
+const SUN_ILLUMINANCE: f32 = 6_200.0;
 const SUN_FROM: Vec3 = Vec3::new(9.0, 26.0, 11.0);
 const FILL_COLOR: Color = Color::srgb(0.48, 0.66, 1.0);
-const FILL_ILLUMINANCE: f32 = 2_400.0;
+const FILL_ILLUMINANCE: f32 = 1_560.0;
 const FILL_FROM: Vec3 = Vec3::new(-14.0, 10.0, -8.0);
 const AMBIENT_COLOR: Color = Color::srgb(0.74, 0.84, 1.0);
-const AMBIENT_BRIGHTNESS: f32 = 320.0;
+/// Together with the sun and the fill light, just enough for things to be about as bright as their
+/// colours. Much more, and tonemapping fades every colour towards white.
+const AMBIENT_BRIGHTNESS: f32 = 210.0;
+/// Makes up for the colour that tonemapping takes away.
+const SATURATION: f32 = 1.40;
 /// What lights the island from all around. It's in the open sea, so there's sky on every side.
 const SURROUNDINGS: Surroundings = Surroundings {
     sky: Color::srgb(0.50, 0.66, 0.94),
@@ -766,7 +770,7 @@ fn spawn_board_scene(
     commands.spawn((
         gameplay_camera_3d(SessionPhase::Board),
         ShakyCamera::reaching(0.28),
-        color_grading(0.03, 1.10, 1.05),
+        color_grading(0.03, SATURATION, 1.05),
         BoardCamera {
             focus: start_focus,
             offset: CAMERA_OFFSET,
