@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::config::SPAWNS;
 pub use crate::minigames::teams::{Team, TeamPick, all_picked_same_team, assign_teams};
 use crate::network::is_host;
-use crate::players::{Player, ProfileChannel};
+use crate::players::{Player, ProfileChannel, give_new_players};
 
 /// Whether a shootout is every player for themselves or Blue team versus Red team.
 pub type ShootoutMode = crate::minigames::teams::TeamMode;
@@ -72,6 +72,7 @@ impl Plugin for ShootoutTeamPlugin {
         app.component::<PlayerShootoutTeam>().replicate();
         app.register_message::<ShootoutTeamRequest>()
             .add_direction(NetworkDirection::ClientToServer);
+        app.add_observer(give_new_players::<PlayerShootoutTeam>);
         app.add_systems(Update, apply_team_requests.run_if(is_host));
     }
 }

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::minigames::teams::{Team, TeamPick, assign_teams};
 use crate::network::is_host;
-use crate::players::{Player, ProfileChannel};
+use crate::players::{Player, ProfileChannel, give_new_players};
 
 /// Whether a Medieval Melee round is free-for-all or Blue team versus Red team.
 pub type MeleeMode = crate::minigames::teams::TeamMode;
@@ -358,6 +358,8 @@ impl Plugin for MeleeLoadoutPlugin {
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<MeleeTeamRequest>()
             .add_direction(NetworkDirection::ClientToServer);
+        app.add_observer(give_new_players::<PlayerMeleeLoadout>);
+        app.add_observer(give_new_players::<PlayerMeleeTeam>);
         app.add_systems(
             Update,
             (apply_loadout_requests, apply_team_requests).run_if(is_host),

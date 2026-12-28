@@ -6,11 +6,8 @@ use lightyear::prelude::{server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
-use crate::minigames::melee::loadout::{PlayerMeleeLoadout, PlayerMeleeTeam};
 use crate::minigames::paddle_skin::PlayerPaddleSkin;
 use crate::minigames::pong_paddle::PlayerPaddleShape;
-use crate::minigames::shooter3d::team::PlayerShooter3dTeam;
-use crate::minigames::shootout::team::PlayerShootoutTeam;
 use crate::network::is_host;
 use crate::profile::{LocalProfile, MAX_NAME_CHARS, clean_name, name_from_user_data};
 
@@ -211,10 +208,6 @@ fn spawn_player(
         player,
         PlayerPaddleShape::default(),
         PlayerPaddleSkin::default(),
-        PlayerShootoutTeam::default(),
-        PlayerShooter3dTeam::default(),
-        PlayerMeleeLoadout::default(),
-        PlayerMeleeTeam::default(),
         // Usually removed when its client disconnects; this also covers the host leaving.
         DespawnOnEnter(AppState::MainMenu),
         Replicate::to_clients(NetworkTarget::All),
@@ -223,6 +216,21 @@ fn spawn_player(
             lifetime: Lifetime::default(),
         },
     ));
+}
+
+/// Gives every new [`Player`] the component `T`, such as its pick for one minigame. Each minigame
+/// adds `give_new_players::<ItsComponent>` as an observer for its own, so players don't have to know
+/// about minigames.
+///
+/// Only on the host, where players have [`Replicate`]: everyone else gets `T` through replication.
+pub fn give_new_players<T: Component + Default>(
+    trigger: On<Add<Player>>,
+    hosted: Query<(), With<Replicate>>,
+    mut commands: Commands,
+) {
+    if hosted.contains(trigger.entity) {
+        commands.entity(trigger.entity).insert(T::default());
+    }
 }
 
 /// Command: this player asks for colour `index` from [`PLAYER_COLORS`]. The host applies its own
@@ -313,9 +321,12 @@ fn reset_player_numbers(mut next_number: ResMut<NextPlayerNumber>) {
 
 #[cfg(test)]
 mod tests {
-    use lightyear::prelude::PeerId;
+    use bevy::prelude::*;
+    use lightyear::prelude::{NetworkTarget, PeerId, Replicate};
 
-    use super::{PLAYER_COLORS, Player, color_is_free, first_free_color, unique_name};
+    use super::{
+        PLAYER_COLORS, Player, color_is_free, first_free_color, give_new_players, unique_name,
+    };
     use crate::profile::MAX_NAME_CHARS;
 
     fn player(id: u64, color: u8) -> Player {
@@ -325,6 +336,22 @@ mod tests {
             name: format!("Player {id}"),
             color,
         }
+    }
+
+    #[test]
+    fn only_the_host_gives_new_players_their_components() {
+        #[derive(Component, Default)]
+        struct Pick;
+
+        let mut world = World::new();
+        world.add_observer(give_new_players::<Pick>);
+        let hosted = world
+            .spawn((player(1, 0), Replicate::to_clients(NetworkTarget::All)))
+            .id();
+        // A joiner's copy of a player, which the host replicated to it.
+        let received = world.spawn(player(2, 1)).id();
+        assert!(world.get::<Pick>(hosted).is_some());
+        assert!(world.get::<Pick>(received).is_none());
     }
 
     #[test]

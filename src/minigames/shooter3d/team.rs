@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::minigames::teams::{Team, TeamPick, all_picked_same_team, assign_teams};
 use crate::network::is_host;
-use crate::players::{Player, ProfileChannel};
+use crate::players::{Player, ProfileChannel, give_new_players};
 
 /// Whether a 3D Shooter round is every player for themselves or Blue team versus Red team.
 pub type Shooter3dMode = crate::minigames::teams::TeamMode;
@@ -72,6 +72,7 @@ impl Plugin for Shooter3dTeamPlugin {
         app.component::<PlayerShooter3dTeam>().replicate();
         app.register_message::<Shooter3dTeamRequest>()
             .add_direction(NetworkDirection::ClientToServer);
+        app.add_observer(give_new_players::<PlayerShooter3dTeam>);
         app.add_systems(Update, apply_team_requests.run_if(is_host));
     }
 }
