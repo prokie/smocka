@@ -12,7 +12,9 @@ use smocka::minigames::two_player_pong::GOALS_TO_WIN_SETTING;
 use smocka::minigames::two_player_pong::ball::Ball;
 use smocka::minigames::two_player_pong::paddles::Paddle;
 use smocka::players::Player;
-use smocka::session::{ReturnToLobby, SessionPhase, SessionRules, SkipVotes, VoteSkip};
+use smocka::session::{
+    ReturnToLobby, SessionPhase, SessionRules, SkipVotes, VoteSkip, WinningMoment,
+};
 use smocka::standings::Points;
 
 use crate::common::{TestApp, connected_pair, pair_in_pong, update_until, update_until_within};
@@ -255,10 +257,72 @@ fn end_with_win(host: &mut TestApp) {
     }));
 }
 
+/// Whether this app sees a won minigame's winning moment.
+fn winning_moment(app: &mut TestApp) -> bool {
+    let world = app.0.world_mut();
+    world
+        .query::<&WinningMoment>()
+        .iter(world)
+        .any(|moment| moment.0)
+}
+
+/// A host and a joiner in a Shootout that was just won, in a winning moment of `moment`.
+fn pair_in_a_winning_moment(moment: Duration) -> (TestApp, TestApp) {
+    let (mut host, mut client, _) = connected_pair();
+    host.0
+        .world_mut()
+        .resource_mut::<SessionRules>()
+        .winning_moment = moment;
+    update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
+    host.start_minigame(Minigame::Shootout);
+    let playing = Some(SessionPhase::Playing(Minigame::Shootout));
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter().all(|app| app.phase() == playing)
+    });
+
+    end_with_win(&mut host);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| winning_moment(app))
+    });
+    for app in [&mut host, &mut client] {
+        assert_eq!(app.phase(), playing);
+    }
+    (host, client)
+}
+
+#[test]
+fn a_won_minigame_stays_up_for_a_moment_and_nothing_changes_who_won() {
+    let (mut host, mut client) = pair_in_a_winning_moment(Duration::from_millis(1500));
+    // The minigame notices something else, which comes too late: abandoning would go to the lobby.
+    host.0.world_mut().trigger(MinigameEnded::Abandoned);
+    assert_eq!(points(&mut host), [(0, 0), (0, 0)]);
+
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Results)
+                && result(app).is_some()
+                && !winning_moment(app)
+        })
+    });
+    assert_eq!(points(&mut host), [(1, 1), (0, 0)]);
+}
+
+#[test]
+fn leaving_during_the_winning_moment_drops_the_ending() {
+    let (mut host, mut client) = pair_in_a_winning_moment(Duration::from_secs(60));
+    ReturnToLobby.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Lobby) && !winning_moment(app))
+    });
+    assert_eq!(points(&mut host), [(0, 0), (0, 0)]);
+}
+
 #[test]
 fn a_waiting_screen_skips_early_once_everyone_agrees() {
     let (mut host, mut client, _) = connected_pair();
     host.0.world_mut().insert_resource(SessionRules {
+        winning_moment: Duration::ZERO,
         results: Duration::from_secs(60),
         standings: Duration::from_secs(60),
     });
@@ -314,6 +378,7 @@ fn a_non_voter_leaving_lets_the_remaining_voters_skip() {
     let (mut host, mut first, addr) = connected_pair();
     let mut second = TestApp::join(addr);
     host.0.world_mut().insert_resource(SessionRules {
+        winning_moment: Duration::ZERO,
         results: Duration::from_secs(60),
         standings: Duration::from_secs(60),
     });

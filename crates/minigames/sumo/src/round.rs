@@ -18,6 +18,7 @@ use smocka_shared::minigames::outcome::{MinigameEnded, MinigameResult, Participa
 use smocka_shared::minigames::settings::MinigameSettings;
 use smocka_shared::network::is_host;
 use smocka_shared::players::Player;
+use smocka_shared::session::undecided;
 
 /// Host only: timing overrides for the next Sumo game. Defaults match production gameplay; tests
 /// shorten them so rounds finish quickly.
@@ -70,7 +71,7 @@ pub struct SumoPlatform {
     pub total_rounds: u32,
     /// Current round-win tallies for every participant.
     pub scores: Vec<SumoScore>,
-    /// Brief announcement shown between rounds (e.g. `"Ada wins Round 1!"`).
+    /// Brief announcement shown after each round (e.g. `"Ada wins Round 1!"`).
     pub round_note: Option<String>,
 }
 
@@ -195,8 +196,9 @@ impl Plugin for SumoRoundPlugin {
         app.add_systems(
             FixedUpdate,
             (
-                shrink_platform,
-                eliminate_fallen_wrestlers,
+                (shrink_platform, eliminate_fallen_wrestlers)
+                    .chain()
+                    .run_if(undecided),
                 end_or_advance_round,
             )
                 .chain()
@@ -380,6 +382,7 @@ fn end_or_advance_round(
     director.record_round(&survivors);
     director.rounds_finished += 1;
     round.1.scores = director.scores();
+    round.1.round_note = Some(round_winner_note(round.1.round, &survivors));
 
     if round.1.total_rounds == 1 {
         director.over = true;
@@ -398,7 +401,6 @@ fn end_or_advance_round(
         return;
     }
 
-    round.1.round_note = Some(round_winner_note(round.1.round, &survivors));
     director.pause_remaining = Some(timing.rules.round_pause.as_secs_f32());
 }
 

@@ -7,7 +7,7 @@
 
 use bevy::prelude::*;
 
-use crate::session::SessionPhase;
+use crate::session::{SessionPhase, WinningMoment};
 use crate::sound::play_sound;
 
 /// Played when a minigame ends with a winner.
@@ -30,7 +30,8 @@ struct MinigameSounds {
     won: Handle<AudioSource>,
 }
 
-/// Plays a jingle on every peer when a minigame is won.
+/// Plays a jingle on every peer when a minigame is won: as its [`WinningMoment`] starts, or if it
+/// has none (after a walkover, say), as the session moves on from it.
 pub struct MinigameSoundsPlugin;
 
 impl Plugin for MinigameSoundsPlugin {
@@ -48,13 +49,20 @@ fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
 
 fn play_won_sound(
     mut transitions: MessageReader<StateTransitionEvent<SessionPhase>>,
+    moment: Option<Single<&WinningMoment>>,
     sounds: Res<MinigameSounds>,
+    mut played: Local<bool>,
     mut commands: Commands,
 ) {
+    if moment.is_some_and(|moment| moment.0) && !*played {
+        *played = true;
+        play_sound(&mut commands, &sounds.won, MINIGAME_WON_VOLUME);
+    }
     for transition in transitions.read() {
-        if minigame_won(transition.exited, transition.entered) {
+        if minigame_won(transition.exited, transition.entered) && !*played {
             play_sound(&mut commands, &sounds.won, MINIGAME_WON_VOLUME);
         }
+        *played = false;
     }
 }
 

@@ -2,7 +2,8 @@
 //! everyone plays matches until one champion is left. The [`Bracket`] is plain data; the host
 //! keeps it in a replicated [`Tournament`], and runs the matches one after another with a
 //! [`SessionPhase::NextMatch`] screen between. While a tournament is running, this module, not the
-//! session, decides what happens when a match ends ([`MinigameEnded`]) or a player in one leaves.
+//! session, decides what happens once a match is over (see [`MinigameEnded`]) or a player in one
+//! leaves.
 //!
 //! Players are seeded by points, most first, and in random order among those with the same
 //! points, so a session's first tournament is drawn at random.
@@ -31,7 +32,8 @@ use crate::network::{Hosting, is_host};
 use crate::party::Party;
 use crate::players::{Player, PlayerLeft};
 use crate::session::{
-    CurrentPhase, MoveOnAfter, SessionChannel, SessionPhase, Then, after_abandoning, show_result,
+    CurrentPhase, MinigameSettled, MoveOnAfter, SessionChannel, SessionPhase, Then, WinningMoment,
+    after_abandoning, show_result,
 };
 use crate::standings::Points;
 
@@ -449,9 +451,9 @@ fn pay_bettors(bets: &Bets, players: &mut Query<(&Player, &mut Points)>) {
 
 /// Host only: a match ended. Its winner goes through, or if it was abandoned, a player who left
 /// loses it by walkover; then the next match, or the tournament's result. The session leaves
-/// [`MinigameEnded`] to this while a tournament is running.
+/// [`MinigameSettled`] to this while a tournament is running.
 fn end_match(
-    trigger: On<MinigameEnded>,
+    trigger: On<MinigameSettled>,
     session: Single<(&mut CurrentPhase, &mut Participants)>,
     tournament: Option<Single<&mut Tournament>>,
     party: Option<Single<&Party>>,
@@ -467,7 +469,7 @@ fn end_match(
     }
     let abandon_to = after_abandoning(party.is_some());
     let present: Vec<PeerId> = players.iter().map(|(player, _)| player.id).collect();
-    let step = match trigger.event() {
+    let step = match &trigger.event().0 {
         MinigameEnded::Won(result) => {
             let step = tournament.record(result, &present);
             if step.is_ok() {
@@ -506,10 +508,12 @@ fn end_match(
 /// Host only: when a player in the current or coming tournament match leaves, they lose it by
 /// walkover straight away, rather than when the minigame notices. A player waiting for a later
 /// match loses that one when it comes up. With fewer than two players left, the tournament ends.
+/// A match that's already won stands: its winner goes through once its [`WinningMoment`] is over,
+/// and loses the next match if they're the one who left.
 fn walk_over_leavers(
     trigger: On<PlayerLeft>,
     hosting: Hosting,
-    session: Single<(&mut CurrentPhase, &mut Participants)>,
+    session: Single<(&mut CurrentPhase, &mut Participants, &WinningMoment)>,
     tournament: Option<Single<&mut Tournament>>,
     party: Option<Single<&Party>>,
     mut players: Query<(&Player, &mut Points)>,
@@ -520,7 +524,10 @@ fn walk_over_leavers(
     };
     let abandon_to = after_abandoning(party.is_some());
     let mut tournament = tournament.into_inner();
-    let (mut phase, mut participants) = session.into_inner();
+    let (mut phase, mut participants, moment) = session.into_inner();
+    if moment.0 {
+        return;
+    }
     let PlayerLeft(leaver) = trigger.event();
     let in_play =
         phase.0 == SessionPhase::NextMatch || phase.0 == SessionPhase::Playing(tournament.game);

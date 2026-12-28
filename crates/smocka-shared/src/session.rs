@@ -8,7 +8,9 @@ use lightyear::prelude::{
 use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
-use crate::config::session::{MIN_PLAYERS, RESULTS_DURATION, STANDINGS_DURATION};
+use crate::config::session::{
+    MIN_PLAYERS, RESULTS_DURATION, STANDINGS_DURATION, WINNING_MOMENT_DURATION,
+};
 use crate::minigames::Minigame;
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use crate::network::is_host;
@@ -90,6 +92,18 @@ impl SkipVotes {
     pub fn contains(&self, player: PeerId) -> bool {
         self.voters.contains(&player)
     }
+}
+
+/// Whether the minigame being played has just been won, and stays up for a moment before the
+/// session moves on (see [`SessionRules::winning_moment`]). Kept next to [`CurrentPhase`] by the
+/// host and replicated. What decides a minigame stops while it's up: see [`undecided`].
+#[derive(Component, Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WinningMoment(pub bool);
+
+/// Run condition: the minigame being played hasn't been won yet. For systems that hurt players or
+/// knock them out, so a winner can't still go down during the [`WinningMoment`].
+pub fn undecided(moment: Option<Single<&WinningMoment>>) -> bool {
+    !moment.is_some_and(|moment| moment.0)
 }
 
 /// Client to host: "I'm ready to skip waiting screen `.0` (its [`SkipVotes::generation`])".
@@ -233,9 +247,27 @@ struct PhaseTimer {
     then: Then,
 }
 
-/// Host only: how long the screens after a minigame stay up. Tests make them shorter.
+/// Host only: a won minigame that stays up until the [`WinningMoment`] is over.
+#[derive(Resource, Debug)]
+struct HeldEnding {
+    timer: Timer,
+    /// The minigame's phase. If the session leaves it early, the ending is dropped.
+    during: SessionPhase,
+    ending: MinigameEnded,
+}
+
+/// Host only: a minigame is over, and its [`WinningMoment`] too: move on from it. The session acts
+/// on this, or the [`Tournament`] while there is one, rather than on [`MinigameEnded`].
+#[derive(Event, Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MinigameSettled(pub MinigameEnded);
+
+/// Host only: how long the end of a minigame and the screens after it stay up. Tests make them
+/// shorter.
 #[derive(Resource, Debug, Clone)]
 pub struct SessionRules {
+    /// How long a won minigame stays up before its result. Defaults to
+    /// [`WINNING_MOMENT_DURATION`].
+    pub winning_moment: Duration,
     /// How long a minigame's result stays up. Defaults to [`RESULTS_DURATION`].
     pub results: Duration,
     /// How long the standings stay up. Defaults to [`STANDINGS_DURATION`].
@@ -245,6 +277,7 @@ pub struct SessionRules {
 impl Default for SessionRules {
     fn default() -> Self {
         Self {
+            winning_moment: WINNING_MOMENT_DURATION,
             results: RESULTS_DURATION,
             standings: STANDINGS_DURATION,
         }
@@ -273,6 +306,7 @@ impl Plugin for SessionPlugin {
         app.component::<CurrentPhase>().replicate();
         app.component::<Participants>().replicate();
         app.component::<SkipVotes>().replicate();
+        app.component::<WinningMoment>().replicate();
         app.component::<MinigameResult>().replicate();
         app.add_channel::<SessionChannel>(ChannelSettings {
             mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
@@ -283,6 +317,7 @@ impl Plugin for SessionPlugin {
             .add_direction(NetworkDirection::ClientToServer);
 
         app.add_observer(spawn_current_phase);
+        app.add_observer(hold_the_ending);
         app.add_observer(end_minigame);
         app.add_systems(
             PreUpdate,
@@ -309,6 +344,12 @@ impl Plugin for SessionPlugin {
                 .chain()
                 .run_if(is_host)
                 .run_if(resource_exists::<PhaseTimer>),
+        );
+        app.add_systems(
+            Update,
+            end_the_winning_moment
+                .run_if(is_host)
+                .run_if(resource_exists::<HeldEnding>),
         );
     }
 }
@@ -492,15 +533,73 @@ fn spawn_current_phase(_trigger: On<Add<Started>>, mut commands: Commands) {
         CurrentPhase(SessionPhase::Lobby),
         Participants::default(),
         SkipVotes::default(),
+        WinningMoment::default(),
         DespawnOnEnter(AppState::MainMenu),
         Replicate::to_clients(NetworkTarget::All),
     ));
 }
 
+/// Host only: a minigame ended. If it was won, keep it up for the [`WinningMoment`] before moving on
+/// from it; if it was abandoned, there's nothing to see, so move on at once. Whatever else the
+/// minigame says during the moment (that a player left, say) comes too late to change who won.
+fn hold_the_ending(
+    trigger: On<MinigameEnded>,
+    rules: Res<SessionRules>,
+    held: Option<Res<HeldEnding>>,
+    session: Single<(&CurrentPhase, &mut WinningMoment)>,
+    mut commands: Commands,
+) {
+    let (phase, mut moment) = session.into_inner();
+    let SessionPhase::Playing(game) = phase.0 else {
+        return;
+    };
+    if held.is_some_and(|held| held.during == phase.0) {
+        debug!("{game:?} was already won: ignoring its next ending");
+        return;
+    }
+    let ending = trigger.event().clone();
+    let wait = match ending {
+        // Mimic has just had its final scores up for a while.
+        MinigameEnded::Won(_) if game != Minigame::Mimic => rules.winning_moment,
+        _ => Duration::ZERO,
+    };
+    if wait.is_zero() {
+        commands.trigger(MinigameSettled(ending));
+        return;
+    }
+    debug!("{game:?} was won: showing how for {} s", wait.as_secs_f32());
+    moment.0 = true;
+    commands.insert_resource(HeldEnding {
+        timer: Timer::new(wait, TimerMode::Once),
+        during: phase.0,
+        ending,
+    });
+}
+
+/// Host only: when the [`WinningMoment`] has been up long enough, move on from the minigame. If the
+/// session left the minigame first (the host went back to the lobby, say), drop its ending.
+fn end_the_winning_moment(
+    time: Res<Time>,
+    mut held: ResMut<HeldEnding>,
+    session: Single<(&CurrentPhase, &mut WinningMoment)>,
+    mut commands: Commands,
+) {
+    let (phase, mut moment) = session.into_inner();
+    let left = phase.0 != held.during;
+    if !left && !held.timer.tick(time.delta()).is_finished() {
+        return;
+    }
+    moment.0 = false;
+    if !left {
+        commands.trigger(MinigameSettled(held.ending.clone()));
+    }
+    commands.remove_resource::<HeldEnding>();
+}
+
 /// Host only: show a finished minigame's result, or go back after an abandoned one. While a
 /// tournament is running, it decides instead (see [`Tournament`]).
 fn end_minigame(
-    trigger: On<MinigameEnded>,
+    trigger: On<MinigameSettled>,
     mut phase: Single<&mut CurrentPhase>,
     tournament: Query<(), With<Tournament>>,
     party: Option<Single<&Party>>,
@@ -511,7 +610,7 @@ fn end_minigame(
         return;
     }
     let abandon_to = after_abandoning(party.is_some());
-    match trigger.event() {
+    match &trigger.event().0 {
         MinigameEnded::Won(result) if result.winners().next().is_none() => {
             error!("Minigame ended without a winner: {result:?}");
             phase.0 = abandon_to;

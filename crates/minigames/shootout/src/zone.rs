@@ -15,6 +15,7 @@ use super::gunner::{Gunner, GunnerState, Health};
 use super::round::{ShootoutDirector, ShootoutRules, apply_damage};
 use super::{PHASE, ShootoutSystems};
 use smocka_shared::network::is_host;
+use smocka_shared::session::undecided;
 
 /// The current sudden-death safe rectangle, centred on `(0, 0)`. One replicated entity per
 /// shootout, spawned by the host.
@@ -92,6 +93,7 @@ impl Plugin for ZonePlugin {
                 .in_set(ShootoutSystems::Zone)
                 .run_if(is_host)
                 .run_if(resource_exists::<ZoneState>)
+                .run_if(undecided)
                 .run_if(in_state(PHASE)),
         );
     }

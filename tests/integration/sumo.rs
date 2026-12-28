@@ -14,7 +14,7 @@ use smocka::minigames::sumo::config::{INITIAL_RADIUS, MAX_SPEED, SPAWN_RADIUS};
 use smocka::minigames::sumo::round::{SumoPlatform, SumoRules};
 use smocka::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
 use smocka::party::PartyRules;
-use smocka::session::SessionPhase;
+use smocka::session::{SessionPhase, SessionRules};
 
 use crate::common::{TestApp, connected_pair, update_for, update_until, update_until_within};
 
@@ -160,6 +160,40 @@ fn charging_into_the_other_wrestler_shoves_them_out_of_the_ring_to_win() {
         assert_eq!(result.placements[1].place, 2);
         assert!(joiners(result.placements[1].player));
     }
+}
+
+#[test]
+fn the_winner_cant_be_ringed_out_during_the_winning_moment() {
+    let (mut host, mut client) = sumo_pair(fast_rules());
+    host.0
+        .world_mut()
+        .resource_mut::<SessionRules>()
+        .winning_moment = Duration::from_millis(1500);
+    let put_out = |host: &mut TestApp, is_player: fn(PeerId) -> bool| {
+        let world = host.0.world_mut();
+        let mut q = world.query::<(&SumoWrestler, &mut SumoWrestlerState)>();
+        for (w, mut state) in q.iter_mut(world) {
+            if is_player(w.owner) {
+                *state = SumoWrestlerState::standing(Vec2::X * (INITIAL_RADIUS + 50.0), 0.0);
+            }
+        }
+    };
+    put_out(&mut host, joiners);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            wrestlers(app).len() == 1
+                && platform(app).is_some_and(|platform| platform.round_note.is_some())
+        })
+    });
+
+    put_out(&mut host, hosts);
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(150));
+    assert_eq!(host.phase(), Some(SessionPhase::Playing(Minigame::Sumo)));
+    assert_eq!(wrestlers(&mut host).len(), 1, "the winner is still in");
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter()
+            .all(|app| app.phase() == Some(SessionPhase::Results))
+    });
 }
 
 #[test]

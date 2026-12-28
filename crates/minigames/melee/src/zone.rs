@@ -16,6 +16,7 @@ use super::round::{MeleeDirector, MeleeRules, start_round};
 use super::{MeleeSystems, PHASE};
 use lightyear::prelude::server::ClientOf;
 use smocka_shared::network::is_host;
+use smocka_shared::session::undecided;
 
 /// Replicated circular safe zone centred at `(0, 0)`.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -84,6 +85,7 @@ impl Plugin for ZonePlugin {
             step_fire_ring
                 .in_set(MeleeSystems::Zone)
                 .run_if(in_state(PHASE))
+                .run_if(undecided)
                 .run_if(is_host),
         );
     }

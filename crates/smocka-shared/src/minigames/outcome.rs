@@ -98,8 +98,9 @@ pub fn ordinal(n: u32) -> String {
 /// or more than once, does nothing.
 #[derive(Event, Debug, Clone, PartialEq, Eq)]
 pub enum MinigameEnded {
-    /// The game was played to the end: show the result and the standings, then go back to the
-    /// lobby, or on to a [`Party`](crate::party::Party)'s next round. In a
+    /// The game was played to the end: keep it up for a moment (see
+    /// [`WinningMoment`](crate::session::WinningMoment)), show the result and the standings, then
+    /// go back to the lobby, or on to a [`Party`](crate::party::Party)'s next round. In a
     /// [`Tournament`](crate::tournament::Tournament), a match ended instead: the next match
     /// follows, or after the final, the tournament's result.
     Won(MinigameResult),

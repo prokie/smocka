@@ -5,11 +5,11 @@ use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
 use smocka::minigames::Minigame;
-use smocka::minigames::outcome::{MinigameResult, Participants};
+use smocka::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use smocka::minigames::two_player_pong::GOALS_TO_WIN_SETTING;
 use smocka::minigames::two_player_pong::paddles::Paddle;
 use smocka::players::Player;
-use smocka::session::SessionPhase;
+use smocka::session::{SessionPhase, SessionRules};
 use smocka::standings::Points;
 use smocka::tournament::{PlaceBet, Tournament, TournamentRules};
 
@@ -101,6 +101,65 @@ fn three_players_play_a_tournament_to_one_result() {
         // The champion beat two players, the finalist one.
         assert_eq!(totals(app), [0, 1, 2]);
     }
+}
+
+#[test]
+fn the_loser_leaving_during_the_winning_moment_still_lost_the_match() {
+    let (mut host, mut first, mut second) = trio();
+    host.0
+        .world_mut()
+        .resource_mut::<SessionRules>()
+        .winning_moment = Duration::from_millis(1500);
+    host.start_minigame(Minigame::TwoPlayerPong);
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps.iter()
+            .all(|app| app.phase() == Some(SessionPhase::Playing(Minigame::TwoPlayerPong)))
+    });
+
+    // The loser is a joiner, so they can leave without ending the session.
+    let match_players = playing(&mut host);
+    let loser = *match_players.iter().find(|number| **number != 1).unwrap();
+    let winner = *match_players.iter().find(|n| **n != loser).unwrap();
+    let waiting = (1..=3).find(|n| !match_players.contains(n)).unwrap();
+    let players = host.player_list();
+    let numbered = |number| players.iter().find(|p| p.number == number).unwrap();
+    host.0
+        .world_mut()
+        .trigger(MinigameEnded::Won(MinigameResult {
+            placements: vec![
+                Placement::new(numbered(winner), 1),
+                Placement::new(numbered(loser), 2),
+            ],
+            summary: "5 - 0".into(),
+        }));
+    let (mut leaver, mut stayer) = if first.own_player_number() == Some(loser) {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    leaver.leave();
+    update_until(&mut [&mut host, &mut stayer, &mut leaver], |apps| {
+        apps[0].players() == 2
+    });
+    assert_eq!(
+        host.phase(),
+        Some(SessionPhase::Playing(Minigame::TwoPlayerPong)),
+        "the winning moment isn't cut short"
+    );
+
+    // The match counts as played, rather than as a walkover, and its winner is in the final.
+    update_until(&mut [&mut host, &mut stayer], |apps| {
+        let world = apps[0].0.world_mut();
+        world
+            .query::<&Tournament>()
+            .iter(world)
+            .any(|tournament| tournament.last_match.contains("beat"))
+    });
+    let mut finalists = playing(&mut host);
+    finalists.sort_unstable();
+    let mut expected = [winner, waiting];
+    expected.sort_unstable();
+    assert_eq!(finalists, expected);
 }
 
 /// The player numbers this app sees betting on each seat of the coming match.

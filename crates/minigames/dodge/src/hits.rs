@@ -14,6 +14,7 @@ use super::round::DodgeDirector;
 use super::{DodgeSystems, PHASE};
 use smocka_shared::minigames::countdown::{StartTick, countdown_ticks, has_started};
 use smocka_shared::party::PartyStats;
+use smocka_shared::session::undecided;
 
 /// Hits dodgers with the hazards each tick.
 pub struct HitsPlugin;
@@ -25,6 +26,7 @@ impl Plugin for HitsPlugin {
             take_hits
                 .in_set(DodgeSystems::Hit)
                 .run_if(in_state(PHASE))
+                .run_if(undecided)
                 .run_if(has_started),
         );
     }
