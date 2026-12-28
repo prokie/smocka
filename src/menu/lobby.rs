@@ -15,6 +15,7 @@ use super::widgets::{
     status_line, text_slot_width,
 };
 use super::{MenuButton, MenuOverlay};
+use crate::bots::{Bots, MAX_SEATS};
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
 use crate::controls::InputDevice;
 use crate::minigames::Minigame;
@@ -44,6 +45,7 @@ impl Plugin for LobbyMenuPlugin {
                 dim_disabled_thumbnails,
                 update_thumbnails,
                 update_round_picker,
+                update_bot_picker,
                 update_party_games_button,
             )
                 .run_if(in_state(SessionPhase::Lobby)),
@@ -266,6 +268,10 @@ impl LobbyNav<'_, '_> {
 #[derive(Component)]
 pub struct RoundsText;
 
+/// How many bots the host has added.
+#[derive(Component)]
+pub struct BotsText;
+
 /// Lobby button opening the Party Games picker and displaying how many minigames are included.
 #[derive(Component)]
 pub struct PartyGamesButton;
@@ -279,8 +285,8 @@ pub fn party_games_button_label(selected: usize, total: usize) -> String {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ColorSwatch(pub u8);
 
-/// The lobby: the title, then two columns, then the hint. On the left, who's here and the colour
-/// you pick. On the right, what to play: a party, or one minigame from a grid. Two columns keep
+/// The lobby: the title, then two columns, then the hint. On the left, who's here, the host's pick
+/// of how many bots play along, and the colour you pick. On the right, what to play: a party, or one minigame from a grid. Two columns keep
 /// it short enough for eight players in a 720-pixel-high window.
 pub(super) fn spawn_lobby_screen(
     hosting: Hosting,
@@ -344,10 +350,24 @@ pub(super) fn spawn_lobby_screen(
                         ..default()
                     },
                 ),
-                label("Your colour", 20.0, HINT_COLOR),
             ],
         ))
         .id();
+    if hosting.is_hosting() {
+        let bots = picker(
+            "Bots",
+            None,
+            BotsText,
+            ("-", "+"),
+            MAX_SEATS.to_string().len(),
+            Some(MenuButton::ChangeBots),
+            &mut commands,
+        );
+        commands.entity(players).add_child(bots);
+    }
+    commands
+        .entity(players)
+        .with_child(label("Your colour", 20.0, HINT_COLOR));
     let swatches = commands
         .spawn(Node {
             column_gap: px(10),
@@ -1056,6 +1076,32 @@ pub(super) fn update_round_picker(
     );
 }
 
+/// Host only: show how many bots there are, and disable "-" without any and "+" when there's no
+/// room for more.
+pub(super) fn update_bot_picker(
+    bots: Res<Bots>,
+    players: Query<&Player>,
+    text: Option<Single<&mut Text, With<BotsText>>>,
+    buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
+    mut commands: Commands,
+) {
+    let Some(mut text) = text else {
+        return;
+    };
+    show_pick(
+        bots.count() as u32,
+        bots.count().to_string(),
+        (0, bots.room(players) as u32),
+        &mut text,
+        &buttons,
+        &mut commands,
+        |action| match action {
+            MenuButton::ChangeBots(change) => Some(*change),
+            _ => None,
+        },
+    );
+}
+
 /// Show `value` in `text` as `shown`, and disable the buttons that `change_of` says change it once
 /// it's at the end of `(min, max)` they move it towards.
 pub(super) fn show_pick(
@@ -1112,7 +1158,7 @@ pub fn player_label(player: &Player, you: Option<PeerId>) -> String {
 pub fn lobby_hint(hosting: bool, startable: bool) -> &'static str {
     match (hosting, startable) {
         (true, true) => "Start a party when everyone is here.",
-        (true, false) => "Waiting for at least one more player.",
+        (true, false) => "Waiting for at least one more player. Or add a bot to play with.",
         (false, _) => "Waiting for the host to start.",
     }
 }
@@ -1220,7 +1266,7 @@ mod tests {
         assert_eq!(lobby_hint(false, true), "Waiting for the host to start.");
         assert_eq!(
             lobby_hint(true, false),
-            "Waiting for at least one more player."
+            "Waiting for at least one more player. Or add a bot to play with."
         );
     }
 
@@ -1522,6 +1568,80 @@ mod tests {
             .run_system_once(move |nav: LobbyNav| nav.focused_tile_game(Some(racing_tile)))
             .unwrap();
         assert_eq!(y_game, Some(Minigame::Racing));
+    }
+
+    #[test]
+    fn the_host_picks_how_many_bots_there_are_until_every_seat_is_taken() {
+        use super::{BotsText, update_bot_picker};
+        use crate::bots::{Bots, MAX_SEATS};
+        use bevy::ecs::system::RunSystemOnce;
+
+        let mut world = World::new();
+        world.init_resource::<Bots>();
+        let text = world.spawn((BotsText, Text::new(""))).id();
+        let fewer = world.spawn(MenuButton::ChangeBots(-1)).id();
+        let more = world.spawn(MenuButton::ChangeBots(1)).id();
+        let rounds = world.spawn(MenuButton::ChangeRounds(-1)).id();
+        let disabled = |world: &World, button| world.get::<InteractionDisabled>(button).is_some();
+
+        world.spawn(player(PeerId::Local(0), 1, "Ada"));
+        world.run_system_once(update_bot_picker).unwrap();
+        assert_eq!(world.get::<Text>(text).unwrap().0, "0");
+        assert!(disabled(&world, fewer) && !disabled(&world, more));
+        assert!(!disabled(&world, rounds));
+
+        for number in 2..=MAX_SEATS as u32 {
+            world.spawn(player(PeerId::Netcode(number.into()), number, "Bo"));
+        }
+        world.run_system_once(update_bot_picker).unwrap();
+        assert!(disabled(&world, fewer) && disabled(&world, more));
+    }
+
+    #[test]
+    fn the_hosts_lobby_with_eight_players_fits_in_a_720_pixel_high_window() {
+        use super::{LobbyHint, LobbyPreview, update_bot_picker, update_player_list};
+        use crate::bots::Bots;
+        use lightyear::connection::network_topology::NetworkingMetadata;
+        use lightyear::prelude::server::{Server, Started};
+
+        let mut app = text_layout_app(1280, 720);
+        app.init_resource::<Time>()
+            .init_resource::<Bots>()
+            .init_resource::<NetworkingMetadata>()
+            .insert_resource(RelayRoomStatus::Ready(RoomCode::parse("AWK2").unwrap()))
+            .add_systems(Startup, spawn_lobby_screen)
+            .add_systems(
+                Update,
+                (update_player_list, update_room_code_bar, update_bot_picker),
+            );
+        app.world_mut().spawn((Server, Started));
+        for number in 1..=8 {
+            let id = PeerId::Netcode(number.into());
+            app.world_mut().spawn(player(id, number, "Ada"));
+        }
+        app.update();
+        let world = app.world_mut();
+        let mut preview = world.query_filtered::<&mut Text, With<LobbyPreview>>();
+        preview.single_mut(world).unwrap().0 = "Preview".into();
+        let mut hint = world.query_filtered::<&mut Text, With<LobbyHint>>();
+        hint.single_mut(world).unwrap().0 = "Hint".into();
+        app.update();
+        app.update();
+
+        let world = app.world_mut();
+        assert_texts_fit_their_buttons(world);
+        assert!(buttons(world).contains(&MenuButton::ChangeBots(1)));
+        let texts: Vec<(Entity, String)> = world
+            .query::<(Entity, &Text)>()
+            .iter(world)
+            .map(|(entity, text)| (entity, text.0.clone()))
+            .collect();
+        let edges = |wanted: &str| {
+            let (entity, _) = texts.iter().find(|(_, text)| text == wanted).unwrap();
+            top_and_bottom(world, *entity)
+        };
+        assert!(edges("Lobby").0 >= 0.0, "{:?}", edges("Lobby"));
+        assert!(edges("Hint").1 <= 720.0, "{:?}", edges("Hint"));
     }
 
     #[test]

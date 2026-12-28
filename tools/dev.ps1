@@ -2,7 +2,8 @@
 # right. Pass -Monitor primary (or set SMOCKA_MONITOR=primary) to use the primary monitor instead.
 # Pass -Players N (or set SMOCKA_PLAYERS=N, default 2, e.g. `.\tools\dev.ps1 -Players 8`) to also
 # spawn N-2 headless joiners (`P3`..`PN`) with no window or GPU rendering, for testing 3-8 player
-# games on one machine. Closing the joiner (or Ctrl+C) closes the host and every headless joiner.
+# games on one machine. They play by themselves. Closing the joiner (or Ctrl+C) closes the host and
+# every headless joiner.
 # Pass -Windows 1 (or set SMOCKA_WINDOWS=1, default 2) to only open the host's window and make every
 # joiner headless (`P2`..`PN`), e.g. `.\tools\dev.ps1 -Windows 1 -Players 4`. Closing the host (or
 # Ctrl+C) then closes every joiner.

@@ -305,10 +305,10 @@ fn towards_zero(value: f32, amount: f32) -> f32 {
     towards(value, 0.0, amount)
 }
 
-/// Skiing without a player, to test the slope with.
-#[cfg(test)]
-pub(super) mod autopilot {
+/// Skiing without a player: for [bots](crate::bots), and to test the slope with.
+pub(crate) mod autopilot {
     use super::{Course, SkiInput, SkierState, step};
+    #[cfg(test)]
     use crate::minigames::skiing::slope::{ObstacleKind, Slope};
 
     pub const DT: f32 = 1.0 / 128.0;
@@ -358,6 +358,7 @@ pub(super) mod autopilot {
     }
 
     /// Skis all the way down `slope`. How long it took in seconds, and how many falls.
+    #[cfg(test)]
     pub fn ski_down(
         slope: Slope,
         mut choose: impl FnMut(SkierState, &Course) -> SkiInput,
@@ -381,6 +382,7 @@ pub(super) mod autopilot {
     }
 
     /// The first `kind` of obstacle on `course` that's on the run.
+    #[cfg(test)]
     pub fn first(course: &Course, kind: ObstacleKind) -> crate::minigames::skiing::slope::Obstacle {
         *course
             .obstacles()

@@ -60,6 +60,7 @@ use bevy::ui_widgets::Activate;
 use bevy::window::WindowCloseRequested;
 
 use crate::app_state::{AppState, ConnectingTarget};
+use crate::bots::ChangeBots;
 use crate::config::network::HOST_ADDR;
 use crate::controls::{
     AimControl, AimSettings, BindingColumn, ChangeAimSensitivity, ControlAction, Controls,
@@ -120,6 +121,8 @@ pub enum MenuButton {
     StartParty,
     /// Change how many rounds the next party has by this many.
     ChangeRounds(i32),
+    /// Host only: add this many bots to the session, or take that many away if negative.
+    ChangeBots(i32),
     /// Open the Party Games picker overlay from the lobby.
     PartyGames,
     /// Close the Party Games picker overlay.
@@ -438,6 +441,7 @@ fn on_menu_button(
         MenuButton::PickMeleeTeam(pick) => commands.queue(PickMeleeTeam(*pick)),
         MenuButton::StartParty => commands.queue(StartParty),
         MenuButton::ChangeRounds(change) => commands.queue(ChangeRounds(*change)),
+        MenuButton::ChangeBots(change) => commands.queue(ChangeBots(*change)),
         MenuButton::PartyGames => commands.queue(party_games::OpenPartyGames),
         MenuButton::ClosePartyGames => commands.queue(party_games::ClosePartyGames),
         MenuButton::TogglePartyGame(game) => commands.queue(TogglePartyGame(*game)),

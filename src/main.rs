@@ -9,6 +9,7 @@ use bevy::audio::Volume;
 use bevy::ecs::error::warn;
 use bevy::prelude::*;
 use bevy::window::{Monitor, PrimaryMonitor, PrimaryWindow, WindowPosition};
+use smocka::bots::{BotsAtStart, BrainPlugin, MAX_SEATS};
 use smocka::config::network::{DEFAULT_RELAY_ADDR, HOST_ADDR, SERVER_ADDR};
 use smocka::display::DisplaySettings;
 use smocka::menu::MenuPlugin;
@@ -71,6 +72,23 @@ fn main() {
     let mute = has("--mute");
     // `--headless` runs a networked peer without a window or GPU rendering (for multi-player dev).
     let headless = has("--headless");
+    // Without a window there's nobody to play, so a headless peer plays by itself, unless `--idle`
+    // tells it to just stand there.
+    let idle = has("--idle");
+    // `--bots=3` has three bots join the session you host. More can be added in the lobby.
+    let bots = flags
+        .iter()
+        .find_map(|flag| flag.strip_prefix("--bots="))
+        .map(|count| match count.parse::<usize>() {
+            Ok(count) if count < MAX_SEATS => BotsAtStart(count),
+            _ => {
+                eprintln!(
+                    "Not a number of --bots: {count} (use 0 to {})",
+                    MAX_SEATS - 1
+                );
+                std::process::exit(2);
+            }
+        });
     // `--lag` (or `--lag=good`, `--lag=average`, `--lag=poor`) makes the connection worse than it
     // is, to try the game as if over the internet. See `smocka::network::SimulatedLag`.
     let lag = flags.iter().find_map(|flag| match flag.as_str() {
@@ -113,6 +131,10 @@ fn main() {
         eprintln!("--headless requires `host` or `join`");
         std::process::exit(2);
     }
+    if bots.is_some() && matches!(launch, Launch::Join(_)) {
+        eprintln!("--bots is for hosting: only the host can add bots");
+        std::process::exit(2);
+    }
 
     let mut app = App::new();
     if headless {
@@ -125,7 +147,12 @@ fn main() {
             bevy::state::app::StatesPlugin,
             SmockaPlugin,
         ));
-        info!("Running headless");
+        if idle {
+            info!("Running headless, without playing (--idle)");
+        } else {
+            info!("Running headless, playing by itself");
+            app.add_plugins(BrainPlugin);
+        }
     } else {
         // Single-file release builds (`--no-default-features`) read all art and sound straight from
         // the executable instead of a sibling `assets/` folder. Must run before `DefaultPlugins`.
@@ -178,6 +205,9 @@ fn main() {
     }
     if let Some(name) = name {
         app.insert_resource(LocalProfile { name });
+    }
+    if let Some(bots) = bots {
+        app.insert_resource(bots);
     }
     // If the join fails, the main menu offers the same address again, without saving it.
     if let Launch::Join(JoinTarget::Direct(addr)) = launch {

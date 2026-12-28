@@ -26,6 +26,13 @@ are built in, with nothing to unzip.
   through the [relay server](#relay-server). If the relay can't be reached, the lobby says so; the
   host can then forward **UDP port 5000** and others can join with the host's public IP instead.
 
+### Playing alone, or with too few players
+
+The host can add **bots** in the lobby, with *−* and *+* next to **Bots** under the player list, up
+to eight players in all. They play every minigame, walk the party board, bet in tournaments, and
+vote to skip every waiting screen at once, so only people hold a party up. When someone joins a
+full lobby, a bot makes room for them. Bots leave with the host.
+
 ## Minigames and controls
 
 Play with keyboard or gamepad. These are the defaults — rebind them under **Controls** in the main
@@ -110,11 +117,18 @@ Command-line shortcuts for development:
 cargo run -- host                  # host straight away
 cargo run -- join                  # join a host on this machine
 cargo run -- join 192.168.1.10     # join an address or 4-letter room code (default port 5000)
+cargo run -- host --bots=3         # host with three bots (0 to 7), to play alone
 cargo run -- host --name=Ada       # play as "Ada" this run without changing the saved name
 cargo run -- join --mute           # play without sound
 cargo run -- join --lag=poor       # simulate a bad internet connection (see below)
 cargo run -- join --relay=off      # disable room codes (or --relay=host:port for a custom relay)
+cargo run -- join --headless       # join without a window, playing by itself
 ```
+
+`--headless` (with `host` or `join`) runs without a window or GPU, and plays by itself just as bots
+do. A headless host also starts a new party whenever the lobby has enough players, so
+`cargo run -- host --headless --bots=3 --relay=off` plays party after party and logs how they go.
+Add `--idle` for a headless player that joins but does nothing.
 
 ### Two players on one machine
 
@@ -134,7 +148,8 @@ Set `SMOCKA_PLAYERS=N` (or `-Players N`) to add headless joiners (no window) up 
 total, and `SMOCKA_WINDOWS=1` (or `-Windows 1`) to make every joiner headless so only the host has
 a window, e.g. `SMOCKA_WINDOWS=1 SMOCKA_PLAYERS=4 tools/dev.sh` or
 `.\tools\dev.ps1 -Windows 1 -Players 4`. Closing the host then closes the joiners. Headless
-players don't act on their own: they only move on when a timer runs out.
+joiners play by themselves (see `--headless` above). Unlike bots added in the lobby, each is a
+process of its own with its own log, and `SMOCKA_LAG` slows its connection down too.
 
 ### Simulating internet lag
 
@@ -279,6 +294,13 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 
 Integration tests run real host and client apps headlessly over localhost UDP; add new suites as
 modules in `tests/integration/main.rs`, not as separate files under `tests/`.
+
+Bots live in `src/bots/`, with a brain for each minigame: a new minigame needs one too, or bots
+stand still in it. To see bots play every minigame to the end, in real time (about six minutes):
+
+```sh
+cargo test --test integration -- --ignored --nocapture bots_play_every_minigame
+```
 
 To view game `debug!` logs without noisy graphics output:
 

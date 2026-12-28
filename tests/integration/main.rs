@@ -2,6 +2,7 @@
 //! Add new suites as modules here rather than as new files directly under `tests/`.
 
 mod app_state;
+mod bots;
 mod common;
 mod curvefever;
 mod dodge;

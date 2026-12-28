@@ -1,5 +1,6 @@
 pub mod app_state;
 pub mod avatars;
+pub mod bots;
 pub mod camera;
 pub mod config;
 pub mod controls;
@@ -44,6 +45,7 @@ impl Plugin for SmockaPlugin {
             controls::ControlsPlugin,
             minigames::MinigamesPlugin,
             emotes::EmotesPlugin,
+            bots::CrewPlugin,
         ));
     }
 }

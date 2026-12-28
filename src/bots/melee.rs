@@ -1,0 +1,373 @@
+//! How bots fight in Medieval Melee: walk up to the nearest rival, trade blows for as long as
+//! their breath lasts, guard against some of the rival's, and step back to get their breath back.
+
+use std::ops::Range;
+use std::sync::OnceLock;
+
+use avian3d::prelude::Position;
+use bevy::math::FloatOrd;
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+use lightyear::prelude::input::native::{ActionState, InputMarker};
+use lightyear::prelude::*;
+use rand::RngExt;
+use rand::seq::IndexedRandom;
+
+use super::brain::play;
+use super::look::Look;
+use super::terrain::{Solid, Terrain, Walker};
+use crate::minigames::Minigame;
+use crate::minigames::melee::arena::{ArenaId, ArenaLayout, PickupOffer, RampDirection};
+use crate::minigames::melee::body::{
+    CombatState, Fighter, FighterState, Gear, Health, eye_position,
+};
+use crate::minigames::melee::config::{
+    ARENA_HALF_X, ARENA_HALF_Z, PICKUP_CLOSE_RANGE, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT,
+    PLAYER_RADIUS,
+};
+use crate::minigames::melee::loadout::{Loadout, PickMeleeLoadout};
+use crate::minigames::melee::melee_input::MeleeInput;
+use crate::minigames::melee::pickups::WeaponRack;
+use crate::minigames::melee::zone::FireRing;
+use crate::session::SessionPhase;
+
+/// How fast a bot turns at most, in radians a second.
+const TURN_SPEED: f32 = 7.0;
+/// How long a bot waits between two of its blows, on top of what the weapon takes, in seconds.
+const HESITATION: Range<f32> = 0.05..0.7;
+/// How often a bot tries to guard against a blow it sees coming.
+const GUARDS: f64 = 0.55;
+/// How long it takes to raise the guard after a rival starts a swing, in seconds: about as long as
+/// a swing takes to land, so now and then it's a parry.
+const REACTION: Range<f32> = 0.08..0.24;
+/// How long a guard stays up, in seconds.
+const GUARD_TIME: f32 = 0.5;
+/// A bot out of breath steps back until it has this share of it again.
+const RESTED: f32 = 0.7;
+/// How close to the fire a bot dares go, in metres.
+const HEAT: f32 = 1.5;
+/// How far it goes for better gear, and how far off every rival has to be meanwhile, in metres.
+const WORTH_FETCHING: f32 = 9.0;
+const UNDISTURBED: f32 = 7.0;
+
+pub(super) fn plugin(app: &mut App) {
+    play(app, Minigame::Melee, fight);
+    app.add_systems(
+        OnEnter(SessionPhase::Setup(Minigame::Melee)),
+        pick_a_loadout,
+    );
+}
+
+fn pick_a_loadout(mut commands: Commands) {
+    if let Some(&loadout) = Loadout::ALL.choose(&mut rand::rng()) {
+        commands.queue(PickMeleeLoadout(loadout));
+    }
+}
+
+/// What a bot has in mind.
+#[derive(Default)]
+struct Mind {
+    walker: Walker,
+    look: Look,
+    /// The [`FighterState::life`] `look` is for: a respawn turns the head.
+    life: Option<u16>,
+    rival: Option<Entity>,
+    /// Each rival's last swing it saw, to notice new ones.
+    swings: HashMap<Entity, Option<Tick>>,
+    /// Raise the guard in this long, and lower it again after this long, in seconds.
+    guard: Option<Range<f32>>,
+    /// How long until it strikes again, in seconds.
+    hesitates: f32,
+    /// Whether it's stepping back to get its breath back.
+    winded: bool,
+    /// Which way it circles its rival (1 is right), and for how much longer, in seconds.
+    circles: (f32, f32),
+}
+
+type Rivals<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Fighter,
+        &'static Position,
+        &'static CombatState,
+        &'static Health,
+    ),
+    Without<InputMarker<MeleeInput>>,
+>;
+
+type Me<'w> = (
+    &'w Fighter,
+    &'w Position,
+    &'w FighterState,
+    &'w CombatState,
+    &'w Gear,
+    &'w Health,
+    &'w mut ActionState<MeleeInput>,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn fight(
+    time: Res<Time>,
+    timeline: Res<LocalTimeline>,
+    arena: Option<Single<&ArenaId>>,
+    ring: Option<Single<&FireRing>>,
+    me: Single<Me, With<InputMarker<MeleeInput>>>,
+    rivals: Rivals,
+    racks: Query<&WeaponRack>,
+    mut mind: Local<Mind>,
+) {
+    let Some(arena) = arena else {
+        return;
+    };
+    let (fighter, position, state, combat, gear, health, mut input) = me.into_inner();
+    let (dt, tick) = (time.delta_secs(), timeline.tick());
+    let Mind {
+        walker,
+        look,
+        life,
+        rival,
+        swings,
+        guard,
+        hesitates,
+        winded,
+        circles,
+    } = &mut *mind;
+    let terrain = terrain(**arena);
+    // A new round starts a new body, which may count its lives from the same number again.
+    if life.replace(state.life) != Some(state.life) || !health.is_alive() {
+        *look = Look {
+            yaw: state.yaw,
+            pitch: state.pitch,
+        };
+        *walker = Walker::default();
+        *guard = None;
+        *winded = false;
+    }
+    let before = input.0;
+    let still = |look: Look| MeleeInput {
+        yaw: look.yaw,
+        pitch: look.pitch,
+        ..default()
+    };
+    input.0 = still(*look);
+    if !health.is_alive() {
+        return;
+    }
+
+    let feet = position.0 - Vec3::Y * PLAYER_HEIGHT / 2.0;
+    let stats = gear.weapon.stats();
+    let nearest = rivals
+        .iter()
+        .filter(|(_, other, .., health)| {
+            let friend = fighter.team.is_some() && fighter.team == other.team;
+            health.is_alive() && !friend
+        })
+        .min_by_key(|(entity, _, at, ..)| {
+            let effort = if *rival == Some(*entity) { 0.7 } else { 1.0 };
+            FloatOrd(at.distance(position.0) * effort)
+        })
+        .map(|(entity, _, at, combat, _)| (entity, at.0, *combat));
+    *rival = nearest.map(|(entity, ..)| entity);
+
+    // Look out for blows that would reach it.
+    for (entity, other, at, combat, _) in &rivals {
+        let last = swings.insert(entity, combat.swing_start);
+        let new = last.is_some_and(|last| last != combat.swing_start);
+        let reaches = combat.swing_weapon.stats().reach + 2.0 * PLAYER_RADIUS + 0.6;
+        let friend = fighter.team.is_some() && fighter.team == other.team;
+        if new
+            && !friend
+            && combat.swing_start.is_some()
+            && at.distance(position.0) < reaches
+            && guard.is_none()
+            && rand::rng().random_bool(GUARDS)
+        {
+            let raise = rand::rng().random_range(REACTION);
+            *guard = Some(raise..raise + GUARD_TIME);
+        }
+    }
+    let mut block = false;
+    if let Some(when) = guard {
+        when.start -= dt;
+        when.end -= dt;
+        block = when.start <= 0.0;
+        if when.end <= 0.0 {
+            *guard = None;
+        }
+    }
+    *hesitates -= dt;
+    circles.1 -= dt;
+    if circles.1 <= 0.0 {
+        let mut rng = rand::rng();
+        let side = if rng.random_bool(0.5) { 1.0 } else { -1.0 };
+        *circles = (side, rng.random_range(0.5..1.6));
+    }
+    if !combat.has_stamina_for(stats.stamina_cost) {
+        *winded = true;
+    } else if combat.stamina_fraction() > RESTED {
+        *winded = false;
+    }
+
+    // As far from the middle as it goes: into the outer walls while there's no fire.
+    let safe = ring
+        .filter(|ring| ring.active)
+        .map_or(f32::INFINITY, |ring| (ring.radius - HEAT).max(1.0));
+    let burning = position.xz().length() > safe;
+    let gap = nearest.map_or(f32::INFINITY, |(_, at, _)| at.distance(position.0));
+    let rack = racks
+        .iter()
+        .filter(|rack| rack.item.is_some_and(|item| is_better(item, *gear)))
+        .filter(|rack| rack.position.distance(feet) < WORTH_FETCHING)
+        .filter(|rack| rack.position.xz().length() < safe)
+        .min_by_key(|rack| FloatOrd(rack.position.distance(feet)))
+        .filter(|_| gap > UNDISTURBED);
+
+    let (mut way, mut jump) = (Vec2::ZERO, false);
+    let mut goal = *look;
+    let (mut strike, mut interact) = (false, false);
+    if burning {
+        (way, jump) = walker.walk(terrain, feet, state.grounded, Vec3::ZERO, dt);
+        goal = Look::along(way);
+    } else if let Some(rack) = rack {
+        (way, jump) = walker.walk(terrain, feet, state.grounded, rack.position, dt);
+        goal = Look::along(way);
+        // A press counts as it starts, so let go of it in between.
+        interact = rack.position.distance(feet) < PICKUP_CLOSE_RANGE && !before.interact;
+    } else if let Some((_, there, _)) = nearest {
+        let eye = eye_position(position.0);
+        let chest = there + Vec3::Y * PLAYER_CAPSULE_LENGTH * 0.5;
+        let towards = (there - position.0).xz().normalize_or(Vec2::NEG_Y);
+        let reach = stats.reach + PLAYER_RADIUS;
+        let level = terrain.is_walkable(feet, there - Vec3::Y * PLAYER_HEIGHT / 2.0);
+        if gap > 2.0 * reach || !level {
+            let target = there - Vec3::Y * PLAYER_HEIGHT / 2.0;
+            (way, jump) = walker.walk(terrain, feet, state.grounded, target, dt);
+            goal = if way == Vec2::ZERO || level {
+                Look::at(eye, chest)
+            } else {
+                Look::along(way)
+            };
+        } else {
+            goal = Look::at(eye, chest);
+            // Close in to strike, and stay just out of reach while catching its breath.
+            let nearer = if *winded || combat.is_staggered(tick) {
+                if gap < 1.8 * reach { -1.0 } else { 0.0 }
+            } else if gap > 0.8 * reach {
+                1.0
+            } else if gap < 0.45 * reach {
+                -0.5
+            } else {
+                0.0
+            };
+            way = (towards * nearer + towards.perp() * circles.0 * 0.5).normalize_or_zero();
+        }
+        let aimed =
+            look.angle_to(Look::at(eye, chest)) < 0.6 * stats.cone_half_angle_deg.to_radians();
+        let ready = combat.can_swing(tick, dt) && !*winded && *hesitates <= 0.0 && !block;
+        if ready && aimed && eye.distance(chest) < 0.95 * reach && terrain.is_visible(eye, chest) {
+            strike = !before.strike;
+            *hesitates = stats.total_secs() + rand::rng().random_range(HESITATION);
+        }
+    }
+    // Never step into the fire, or off somewhere there's no ground.
+    let next = feet + Vec3::new(way.x, 0.0, way.y);
+    if !burning && next.xz().length() > safe {
+        way = -position.xz().normalize_or_zero();
+    }
+    look.turn_towards(goal, TURN_SPEED, dt);
+    let (move_x, move_z) = look.steer(way);
+    input.0 = MeleeInput {
+        move_x,
+        move_z,
+        jump,
+        strike,
+        block,
+        interact,
+        ..still(*look)
+    };
+}
+
+/// Whether `offer` beats what a bot has: a shield if it has none and a hand free, or a weapon
+/// that hits much harder.
+fn is_better(offer: PickupOffer, gear: Gear) -> bool {
+    match offer {
+        PickupOffer::Shield(_) => gear.shield.is_none() && !gear.weapon.is_two_handed(),
+        PickupOffer::Weapon(weapon) => weapon.stats().damage > gear.weapon.stats().damage + 10,
+    }
+}
+
+/// The map of `arena`. Worked out once, for every bot in this process: it takes several ticks.
+fn terrain(arena: ArenaId) -> &'static Terrain {
+    static MAPS: [OnceLock<Terrain>; ArenaId::ALL.len()] =
+        [const { OnceLock::new() }; ArenaId::ALL.len()];
+    MAPS[arena as usize].get_or_init(|| map(arena.layout()))
+}
+
+fn map(layout: &ArenaLayout) -> Terrain {
+    let blocks = layout
+        .blocks()
+        .map(|block| Solid::block(block.min, block.max));
+    let ramps = layout.ramps.iter().map(|ramp| {
+        let climbs = match ramp.rise {
+            RampDirection::PosX => Vec2::X,
+            RampDirection::NegX => Vec2::NEG_X,
+            RampDirection::PosZ => Vec2::Y,
+            RampDirection::NegZ => Vec2::NEG_Y,
+        };
+        Solid::ramp(ramp.min, ramp.max, climbs)
+    });
+    Terrain::new(
+        Vec2::new(ARENA_HALF_X, ARENA_HALF_Z),
+        blocks.chain(ramps).collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+
+    use super::map;
+    use crate::minigames::melee::arena::{ArenaLayout, CASTLE_YARD, COLOSSEUM};
+
+    fn hops(layout: &ArenaLayout, from: Vec3, to: Vec3) -> Option<usize> {
+        let terrain = map(layout);
+        let mut feet = from;
+        (0..60).find(|_| {
+            if feet.distance(to) < 0.5 {
+                return true;
+            }
+            if let Some(step) = terrain.way(feet, to) {
+                feet = step.to;
+            }
+            false
+        })
+    }
+
+    #[test]
+    fn theres_a_way_from_every_start_to_every_rack_and_every_other_start() {
+        for layout in [&CASTLE_YARD, &COLOSSEUM] {
+            let start = layout.spawns[0];
+            for &(rack, _) in layout.pickup_spots {
+                assert!(
+                    hops(layout, start, rack).is_some(),
+                    "{} {rack}",
+                    layout.name
+                );
+                assert!(
+                    hops(layout, rack, start).is_some(),
+                    "{} {rack}",
+                    layout.name
+                );
+            }
+            for &spawn in layout.spawns {
+                assert!(
+                    hops(layout, start, spawn).is_some(),
+                    "{} {spawn}",
+                    layout.name
+                );
+            }
+        }
+    }
+}

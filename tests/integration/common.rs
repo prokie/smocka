@@ -3,6 +3,7 @@
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
+use bevy::app::Plugins;
 use bevy::prelude::*;
 use lightyear::prelude::client::RemoteTimeline;
 use lightyear::prelude::server::ServerUdpIo;
@@ -27,6 +28,11 @@ struct Departures(Vec<u32>);
 
 impl TestApp {
     pub fn new() -> Self {
+        Self::with_plugins(())
+    }
+
+    /// A new app with `extra` plugins on top of the game's.
+    pub fn with_plugins<M>(extra: impl Plugins<M>) -> Self {
         let mut app = App::new();
         // Keyboard and gamepad input, which the game reads through `bevy_enhanced_input`. Tests
         // press keys in its `ButtonInput<KeyCode>`.
@@ -36,6 +42,7 @@ impl TestApp {
             bevy::state::app::StatesPlugin,
             SmockaPlugin,
         ));
+        app.add_plugins(extra);
         // Pong is started all over the tests, a tournament's worth of matches at a time: none of
         // them wait for its countdown, except a test of the countdown, which sets one. Nor do Pong
         // Royale's.
@@ -289,11 +296,13 @@ pub fn silent_addr() -> (UdpSocket, SocketAddr) {
 }
 
 /// Update all `apps` until `done` holds, or panic after 5 seconds.
+#[track_caller]
 pub fn update_until(apps: &mut [&mut TestApp], done: impl FnMut(&mut [&mut TestApp]) -> bool) {
     update_until_within(apps, Duration::from_secs(5), done);
 }
 
 /// Update all `apps` until `done` holds, or panic after `timeout`.
+#[track_caller]
 pub fn update_until_within(
     apps: &mut [&mut TestApp],
     timeout: Duration,
