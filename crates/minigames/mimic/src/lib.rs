@@ -35,6 +35,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Mimic);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Mimic",
     summary: "Listen to a mystery sound and mimic it — closest voice wins.",
+    goal: "",
     controls_hint: "Microphone — listen, then record your best impression",
     min_players: 2,
     max_players: MAX_PLAYERS,

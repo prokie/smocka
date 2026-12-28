@@ -32,6 +32,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::ObstacleCourse);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Obstacle Course",
     summary: "Sprint, jump, and dive across floating sky obstacles — first across wins.",
+    goal: "REACH THE FINISH!",
     controls_hint: "WASD / Arrows run · Space jump · E dive",
     min_players: 2,
     max_players: MAX_PLAYERS,

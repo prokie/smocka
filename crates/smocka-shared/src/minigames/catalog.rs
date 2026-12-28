@@ -57,6 +57,10 @@ pub struct MinigameInfo {
     pub name: &'static str,
     /// One-line objective shown in the lobby preview, setup screen, and next-round screen.
     pub summary: &'static str,
+    /// What to do, in two to four words, stamped over the arena during the countdown so everyone
+    /// knows before play starts. It must hold whatever the settings are. Empty for a minigame
+    /// without a countdown, such as [`Mimic`](Minigame::Mimic).
+    pub goal: &'static str,
     /// Concise default controls summary shown on the setup and next-round screens.
     pub controls_hint: &'static str,
     /// The fewest players it can be started with.

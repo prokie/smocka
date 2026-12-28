@@ -8,6 +8,9 @@
 //! player on the same tick as the host does rather than a round trip late. Each peer shows and
 //! beeps the countdown from the same start and its own timeline, so nothing else is sent.
 //!
+//! The first countdown of a minigame also says what to do: its
+//! [`goal`](super::MinigameInfo::goal).
+//!
 //! A minigame opts in by spawning a [`StartTick`] and not acting on input, or running its clocks,
 //! until [`has_started`].
 
@@ -17,7 +20,9 @@ use bevy::prelude::*;
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::session::SessionPhase;
 use crate::sound::play_sound;
+use crate::ui::callouts::{PrettyText, TextEffect, pretty_text_node};
 use crate::ui::hud::HUD_SHADOW;
 
 /// How long a minigame counts down before play starts, unless its rules say otherwise.
@@ -30,6 +35,10 @@ const GO_SOUND: &str = "minigames/go.wav";
 const VOLUME: f32 = 0.5;
 /// The countdown's text size, in screen pixels.
 const TEXT_SIZE: f32 = 72.0;
+/// The text size of the minigame's goal, in screen pixels, and how far above the middle of the
+/// screen it sits, clear of the number.
+const GOAL_TEXT_SIZE: f32 = 52.0;
+const GOAL_ABOVE_MIDDLE: f32 = 64.0;
 /// Starting scale and pop duration for each countdown beat ("3", "2", "1", "GO!").
 const POP_START_SCALE: f32 = 1.55;
 const POP_DURATION_SECS: f32 = 0.28;
@@ -161,8 +170,20 @@ fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
     });
 }
 
+/// The goal to show with a countdown in `phase`: that of the minigame being played, unless it was
+/// `shown` already, as before a later round.
+fn goal_to_show(phase: Option<SessionPhase>, shown: bool) -> Option<&'static str> {
+    match phase {
+        Some(SessionPhase::Playing(game)) if !shown => {
+            Some(game.info().goal).filter(|goal| !goal.is_empty())
+        }
+        _ => None,
+    }
+}
+
 /// Show what the countdown is at, beeping as it changes, and take it away once "GO!" has been up
 /// for a moment.
+#[allow(clippy::too_many_arguments)]
 fn show_countdown(
     timeline: Res<LocalTimeline>,
     fixed: Res<Time<Fixed>>,
@@ -177,9 +198,15 @@ fn show_countdown(
         ),
         With<CountdownText>,
     >,
+    phase: Option<Res<State<SessionPhase>>>,
     sounds: Res<CountdownSounds>,
+    mut goal_shown: Local<bool>,
     mut commands: Commands,
 ) {
+    if start.is_none() {
+        // Between minigames.
+        *goal_shown = false;
+    }
     let shown = start
         .map(|start| countdown_label(start.0, timeline.tick(), fixed.timestep()))
         .unwrap_or_default();
@@ -198,7 +225,9 @@ fn show_countdown(
         }
         Err(_) => {
             if !shown.is_empty() {
-                spawn_overlay(&shown, &mut commands);
+                let goal = goal_to_show(phase.map(|phase| *phase.get()), *goal_shown);
+                *goal_shown = true;
+                spawn_overlay(&shown, goal, &mut commands);
             }
             String::new()
         }
@@ -234,8 +263,8 @@ fn animate_countdown_pop(
     }
 }
 
-fn spawn_overlay(shown: &str, commands: &mut Commands) {
-    commands.spawn((
+fn spawn_overlay(shown: &str, goal: Option<&str>, commands: &mut Commands) {
+    let mut overlay = commands.spawn((
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
@@ -261,6 +290,24 @@ fn spawn_overlay(shown: &str, commands: &mut Commands) {
             Pickable::IGNORE,
         )],
     ));
+    if let Some(goal) = goal {
+        overlay.with_child((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: percent(50),
+                width: percent(100),
+                margin: UiRect::bottom(px(GOAL_ABOVE_MIDDLE)),
+                justify_content: JustifyContent::Center,
+                ..default()
+            },
+            Pickable::IGNORE,
+            children![(
+                pretty_text_node(),
+                PrettyText::new(goal, GOAL_TEXT_SIZE, GO_COLOR, TextEffect::pop_wave()),
+                Pickable::IGNORE,
+            )],
+        ));
+    }
 }
 
 #[cfg(test)]

@@ -40,6 +40,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Shootout);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Shootout",
     summary: "Top-down arena firefight — dodge cover and be the last standing.",
+    goal: "DODGE & SHOOT!",
     controls_hint: "WASD move · Mouse aim · Left Click shoot",
     min_players: 2,
     max_players: SPAWNS.len(),

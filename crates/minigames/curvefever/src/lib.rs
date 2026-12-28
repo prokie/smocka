@@ -34,6 +34,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::CurveFever);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Curve Fever",
     summary: "Steer a glowing trail, grab power-ups, and outlast every crash.",
+    goal: "DON'T CRASH!",
     controls_hint: "A / D or Left / Right steer",
     min_players: 2,
     max_players: MAX_PLAYERS,

@@ -33,6 +33,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Sumo);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Sumo",
     summary: "Knock rivals off the shrinking ring — last wrestler standing wins.",
+    goal: "SHOVE THEM OUT!",
     controls_hint: "WASD move · Space charge bash",
     min_players: 2,
     max_players: MAX_PLAYERS,

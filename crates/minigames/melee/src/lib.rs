@@ -41,6 +41,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Melee);
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Medieval Melee",
     summary: "Third-person sword, axe, and shield combat — last fighter standing wins.",
+    goal: "KNOCK THEM OUT!",
     controls_hint: "WASD move · Left Click attack · Right Click block · E pickup",
     min_players: 2,
     max_players: arena::CASTLE_YARD.spawns.len(),
