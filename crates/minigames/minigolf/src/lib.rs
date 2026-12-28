@@ -48,7 +48,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
             name: "Ball bumps",
             min: 0,
             max: BUMPS_LABELS.len() as u32 - 1,
-            default: 0,
+            default: 1,
             labels: &BUMPS_LABELS,
         },
         Setting {

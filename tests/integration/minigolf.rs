@@ -249,3 +249,25 @@ fn minigolf_abandons_when_other_player_leaves_before_completion() {
         apps[0].phase() == Some(SessionPhase::Lobby)
     });
 }
+
+#[test]
+fn minigolf_putting_off_the_tee_leaves_the_balls_waiting_there_alone() {
+    let (mut host, mut client) = minigolf_pair(1, true);
+    let waiting = ball_of(&mut host, hosts).unwrap();
+    {
+        let world = host.0.world_mut();
+        for (ball, mut state) in world.query::<(&GolfBall, &mut BallState)>().iter_mut(world) {
+            if joiners(ball.owner) {
+                state.strokes = 1;
+                state.velocity = Vec3::new(0.0, 0.0, -2.0);
+                state.phase = BallPhase::Rolling { settle_time: 0.0 };
+            }
+        }
+    }
+
+    update_until(&mut [&mut host, &mut client], |apps| {
+        ball_of(apps[0], joiners)
+            .is_some_and(|putted| putted.position.distance(waiting.position) > 0.5)
+    });
+    assert_eq!(ball_of(&mut host, hosts), Some(waiting));
+}

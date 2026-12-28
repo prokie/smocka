@@ -598,6 +598,7 @@ fn bump_balls(
     if !golf_match.ball_bumps || golf_match.between_holes {
         return;
     }
+    let hole = hole_layout(golf_match.hole_index);
     let mut order: Vec<(PeerId, Entity)> = balls
         .iter()
         .filter(|(_, _, s)| {
@@ -606,54 +607,56 @@ fn bump_balls(
                     s.phase,
                     BallPhase::Aiming { .. } | BallPhase::Rolling { .. }
                 )
+                && !on_the_tee(s, hole)
         })
         .map(|(e, b, _)| (b.owner, e))
         .collect();
     order.sort_by_key(|(owner, _)| *owner);
 
-    let min_dist = 2.0 * BALL_RADIUS;
     for i in 0..order.len() {
         for j in (i + 1)..order.len() {
-            let Ok([(_, _, mut a), (_, _, mut b)]) = balls.get_many_mut([order[i].1, order[j].1])
-            else {
-                continue;
-            };
-            // Don't bump two stationary balls both sitting on the tee at stroke 0.
-            if a.strokes == 0
-                && b.strokes == 0
-                && matches!(a.phase, BallPhase::Aiming { .. })
-                && matches!(b.phase, BallPhase::Aiming { .. })
+            if let Ok([(_, _, mut a), (_, _, mut b)]) = balls.get_many_mut([order[i].1, order[j].1])
+                && a.position.distance_squared(b.position) < (2.0 * BALL_RADIUS).powi(2)
             {
-                continue;
+                bump(&mut a, &mut b);
             }
-            let delta = b.position - a.position;
-            let dist = delta.length();
-            if dist >= min_dist || dist < 1e-6 {
-                continue;
-            }
-            let normal = delta / dist;
-            let overlap = (min_dist - dist) * 0.5;
-            a.position -= normal * overlap;
-            b.position += normal * overlap;
+        }
+    }
+}
 
-            let rel_vel = b.velocity - a.velocity;
-            let vn = rel_vel.dot(normal);
-            if vn < 0.0 {
-                let impulse = -(1.0 + BALL_RESTITUTION) * 0.5 * vn * normal;
-                a.velocity -= impulse;
-                b.velocity += impulse;
+/// Whether `ball` is still on the tee, or no more than its own width away from it. Everyone tees
+/// off from the same spot, so there balls pass through each other: otherwise the first putt would
+/// scatter all the others.
+fn on_the_tee(ball: &BallState, hole: &HoleLayout) -> bool {
+    let tee = hole.tee + Vec3::Y * BALL_RADIUS;
+    ball.strokes == 0 || ball.position.distance_squared(tee) < (2.0 * BALL_RADIUS).powi(2)
+}
 
-                if a.velocity.length() > SETTLE_SPEED && matches!(a.phase, BallPhase::Aiming { .. })
-                {
-                    a.last_safe_pos = a.position;
-                    a.phase = BallPhase::Rolling { settle_time: 0.0 };
-                }
-                if b.velocity.length() > SETTLE_SPEED && matches!(b.phase, BallPhase::Aiming { .. })
-                {
-                    b.last_safe_pos = b.position;
-                    b.phase = BallPhase::Rolling { settle_time: 0.0 };
-                }
-            }
+/// Push two overlapping balls apart, and bounce them off each other if they're closing in. One
+/// that lay still starts rolling.
+fn bump(a: &mut BallState, b: &mut BallState) {
+    let delta = b.position - a.position;
+    let dist = delta.length();
+    let min_dist = 2.0 * BALL_RADIUS;
+    if dist >= min_dist || dist < 1e-6 {
+        return;
+    }
+    let normal = delta / dist;
+    let overlap = (min_dist - dist) * 0.5;
+    a.position -= normal * overlap;
+    b.position += normal * overlap;
+
+    let vn = (b.velocity - a.velocity).dot(normal);
+    if vn >= 0.0 {
+        return;
+    }
+    let impulse = -(1.0 + BALL_RESTITUTION) * 0.5 * vn * normal;
+    a.velocity -= impulse;
+    b.velocity += impulse;
+    for ball in [a, b] {
+        if ball.velocity.length() > SETTLE_SPEED && matches!(ball.phase, BallPhase::Aiming { .. }) {
+            ball.last_safe_pos = ball.position;
+            ball.phase = BallPhase::Rolling { settle_time: 0.0 };
         }
     }
 }
@@ -788,6 +791,38 @@ mod tests {
         assert!(ev.putted.is_some());
         assert!(launched.velocity.z < -3.0);
         assert!(matches!(launched.phase, BallPhase::Rolling { .. }));
+    }
+
+    #[test]
+    fn a_rolling_ball_knocks_a_resting_one_on() {
+        let hole = &HOLES[0];
+        let mut resting = BallState::at_tee(0, hole.tee, 0.0);
+        resting.position.z -= 2.0;
+        let mut rolling = resting;
+        rolling.position.z += BALL_RADIUS;
+        rolling.velocity = Vec3::NEG_Z * 5.0;
+        rolling.phase = BallPhase::Rolling { settle_time: 0.0 };
+
+        bump(&mut rolling, &mut resting);
+
+        assert!(matches!(resting.phase, BallPhase::Rolling { .. }));
+        assert!(resting.velocity.z < rolling.velocity.z, "{resting:?}");
+        let apart = resting.position.distance(rolling.position);
+        assert!((apart - 2.0 * BALL_RADIUS).abs() < 1e-4, "{apart} apart");
+    }
+
+    #[test]
+    fn balls_are_on_the_tee_until_putted_clear_of_it() {
+        for (index, hole) in (0..).zip(&HOLES) {
+            let mut ball = BallState::at_tee(index, hole.tee, hole.tee_yaw);
+            assert!(on_the_tee(&ball, hole));
+            // Just putted: still over the balls waiting there.
+            ball.strokes = 1;
+            ball.position += yaw_dir_xz(hole.tee_yaw).extend(0.0).xzy() * BALL_RADIUS;
+            assert!(on_the_tee(&ball, hole));
+            ball.position += yaw_dir_xz(hole.tee_yaw).extend(0.0).xzy() * BALL_RADIUS * 2.0;
+            assert!(!on_the_tee(&ball, hole), "{}", hole.name);
+        }
     }
 
     #[test]

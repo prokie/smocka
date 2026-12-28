@@ -85,8 +85,9 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
   `S` / `↑` / `↓` tilt camera, hold and release left click / right trigger to charge and putt,
   right click / left trigger to cancel a shot, `Space` / gamepad `A` for Course Overview.
   Simultaneous 3D miniature golf across up to 9 handcrafted adventure holes with ramps, spinning
-  windmills, water jumps, sliding gates, pinball bumpers, sand traps, and optional ball bumps.
-  Fewest total strokes wins.
+  windmills, water jumps, sliding gates, pinball bumpers, and sand traps. Balls knock each other
+  about once they're off the tee, unless the host turns *Ball bumps* off. Fewest total strokes
+  wins.
 - **Obstacle Course:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump,
   `E` / gamepad `X` dive. Race across a floating 3D sky-parkour gauntlet of sweeper bars, wall
   pistons, moving stepping stones, swinging pendulum hammers, conveyor/boost lanes, spinning
