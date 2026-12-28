@@ -382,10 +382,7 @@ fn update_hud(
             .count();
         format!("Blue {blue}  —  Red {red}")
     } else {
-        let alive = fighters
-            .iter()
-            .filter(|(_, _, h, ..)| h.is_alive())
-            .count();
+        let alive = fighters.iter().filter(|(_, _, h, ..)| h.is_alive()).count();
         format!("{alive} fighters standing")
     };
     for mut text in &mut top_q {

@@ -145,8 +145,7 @@ fn thrust_streak_mesh() -> Mesh {
     let normals = vec![[0.0, 1.0, 0.0]; 4];
     let indices = vec![
         // Top faces
-        0, 2, 1, 1, 2, 3,
-        // Bottom faces
+        0, 2, 1, 1, 2, 3, // Bottom faces
         0, 1, 2, 1, 3, 2,
     ];
     let mut mesh = Mesh::new(
@@ -624,7 +623,8 @@ fn spawn_swing_vfx(
 
                     // Heavy weapons shed a few bright steel-air spark motes along the outer arc.
                     if heavy {
-                        let spark_pos = origin + tf.rotation * Vec3::new(0.25 * side, 0.05, -stats.reach * 0.72);
+                        let spark_pos = origin
+                            + tf.rotation * Vec3::new(0.25 * side, 0.05, -stats.reach * 0.72);
                         spawn_burst(
                             &mut commands,
                             &mut meshes,

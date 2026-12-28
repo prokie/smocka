@@ -199,8 +199,8 @@ impl CombatState {
         }
         let active_end = stats.windup_secs + stats.active_secs;
         if elapsed_secs < active_end {
-            let t = ((elapsed_secs - stats.windup_secs) / stats.active_secs.max(1e-4))
-                .clamp(0.0, 1.0);
+            let t =
+                ((elapsed_secs - stats.windup_secs) / stats.active_secs.max(1e-4)).clamp(0.0, 1.0);
             return Some(SwingPhase::Active(t));
         }
         let total = stats.total_secs();

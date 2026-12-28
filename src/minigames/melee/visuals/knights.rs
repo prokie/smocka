@@ -90,10 +90,7 @@ impl Plugin for KnightsPlugin {
     }
 }
 
-fn on_combat_feedback_anim(
-    trigger: On<MeleeCombatFeedback>,
-    mut bodies: Query<&mut KnightBody>,
-) {
+fn on_combat_feedback_anim(trigger: On<MeleeCombatFeedback>, mut bodies: Query<&mut KnightBody>) {
     let event = trigger.event().0;
     for mut body in &mut bodies {
         if body.owner == event.defender {
@@ -269,9 +266,9 @@ fn solve_two_bone_ik(
         Vec3::NEG_Z
     };
     let dist = raw_len.clamp(min_dist, max_dist);
-    let cos_a =
-        ((upper_len * upper_len + dist * dist - lower_len * lower_len) / (2.0 * upper_len * dist))
-            .clamp(-1.0, 1.0);
+    let cos_a = ((upper_len * upper_len + dist * dist - lower_len * lower_len)
+        / (2.0 * upper_len * dist))
+        .clamp(-1.0, 1.0);
     let along = upper_len * cos_a;
     let perp = (upper_len * upper_len - along * along).max(0.0).sqrt();
 
@@ -878,11 +875,7 @@ fn sync_knight_bodies(
             } else {
                 -0.08 * flinch_curve
             };
-            Vec3::new(
-                -0.36 + flinch_out,
-                0.02 + bob * 0.4,
-                -0.14 + stride * 0.16,
-            )
+            Vec3::new(-0.36 + flinch_out, 0.02 + bob * 0.4, -0.14 + stride * 0.16)
         };
 
         let (r_elbow, r_hand) = solve_two_bone_ik(

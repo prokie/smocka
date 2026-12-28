@@ -435,7 +435,10 @@ mod tests {
         assert!(!WeaponKind::Longsword.is_two_handed());
         assert!(ShieldKind::Buckler.parry_window_secs() > ShieldKind::Tower.parry_window_secs());
         assert!(ShieldKind::Tower.max_hp() > ShieldKind::Heater.max_hp());
-        assert!(WeaponKind::Greatsword.stats().stamina_cost > WeaponKind::Longsword.stats().stamina_cost);
+        assert!(
+            WeaponKind::Greatsword.stats().stamina_cost
+                > WeaponKind::Longsword.stats().stamina_cost
+        );
         assert!(WeaponKind::Spear.stats().lunge_speed > WeaponKind::Longsword.stats().lunge_speed);
     }
 }

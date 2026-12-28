@@ -138,13 +138,13 @@ fn step_combat_states(
         if strike_just_pressed {
             combat.strike_buffer_until = Some(tick + buffer_ticks);
         }
-        let wants_strike = combat.strike_buffer_until.is_some_and(|until| tick <= until);
+        let wants_strike = combat
+            .strike_buffer_until
+            .is_some_and(|until| tick <= until);
         let stats = gear.weapon.stats();
         let swinging = combat.is_swinging(tick, dt);
 
-        if wants_strike
-            && combat.can_swing(tick, dt)
-            && combat.has_stamina_for(stats.stamina_cost)
+        if wants_strike && combat.can_swing(tick, dt) && combat.has_stamina_for(stats.stamina_cost)
         {
             if combat.blocking {
                 combat.parry_cooldown_until = Some(tick + parry_cd_ticks);

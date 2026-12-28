@@ -409,9 +409,15 @@ fn melee_team_mode_blocks_friendly_fire_and_teammates_win_together() {
             break;
         }
         hold_mouse(&mut host, MouseButton::Left);
-        update_for(&mut [&mut host, &mut bo, &mut cy], Duration::from_millis(80));
+        update_for(
+            &mut [&mut host, &mut bo, &mut cy],
+            Duration::from_millis(80),
+        );
         release_mouse(&mut host, MouseButton::Left);
-        update_for(&mut [&mut host, &mut bo, &mut cy], Duration::from_millis(620));
+        update_for(
+            &mut [&mut host, &mut bo, &mut cy],
+            Duration::from_millis(620),
+        );
     }
     update_until(&mut [&mut host, &mut bo, &mut cy], |apps| {
         apps.iter_mut()
