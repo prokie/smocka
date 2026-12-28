@@ -602,7 +602,7 @@ fn step_paint_balls(
                             respawn_delay_ticks,
                         );
                         if let Some(stats) = host.party_stats.as_deref_mut() {
-                            stats.record_shot_hit(ball.shooter, knocked_out);
+                            stats.record_shot_hit(ball.shooter, target_shooter.owner, knocked_out);
                         }
                         if Some(ball.shooter) == host_owner {
                             commands.trigger(LocalHitConfirmed {

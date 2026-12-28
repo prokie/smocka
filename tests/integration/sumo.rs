@@ -13,7 +13,7 @@ use smocka::minigames::sumo::ROUNDS_SETTING;
 use smocka::minigames::sumo::config::{INITIAL_RADIUS, MAX_SPEED, SPAWN_RADIUS};
 use smocka::minigames::sumo::round::{SumoPlatform, SumoRules};
 use smocka::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
-use smocka::party::PartyRules;
+use smocka::party::{PartyRules, PartyStats};
 use smocka::session::{SessionPhase, SessionRules};
 
 use crate::common::{TestApp, connected_pair, update_for, update_until, update_until_within};
@@ -136,6 +136,14 @@ fn wrestlers_wait_for_the_countdown() {
 #[test]
 fn charging_into_the_other_wrestler_shoves_them_out_of_the_ring_to_win() {
     let (mut host, mut client) = sumo_pair(fast_rules());
+    // This is a party, and the host has taken the joiner out twice already.
+    let ids = wrestlers(&mut host).into_iter().map(|(owner, ..)| owner);
+    let (host_id, joiner_id): (Vec<_>, Vec<_>) = ids.partition(|id| hosts(*id));
+    let mut stats = PartyStats::default();
+    for _ in 0..2 {
+        stats.record_takedown(host_id[0], joiner_id[0]);
+    }
+    host.0.insert_resource(stats);
     // Host spawns at (-SPAWN_RADIUS, 0) facing +X; holding D walks right into the joiner.
     hold(&mut host, KeyCode::KeyD);
     update_until_within(
@@ -145,6 +153,14 @@ fn charging_into_the_other_wrestler_shoves_them_out_of_the_ring_to_win() {
             apps.iter_mut()
                 .all(|app| app.phase() == Some(SessionPhase::Results))
         },
+    );
+
+    let players = host.player_list();
+    let stats = host.0.world().resource::<PartyStats>();
+    let award = &stats.pick_awards(&players)[0];
+    assert_eq!(
+        (award.title.as_str(), award.player),
+        ("Nemesis", host_id[0])
     );
 
     for app in [&mut host, &mut client] {

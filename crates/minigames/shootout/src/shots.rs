@@ -494,7 +494,7 @@ fn step_paint_balls(
                         &source,
                     );
                     if let Some(stats) = state.party_stats.as_deref_mut() {
-                        stats.record_shot_hit(ball.shooter, knocked_out);
+                        stats.record_shot_hit(ball.shooter, gunner.owner, knocked_out);
                     }
                 }
             }

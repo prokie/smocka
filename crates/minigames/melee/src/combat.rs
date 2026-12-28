@@ -537,7 +537,7 @@ fn resolve_melee_hits(
                     d_combat.blocking = false;
                     director.record_elimination(defender.fighter.clone(), tick.0);
                     if let Some(stats) = party_stats.as_mut() {
-                        stats.record_shot_hit(attacker.owner, true);
+                        stats.record_shot_hit(attacker.owner, defender.owner, true);
                     }
                     info!(
                         "{} ({:?}) knocked out {} ({:?}) with {}",
@@ -550,7 +550,7 @@ fn resolve_melee_hits(
                 } else if outcome.hp_damage > 0
                     && let Some(stats) = party_stats.as_mut()
                 {
-                    stats.record_shot_hit(attacker.owner, false);
+                    stats.record_shot_hit(attacker.owner, defender.owner, false);
                 }
             }
 

@@ -7,6 +7,7 @@
 //! finishes, the host picks up to [`MAX_AWARDS`] awards — spreading them across different players
 //! first — and writes them into [`Party::awards`](super::Party::awards) for replication.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
@@ -19,6 +20,8 @@ use crate::players::Player;
 
 /// Maximum number of superlative cards shown on the party-over screen.
 pub const MAX_AWARDS: usize = 3;
+/// How many times someone has to take out the same player to be their nemesis.
+const NEMESIS_TAKEDOWNS: u32 = 3;
 
 /// One superlative badge handed out at the end of a party, replicated on [`Party`](super::Party).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -65,6 +68,8 @@ pub struct PlayerStats {
 #[derive(Resource, Default, Debug, Clone)]
 pub struct PartyStats {
     per_player: HashMap<PeerId, PlayerStats>,
+    /// How many times one player took out another, by who did it and to whom.
+    takedowns: HashMap<(PeerId, PeerId), u32>,
 }
 
 impl PartyStats {
@@ -110,12 +115,21 @@ impl PartyStats {
         self.entry(shooter).shots_fired += 1;
     }
 
-    /// Record a paint ball hitting an opponent in Shootout (and whether it knocked them out).
-    pub fn record_shot_hit(&mut self, shooter: PeerId, knockout: bool) {
+    /// Record a paint ball hitting `victim` in Shootout (and whether it knocked them out).
+    pub fn record_shot_hit(&mut self, shooter: PeerId, victim: PeerId, knockout: bool) {
         let stats = self.entry(shooter);
         stats.shots_hit += 1;
         if knockout {
             stats.shootout_knockouts += 1;
+            self.record_takedown(shooter, victim);
+        }
+    }
+
+    /// Record `attacker` taking `victim` out of a round, or knocking them out, in any minigame or
+    /// on the board. Taking yourself out doesn't count.
+    pub fn record_takedown(&mut self, attacker: PeerId, victim: PeerId) {
+        if attacker != victim {
+            *self.takedowns.entry((attacker, victim)).or_default() += 1;
         }
     }
 
@@ -159,9 +173,10 @@ impl PartyStats {
         self.entry(player).bolts_earned += amount;
     }
 
-    /// Record knocking out a rival on the party board (via item or land mine).
-    pub fn record_board_knockout(&mut self, killer: PeerId) {
+    /// Record knocking out `victim` on the party board (via item or land mine).
+    pub fn record_board_knockout(&mut self, killer: PeerId, victim: PeerId) {
         self.entry(killer).board_knockouts += 1;
+        self.record_takedown(killer, victim);
     }
 
     /// Record using a board item during a party turn.
@@ -189,6 +204,15 @@ impl PartyStats {
 
         let mut candidates: Vec<PartyAward> = Vec::new();
         let mut sharpshooter_winner: Option<PeerId> = None;
+
+        // 0. Nemesis: took the same player out the most times (at least 3).
+        if let Some((player, victim, times)) = self.nemesis(&sorted) {
+            candidates.push(award(
+                "Nemesis",
+                format!("Took {} out {times} times", victim.name),
+                player,
+            ));
+        }
 
         // 1. Sharpshooter: highest Shootout hit accuracy (at least 3 hits and 45%+ accuracy).
         if let Some((player, pct, hits, fired)) = sorted
@@ -383,6 +407,21 @@ impl PartyStats {
 
         chosen
     }
+
+    /// Which of `players` took the same other one out most, whom, and how many times, if that's
+    /// often enough to be personal. The lowest player numbers win a tie.
+    fn nemesis<'a>(&self, players: &[&'a Player]) -> Option<(&'a Player, &'a Player, u32)> {
+        let find = |id: PeerId| players.iter().copied().find(|player| player.id == id);
+        self.takedowns
+            .iter()
+            .filter(|&(_, &times)| times >= NEMESIS_TAKEDOWNS)
+            .filter_map(|(&(attacker, victim), &times)| {
+                Some((find(attacker)?, find(victim)?, times))
+            })
+            .max_by_key(|(attacker, victim, times)| {
+                (*times, Reverse(attacker.number), Reverse(victim.number))
+            })
+    }
 }
 
 fn best_by<'a>(
@@ -444,7 +483,7 @@ mod tests {
             stats.record_shot_fired(ada.id);
         }
         for _ in 0..4 {
-            stats.record_shot_hit(ada.id, false);
+            stats.record_shot_hit(ada.id, bo.id, false);
         }
         for _ in 0..4 {
             stats.record_bump(ada.id, cy.id);
@@ -490,6 +529,37 @@ mod tests {
         assert!(titles.contains(&"Salty"), "{titles:?}");
         assert!(titles.contains(&"Clutch Finisher"), "{titles:?}");
         assert!(titles.contains(&"Silver Collector") || titles.contains(&"Chatterbox"));
+    }
+
+    #[test]
+    fn a_nemesis_takes_out_the_same_player_again_and_again() {
+        let (ada, bo, cy) = (player(1, "Ada"), player(2, "Bo"), player(3, "Cy"));
+        let players = [ada.clone(), bo.clone(), cy.clone()];
+        let mut stats = PartyStats::default();
+
+        // Taking out many different players, or yourself, isn't personal.
+        for _ in 0..2 {
+            stats.record_takedown(ada.id, bo.id);
+            stats.record_takedown(ada.id, cy.id);
+        }
+        for _ in 0..5 {
+            stats.record_takedown(bo.id, bo.id);
+        }
+        assert!(stats.pick_awards(&players).is_empty());
+
+        // Shots only count once they knock out.
+        stats.record_shot_hit(cy.id, ada.id, false);
+        for _ in 0..3 {
+            stats.record_shot_hit(cy.id, ada.id, true);
+        }
+        stats.record_board_knockout(cy.id, ada.id);
+        let awards = stats.pick_awards(&players);
+        assert_eq!(awards[0].title, "Nemesis");
+        assert_eq!(awards[0].detail, "Took Ada out 4 times");
+        assert_eq!(awards[0].player, cy.id);
+
+        // Their victim has to be there to hear it.
+        assert_ne!(stats.pick_awards(&[bo, cy])[0].title, "Nemesis");
     }
 
     #[test]

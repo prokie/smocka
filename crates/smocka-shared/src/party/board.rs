@@ -996,7 +996,7 @@ fn apply_damage(
             attacker.bolts += lost;
         }
         if let Some(stats) = stats {
-            stats.record_board_knockout(killer);
+            stats.record_board_knockout(killer, victim_id);
             if lost > 0 {
                 stats.record_bolts_earned(killer, lost);
             }

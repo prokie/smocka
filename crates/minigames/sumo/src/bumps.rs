@@ -2,11 +2,12 @@
 //! heavier mass and launch rivals sliding toward the *tawara* edge.
 
 use bevy::prelude::*;
-use lightyear::prelude::{Interpolated, PeerId, Rollback};
+use lightyear::prelude::{Interpolated, LocalTimeline, PeerId, Rollback};
 
 use super::config::{
     BUMP_RESTITUTION, CHARGE_MASS, CHARGE_SHOVE_BONUS, CHARGE_SPEED, WRESTLER_RADIUS,
 };
+use super::round::SumoDirector;
 use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use super::{PHASE, SumoSystems};
 use smocka_shared::config::network::TICK_RATE;
@@ -134,7 +135,9 @@ pub fn bump(a: SumoWrestlerState, b: SumoWrestlerState) -> Option<Bump> {
 
 fn bump_wrestlers(
     rollback: Option<Res<Rollback>>,
+    timeline: Res<LocalTimeline>,
     mut party_stats: Option<ResMut<PartyStats>>,
+    mut director: Option<ResMut<SumoDirector>>,
     mut wrestlers: Query<(Entity, &SumoWrestler, &mut SumoWrestlerState), Without<Interpolated>>,
     mut touching: Local<Vec<(Entity, Entity)>>,
     mut commands: Commands,
@@ -164,6 +167,11 @@ fn bump_wrestlers(
                 (second, first)
             };
             now_touching.push(pair);
+            if let Some(director) = director.as_deref_mut() {
+                let tick = timeline.tick();
+                director.record_shove(a_info.owner, b_info.owner, tick);
+                director.record_shove(b_info.owner, a_info.owner, tick);
+            }
             if !replaying && !touching.contains(&pair) {
                 debug!(
                     "Sumo clash: {} and {} (impact {:.0})",

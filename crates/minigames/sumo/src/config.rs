@@ -37,6 +37,9 @@ pub const CHARGE_MASS: f32 = 1.65;
 /// Extra shove impulse multiplier when at least one clashing wrestler is mid-charge.
 pub const CHARGE_SHOVE_BONUS: f32 = 1.25;
 
+/// How long after a shove going out of the ring still counts as that wrestler's doing.
+pub const SHOVE_CREDIT: Duration = Duration::from_secs(2);
+
 /// Starting radius of the round Sumo *dohyō*, in world units.
 pub const INITIAL_RADIUS: f32 = 172.0;
 /// Smallest radius the ring shrinks down to, forcing close-quarters clashes.
