@@ -21,6 +21,7 @@ use crate::minigames::minigolf::physics::hole_elapsed_seconds;
 use crate::minigames::minigolf::round::GolfMatch;
 use crate::minigames::model::Model;
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
+use crate::minigames::water::{StylizedWater, StylizedWaterMaterial};
 
 /// Marker on every entity belonging to the currently displayed hole so switching holes cleans up
 /// completely.
@@ -67,6 +68,7 @@ fn rebuild_hole_when_changed(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
+    mut water_materials: ResMut<Assets<StylizedWaterMaterial>>,
     mut commands: Commands,
 ) {
     let Some(golf_match) = golf_match else {
@@ -86,6 +88,7 @@ fn rebuild_hole_when_changed(
         &mut meshes,
         &mut materials,
         &mut grain_materials,
+        &mut water_materials,
         &mut commands,
     );
 }
@@ -95,6 +98,7 @@ fn spawn_hole_geometry(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     grain_materials: &mut Assets<SurfaceGrainMaterial>,
+    water_materials: &mut Assets<StylizedWaterMaterial>,
     commands: &mut Commands,
 ) {
     let mut solid = Model::default();
@@ -173,12 +177,15 @@ fn spawn_hole_geometry(
                 ),
             );
         }
-        let water_mat = materials.add(StandardMaterial {
-            base_color: Color::srgba(0.22, 0.72, 0.92, 0.84),
-            perceptual_roughness: 0.14,
-            reflectance: 0.8,
-            alpha_mode: AlphaMode::Blend,
-            ..default()
+        let water_mat = water_materials.add(StylizedWaterMaterial {
+            base: StandardMaterial {
+                base_color: Color::srgba(0.22, 0.72, 0.92, 0.84),
+                perceptual_roughness: 0.14,
+                reflectance: 0.8,
+                alpha_mode: AlphaMode::Blend,
+                ..default()
+            },
+            extension: StylizedWater::pond(),
         });
         commands.spawn((
             HoleVisual,

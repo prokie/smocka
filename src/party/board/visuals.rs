@@ -30,6 +30,7 @@ use crate::minigames::lighting::{
 use crate::minigames::model::Model;
 use crate::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use crate::minigames::surroundings::Surroundings;
+use crate::minigames::water::{StylizedWater, StylizedWaterMaterial};
 use crate::party::Party;
 use crate::players::{local_peer_id, player_color};
 use crate::session::SessionPhase;
@@ -757,6 +758,7 @@ fn spawn_board_scene(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
+    mut water_materials: ResMut<Assets<StylizedWaterMaterial>>,
 ) {
     debug!("Spawning 3D party board scene and HUD");
     let start_focus = Vec3::new(0.0, 0.0, 2.0);
@@ -845,6 +847,23 @@ fn spawn_board_scene(
         runner_scene,
         bomb_scene,
     });
+
+    let ocean_material = water_materials.add(StylizedWaterMaterial {
+        base: StandardMaterial {
+            base_color: Color::srgb(0.08, 0.28, 0.48),
+            perceptual_roughness: 0.14,
+            reflectance: 0.85,
+            ..default()
+        },
+        extension: StylizedWater::ocean(),
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(120.0, 120.0))),
+        MeshMaterial3d(ocean_material),
+        NotShadowCaster,
+        Transform::from_xyz(0.0, -2.0, 0.0),
+        DespawnOnExit(SessionPhase::Board),
+    ));
 
     let island_material = grain_materials.add(SurfaceGrainMaterial {
         base: StandardMaterial {
