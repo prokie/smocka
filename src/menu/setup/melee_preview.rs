@@ -247,7 +247,12 @@ pub(super) fn spawn_melee_preview_panel(parent: Entity, commands: &mut Commands)
 
     let initial = LoadoutRatings::for_loadout(Loadout::default());
     for (title, bar_kind, color, value) in [
-        ("Damage", MeleeStatBar::Damage, DAMAGE_BAR_COLOR, initial.damage),
+        (
+            "Damage",
+            MeleeStatBar::Damage,
+            DAMAGE_BAR_COLOR,
+            initial.damage,
+        ),
         ("Reach", MeleeStatBar::Reach, REACH_BAR_COLOR, initial.reach),
         ("Speed", MeleeStatBar::Speed, SPEED_BAR_COLOR, initial.speed),
         ("Guard", MeleeStatBar::Guard, GUARD_BAR_COLOR, initial.guard),
@@ -299,7 +304,9 @@ pub(super) fn spawn_melee_preview_panel(parent: Entity, commands: &mut Commands)
         commands.entity(stats_col).add_child(row);
     }
 
-    commands.entity(info).add_children(&[header, gear, stats_col]);
+    commands
+        .entity(info)
+        .add_children(&[header, gear, stats_col]);
     commands.entity(panel).add_children(&[viewport, info]);
     commands.entity(parent).add_child(panel);
 }
@@ -421,7 +428,14 @@ pub(super) fn spawn_melee_preview_stage(
             layer.clone(),
         ));
         stage.spawn((
-            Mesh3d(meshes.add(Torus::new(0.025, 0.82).mesh().minor_resolution(8).major_resolution(32))),
+            Mesh3d(
+                meshes.add(
+                    Torus::new(0.025, 0.82)
+                        .mesh()
+                        .minor_resolution(8)
+                        .major_resolution(32),
+                ),
+            ),
             MeshMaterial3d(rim_mat),
             Transform::from_xyz(0.0, 0.01, 0.0),
             layer.clone(),
@@ -566,28 +580,18 @@ fn fallback_leg_model() -> Model {
 /// cleanly inside the preview portrait.
 fn preview_weapon_transform(weapon: WeaponKind) -> Transform {
     match weapon {
-        WeaponKind::Longsword | WeaponKind::Greatsword => {
-            Transform::from_xyz(0.44, 0.02, -0.22).with_rotation(Quat::from_euler(
-                EulerRot::YXZ,
-                -0.12,
-                -0.38,
-                -0.16,
-            ))
-        }
-        WeaponKind::BattleAxe => Transform::from_xyz(0.36, -0.14, -0.28).with_rotation(
-            Quat::from_euler(EulerRot::YXZ, -0.20, -0.30, 0.24),
-        ),
-        WeaponKind::Spear | WeaponKind::Halberd => {
-            Transform::from_xyz(0.46, -0.42, -0.16).with_rotation(Quat::from_euler(
-                EulerRot::YXZ,
-                0.0,
-                -0.18,
-                -0.14,
-            ))
-        }
-        WeaponKind::Mace => Transform::from_xyz(0.44, 0.06, -0.22).with_rotation(
-            Quat::from_euler(EulerRot::YXZ, -0.10, -0.45, -0.18),
-        ),
+        WeaponKind::Longsword | WeaponKind::Greatsword => Transform::from_xyz(0.44, 0.02, -0.22)
+            .with_rotation(Quat::from_euler(EulerRot::YXZ, -0.12, -0.38, -0.16)),
+        WeaponKind::BattleAxe => Transform::from_xyz(0.36, -0.14, -0.28)
+            .with_rotation(Quat::from_euler(EulerRot::YXZ, -0.20, -0.30, 0.24)),
+        WeaponKind::Spear | WeaponKind::Halberd => Transform::from_xyz(0.46, -0.42, -0.16)
+            .with_rotation(Quat::from_euler(EulerRot::YXZ, 0.0, -0.18, -0.14)),
+        WeaponKind::Mace => Transform::from_xyz(0.44, 0.06, -0.22).with_rotation(Quat::from_euler(
+            EulerRot::YXZ,
+            -0.10,
+            -0.45,
+            -0.18,
+        )),
     }
 }
 
@@ -631,13 +635,12 @@ pub(super) fn update_melee_preview(
     let me = you.and_then(|you| players.iter().find(|(p, ..)| p.id == you));
     let picked = me.and_then(|(_, l, _)| l.map(|l| l.0)).unwrap_or_default();
     let teams_on = melee_teams_enabled(settings.as_deref().copied());
-    let tint_color = if teams_on
-        && let Some(team) = me.and_then(|(_, _, t)| t.and_then(|t| t.0.team()))
-    {
-        team.color()
-    } else {
-        me.map_or(player_color(0), |(p, ..)| player_color(p.color))
-    };
+    let tint_color =
+        if teams_on && let Some(team) = me.and_then(|(_, _, t)| t.and_then(|t| t.0.team())) {
+            team.color()
+        } else {
+            me.map_or(player_color(0), |(p, ..)| player_color(p.color))
+        };
 
     // Update showcase UI text and stat bars (works in both real runs and headless tests).
     let title = picked.name();
@@ -677,8 +680,7 @@ pub(super) fn update_melee_preview(
         if (changed_loadout || changed_color)
             && let (Some(assets), Some(meshes)) = (assets.as_deref(), meshes.as_deref_mut())
         {
-            let tint =
-                TeamColorTint::new(tint_color).with_finish(MaterialFinish::PolishedMetal);
+            let tint = TeamColorTint::new(tint_color).with_finish(MaterialFinish::PolishedMetal);
             if changed_color || knight.shown_loadout.is_none() {
                 attach_glb_or_mesh(
                     &mut commands,

@@ -744,9 +744,7 @@ fn melee_eliminated_fighter_becomes_wizard_and_casts_non_damaging_spells() {
     let cy_pos = Vec3::new(0.0, 0.9, -4.0);
     let to_cy = cy_pos - start_wiz_pos;
     let aim_yaw = (-to_cy.x).atan2(-to_cy.z);
-    let aim_pitch = to_cy
-        .y
-        .atan2(Vec2::new(to_cy.x, to_cy.z).length().max(0.1));
+    let aim_pitch = to_cy.y.atan2(Vec2::new(to_cy.x, to_cy.z).length().max(0.1));
     bo.0.world_mut()
         .resource_mut::<smocka::minigames::melee::LookAngles>()
         .set(aim_yaw, aim_pitch);
@@ -774,14 +772,11 @@ fn melee_eliminated_fighter_becomes_wizard_and_casts_non_damaging_spells() {
     // Re-aim straight at Cy from the new hover height and cast Frostquake (E).
     let to_cy = cy_pos - risen_pos;
     let aim_yaw = (-to_cy.x).atan2(-to_cy.z);
-    let aim_pitch = to_cy
-        .y
-        .atan2(Vec2::new(to_cy.x, to_cy.z).length().max(0.1));
+    let aim_pitch = to_cy.y.atan2(Vec2::new(to_cy.x, to_cy.z).length().max(0.1));
     {
-        let mut look = bo
-            .0
-            .world_mut()
-            .resource_mut::<smocka::minigames::melee::LookAngles>();
+        let mut look =
+            bo.0.world_mut()
+                .resource_mut::<smocka::minigames::melee::LookAngles>();
         look.yaw = aim_yaw;
         look.pitch = aim_pitch;
         look.initialized = true;

@@ -410,16 +410,14 @@ struct HudBars<'w, 's> {
 struct HudTexts<'w, 's> {
     marker_q: Query<'w, 's, (&'static mut Visibility, &'static mut TextColor), With<HitMarkerUi>>,
     top_q: Query<'w, 's, &'static mut Text, TopTextFilter>,
-    banner_q: Query<'w, 's, &'static mut Visibility, (With<SuddenDeathBanner>, Without<HitMarkerUi>)>,
+    banner_q:
+        Query<'w, 's, &'static mut Visibility, (With<SuddenDeathBanner>, Without<HitMarkerUi>)>,
     status_q: Query<'w, 's, &'static mut Text, StatusTextFilter>,
     gear_q: Query<'w, 's, &'static mut Text, GearTextFilter>,
     prompt_q: Query<'w, 's, &'static mut Text, PromptTextFilter>,
 }
 
-fn on_wizard_spell_hud(
-    trigger: On<LocalWizardSpell>,
-    mut commands: Commands,
-) {
+fn on_wizard_spell_hud(trigger: On<LocalWizardSpell>, mut commands: Commands) {
     let event = trigger.event().0;
     if event.phase != SpellPhase::Impact {
         return;
@@ -531,7 +529,10 @@ fn update_hud(
             .filter(|(_, _, h, _, _, w, _)| !h.is_alive() && w.active)
             .count();
         if wizards > 0 {
-            format!("{alive} standing  ·  {wizards} wizard{}", if wizards == 1 { "" } else { "s" })
+            format!(
+                "{alive} standing  ·  {wizards} wizard{}",
+                if wizards == 1 { "" } else { "s" }
+            )
         } else {
             format!("{alive} fighters standing")
         }

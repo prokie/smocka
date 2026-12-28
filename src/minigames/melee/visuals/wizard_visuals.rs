@@ -21,6 +21,7 @@ use crate::minigames::bursts::spawn_flash_light;
 use crate::minigames::effect_materials::EffectMaterials;
 use crate::minigames::impact::{Impact, unfrozen};
 use crate::minigames::lighting::brighter;
+use crate::minigames::melee::PHASE;
 use crate::minigames::melee::arena::ArenaId;
 use crate::minigames::melee::body::{CombatState, Fighter, FighterState, Health};
 use crate::minigames::melee::config::{
@@ -31,7 +32,6 @@ use crate::minigames::melee::melee_input::{LookAngles, MeleeInput};
 use crate::minigames::melee::wizard::{
     LocalWizardSpell, SpellKind, SpellPhase, WizardState, resolve_spell_target,
 };
-use crate::minigames::melee::PHASE;
 use crate::players::player_color;
 
 const METEOR_COLOR: Color = Color::srgb(1.0, 0.42, 0.10);
@@ -301,8 +301,18 @@ fn spawn_reticle(
         alpha_mode: AlphaMode::Blend,
         ..default()
     });
-    let outer_mesh = meshes.add(Torus::new(0.05, 1.45).mesh().minor_resolution(8).major_resolution(32));
-    let inner_mesh = meshes.add(Torus::new(0.04, 0.55).mesh().minor_resolution(8).major_resolution(24));
+    let outer_mesh = meshes.add(
+        Torus::new(0.05, 1.45)
+            .mesh()
+            .minor_resolution(8)
+            .major_resolution(32),
+    );
+    let inner_mesh = meshes.add(
+        Torus::new(0.04, 0.55)
+            .mesh()
+            .minor_resolution(8)
+            .major_resolution(24),
+    );
 
     let inner = commands
         .spawn((
@@ -694,10 +704,7 @@ fn on_wizard_spell_vfx(
     mut commands: Commands,
 ) {
     let event = trigger.event().0;
-    let cam_pos = camera
-        .iter()
-        .next()
-        .map_or(Vec3::ZERO, |tf| tf.translation);
+    let cam_pos = camera.iter().next().map_or(Vec3::ZERO, |tf| tf.translation);
     let dist_to_cam = cam_pos.distance(event.target);
     let shake_scale = (1.0 - (dist_to_cam / 38.0)).clamp(0.40, 1.0);
     let sand_floor = arena.is_some_and(|a| a.layout().sand_floor);
@@ -1098,10 +1105,14 @@ fn blast_arena_props(
             continue;
         }
         let falloff = (1.0 - dist / radius).clamp(0.35, 1.0);
-        let dir = diff
-            .with_y(0.0)
-            .try_normalize()
-            .unwrap_or_else(|| Vec3::new(rng.random_range(-1.0..1.0), 0.0, rng.random_range(-1.0..1.0)).normalize_or(Vec3::X));
+        let dir = diff.with_y(0.0).try_normalize().unwrap_or_else(|| {
+            Vec3::new(
+                rng.random_range(-1.0..1.0),
+                0.0,
+                rng.random_range(-1.0..1.0),
+            )
+            .normalize_or(Vec3::X)
+        });
         prop.velocity += dir * (horiz_power * falloff * rng.random_range(0.75..1.25))
             + Vec3::Y * (up_power * falloff * rng.random_range(0.70..1.25));
         prop.angular_vel = Vec3::new(
@@ -1230,7 +1241,12 @@ fn spawn_wave(
     is_ring: bool,
 ) {
     let mesh = if is_ring {
-        meshes.add(Torus::new(0.08, 1.0).mesh().minor_resolution(8).major_resolution(32))
+        meshes.add(
+            Torus::new(0.08, 1.0)
+                .mesh()
+                .minor_resolution(8)
+                .major_resolution(32),
+        )
     } else {
         meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap())
     };
@@ -1374,9 +1390,7 @@ fn step_arena_props(
             }
         }
 
-        if !in_vortex
-            && (tf.translation.y > prop.half_height + 0.01 || prop.velocity.y > 0.01)
-        {
+        if !in_vortex && (tf.translation.y > prop.half_height + 0.01 || prop.velocity.y > 0.01) {
             prop.velocity.y -= PROP_GRAVITY * dt;
         }
 
@@ -1477,12 +1491,11 @@ fn step_heaving_slabs(
             let t = (u - 0.25) / 0.75;
             1.0 - t * t
         };
-        tf.translation = slab.base_pos
-            + Vec3::Y * (heave * slab.peak_lift)
-            + slab.outward_dir * (heave * 0.35);
+        tf.translation =
+            slab.base_pos + Vec3::Y * (heave * slab.peak_lift) + slab.outward_dir * (heave * 0.35);
         let tilt_axis = Vec3::new(-slab.outward_dir.z, 0.0, slab.outward_dir.x);
-        tf.rotation =
-            Quat::from_axis_angle(tilt_axis, heave * slab.peak_tilt) * Quat::from_rotation_y(slab.base_yaw);
+        tf.rotation = Quat::from_axis_angle(tilt_axis, heave * slab.peak_tilt)
+            * Quat::from_rotation_y(slab.base_yaw);
     }
 }
 
@@ -1628,10 +1641,7 @@ fn step_visual_vortices(
 ) {
     let dt = time.delta_secs();
     let elapsed = time.elapsed_secs();
-    let cam_pos = camera
-        .iter()
-        .next()
-        .map_or(Vec3::ZERO, |tf| tf.translation);
+    let cam_pos = camera.iter().next().map_or(Vec3::ZERO, |tf| tf.translation);
 
     for (entity, mut vortex) in &mut vortices {
         vortex.age += dt;

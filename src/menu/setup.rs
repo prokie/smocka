@@ -15,10 +15,10 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use lightyear::prelude::*;
 
-pub use paddles::has_paddle_pick;
 use melee_preview::{
     propagate_preview_layer_on_ready, spawn_melee_preview_stage, update_melee_preview,
 };
+pub use paddles::has_paddle_pick;
 use paddles::{paddle_shape_slot_width, spawn_paddle_picker, update_paddle_cards};
 pub use teams::{has_melee_loadout_pick, has_team_pick};
 use teams::{
@@ -1064,8 +1064,12 @@ mod tests {
         app.add_systems(Update, (update_melee_setup_cards, update_melee_preview));
 
         let local_id = PeerId::Local(1);
-        app.world_mut()
-            .spawn((LocalId(local_id), RemoteId(PeerId::Server), Client, Connected));
+        app.world_mut().spawn((
+            LocalId(local_id),
+            RemoteId(PeerId::Server),
+            Client,
+            Connected,
+        ));
         let player = app
             .world_mut()
             .spawn((

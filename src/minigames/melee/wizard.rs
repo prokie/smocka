@@ -373,7 +373,9 @@ fn spawn_host_spells(
         if let Some(mut resolved) = resolved {
             resolved.0 = Some(cast_tick);
         } else {
-            commands.entity(entity).insert(HostResolvedCast(Some(cast_tick)));
+            commands
+                .entity(entity)
+                .insert(HostResolvedCast(Some(cast_tick)));
         }
 
         let spell = wizard.last_cast_spell;
@@ -606,7 +608,10 @@ mod tests {
         };
         let dt = 1.0 / 128.0;
         assert!(wizard.is_ready(SpellKind::Meteor, Tick(10)));
-        assert_eq!(wizard.cooldown_fraction(SpellKind::Meteor, Tick(10), dt), 0.0);
+        assert_eq!(
+            wizard.cooldown_fraction(SpellKind::Meteor, Tick(10), dt),
+            0.0
+        );
 
         let cd_ticks = ticks_for(SpellKind::Meteor.cooldown_secs(), dt);
         wizard.set_ready_at(SpellKind::Meteor, Tick(10) + cd_ticks);

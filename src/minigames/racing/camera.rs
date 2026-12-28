@@ -446,8 +446,7 @@ mod tests {
             },
             CarState::parked(behind_pos, 0.0),
             RaceProgress::on_grid(),
-            Transform::from_translation(to_world(behind_pos, 0.0))
-                .with_rotation(car_rotation(0.0)),
+            Transform::from_translation(to_world(behind_pos, 0.0)).with_rotation(car_rotation(0.0)),
         ));
         world.spawn((
             Car {
