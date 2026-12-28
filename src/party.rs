@@ -35,6 +35,7 @@ use crate::minigames::outcome::MinigameResult;
 use crate::network::is_host;
 use crate::players::Player;
 use crate::session::{CurrentPhase, MoveOnAfter, SessionPhase, Then, can_start};
+use crate::shuffle_bag::ShuffleBag;
 use crate::standings::{Points, standings};
 
 /// A party being played. One at most, spawned by the host when it starts and replicated; it goes
@@ -192,6 +193,11 @@ impl Command for ChangeRounds {
     }
 }
 
+/// Host only: randomized non-repeating bag of minigames for the active party so every enabled
+/// minigame is played before any repeats.
+#[derive(Resource, Debug, Default)]
+struct PartyMinigameBag(ShuffleBag<Minigame>);
+
 /// Command: the host starts a party of [`PartyRules::rounds`] rounds from the lobby. Everyone's
 /// points start again from 0. Refused unless hosting, in the lobby, with at least
 /// [`MIN_PLAYERS`] players.
@@ -230,6 +236,8 @@ impl Command for StartParty {
         let rounds = world.resource::<PartyRules>().rounds;
         info!("Starting a board party of {rounds} rounds for {players} players");
         world.insert_resource(PartyStats::default());
+        let initial_games = world.resource::<PartyRules>().games.clone();
+        world.insert_resource(PartyMinigameBag(ShuffleBag::new(initial_games)));
         world.spawn((
             Name::from("Party"),
             Party::new(rounds),
@@ -353,6 +361,7 @@ fn publish_party_games(rules: Res<PartyRules>, mut games: Single<&mut PartyGames
 fn start_round(
     rules: Res<PartyRules>,
     party: Option<Single<&mut Party>>,
+    mut bag: Option<ResMut<PartyMinigameBag>>,
     players: Query<&Player>,
     mut phase: Single<&mut CurrentPhase>,
     mut commands: Commands,
@@ -371,7 +380,16 @@ fn start_round(
         phase.0 = SessionPhase::Lobby;
         return;
     }
-    let Some(game) = pick_minigame(&rules.games, count, party.last, &mut rand::rng()) else {
+    let mut rng = rand::rng();
+    let game = match bag.as_deref_mut() {
+        Some(bag) => {
+            bag.0.sync_pool(&rules.games);
+            bag.0
+                .draw_matching(|g| count >= g.info().min_players, &mut rng)
+        }
+        None => pick_minigame(&rules.games, count, party.last, &mut rng),
+    };
+    let Some(game) = game else {
         error!("No minigame can be played by {count} players: ending the party");
         phase.0 = SessionPhase::Lobby;
         return;
@@ -423,6 +441,7 @@ fn record_party_emote(trigger: On<EmoteReceived>, mut stats: Option<ResMut<Party
 
 fn clear_party_stats(mut commands: Commands) {
     commands.remove_resource::<PartyStats>();
+    commands.remove_resource::<PartyMinigameBag>();
 }
 
 /// Host only: announce the winner, hand out superlative awards on [`Party::awards`], then go back

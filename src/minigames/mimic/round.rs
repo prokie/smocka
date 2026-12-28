@@ -12,7 +12,6 @@ use bevy::asset::io::file::FileAssetReader;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use lightyear::prelude::{server::ClientOf, *};
-use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 
 use super::analysis::{Features, Similarity, compare};
@@ -28,6 +27,7 @@ use crate::minigames::settings::MinigameSettings;
 use crate::network::is_host;
 use crate::party::PartyStats;
 use crate::players::{Player, local_peer_id};
+use crate::shuffle_bag::ShuffleBag;
 
 /// Host only: timings for the next game of Mimic. The defaults are the real game's; tests
 /// shorten them.
@@ -228,8 +228,8 @@ struct LocalRecording {
 /// Host only: what the host keeps to itself while running a game of Mimic.
 #[derive(Resource, Debug, Default)]
 pub struct MimicDirector {
-    /// Clips not yet played, the next one last.
-    clips: Vec<usize>,
+    /// Non-repeating bag of clip indices so clips cycle without repeats.
+    clips: ShuffleBag<usize>,
     /// The clip everyone mimics this round, described for scoring.
     target: Features,
     /// Attempts in this round: `None` for a player with no microphone.
@@ -377,13 +377,6 @@ pub fn load_clip(clip: &Clip) -> Result<VoiceClip, String> {
     VoiceClip::from_wav(bytes).map_err(|err| format!("{}: {err}", clip.file))
 }
 
-/// Every clip, in a random order.
-fn shuffled_clips() -> Vec<usize> {
-    let mut clips: Vec<usize> = (0..CLIPS.len()).collect();
-    clips.shuffle(&mut rand::rng());
-    clips
-}
-
 fn start_match(
     rules: Res<MimicRules>,
     settings: Res<MinigameSettings>,
@@ -407,7 +400,7 @@ fn start_match(
         })
         .collect();
     let mut director = MimicDirector {
-        clips: shuffled_clips(),
+        clips: ShuffleBag::new((0..CLIPS.len()).collect()),
         ..MimicDirector::default()
     };
     let mut round = MimicRound {
@@ -486,11 +479,9 @@ fn next_clip(director: &mut MimicDirector, only: Option<usize>) -> Option<(usize
             .ok()
             .map(|samples| (index, samples));
     }
+    let mut rng = rand::rng();
     for _ in 0..CLIPS.len() {
-        if director.clips.is_empty() {
-            director.clips = shuffled_clips();
-        }
-        let index = director.clips.pop()?;
+        let index = director.clips.draw(&mut rng)?;
         match load_clip(&CLIPS[index]) {
             Ok(clip) if !clip.samples.is_empty() => return Some((index, clip)),
             Ok(_) => error!("Skipping Mimic clip {}: it's empty", CLIPS[index].name),

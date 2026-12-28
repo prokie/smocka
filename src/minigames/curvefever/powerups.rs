@@ -26,6 +26,7 @@ use crate::minigames::countdown::StartTick;
 use crate::minigames::settings::MinigameSettings;
 use crate::network::is_host;
 use crate::party::PartyStats;
+use crate::shuffle_bag::ShuffleBag;
 
 /// Host's lobby choice for how often power-ups appear.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,6 +149,7 @@ pub struct PowerupSpawner {
     pub timer: Timer,
     pub interval: Duration,
     pub max_on_floor: usize,
+    bag: ShuffleBag<PowerupKind>,
 }
 
 impl PowerupSpawner {
@@ -201,6 +203,7 @@ fn start_spawner(
         timer: Timer::new(first_delay, TimerMode::Once),
         interval,
         max_on_floor: mode.max_on_floor(),
+        bag: ShuffleBag::new(PowerupKind::ALL.to_vec()),
     });
 }
 
@@ -247,7 +250,9 @@ fn tick_powerup_spawner(
     ) else {
         return;
     };
-    let kind = PowerupKind::ALL[rng.random_range(0..PowerupKind::ALL.len())];
+    let Some(kind) = spawner.bag.draw(&mut rng) else {
+        return;
+    };
     spawner.timer = Timer::new(spawner.interval, TimerMode::Once);
 
     debug!("Spawned Curve Fever {kind:?} power-up at {position}");
