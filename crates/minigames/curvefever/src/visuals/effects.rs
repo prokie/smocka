@@ -157,7 +157,7 @@ fn notify_local_invert(
             spawn_caption(
                 &mut commands,
                 above,
-                "⇄ FLIPPED!",
+                "↔ FLIPPED!",
                 CALLOUT_FONT_SIZE + 2.0,
                 INVERT_CALLOUT_COLOR,
                 Callout { age: 0.0 },
@@ -176,7 +176,7 @@ fn notify_local_invert(
         spawn_caption(
             &mut commands,
             above,
-            "⇄ NORMAL!",
+            "↔ NORMAL!",
             CALLOUT_FONT_SIZE,
             NORMAL_CALLOUT_COLOR,
             Callout { age: 0.0 },
