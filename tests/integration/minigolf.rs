@@ -1,4 +1,4 @@
-//! Adventure Minigolf integration tests: spawning, prediction, putting & canceling across the
+//! Minigolf integration tests: spawning, prediction, putting & canceling across the
 //! network, multi-hole progression & lowest-strokes ranking, ball-to-ball bumps, and abandonment.
 
 use std::time::Duration;

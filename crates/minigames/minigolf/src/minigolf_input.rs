@@ -1,4 +1,4 @@
-//! Reading Adventure Minigolf controls into [`MinigolfInput`] each tick, plus local camera orbit
+//! Reading Minigolf controls into [`MinigolfInput`] each tick, plus local camera orbit
 //! angles (mouse, gamepad right stick, and keyboard/left-stick aiming).
 
 use bevy::ecs::entity::{EntityMapper, MapEntities};
@@ -26,7 +26,7 @@ use smocka_shared::controls::{AimSettings, actions, fired, strength};
 use smocka_shared::minigames::mark_controlled;
 use smocka_shared::ui::MenuOverlay;
 
-/// One tick of a player's Adventure Minigolf controls.
+/// One tick of a player's Minigolf controls.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]
 pub struct MinigolfInput {
     /// Horizontal aim angle in radians (`0.0` = `-Z` forward).

@@ -1,4 +1,4 @@
-//! Spectating in Adventure Minigolf: once you finish a hole (or if you joined late as a
+//! Spectating in Minigolf: once you finish a hole (or if you joined late as a
 //! spectator), the camera follows an active rival and you can cycle targets with `Left`, `Right`,
 //! `Cancel` (`Block`), or gamepad `LB` / `RB`.
 

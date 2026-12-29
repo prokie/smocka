@@ -1,4 +1,4 @@
-//! Single-source-of-truth 3D geometry for the 9-hole Adventure Minigolf course.
+//! Single-source-of-truth 3D geometry for the 9-hole Minigolf course.
 //!
 //! Both deterministic ball physics ([`super::physics`]) and procedural 3D course rendering
 //! ([`super::MinigolfVisualsPlugin`]) read directly from [`HoleLayout`] so walls, ramps, sand traps, water
@@ -298,7 +298,7 @@ pub struct PropPlacement {
     pub scale: f32,
 }
 
-/// Complete description of one Adventure Minigolf hole.
+/// Complete description of one Minigolf hole.
 #[derive(Debug, Clone, Copy)]
 pub struct HoleLayout {
     pub number: u8,
@@ -1041,7 +1041,7 @@ const HOLE_9_PROPS: &[PropPlacement] = &[
     },
 ];
 
-/// All 9 handcrafted holes of the Adventure Minigolf course, in order.
+/// All 9 handcrafted holes of the Minigolf course, in order.
 pub const HOLES: [HoleLayout; 9] = [
     HoleLayout {
         number: 1,

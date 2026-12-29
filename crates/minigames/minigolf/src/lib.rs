@@ -1,4 +1,4 @@
-//! Adventure Minigolf: simultaneous 3D miniature golf for 2–8 players across a handcrafted 9-hole
+//! Minigolf: simultaneous 3D miniature golf for 2–8 players across a handcrafted 9-hole
 //! adventure course with ramps, banked doglegs, spinning windmills, jump-ramp ponds, sliding
 //! gates, pinball bumpers, sand traps, and a castle courtyard. Fewest total strokes wins.
 
@@ -24,12 +24,12 @@ use smocka_shared::minigames::settings::{Setting, SettingId};
 use smocka_shared::minigames::{Minigame, MinigameInfo};
 use smocka_shared::session::SessionPhase;
 
-/// The phase Adventure Minigolf is played in.
+/// The phase Minigolf is played in.
 pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Minigolf);
 
-/// What the session and the menus need to know about Adventure Minigolf.
+/// What the session and the menus need to know about Minigolf.
 pub const INFO: MinigameInfo = MinigameInfo {
-    name: "Adventure Minigolf",
+    name: "Minigolf",
     summary: "Simultaneous 3D minigolf across handcrafted courses — fewest strokes wins.",
     goal: "FEWEST PUTTS WINS!",
     controls_hint: "Mouse aim · Hold Left Click to putt · Space overview",
@@ -105,7 +105,7 @@ pub const COLLISIONS_SETTING: SettingId = SettingId::new(Minigame::Minigolf, 1);
 /// Time limit per hole preset (`0` = 30 s, `1` = 60 s, `2` = 90 s).
 pub const TIME_LIMIT_SETTING: SettingId = SettingId::new(Minigame::Minigolf, 2);
 
-/// The order Adventure Minigolf's game logic runs in each `FixedUpdate` tick.
+/// The order Minigolf's game logic runs in each `FixedUpdate` tick.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MinigolfSystems {
     /// Charge putts, launch balls, and step 3D course physics.
@@ -116,7 +116,7 @@ pub enum MinigolfSystems {
     Finish,
 }
 
-/// Registers Adventure Minigolf's replicated components, input, physics and match logic.
+/// Registers Minigolf's replicated components, input, physics and match logic.
 pub struct MinigolfPlugin;
 
 impl Plugin for MinigolfPlugin {

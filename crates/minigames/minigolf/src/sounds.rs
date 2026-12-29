@@ -1,4 +1,4 @@
-//! Local-only sound effects for Adventure Minigolf, triggered by observing replicated [`BallState`]
+//! Local-only sound effects for Minigolf, triggered by observing replicated [`BallState`]
 //! transitions on every peer.
 
 use bevy::prelude::*;
@@ -72,7 +72,7 @@ struct SeenBall {
     bounce_cooldown: f32,
 }
 
-/// Loads Adventure Minigolf WAVs and emits [`BallCue`]s from replicated [`BallState`] changes.
+/// Loads Minigolf WAVs and emits [`BallCue`]s from replicated [`BallState`] changes.
 pub struct MinigolfSoundsPlugin;
 
 impl Plugin for MinigolfSoundsPlugin {

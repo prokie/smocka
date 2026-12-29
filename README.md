@@ -38,7 +38,7 @@ full lobby, a bot makes room for them. Bots leave with the host.
 Play with keyboard or gamepad. These are the defaults — rebind them under **Controls** in the main
 menu or in the `Esc` menu during a session. Opened during a minigame or its setup screen, Controls
 shows only that minigame's bindings, and **Defaults** resets only those. 3D Shooter, Medieval
-Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Invert Y* there.
+Melee and Minigolf also share mouse/gamepad look sensitivity and *Invert Y* there.
 
 - **Pong:** `W` / `S` / `↑` / `↓` / left stick move. While waiting for your match, bet on who wins
   the next one with `←` / `→`, `A` / `D`, gamepad LB / RB, or a click: a right call is worth a
@@ -82,7 +82,7 @@ Melee and Adventure Minigolf also share mouse/gamepad look sensitivity and *Inve
   and timed parry, `E` / gamepad `X` pick up weapons or shields from arena racks. Third-person
   Free-for-All or Teams melee across two arenas (Castle Yard and Colosseum), with starting loadouts
   on the setup screen and a shrinking sudden-death fire ring.
-- **Adventure Minigolf:** mouse or right stick (or `A` / `D` / `←` / `→` / left stick) aim, `W` /
+- **Minigolf:** mouse or right stick (or `A` / `D` / `←` / `→` / left stick) aim, `W` /
   `S` / `↑` / `↓` tilt camera, hold and release left click / right trigger to charge and putt,
   right click / left trigger to cancel a shot, `Space` / gamepad `A` for Course Overview.
   Simultaneous 3D miniature golf across up to 9 handcrafted adventure holes with ramps, spinning

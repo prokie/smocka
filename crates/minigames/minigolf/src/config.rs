@@ -1,4 +1,4 @@
-//! Tuning constants and setting helpers for Adventure Minigolf.
+//! Tuning constants and setting helpers for Minigolf.
 
 use std::time::Duration;
 

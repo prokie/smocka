@@ -1,5 +1,5 @@
 //! Local-only 3D visuals, lighting, orbit/overview camera, cursor grab, sounds, effects, and HUD
-//! for Adventure Minigolf.
+//! for Minigolf.
 
 mod balls;
 mod course_mesh;
@@ -67,7 +67,7 @@ const CAMERA_DISTANCE: f32 = 3.9;
 const CAMERA_TARGET_LIFT: f32 = 0.25;
 const CAMERA_SMOOTHING: f32 = 10.0;
 
-/// Local-only visuals, sound and HUD for Adventure Minigolf.
+/// Local-only visuals, sound and HUD for Minigolf.
 pub struct MinigolfVisualsPlugin;
 
 impl Plugin for MinigolfVisualsPlugin {

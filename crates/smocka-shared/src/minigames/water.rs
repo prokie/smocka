@@ -48,7 +48,7 @@ impl StylizedWater {
         )
     }
 
-    /// Bright translucent pond/hazard preset for Adventure Minigolf water traps.
+    /// Bright translucent pond/hazard preset for Minigolf water traps.
     pub fn pond() -> Self {
         Self::new(
             0.75,

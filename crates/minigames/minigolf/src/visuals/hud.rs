@@ -1,4 +1,4 @@
-//! Adventure Minigolf HUD: hole badge & timer, live scorecard leaderboard, power meter, stroke
+//! Minigolf HUD: hole badge & timer, live scorecard leaderboard, power meter, stroke
 //! counter, context-sensitive control hints, and sink/between-hole banners.
 
 use bevy::picking::Pickable;

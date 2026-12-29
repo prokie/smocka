@@ -1,4 +1,4 @@
-//! Procedural 3D course mesh builder for each Adventure Minigolf hole: striped turf, putting
+//! Procedural 3D course mesh builder for each Minigolf hole: striped turf, putting
 //! greens, golden sand bunkers, timber bridges, glowing boost pads, walls, shimmering water,
 //! bumper posts, adventure props, rising flagstick, and animated moving obstacles.
 

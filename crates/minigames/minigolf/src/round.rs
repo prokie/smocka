@@ -1,4 +1,4 @@
-//! Multi-hole match progression for Adventure Minigolf: countdowns, per-hole timers, finish
+//! Multi-hole match progression for Minigolf: countdowns, per-hole timers, finish
 //! grace countdown, cumulative par-relative scoring, and lowest-strokes placements.
 
 use std::time::Duration;
@@ -19,7 +19,7 @@ use smocka_shared::minigames::settings::MinigameSettings;
 use smocka_shared::network::is_host;
 use smocka_shared::players::Player;
 
-/// Host-only timing and match overrides for Adventure Minigolf (used by tests to run quickly).
+/// Host-only timing and match overrides for Minigolf (used by tests to run quickly).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MinigolfRules {
     pub countdown: Duration,
@@ -66,7 +66,7 @@ impl PlayerScore {
     }
 }
 
-/// Replicated state of the running Adventure Minigolf match, spawned alongside [`StartTick`].
+/// Replicated state of the running Minigolf match, spawned alongside [`StartTick`].
 #[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct GolfMatch {
     /// 0-based index into [`HOLES`](super::course::HOLES).
@@ -192,7 +192,7 @@ pub(super) fn start_match(
     let hole_deadline = start.0 + countdown_ticks(time_limit, fixed.timestep()) as i32;
 
     info!(
-        "Starting Adventure Minigolf ({total_holes} hole{}, bumps={ball_bumps}, limit={}s)",
+        "Starting Minigolf ({total_holes} hole{}, bumps={ball_bumps}, limit={}s)",
         if total_holes == 1 { "" } else { "s" },
         time_limit.as_secs()
     );
@@ -277,7 +277,7 @@ fn advance_match(
     let active_count = balls.iter().len();
     if active_count < 2 {
         if director.holes_completed == 0 && director.recorded_this_hole.is_empty() {
-            info!("Abandoning Adventure Minigolf: fewer than two players remain");
+            info!("Abandoning Minigolf: fewer than two players remain");
             director.over = true;
             commands.trigger(MinigameEnded::Abandoned);
             return;
@@ -365,7 +365,7 @@ fn finish_match(director: &mut GolfDirector, commands: &mut Commands) {
     director.over = true;
     let placements = golf_placements(&director.scores);
     let summary = golf_summary(&placements);
-    info!("Adventure Minigolf over: {summary}");
+    info!("Minigolf over: {summary}");
     commands.trigger(MinigameEnded::Won(MinigameResult {
         placements,
         summary,
