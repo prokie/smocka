@@ -10,6 +10,9 @@ dependencies = ["pillow>=13"]
 
 [project.scripts]
 shots = "smocka_tools.shots:main"
+thumbnails = "smocka_tools.thumbnails:main"
+balance = "smocka_tools.balance:main"
+speed = "smocka_tools.speed:main"
 make-art = "smocka_tools.make_art:main"
 make-sounds = "smocka_tools.make_sounds:main"
 fetch-mimic-sounds = "smocka_tools.fetch_mimic_sounds:main"

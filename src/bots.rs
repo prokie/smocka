@@ -20,5 +20,5 @@ mod board;
 mod brain;
 mod crew;
 
-pub use brain::BrainPlugin;
+pub use brain::{BrainPlugin, MinigameBrainsPlugin};
 pub use crew::{BotNamesInOrder, Bots, BotsAtStart, ChangeBots, CrewPlugin, MAX_SEATS, SOLO_BOTS};

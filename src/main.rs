@@ -115,6 +115,31 @@ fn main() -> AppExit {
         .find_map(|flag| flag.strip_prefix("--relay="))
         .unwrap_or(DEFAULT_RELAY_ADDR)
         .to_string();
+    // `--balance=<file>` plays minigames headlessly with bots as fast as the CPU can run, writing
+    // per-round outcomes as JSON Lines. See `smocka::balance`; `balance.py` runs it.
+    #[cfg(feature = "dev")]
+    if let Some(output) = flags
+        .iter()
+        .find_map(|flag| flag.strip_prefix("--balance="))
+    {
+        let only: Vec<String> = flags
+            .iter()
+            .find_map(|flag| flag.strip_prefix("--only="))
+            .map(|names| names.split(',').map(Into::into).collect())
+            .unwrap_or_default();
+        let rounds = match flags.iter().find_map(|flag| flag.strip_prefix("--rounds=")) {
+            Some(value) => match value.parse::<usize>() {
+                Ok(n) if n > 0 => n,
+                _ => {
+                    eprintln!("Not a positive number of --rounds: {value}");
+                    std::process::exit(2);
+                }
+            },
+            None => smocka::balance::DEFAULT_ROUNDS,
+        };
+        return smocka::balance::run(std::path::PathBuf::from(output), only, rounds);
+    }
+
     // `--shots=<folder>` takes pictures of the menus and minigames, and `--only=racing,lobby` just
     // those with any of these in their names. See `smocka::shots`; `shots.py` runs it.
     #[cfg(feature = "dev")]
@@ -126,6 +151,54 @@ fn main() -> AppExit {
             smocka::profile::keep_settings_in(folder.join("settings"));
             let only = flags.iter().find_map(|flag| flag.strip_prefix("--only="));
             smocka::shots::ShotsPlugin {
+                folder,
+                only: only
+                    .map(|names| names.split(',').map(Into::into).collect())
+                    .unwrap_or_default(),
+            }
+        });
+    // `--speed=<folder>` measures frame times in each minigame with bots (VSync and FPS cap off).
+    // See `smocka::speed`; `speed.py` runs it and compares commits.
+    #[cfg(feature = "dev")]
+    let speed = flags
+        .iter()
+        .find_map(|flag| flag.strip_prefix("--speed="))
+        .map(|folder| {
+            let folder = std::path::PathBuf::from(folder);
+            smocka::profile::keep_settings_in(folder.join("settings"));
+            let only = flags.iter().find_map(|flag| flag.strip_prefix("--only="));
+            let seconds = match flags
+                .iter()
+                .find_map(|flag| flag.strip_prefix("--seconds="))
+            {
+                Some(value) => match value.parse::<f64>() {
+                    Ok(secs) if secs.is_finite() && secs >= 1.0 => secs,
+                    _ => {
+                        eprintln!("Not a valid --seconds value: {value} (use >= 1.0)");
+                        std::process::exit(2);
+                    }
+                },
+                None => smocka::speed::DEFAULT_SECONDS,
+            };
+            smocka::speed::SpeedPlugin {
+                folder,
+                only: only
+                    .map(|names| names.split(',').map(Into::into).collect())
+                    .unwrap_or_default(),
+                seconds,
+            }
+        });
+    // `--thumbnails=<folder>` captures the lobby thumbnails of every 3D minigame (and its tracks
+    // or arenas) without the HUD. See `smocka::thumbnails`; `thumbnails.py` runs it.
+    #[cfg(feature = "dev")]
+    let thumbnails = flags
+        .iter()
+        .find_map(|flag| flag.strip_prefix("--thumbnails="))
+        .map(|folder| {
+            let folder = std::path::PathBuf::from(folder);
+            smocka::profile::keep_settings_in(folder.join("settings"));
+            let only = flags.iter().find_map(|flag| flag.strip_prefix("--only="));
+            smocka::thumbnails::ThumbnailsPlugin {
                 folder,
                 only: only
                     .map(|names| names.split(',').map(Into::into).collect())
@@ -248,6 +321,14 @@ fn main() -> AppExit {
     #[cfg(feature = "dev")]
     if let Some(shots) = shots {
         app.add_plugins(shots);
+    }
+    #[cfg(feature = "dev")]
+    if let Some(speed) = speed {
+        app.add_plugins(speed);
+    }
+    #[cfg(feature = "dev")]
+    if let Some(thumbnails) = thumbnails {
+        app.add_plugins(thumbnails);
     }
 
     app.add_systems(Startup, move |mut commands: Commands| match launch {

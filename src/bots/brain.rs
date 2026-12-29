@@ -24,11 +24,11 @@ use crate::tournament::{PlaceBet, Tournament};
 /// starts a party, so everyone who's on their way gets in.
 const LOBBY_WAIT: Duration = Duration::from_secs(3);
 
-/// Makes this app play by itself: every minigame, the party board, bets, and voting to skip the
-/// screens in between. If it hosts, it also starts a party whenever the lobby has enough players.
-pub struct BrainPlugin;
+/// Just the bots' brains for every minigame, without auto-starting parties or skipping screens.
+/// Used by dev tools that want the host's own player to play alongside bots.
+pub struct MinigameBrainsPlugin;
 
-impl Plugin for BrainPlugin {
+impl Plugin for MinigameBrainsPlugin {
     fn build(&self, app: &mut App) {
         app.configure_sets(
             FixedPreUpdate,
@@ -37,17 +37,7 @@ impl Plugin for BrainPlugin {
                 .before(InputSystems::BufferClientInputs)
                 .run_if(not(is_in_rollback)),
         );
-        app.add_systems(
-            Update,
-            (
-                vote_for_minigame.run_if(in_state(SessionPhase::NextRound)),
-                vote_to_skip,
-                start_a_party.run_if(in_state(SessionPhase::Lobby).and_then(is_host)),
-            )
-                .run_if(resource_exists::<State<SessionPhase>>),
-        );
         app.add_plugins((
-            board::plugin,
             curvefever::bot::plugin,
             dodge::bot::plugin,
             melee::bot::plugin,
@@ -62,6 +52,25 @@ impl Plugin for BrainPlugin {
             skiing::bot::plugin,
             sumo::bot::plugin,
         ));
+    }
+}
+
+/// Makes this app play by itself: every minigame, the party board, bets, and voting to skip the
+/// screens in between. If it hosts, it also starts a party whenever the lobby has enough players.
+pub struct BrainPlugin;
+
+impl Plugin for BrainPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((MinigameBrainsPlugin, board::plugin));
+        app.add_systems(
+            Update,
+            (
+                vote_for_minigame.run_if(in_state(SessionPhase::NextRound)),
+                vote_to_skip,
+                start_a_party.run_if(in_state(SessionPhase::Lobby).and_then(is_host)),
+            )
+                .run_if(resource_exists::<State<SessionPhase>>),
+        );
     }
 }
 

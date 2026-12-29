@@ -5,8 +5,8 @@
 //! [`Shooter3dVisualsPlugin`](super::Shooter3dVisualsPlugin) (which spawns matching 3D meshes)
 //! build from the exact same geometry. Only which one a round uses ([`ArenaId`]) is replicated.
 //!
-//! Each arena's lobby thumbnail (`assets/minigames/shooter3d/<name>_thumbnail.png`) is drawn from a
-//! matching copy in `make_art.py`.
+//! Each arena's lobby thumbnail (`assets/minigames/shooter3d/<name>_thumbnail.png`) is captured
+//! from the real game by `thumbnails.py`.
 
 use avian3d::prelude::*;
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
@@ -226,8 +226,8 @@ impl Ramp {
 }
 
 /// One complete arena layout: solid blocks, ramps, and 8 player spawn positions (feet coordinates).
-/// Every arena is the same turned half way round, so no side has it better. Keep
-/// `make_art.py`'s copy in step, then redraw the thumbnails.
+/// Every arena is the same turned half way round, so no side has it better. After changing one,
+/// re-capture the thumbnails with `uv run --project tools thumbnails --only shooter3d`.
 pub struct ArenaLayout {
     /// 480×270 preview for the lobby tile and setup screen, under `assets/`.
     pub thumbnail: &'static str,
@@ -236,7 +236,7 @@ pub struct ArenaLayout {
     pub ramps: &'static [Ramp],
     pub spawns: &'static [Vec3; 8],
     /// Where weapons turn up (see [`pickups`](super::pickups)): the spots worth fighting over, on
-    /// the high ground or out in the open. The thumbnails leave them out.
+    /// the high ground or out in the open.
     pub weapon_pads: &'static [Vec3],
 }
 

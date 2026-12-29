@@ -4,3 +4,5 @@
 __pycache__/
 # Pictures from `shots.py`
 /screenshots
+# Frame times from `speed.py`
+/speeds

@@ -412,7 +412,7 @@ fn party() -> Vec<Step> {
 }
 
 /// `game` in a picture's name: `CurveFever` is `curve-fever`.
-fn file_name(game: Minigame) -> String {
+pub(crate) fn file_name(game: Minigame) -> String {
     let mut name = String::new();
     for letter in format!("{game:?}").chars() {
         if letter.is_uppercase() && !name.is_empty() {
@@ -559,9 +559,9 @@ fn take(world: &mut World, picture: &mut Picture, path: PathBuf) -> bool {
 
 /// Whether the clock stands still at [`CLOCK`].
 #[derive(Resource, Default)]
-struct ClockHeld(bool);
+pub(crate) struct ClockHeld(pub(crate) bool);
 
-fn set_clock_held(world: &mut World, held: bool) {
+pub(crate) fn set_clock_held(world: &mut World, held: bool) {
     world.resource_mut::<ClockHeld>().0 = held;
     let mut time = world.resource_mut::<Time<Virtual>>();
     if held {
@@ -574,7 +574,7 @@ fn set_clock_held(world: &mut World, held: bool) {
 /// While the clock is held, [`Time<Virtual>`] is paused, so nothing moves on. This also has
 /// everything see the same time since startup. It's put back by itself: Bevy copies it from
 /// `Time<Virtual>` twice each frame, which is why this runs twice too.
-fn hold_clock(held: Res<ClockHeld>, mut time: ResMut<Time>) {
+pub(crate) fn hold_clock(held: Res<ClockHeld>, mut time: ResMut<Time>) {
     if held.0 {
         *time = Time::default();
         time.advance_to(CLOCK);
@@ -584,7 +584,7 @@ fn hold_clock(held: Res<ClockHeld>, mut time: ResMut<Time>) {
 }
 
 /// Water and wind keep their own time, so they're held at [`CLOCK`] too.
-fn hold_water_and_wind(
+pub(crate) fn hold_water_and_wind(
     held: Res<ClockHeld>,
     mut water: ResMut<Assets<StylizedWaterMaterial>>,
     mut wind: ResMut<Assets<WindSwayMaterial>>,
@@ -601,7 +601,7 @@ fn hold_water_and_wind(
 
 /// Ignore the keyboard, the mouse and gamepads, so that using the computer meanwhile (or where the
 /// pointer happens to be) doesn't change the pictures.
-fn ignore_input(
+pub(crate) fn ignore_input(
     mut window: ResMut<Messages<WindowEvent>>,
     mut keys: ResMut<Messages<KeyboardInput>>,
     mut buttons: ResMut<Messages<MouseButtonInput>>,
@@ -619,7 +619,7 @@ fn ignore_input(
 
 /// Leave the pointer alone, which some minigames keep in the window, and keep drawing while the
 /// window is covered, which with `VSync` some systems don't.
-fn keep_window_out_of_the_way(
+pub(crate) fn keep_window_out_of_the_way(
     window: Single<(&mut Window, &mut CursorOptions), With<PrimaryWindow>>,
 ) {
     let (mut window, mut cursor) = window.into_inner();
@@ -637,9 +637,9 @@ fn keep_window_out_of_the_way(
 
 /// How many shaders are still being made. Bevy leaves out what needs them until they're ready.
 #[derive(Resource, Default, Clone)]
-struct WaitingShaders(Arc<AtomicUsize>);
+pub(crate) struct WaitingShaders(pub(crate) Arc<AtomicUsize>);
 
-fn count_shaders(cache: Res<PipelineCache>, waiting: Res<WaitingShaders>) {
+pub(crate) fn count_shaders(cache: Res<PipelineCache>, waiting: Res<WaitingShaders>) {
     waiting
         .0
         .store(cache.waiting_pipelines().count(), Ordering::Relaxed);

@@ -60,7 +60,7 @@ const WALLS_SEEN: f32 = 0.17;
 /// Enough that the shade keeps its colour.
 const SKY_SHADE: f32 = 0.7;
 
-/// An arena's colours and light. `make_art.py` has about the same colours for its thumbnail.
+/// An arena's colours and light.
 pub(super) struct ArenaLook {
     /// The sky overhead, and at the horizon. The haze is the horizon's colour.
     zenith: Color,
