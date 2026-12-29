@@ -62,6 +62,15 @@ impl ButtonStyle {
             ),
         }
     }
+
+    /// The outline of an enabled button that's neither hovered nor focused. Only the dark
+    /// [`Secondary`](Self::Secondary) buttons need one, to stand out from the dark backdrop.
+    fn idle_outline(self) -> Color {
+        match self {
+            ButtonStyle::Secondary => Color::srgba(1.0, 1.0, 1.0, 0.14),
+            ButtonStyle::Primary | ButtonStyle::Destructive => Color::NONE,
+        }
+    }
 }
 
 /// An [`icon_button`]'s size, and its icon's, in pixels.
@@ -333,7 +342,7 @@ pub fn styled_button(
         UiTransform::default(),
         button_node(min_width, 48.0),
         BackgroundColor(normal),
-        BorderColor::all(Color::NONE),
+        BorderColor::all(style.idle_outline()),
         children![label(text, text_size, Color::WHITE)],
     )
 }
@@ -980,7 +989,7 @@ pub(super) fn style_buttons(
 
         // Only touch borders on buttons that opt into `ButtonStyle` so custom-bordered buttons
         // (such as `list_button` on Controls or `BetCard` on NextMatch) keep their own outlines.
-        if style.is_some()
+        if let Some(style) = style
             && let Some(mut border) = border
         {
             let outline = if disabled {
@@ -990,7 +999,7 @@ pub(super) fn style_buttons(
             } else if hovered.get() {
                 Color::srgba(1.0, 1.0, 1.0, 0.35)
             } else {
-                Color::NONE
+                style.idle_outline()
             };
             border.set_if_neq(BorderColor::all(outline));
         }
