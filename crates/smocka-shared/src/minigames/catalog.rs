@@ -47,6 +47,9 @@ pub enum Minigame {
     Minigolf,
     /// Simultaneous 3D floating sky-parkour obstacle gauntlet: first across the finish line wins.
     ObstacleCourse,
+    /// Secret errands in a crowd of lookalikes: catch the other players, but never one of the
+    /// townsfolk. First to enough points wins.
+    BlendIn,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's crate has one,
@@ -84,7 +87,7 @@ pub struct MinigameInfo {
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 13] = [
+    pub const ALL: [Minigame; 14] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
@@ -98,6 +101,7 @@ impl Minigame {
         Minigame::Melee,
         Minigame::Minigolf,
         Minigame::ObstacleCourse,
+        Minigame::BlendIn,
     ];
 
     /// Fills in what [`info`](Self::info) and [`thumbnail`](Self::thumbnail) return for this

@@ -26,6 +26,7 @@ use crate::app_state::AppState;
 use crate::bots::{BotNamesInOrder, ChangeBots, MinigameBrainsPlugin};
 use crate::camera::{GameplayCamera, UiCamera};
 use crate::config::network::HOST_ADDR;
+use crate::minigames::blend_in::errands::Errand;
 use crate::minigames::countdown::has_started;
 use crate::minigames::impact::ShakeCameras;
 use crate::minigames::melee::arena::ArenaId as MeleeArena;
@@ -407,7 +408,35 @@ fn all_targets() -> Vec<Target> {
         hide_camera_children: false,
     });
 
+    targets.push(Target {
+        asset: Minigame::BlendIn.info().thumbnail,
+        game: Minigame::BlendIn,
+        setting: None,
+        play: Duration::from_millis(5000),
+        on_start: Some(call_off_errands),
+        camera: |_| {
+            // Down among the crowd, with the fountain, a stall and the town hall behind them.
+            Some(CameraShot::looking(
+                Vec3::new(1.2, 4.0, 7.6),
+                Vec3::new(-1.3, 0.9, -2.4),
+                50.0,
+            ))
+        },
+        hide_camera_children: false,
+    });
+
     targets
+}
+
+/// So that nothing points at where the host player's is.
+fn call_off_errands(world: &mut World) {
+    let errands: Vec<Entity> = world
+        .query_filtered::<Entity, With<Errand>>()
+        .iter(world)
+        .collect();
+    for errand in errands {
+        world.despawn(errand);
+    }
 }
 
 fn selected_targets(only: &[String]) -> Vec<Target> {

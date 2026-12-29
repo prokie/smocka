@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+use bevy::camera::CameraUpdateSystems;
 use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
 use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
@@ -313,7 +314,9 @@ impl Plugin for ImpactPlugin {
             (
                 shake_cameras
                     .in_set(ShakeCameras)
-                    .before(TransformSystems::Propagate),
+                    .before(TransformSystems::Propagate)
+                    // What's culled goes by the punched-in projection, so what's drawn has to too.
+                    .before(CameraUpdateSystems),
                 apply_chromatic_aberration,
                 apply_vignette,
                 send_impact_rumble,

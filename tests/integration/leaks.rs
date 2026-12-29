@@ -17,6 +17,7 @@ use bevy::window::{CursorOptions, PrimaryWindow};
 use bevy::world_serialization::WorldSerializationPlugin;
 use smocka::SmockaPlugin;
 use smocka::display::DisplaySettings;
+use smocka::minigames::blend_in::round::BlendInRules;
 use smocka::minigames::curvefever::round::CurveFeverRules;
 use smocka::minigames::dodge::round::DodgeRules;
 use smocka::minigames::melee::round::MeleeRules;
@@ -54,7 +55,8 @@ fn has_3d_visuals(game: Minigame) -> bool {
         | Minigame::Skiing
         | Minigame::Melee
         | Minigame::Minigolf
-        | Minigame::ObstacleCourse => true,
+        | Minigame::ObstacleCourse
+        | Minigame::BlendIn => true,
         // Mimic's visuals open the physical microphone through cpal, so test its simulation only.
         Minigame::Mimic => false,
     }
@@ -176,6 +178,10 @@ fn visual_app() -> TestApp {
     app.insert_resource(ObstacleRules {
         countdown: Duration::ZERO,
         seed: Some(1),
+        ..default()
+    });
+    app.insert_resource(BlendInRules {
+        countdown: Duration::ZERO,
         ..default()
     });
     app.world_mut()

@@ -201,15 +201,16 @@ fn schedule_priority(game: Minigame) -> u8 {
         Minigame::Melee => 1,
         Minigame::Minigolf => 2,
         Minigame::Dodge => 3,
-        Minigame::ObstacleCourse => 4,
-        Minigame::Racing => 5,
-        Minigame::Skiing => 6,
-        Minigame::Shootout => 7,
-        Minigame::Mimic => 8,
-        Minigame::CurveFever => 9,
-        Minigame::PongRoyale => 10,
-        Minigame::Sumo => 11,
-        Minigame::TwoPlayerPong => 12,
+        Minigame::BlendIn => 4,
+        Minigame::ObstacleCourse => 5,
+        Minigame::Racing => 6,
+        Minigame::Skiing => 7,
+        Minigame::Shootout => 8,
+        Minigame::Mimic => 9,
+        Minigame::CurveFever => 10,
+        Minigame::PongRoyale => 11,
+        Minigame::Sumo => 12,
+        Minigame::TwoPlayerPong => 13,
     }
 }
 
@@ -471,7 +472,7 @@ fn observe_minigame_ended(
             let winner_ids: Vec<PeerId> = result.winners().map(|p| p.player).collect();
             let tick = timeline.tick();
             let hit_time_limit = match game {
-                Minigame::Dodge => result.summary.starts_with("Time's up"),
+                Minigame::Dodge | Minigame::BlendIn => result.summary.starts_with("Time's up"),
                 Minigame::Shooter3d => match (clocks.iter().next(), boards.iter().next()) {
                     (Some(clock), Some(board)) => {
                         let target_reached = match board.mode {

@@ -1124,6 +1124,7 @@ def main() -> None:
     scripts_dir = str(Path(__file__).resolve().parent)
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
+    import make_blend_in_models
     import make_minigolf_models
     import make_obstacle_course_models
     import make_tier1_models
@@ -1136,6 +1137,7 @@ def main() -> None:
     wizard_preview_path = parse_flag_arg(sys.argv, "--wizard-preview")
     minigolf_preview_path = parse_flag_arg(sys.argv, "--minigolf-preview")
     obstacle_course_preview_path = parse_flag_arg(sys.argv, "--obstacle-course-preview")
+    blend_in_preview_path = parse_flag_arg(sys.argv, "--blend-in-preview")
     tier1_preview_path = parse_flag_arg(sys.argv, "--tier1-preview")
     tier2_preview_path = parse_flag_arg(sys.argv, "--tier2-preview")
     tier2_props_preview_path = parse_flag_arg(sys.argv, "--tier2-props-preview")
@@ -1156,6 +1158,8 @@ def main() -> None:
         make_minigolf_models.export_minigolf()
     if game in ("obstacle_course", "all"):
         make_obstacle_course_models.export_obstacle_course()
+    if game in ("blend_in", "all"):
+        make_blend_in_models.export_blend_in()
 
     tier1_games = (
         list(make_tier1_models.GAME_EXPORTS.keys())
@@ -1192,6 +1196,10 @@ def main() -> None:
     if obstacle_course_preview_path is not None:
         make_obstacle_course_models.render_obstacle_course_preview(obstacle_course_preview_path)
         print(f"Rendered obstacle course preview {obstacle_course_preview_path}")
+
+    if blend_in_preview_path is not None:
+        make_blend_in_models.render_blend_in_previews(blend_in_preview_path)
+        print(f"Rendered Blend In previews in {blend_in_preview_path}")
 
     if tier1_preview_path is not None:
         make_tier1_models.render_tier1_preview(tier1_preview_path)

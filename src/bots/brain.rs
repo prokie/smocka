@@ -11,8 +11,8 @@ use smocka_shared::bots::Playing;
 
 use super::board;
 use crate::minigames::{
-    curvefever, dodge, melee, mimic, minigolf, obstacle_course, pong_royale, racing, shooter3d,
-    shootout, skiing, sumo, two_player_pong,
+    blend_in, curvefever, dodge, melee, mimic, minigolf, obstacle_course, pong_royale, racing,
+    shooter3d, shootout, skiing, sumo, two_player_pong,
 };
 use crate::network::is_host;
 use crate::party::{Party, StartParty, VoteMinigame};
@@ -38,6 +38,7 @@ impl Plugin for MinigameBrainsPlugin {
                 .run_if(not(is_in_rollback)),
         );
         app.add_plugins((
+            blend_in::bot::plugin,
             curvefever::bot::plugin,
             dodge::bot::plugin,
             melee::bot::plugin,

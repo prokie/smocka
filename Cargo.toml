@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 license = "MIT"
 
@@ -34,6 +34,7 @@ match_same_arms = "warn"
 [workspace.dependencies]
 # Without the default features, so that `--no-default-features` on the game reaches it.
 smocka-shared = { path = "crates/smocka-shared", default-features = false }
+smocka-blend-in = { path = "crates/minigames/blend_in", default-features = false }
 smocka-curvefever = { path = "crates/minigames/curvefever", default-features = false }
 smocka-dodge = { path = "crates/minigames/dodge", default-features = false }
 smocka-melee = { path = "crates/minigames/melee", default-features = false }
@@ -102,6 +103,7 @@ profile = ["bevy/trace_tracy"]
 
 [dependencies]
 smocka-shared = { workspace = true }
+smocka-blend-in = { workspace = true }
 smocka-curvefever = { workspace = true }
 smocka-dodge = { workspace = true }
 smocka-melee = { workspace = true }

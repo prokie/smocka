@@ -1573,7 +1573,7 @@ mod tests {
         let t01 = tile_at(&mut world, 0, 1);
         let t10 = tile_at(&mut world, 1, 0);
         let t32 = tile_at(&mut world, 3, 2);
-        let t40 = tile_at(&mut world, 4, 0);
+        let t41 = tile_at(&mut world, 4, 1);
 
         assert_eq!(step(&mut world, start_party, NavDir::Down), Some(t00));
         assert_eq!(step(&mut world, t00, NavDir::Right), Some(t01));
@@ -1582,8 +1582,8 @@ mod tests {
         assert_eq!(step(&mut world, t00, NavDir::Up), Some(start_party));
         assert_eq!(step(&mut world, t00, NavDir::Left), Some(swatch));
         assert_eq!(step(&mut world, swatch, NavDir::Right), Some(start_party));
-        // Partial bottom row (13th minigame at (4, 0)): Down from (3, 2) lands on (4, 0).
-        assert_eq!(step(&mut world, t32, NavDir::Down), Some(t40));
+        // Partial bottom row (14th minigame at (4, 1)): Down from (3, 2) lands on (4, 1).
+        assert_eq!(step(&mut world, t32, NavDir::Down), Some(t41));
 
         // Focused tile with settings reports its game for the Y shortcut.
         let racing_tile = world

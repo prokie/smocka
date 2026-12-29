@@ -7,6 +7,7 @@
 //! plugins in [`MinigamesPlugin`] and [`MinigameVisualsPlugin`], and its bots' brain in
 //! [`BrainPlugin`](crate::bots::BrainPlugin).
 
+pub use smocka_blend_in as blend_in;
 pub use smocka_curvefever as curvefever;
 pub use smocka_dodge as dodge;
 pub use smocka_melee as melee;
@@ -41,6 +42,7 @@ pub fn register_all() {
     melee::register();
     minigolf::register();
     obstacle_course::register();
+    blend_in::register();
 }
 
 /// Replicated types must be registered in the same order on every peer: keep the plugin order.
@@ -68,6 +70,7 @@ impl Plugin for MinigamesPlugin {
             melee::MeleePlugin,
             minigolf::MinigolfPlugin,
             obstacle_course::ObstacleCoursePlugin,
+            blend_in::BlendInPlugin,
         ));
     }
 }
@@ -111,6 +114,7 @@ impl Plugin for MinigameVisualsPlugin {
             melee::MeleeVisualsPlugin,
             minigolf::MinigolfVisualsPlugin,
             obstacle_course::ObstacleCourseVisualsPlugin,
+            blend_in::BlendInVisualsPlugin,
         ));
     }
 }
@@ -154,8 +158,8 @@ mod tests {
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;
     use super::{
-        Minigame, curvefever, dodge, melee, mimic, minigolf, obstacle_course, pong_royale, racing,
-        register_all, shooter3d, shootout, skiing, sumo, two_player_pong,
+        Minigame, blend_in, curvefever, dodge, melee, mimic, minigolf, obstacle_course,
+        pong_royale, racing, register_all, shooter3d, shootout, skiing, sumo, two_player_pong,
     };
     use crate::session::SessionPhase;
 
@@ -275,6 +279,7 @@ mod tests {
         assert_eq!(Minigame::Melee.info(), melee::INFO);
         assert_eq!(Minigame::Minigolf.info(), minigolf::INFO);
         assert_eq!(Minigame::ObstacleCourse.info(), obstacle_course::INFO);
+        assert_eq!(Minigame::BlendIn.info(), blend_in::INFO);
     }
 
     #[test]
@@ -304,6 +309,7 @@ mod tests {
             obstacle_course::PHASE,
             SessionPhase::Playing(Minigame::ObstacleCourse)
         );
+        assert_eq!(blend_in::PHASE, SessionPhase::Playing(Minigame::BlendIn));
     }
 
     #[test]

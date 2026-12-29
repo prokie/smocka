@@ -624,6 +624,58 @@ def obstacle_course_sounds() -> dict[str, Signal]:
     }
 
 
+def bell(frequency: float, seconds: float, decay: float) -> Signal:
+    """A small bronze bell: its partials aren't in tune with each other, and the high ones die first."""
+    partials = [
+        (0.5, 0.35, 1.0),
+        (1.0, 1.0, 0.8),
+        (1.19, 0.55, 0.6),
+        (1.5, 0.3, 0.5),
+        (2.0, 0.6, 0.4),
+        (2.67, 0.3, 0.2),
+    ]
+    return mix(
+        *(
+            scaled(0.4 * strength, tone(frequency * ratio, seconds, decay * lasts))
+            for ratio, strength, lasts in partials
+        ),
+        scaled(0.12, noise(0.02, 0.006, smoothing=0.1, seed=111)),
+    )
+
+
+def blend_in_sounds() -> dict[str, Signal]:
+    return {
+        # A hand bell over a stop, rung twice. Played at a different speed for each stop.
+        "bell": mix(bell(A5, 1.3, 0.42), at(0.24, scaled(0.75, bell(A5, 1.1, 0.36)))),
+        # A quiet, private "that's done".
+        "chime": mix(
+            scaled(0.55, tone(E5, 0.16, 0.06, SOFT)),
+            at(0.07, scaled(0.60, tone(A5, 0.18, 0.07, SOFT))),
+            at(0.14, scaled(0.70, tone(E6, 0.40, 0.15, SOFT, bright_decay=0.08))),
+        ),
+        # Coat tails flapping.
+        "pounce": mix(
+            scaled(0.95, noise(0.26, 0.09, smoothing=0.62, seed=112)),
+            scaled(0.50, tone(190.0, 0.24, 0.09, SOFT, glide=2.2)),
+        ),
+        # Got one: a thump and a flourish.
+        "catch": mix(
+            scaled(0.95, tone(140.0, 0.20, 0.06, SOFT, glide=0.5)),
+            scaled(0.60, noise(0.14, 0.04, smoothing=0.60, seed=113)),
+            at(0.10, scaled(0.55, tone(G4, 0.14, 0.06, BRIGHT, bright_decay=0.04))),
+            at(0.19, scaled(0.60, tone(C5, 0.14, 0.06, BRIGHT, bright_decay=0.04))),
+            at(0.28, scaled(0.70, tone(E5, 0.42, 0.17, BRIGHT, bright_decay=0.10))),
+        ),
+        # Not one: a thump and a sorry slide down.
+        "blunder": mix(
+            scaled(0.95, tone(120.0, 0.20, 0.06, SOFT, glide=0.5)),
+            scaled(0.60, noise(0.14, 0.04, smoothing=0.65, seed=114)),
+            at(0.14, scaled(0.55, tone(311.1, 0.22, 0.14, BRIGHT, glide=0.94))),
+            at(0.38, scaled(0.60, tone(277.2, 0.55, 0.26, BRIGHT, glide=0.72))),
+        ),
+    }
+
+
 SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "two_player_pong": pong_sounds,
     ASSETS / "racing": racing_sounds,
@@ -635,6 +687,7 @@ SOUNDS: Final[dict[Path, Callable[[], dict[str, Signal]]]] = {
     ASSETS / "melee": melee_sounds,
     ASSETS / "minigolf": minigolf_sounds,
     ASSETS / "obstacle_course": obstacle_course_sounds,
+    ASSETS / "blend_in": blend_in_sounds,
     ASSETS: minigame_sounds,
     MENU_ASSETS: menu_sounds,
 }

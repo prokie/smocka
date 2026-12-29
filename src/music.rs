@@ -116,7 +116,8 @@ pub fn track_for_state(
                 Minigame::Dodge => Some(MusicTrackId::Dodge),
                 Minigame::Skiing => Some(MusicTrackId::Skiing),
                 Minigame::Melee => Some(MusicTrackId::Melee),
-                Minigame::Minigolf => Some(MusicTrackId::Minigolf),
+                // Blend In has no music of its own yet, and is as unhurried.
+                Minigame::Minigolf | Minigame::BlendIn => Some(MusicTrackId::Minigolf),
                 Minigame::ObstacleCourse => Some(MusicTrackId::ObstacleCourse),
             },
         },

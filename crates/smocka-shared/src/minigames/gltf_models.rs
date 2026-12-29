@@ -106,6 +106,17 @@ pub fn load_glb_scene(assets: &AssetServer, relative_path: &str) -> Option<Handl
     Some(assets.load(GltfAssetLabel::Scene(0).from_asset(relative_path.to_owned())))
 }
 
+/// Load the one mesh of a `.glb` at `relative_path` under `assets/`, for a model that has a single
+/// material and is drawn many times over: that way each takes one entity instead of a scene. Returns
+/// `None` if the file does not exist so callers can fall back to procedural meshes.
+pub fn load_glb_mesh(assets: &AssetServer, relative_path: &str) -> Option<Handle<Mesh>> {
+    let first = GltfAssetLabel::Primitive {
+        mesh: 0,
+        primitive: 0,
+    };
+    asset_exists(relative_path).then(|| assets.load(first.from_asset(relative_path.to_owned())))
+}
+
 /// Whether a glTF material name should be tinted with the owning player or team colour.
 pub fn is_team_color_material(name: &str) -> bool {
     name.eq_ignore_ascii_case("TeamColor")
