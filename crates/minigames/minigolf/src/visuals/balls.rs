@@ -5,6 +5,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
+use super::above_grass;
 use crate::PHASE;
 use crate::ball::{BallPhase, BallState, GolfBall};
 use crate::config::BALL_RADIUS;
@@ -282,7 +283,7 @@ fn sync_ball_visuals(
         }
         visual.prev_pos = state.position;
 
-        tf.translation = state.position;
+        tf.translation = above_grass(state.position);
         tf.rotation = visual.spin;
 
         if let Ok((mut shadow_tf, mut shadow_vis)) = shadows.get_mut(visual.shadow) {

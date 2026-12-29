@@ -8,6 +8,10 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
 
+/// How high the grass round the course is: a little below the ponds, and half a metre below the
+/// lowest decks. Only for show, as balls leave the course at [`HoleLayout::water_y`].
+pub const GROUND_Y: f32 = -0.55;
+
 /// Kind of rollable deck surface, governing friction, visual styling, and boost behavior.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfaceKind {
@@ -371,37 +375,37 @@ const HOLE_1_WALLS: &[WallSegment] = &[
 const HOLE_1_PROPS: &[PropPlacement] = &[
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(-2.1, 0.0, 5.2),
+        pos: Vec3::new(-2.1, GROUND_Y, 5.2),
         yaw: 0.0,
         scale: 1.0,
     },
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(2.1, 0.0, 5.2),
+        pos: Vec3::new(2.1, GROUND_Y, 5.2),
         yaw: 0.0,
         scale: 1.0,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(-3.6, -0.4, -2.2),
+        pos: Vec3::new(-3.6, GROUND_Y, -2.2),
         yaw: 0.4,
         scale: 1.15,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(3.5, -0.4, 0.8),
+        pos: Vec3::new(3.5, GROUND_Y, 0.8),
         yaw: 1.2,
         scale: 1.0,
     },
     PropPlacement {
         kind: PropKind::FlowerBed,
-        pos: Vec3::new(-2.4, -0.2, -5.8),
+        pos: Vec3::new(-2.4, GROUND_Y, -5.8),
         yaw: 0.2,
         scale: 1.0,
     },
     PropPlacement {
         kind: PropKind::FlowerBed,
-        pos: Vec3::new(2.4, -0.2, -5.8),
+        pos: Vec3::new(2.4, GROUND_Y, -5.8),
         yaw: -0.3,
         scale: 1.0,
     },
@@ -448,25 +452,25 @@ const HOLE_2_WALLS: &[WallSegment] = &[
 const HOLE_2_PROPS: &[PropPlacement] = &[
     PropPlacement {
         kind: PropKind::Boulder,
-        pos: Vec3::new(3.8, -0.2, 1.4),
+        pos: Vec3::new(3.8, GROUND_Y, 1.4),
         yaw: 0.5,
         scale: 1.2,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(-3.4, -0.4, -4.6),
+        pos: Vec3::new(-3.4, GROUND_Y, -4.6),
         yaw: 0.9,
         scale: 1.25,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(5.6, -0.4, 1.8),
+        pos: Vec3::new(5.6, GROUND_Y, 1.8),
         yaw: 2.1,
         scale: 1.1,
     },
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(10.5, 0.36, -5.5),
+        pos: Vec3::new(10.5, GROUND_Y, -5.5),
         yaw: 0.0,
         scale: 1.0,
     },
@@ -520,25 +524,25 @@ const HOLE_3_PROPS: &[PropPlacement] = &[
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(-3.8, -0.4, 2.0),
+        pos: Vec3::new(-3.8, GROUND_Y, 2.0),
         yaw: 0.7,
         scale: 1.2,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(3.9, -0.4, -3.0),
+        pos: Vec3::new(3.9, GROUND_Y, -3.0),
         yaw: 2.0,
         scale: 1.3,
     },
     PropPlacement {
         kind: PropKind::FlowerBed,
-        pos: Vec3::new(-2.8, 0.0, -0.5),
+        pos: Vec3::new(-2.8, GROUND_Y, -0.5),
         yaw: 0.0,
         scale: 1.0,
     },
     PropPlacement {
         kind: PropKind::FlowerBed,
-        pos: Vec3::new(2.8, 0.0, -0.5),
+        pos: Vec3::new(2.8, GROUND_Y, -0.5),
         yaw: 0.0,
         scale: 1.0,
     },
@@ -606,19 +610,19 @@ const HOLE_4_PROPS: &[PropPlacement] = &[
     },
     PropPlacement {
         kind: PropKind::Boulder,
-        pos: Vec3::new(3.6, -0.4, -2.0),
+        pos: Vec3::new(3.6, GROUND_Y, -2.0),
         yaw: 0.8,
         scale: 1.4,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(4.2, -0.4, -7.8),
+        pos: Vec3::new(4.2, GROUND_Y, -7.8),
         yaw: 1.5,
         scale: 1.25,
     },
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(2.7, 0.0, -4.6),
+        pos: Vec3::new(2.9, GROUND_Y, -6.2),
         yaw: 0.0,
         scale: 1.0,
     },
@@ -671,25 +675,25 @@ const HOLE_5_WATERS: &[WaterRect] = &[WaterRect {
 const HOLE_5_PROPS: &[PropPlacement] = &[
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(-3.2, 0.0, 2.2),
+        pos: Vec3::new(-3.3, GROUND_Y, 3.0),
         yaw: 0.0,
         scale: 1.0,
     },
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(3.2, 0.0, 2.2),
+        pos: Vec3::new(3.3, GROUND_Y, 3.0),
         yaw: 0.0,
         scale: 1.0,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(-4.8, -0.4, -7.2),
+        pos: Vec3::new(-4.8, GROUND_Y, -7.2),
         yaw: 0.3,
         scale: 1.2,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(4.8, -0.4, -7.8),
+        pos: Vec3::new(4.8, GROUND_Y, -7.8),
         yaw: 1.8,
         scale: 1.15,
     },
@@ -752,25 +756,25 @@ const HOLE_6_BUMPERS: &[BumperPost] = &[
 const HOLE_6_PROPS: &[PropPlacement] = &[
     PropPlacement {
         kind: PropKind::Boulder,
-        pos: Vec3::new(-4.8, -0.3, 1.2),
+        pos: Vec3::new(-4.8, GROUND_Y, 1.2),
         yaw: 0.3,
         scale: 1.3,
     },
     PropPlacement {
         kind: PropKind::Boulder,
-        pos: Vec3::new(4.9, -0.3, -2.5),
+        pos: Vec3::new(4.9, GROUND_Y, -2.5),
         yaw: 1.9,
         scale: 1.2,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(-5.0, -0.4, -6.0),
+        pos: Vec3::new(-5.0, GROUND_Y, -6.0),
         yaw: 0.6,
         scale: 1.2,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(5.2, -0.4, 4.2),
+        pos: Vec3::new(5.2, GROUND_Y, 4.2),
         yaw: 2.3,
         scale: 1.1,
     },
@@ -831,20 +835,21 @@ const HOLE_7_OBSTACLES: &[ObstacleMotion] = &[ObstacleMotion::Slider {
 
 const HOLE_7_PROPS: &[PropPlacement] = &[
     PropPlacement {
+        // Just past the sliding barrier, which would go through its posts.
         kind: PropKind::TimberArch,
-        pos: Vec3::new(0.0, 0.95, -4.6),
+        pos: Vec3::new(0.75, 0.95, -4.6),
         yaw: FRAC_PI_2,
         scale: 1.1,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(-5.2, -0.4, -2.0),
+        pos: Vec3::new(-5.2, GROUND_Y, -2.0),
         yaw: 0.5,
         scale: 1.3,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(5.8, -0.4, -1.5),
+        pos: Vec3::new(5.8, GROUND_Y, -1.5),
         yaw: 1.6,
         scale: 1.2,
     },
@@ -913,25 +918,25 @@ const HOLE_8_WATERS: &[WaterRect] = &[WaterRect {
 const HOLE_8_PROPS: &[PropPlacement] = &[
     PropPlacement {
         kind: PropKind::Boulder,
-        pos: Vec3::new(-0.8, -0.3, -2.5),
+        pos: Vec3::new(-0.8, GROUND_Y, -2.5),
         yaw: 0.4,
         scale: 1.3,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(-5.8, -0.4, 3.8),
+        pos: Vec3::new(-5.8, GROUND_Y, 3.8),
         yaw: 1.2,
         scale: 1.25,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(6.2, -0.4, -6.0),
+        pos: Vec3::new(6.2, GROUND_Y, -6.0),
         yaw: 2.4,
         scale: 1.3,
     },
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(4.9, 0.0, -8.5),
+        pos: Vec3::new(4.9, GROUND_Y, -8.5),
         yaw: 0.0,
         scale: 1.0,
     },
@@ -1017,25 +1022,25 @@ const HOLE_9_PROPS: &[PropPlacement] = &[
     },
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(-2.6, 0.98, -11.4),
+        pos: Vec3::new(-2.6, GROUND_Y, -11.4),
         yaw: 0.0,
         scale: 1.1,
     },
     PropPlacement {
         kind: PropKind::Lantern,
-        pos: Vec3::new(2.6, 0.98, -11.4),
+        pos: Vec3::new(2.6, GROUND_Y, -11.4),
         yaw: 0.0,
         scale: 1.1,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(-5.8, -0.4, -3.0),
+        pos: Vec3::new(-5.8, GROUND_Y, -3.0),
         yaw: 0.8,
         scale: 1.35,
     },
     PropPlacement {
         kind: PropKind::Pine,
-        pos: Vec3::new(5.8, -0.4, -3.5),
+        pos: Vec3::new(5.8, GROUND_Y, -3.5),
         yaw: 2.2,
         scale: 1.35,
     },
@@ -1292,6 +1297,55 @@ mod tests {
                     "Hole {} cup too close to bumper ({d:.2} m)",
                     hole.number
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn gates_stand_on_the_course_and_everything_else_on_the_grass_beside_it() {
+        for hole in &HOLES {
+            for prop in hole.props {
+                let Vec3 { x, y, z } = prop.pos;
+                let at = format!("Hole {}'s {:?} at {}", hole.number, prop.kind, prop.pos);
+                match prop.kind {
+                    PropKind::WindmillTower | PropKind::CastleArch | PropKind::TimberArch => {
+                        let deck = hole.surface_below(x, z, y + 0.05).map(|(_, deck)| deck);
+                        assert!(
+                            deck.is_some_and(|deck| (deck - y).abs() < 0.01),
+                            "{at} isn't on the deck ({deck:?})"
+                        );
+                    }
+                    PropKind::Pine
+                    | PropKind::Boulder
+                    | PropKind::Lantern
+                    | PropKind::FlowerBed => {
+                        assert_eq!(y, GROUND_Y, "{at} isn't on the grass");
+                        assert!(
+                            !hole.surfaces.iter().any(|surf| surf.contains(x, z)),
+                            "{at} is under the course"
+                        );
+                        assert!(
+                            prop.kind == PropKind::Boulder
+                                || !hole.waters.iter().any(|water| water.contains(x, z)),
+                            "{at} is in the water"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn water_and_decks_are_above_the_grass() {
+        for hole in &HOLES {
+            for water in hole.waters {
+                assert!(water.y > GROUND_Y, "Hole {}'s water", hole.number);
+            }
+            for surf in hole.surfaces {
+                let lowest = surf
+                    .height_at(surf.min_x, surf.min_z)
+                    .min(surf.height_at(surf.max_x, surf.max_z));
+                assert!(lowest > GROUND_Y, "Hole {}'s {:?}", hole.number, surf.kind);
             }
         }
     }

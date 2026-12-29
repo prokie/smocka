@@ -5,6 +5,7 @@ mod balls;
 mod course_mesh;
 mod effects;
 mod hud;
+mod props;
 
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -13,8 +14,8 @@ use lightyear::prelude::{Client, Connected, LocalId};
 
 use super::PHASE;
 use super::ball::{BallState, GolfBall};
-use super::config::OVERVIEW_PITCH;
-use super::course::{hole_layout, yaw_dir_xz};
+use super::config::{BALL_RADIUS, OVERVIEW_PITCH};
+use super::course::{GROUND_Y, hole_layout, yaw_dir_xz};
 use super::minigolf_input::{GolfCamera, MinigolfInput};
 use super::round::GolfMatch;
 use super::sounds::MinigolfSoundsPlugin;
@@ -30,6 +31,7 @@ use smocka_shared::minigames::lighting::{
     Glow, OpenSky, color_grading, fill_light, shadows, sunlight,
 };
 use smocka_shared::minigames::model::Model;
+use smocka_shared::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use smocka_shared::minigames::surroundings::Surroundings;
 use smocka_shared::players::local_peer_id;
 use smocka_shared::ui::MenuOverlay;
@@ -95,7 +97,7 @@ impl Plugin for MinigolfVisualsPlugin {
 fn spawn_camera_and_park(
     display: Option<Res<DisplaySettings>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut materials: ResMut<Assets<SurfaceGrainMaterial>>,
     mut commands: Commands,
 ) {
     let fov = display
@@ -147,7 +149,7 @@ fn spawn_camera_and_park(
     park.add(
         Cylinder::new(95.0, 0.4).mesh().resolution(32),
         Color::srgb(0.24, 0.56, 0.25),
-        Transform::from_xyz(0.0, -2.0, 0.0),
+        Transform::from_xyz(0.0, GROUND_Y - 0.2, 0.0),
     );
     let hill_colors = [
         Color::srgb(0.20, 0.50, 0.23),
@@ -162,14 +164,17 @@ fn spawn_camera_and_park(
         park.add(
             Sphere::new(1.0).mesh().ico(2).unwrap(),
             hill_colors[i % hill_colors.len()],
-            Transform::from_xyz(angle.cos() * dist, -2.0, angle.sin() * dist)
+            Transform::from_xyz(angle.cos() * dist, GROUND_Y - 0.2, angle.sin() * dist)
                 .with_scale(Vec3::new(radius, height, radius)),
         );
     }
-    let park_mat = materials.add(StandardMaterial {
-        perceptual_roughness: 0.92,
-        reflectance: 0.1,
-        ..default()
+    let park_mat = materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            perceptual_roughness: 0.92,
+            reflectance: 0.1,
+            ..default()
+        },
+        extension: SurfaceGrain::grass(),
     });
     commands.spawn((
         Mesh3d(meshes.add(park.build())),
@@ -177,6 +182,12 @@ fn spawn_camera_and_park(
         Transform::default(),
         DespawnOnExit(PHASE),
     ));
+}
+
+/// Where to draw a ball that's at `position`. One that has left the course falls on through the
+/// grass before it's put back, so it's drawn lying on it.
+fn above_grass(position: Vec3) -> Vec3 {
+    position.with_y(position.y.max(GROUND_Y + BALL_RADIUS))
 }
 
 fn apply_camera_fov(
@@ -289,5 +300,20 @@ fn sync_camera(
     } else {
         camera.translation = camera.translation.lerp(desired.translation, alpha);
         camera.rotation = camera.rotation.slerp(desired.rotation, alpha);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ball_that_fell_off_the_course_is_drawn_on_the_grass() {
+        let fallen = Vec3::new(4.0, hole_layout(0).water_y, 1.0);
+        let drawn = above_grass(fallen);
+        assert_eq!(drawn, Vec3::new(4.0, GROUND_Y + BALL_RADIUS, 1.0));
+
+        let on_the_tee = hole_layout(0).tee + Vec3::Y * BALL_RADIUS;
+        assert_eq!(above_grass(on_the_tee), on_the_tee);
     }
 }

@@ -5,6 +5,7 @@ use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use rand::RngExt;
 
+use super::above_grass;
 use super::balls::MinigolfSharedAssets;
 use crate::PHASE;
 use crate::sounds::BallCue;
@@ -68,7 +69,7 @@ fn on_ball_cue_bursts(trigger: On<BallCue>, mut bursts: Bursts) {
         }
         BallCue::Splash { position, .. } => {
             bursts.puffs(
-                position + Vec3::Y * 0.12,
+                above_grass(position) + Vec3::Y * 0.12,
                 Color::srgba(0.74, 0.94, 1.0, 0.65),
                 PuffBurst {
                     count: 9,
@@ -224,7 +225,7 @@ fn on_ball_cue(
                 &shared,
                 &mut materials,
                 &mut effect_mats,
-                position + Vec3::Y * 0.1,
+                above_grass(position) + Vec3::Y * 0.1,
                 14,
                 3.8,
                 0.9,

@@ -1,19 +1,20 @@
 //! Procedural 3D course mesh builder for each Minigolf hole: striped turf, putting
 //! greens, golden sand bunkers, timber bridges, glowing boost pads, walls, shimmering water,
-//! bumper posts, adventure props, rising flagstick, and animated moving obstacles.
-
-use std::f32::consts::TAU;
+//! bumper posts, rising flagstick, and animated moving obstacles. The models that stand on and
+//! around it are in [`props`](super::props).
 
 use bevy::light::NotShadowCaster;
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use lightyear::prelude::LocalTimeline;
 
+use super::props::{PropScenes, attach_flagstick, attach_windmill_sails, load_props, spawn_prop};
 use crate::PHASE;
 use crate::ball::BallState;
 use crate::config::CUP_RADIUS;
 use crate::course::{
-    BumperPost, HoleLayout, ObstacleMotion, PropKind, PropPlacement, SurfaceKind, SurfaceRect,
-    WallKind, WallSegment, hole_layout, rotor_angle, slider_pose,
+    BumperPost, GROUND_Y, HoleLayout, ObstacleMotion, SurfaceKind, SurfaceRect, WallKind,
+    WallSegment, WaterRect, hole_layout, rotor_angle, slider_pose,
 };
 use crate::physics::hole_elapsed_seconds;
 use crate::round::GolfMatch;
@@ -50,12 +51,19 @@ pub(super) struct CourseVisualsPlugin;
 impl Plugin for CourseVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BuiltHole>();
-        app.add_systems(OnExit(PHASE), |mut built: ResMut<BuiltHole>| {
-            built.0 = None;
-        });
+        app.add_systems(OnEnter(PHASE), load_props);
+        app.add_systems(
+            OnExit(PHASE),
+            |mut built: ResMut<BuiltHole>, mut commands: Commands| {
+                built.0 = None;
+                commands.remove_resource::<PropScenes>();
+            },
+        );
         app.add_systems(
             Update,
-            (rebuild_hole_when_changed, animate_obstacles, lift_flagstick).run_if(in_state(PHASE)),
+            (rebuild_hole_when_changed, animate_obstacles, lift_flagstick)
+                .chain()
+                .run_if(in_state(PHASE)),
         );
     }
 }
@@ -65,6 +73,7 @@ fn rebuild_hole_when_changed(
     golf_match: Option<Single<&GolfMatch>>,
     mut built: ResMut<BuiltHole>,
     existing: Query<Entity, With<HoleVisual>>,
+    assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
@@ -85,6 +94,7 @@ fn rebuild_hole_when_changed(
     let hole = hole_layout(golf_match.hole_index);
     spawn_hole_geometry(
         hole,
+        &assets,
         &mut meshes,
         &mut materials,
         &mut grain_materials,
@@ -95,6 +105,7 @@ fn rebuild_hole_when_changed(
 
 fn spawn_hole_geometry(
     hole: &HoleLayout,
+    assets: &AssetServer,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     grain_materials: &mut Assets<SurfaceGrainMaterial>,
@@ -107,6 +118,7 @@ fn spawn_hole_geometry(
     // 1. Rollable decks & ramps (with mowed stripe bands on Turf/Green).
     for surf in hole.surfaces {
         add_surface(&mut solid, &mut glowing, surf);
+        add_support(&mut solid, hole, surf);
     }
 
     // 2. Border rails and bank walls.
@@ -125,9 +137,9 @@ fn spawn_hole_geometry(
         add_bumper(&mut solid, &mut glowing, bumper);
     }
 
-    // 6. Decorative adventure props.
-    for prop in hole.props {
-        add_prop(&mut solid, &mut glowing, prop);
+    // 6. Beds and stone rims of the ponds and streams.
+    for water in hole.waters {
+        add_pond(&mut solid, water);
     }
 
     let solid_mat = grain_materials.add(SurfaceGrainMaterial {
@@ -197,62 +209,39 @@ fn spawn_hole_geometry(
         ));
     }
 
-    // 8. Rising flagstick.
-    let mut flag = Model::default();
-    flag.add(
-        Cylinder::new(0.022, 1.85).mesh().resolution(10),
-        Color::srgb(0.95, 0.95, 0.96),
-        Transform::from_xyz(0.0, 0.92, 0.0),
-    );
-    flag.add(
-        Sphere::new(0.045).mesh().ico(1).unwrap(),
-        Color::srgb(0.96, 0.78, 0.22),
-        Transform::from_xyz(0.0, 1.86, 0.0),
-    );
-    flag.add(
-        Cuboid::new(0.52, 0.30, 0.025),
-        Color::srgb(0.92, 0.20, 0.18),
-        Transform::from_xyz(0.27, 1.64, 0.0),
-    );
-    let flag_mat = materials.add(StandardMaterial {
-        perceptual_roughness: 0.45,
+    // 8. Adventure props and the rising flagstick.
+    let model_mat = materials.add(StandardMaterial {
+        perceptual_roughness: 0.6,
         ..default()
     });
-    commands.spawn((
-        HoleVisual,
-        Flagstick {
-            base_y: hole.cup.y,
-            cup_xz: Vec2::new(hole.cup.x, hole.cup.z),
-        },
-        Mesh3d(meshes.add(flag.build())),
-        MeshMaterial3d(flag_mat),
-        Transform::from_translation(hole.cup),
-        DespawnOnExit(PHASE),
-    ));
+    for prop in hole.props {
+        let entity = spawn_prop(prop, assets, meshes, &model_mat, commands);
+        commands
+            .entity(entity)
+            .insert((HoleVisual, DespawnOnExit(PHASE)));
+    }
+    let flagstick = commands
+        .spawn((
+            HoleVisual,
+            Flagstick {
+                base_y: hole.cup.y,
+                cup_xz: Vec2::new(hole.cup.x, hole.cup.z),
+            },
+            Transform::from_translation(hole.cup),
+            Visibility::default(),
+            DespawnOnExit(PHASE),
+        ))
+        .id();
+    attach_flagstick(flagstick, assets, meshes, &model_mat, commands);
 
     // 9. Animated moving obstacles.
     for &motion in hole.obstacles {
-        spawn_animated_obstacle(motion, meshes, materials, commands);
+        spawn_animated_obstacle(motion, assets, meshes, &model_mat, commands);
     }
 }
 
 fn add_surface(solid: &mut Model, glowing: &mut Model, surf: &SurfaceRect) {
-    let thickness = 0.28;
     let is_sloped = surf.slope_x.abs() > 1e-4 || surf.slope_z.abs() > 1e-4;
-
-    // Dark timber/earth underside apron so floating decks look substantial.
-    add_sloped_slab(
-        solid,
-        surf.min_x,
-        surf.max_x,
-        surf.min_z,
-        surf.max_z,
-        surf.y_at_min - 0.02,
-        surf.slope_x,
-        surf.slope_z,
-        thickness,
-        Color::srgb(0.32, 0.24, 0.17),
-    );
 
     match surf.kind {
         SurfaceKind::Turf | SurfaceKind::Green => {
@@ -360,6 +349,134 @@ fn add_surface(solid: &mut Model, glowing: &mut Model, surf: &SurfaceRect) {
                     Transform::from_xyz(cx, y, z).with_rotation(rot),
                 );
             }
+        }
+    }
+}
+
+/// What holds a surface up: earth or masonry all the way down to the grass, or for bridges and jumps
+/// a thin deck on trestles.
+fn add_support(solid: &mut Model, hole: &HoleLayout, surf: &SurfaceRect) {
+    let (cx, cz) = (
+        (surf.min_x + surf.max_x) * 0.5,
+        (surf.min_z + surf.max_z) * 0.5,
+    );
+    let earth = match hole.walls.first().map(|wall| wall.kind) {
+        Some(WallKind::Stone) => Color::srgb(0.47, 0.46, 0.43),
+        Some(WallKind::Castle) => Color::srgb(0.38, 0.37, 0.36),
+        Some(WallKind::Timber) | None => Color::srgb(0.32, 0.24, 0.17),
+    };
+    if !matches!(surf.kind, SurfaceKind::Wood | SurfaceKind::Boost) {
+        let mut block = Mesh::from(Cuboid::from_length(1.0));
+        if let Some(VertexAttributeValues::Float32x3(points)) =
+            block.attribute_mut(Mesh::ATTRIBUTE_POSITION)
+        {
+            for [x, y, z] in points {
+                let top = *y > 0.0;
+                *x = if *x > 0.0 { surf.max_x } else { surf.min_x };
+                *z = if *z > 0.0 { surf.max_z } else { surf.min_z };
+                *y = if top {
+                    surf.height_at(*x, *z) - 0.02
+                } else {
+                    GROUND_Y - 0.1
+                };
+            }
+        }
+        solid.add(block, earth, Transform::IDENTITY);
+        return;
+    }
+
+    // Lying on another surface, like the boost pad on a bridge.
+    if hole
+        .surface_below(cx, cz, surf.height_at(cx, cz) - 0.005)
+        .is_some()
+    {
+        return;
+    }
+    let deck = 0.16;
+    let plank = Color::srgb(0.36, 0.24, 0.15);
+    let post = Color::srgb(0.30, 0.20, 0.13);
+    add_sloped_slab(
+        solid,
+        surf.min_x,
+        surf.max_x,
+        surf.min_z,
+        surf.max_z,
+        surf.y_at_min - 0.02,
+        surf.slope_x,
+        surf.slope_z,
+        deck,
+        plank,
+    );
+    let length = surf.max_z - surf.min_z;
+    let bays = (length / 1.6).ceil().max(1.0) as usize;
+    for i in 0..=bays {
+        let z = surf.min_z + 0.12 + (length - 0.24) * i as f32 / bays as f32;
+        let top = surf.height_at(cx, z) - deck;
+        let feet = [surf.min_x + 0.12, surf.max_x - 0.12];
+        for x in feet {
+            solid.add(
+                Cuboid::new(0.13, top - GROUND_Y + 0.1, 0.13),
+                post,
+                Transform::from_xyz(x, (top + GROUND_Y - 0.1) * 0.5, z),
+            );
+        }
+        solid.add(
+            Cuboid::new(surf.max_x - surf.min_x + 0.10, 0.10, 0.10),
+            post,
+            Transform::from_xyz(cx, top - 0.05, z),
+        );
+        // Tall ones are braced crosswise.
+        if top - GROUND_Y > 0.7 {
+            let (low, high) = (GROUND_Y + 0.12, top - 0.12);
+            for [from, to] in [feet, [feet[1], feet[0]]] {
+                solid.add_stick(Vec3::new(from, low, z), Vec3::new(to, high, z), 0.032, post);
+            }
+        }
+    }
+}
+
+/// The dark bed under a pond, and uneven stones round it. Where a deck crosses it they're inside
+/// what holds that up.
+fn add_pond(solid: &mut Model, water: &WaterRect) {
+    let size = Vec2::new(water.max_x - water.min_x, water.max_z - water.min_z);
+    let middle = Vec2::new(water.min_x + water.max_x, water.min_z + water.max_z) * 0.5;
+    solid.add(
+        Cuboid::new(size.x, 0.02, size.y),
+        Color::srgb(0.10, 0.28, 0.34),
+        Transform::from_xyz(middle.x, GROUND_Y, middle.y),
+    );
+    let stones = [
+        Color::srgb(0.60, 0.58, 0.54),
+        Color::srgb(0.52, 0.51, 0.48),
+        Color::srgb(0.68, 0.66, 0.61),
+    ];
+    let (width, half) = (0.30, size * 0.5);
+    let mut laid = 0_usize;
+    for (along, across) in [
+        (Vec2::X, Vec2::Y),
+        (Vec2::X, Vec2::NEG_Y),
+        (Vec2::Y, Vec2::X),
+        (Vec2::Y, Vec2::NEG_X),
+    ] {
+        let length = size.dot(along) + width;
+        let count = (length / 0.52).round().max(1.0) as usize;
+        for i in 0..count {
+            // Each a little different, and the same every time.
+            let vary = ((laid * 7) % 11) as f32 / 10.0;
+            let out = half.dot(across.abs()) + width * 0.38 + 0.05 * vary;
+            let at =
+                middle + along * length * ((i as f32 + 0.5) / count as f32 - 0.5) + across * out;
+            let long = length / count as f32 - 0.03;
+            let top = water.y + 0.03 + 0.05 * vary;
+            let tall = top - GROUND_Y + 0.1;
+            let footprint = along * long + across.abs() * width;
+            solid.add(
+                Cuboid::new(footprint.x, tall, footprint.y),
+                stones[laid % stones.len()],
+                Transform::from_xyz(at.x, top - tall * 0.5, at.y)
+                    .with_rotation(Quat::from_rotation_y((vary - 0.5) * 0.12)),
+            );
+            laid += 1;
         }
     }
 }
@@ -495,178 +612,30 @@ fn add_bumper(solid: &mut Model, glowing: &mut Model, bumper: &BumperPost) {
     );
 }
 
-fn add_prop(solid: &mut Model, glowing: &mut Model, prop: &PropPlacement) {
-    let base = Transform::from_translation(prop.pos)
-        .with_rotation(Quat::from_rotation_y(prop.yaw))
-        .with_scale(Vec3::splat(prop.scale));
-
-    let place = |local: Transform| base * local;
-
-    match prop.kind {
-        PropKind::WindmillTower => {
-            // Two stone arch pillars flanking the 1.3 m fairway opening + red-roofed tower above.
-            let wall = Color::srgb(0.90, 0.86, 0.78);
-            let roof = Color::srgb(0.76, 0.20, 0.16);
-            let trim = Color::srgb(0.45, 0.30, 0.18);
-            solid.add(
-                Cuboid::new(0.65, 1.35, 0.70),
-                wall,
-                place(Transform::from_xyz(-1.05, 0.675, 0.0)),
-            );
-            solid.add(
-                Cuboid::new(0.65, 1.35, 0.70),
-                wall,
-                place(Transform::from_xyz(1.05, 0.675, 0.0)),
-            );
-            solid.add(
-                Cuboid::new(2.75, 1.55, 0.76),
-                wall,
-                place(Transform::from_xyz(0.0, 1.85, 0.0)),
-            );
-            solid.add(
-                Cuboid::new(2.85, 0.12, 0.82),
-                trim,
-                place(Transform::from_xyz(0.0, 1.12, 0.0)),
-            );
-            solid.add(
-                Cone::new(1.55, 1.35).mesh().resolution(8),
-                roof,
-                place(Transform::from_xyz(0.0, 3.28, 0.0)),
-            );
-        }
-        PropKind::CastleArch => {
-            let stone = Color::srgb(0.50, 0.49, 0.47);
-            let dark = Color::srgb(0.36, 0.35, 0.34);
-            for side in [-1.95_f32, 1.95] {
-                solid.add(
-                    Cylinder::new(0.48, 2.6).mesh().resolution(12),
-                    stone,
-                    place(Transform::from_xyz(side, 1.3, 0.0)),
-                );
-                solid.add(
-                    Cone::new(0.58, 0.85).mesh().resolution(10),
-                    Color::srgb(0.24, 0.36, 0.66),
-                    place(Transform::from_xyz(side, 2.95, 0.0)),
-                );
-            }
-            solid.add(
-                Cuboid::new(3.6, 0.65, 0.55),
-                dark,
-                place(Transform::from_xyz(0.0, 2.15, 0.0)),
-            );
-        }
-        PropKind::TimberArch => {
-            let wood = Color::srgb(0.52, 0.33, 0.17);
-            for side in [-0.75_f32, 0.75] {
-                solid.add(
-                    Cuboid::new(0.16, 1.55, 0.16),
-                    wood,
-                    place(Transform::from_xyz(side, 0.775, 0.0)),
-                );
-            }
-            solid.add(
-                Cuboid::new(1.85, 0.20, 0.22),
-                wood,
-                place(Transform::from_xyz(0.0, 1.58, 0.0)),
-            );
-        }
-        PropKind::Pine => {
-            solid.add(
-                Cylinder::new(0.18, 1.1).mesh().resolution(8),
-                Color::srgb(0.42, 0.26, 0.14),
-                place(Transform::from_xyz(0.0, 0.55, 0.0)),
-            );
-            for (y, r, h) in [(1.5, 0.95, 1.4), (2.3, 0.74, 1.25), (3.0, 0.52, 1.05)] {
-                solid.add(
-                    Cone::new(r, h).mesh().resolution(9),
-                    Color::srgb(0.15, 0.44, 0.20),
-                    place(Transform::from_xyz(0.0, y, 0.0)),
-                );
-            }
-        }
-        PropKind::Boulder => {
-            solid.add_flat(
-                Sphere::new(0.65).mesh().ico(1).unwrap(),
-                Color::srgb(0.54, 0.53, 0.50),
-                place(Transform::from_xyz(0.0, 0.38, 0.0).with_scale(Vec3::new(1.2, 0.78, 1.0))),
-            );
-        }
-        PropKind::Lantern => {
-            solid.add(
-                Cylinder::new(0.055, 1.15).mesh().resolution(8),
-                Color::srgb(0.24, 0.23, 0.24),
-                place(Transform::from_xyz(0.0, 0.575, 0.0)),
-            );
-            glowing.add(
-                Sphere::new(0.12).mesh().ico(1).unwrap(),
-                brighter(Color::srgb(1.0, 0.88, 0.50), 2.5),
-                place(Transform::from_xyz(0.0, 1.20, 0.0)),
-            );
-        }
-        PropKind::FlowerBed => {
-            solid.add(
-                Cylinder::new(0.52, 0.14).mesh().resolution(12),
-                Color::srgb(0.46, 0.30, 0.16),
-                place(Transform::from_xyz(0.0, 0.07, 0.0)),
-            );
-            let petals = [
-                Color::srgb(0.95, 0.32, 0.38),
-                Color::srgb(0.98, 0.82, 0.22),
-                Color::srgb(0.95, 0.50, 0.78),
-            ];
-            for i in 0..6 {
-                let a = TAU * i as f32 / 6.0;
-                solid.add(
-                    Sphere::new(0.11).mesh().ico(1).unwrap(),
-                    petals[i % petals.len()],
-                    place(Transform::from_xyz(a.cos() * 0.26, 0.18, a.sin() * 0.26)),
-                );
-            }
-        }
-    }
-}
-
 fn spawn_animated_obstacle(
     motion: ObstacleMotion,
+    assets: &AssetServer,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    material: &Handle<StandardMaterial>,
     commands: &mut Commands,
 ) {
+    // `animate_obstacles` moves it to where it is by now.
+    let entity = commands
+        .spawn((
+            HoleVisual,
+            AnimatedObstacle { motion },
+            Transform::default(),
+            Visibility::default(),
+            DespawnOnExit(PHASE),
+        ))
+        .id();
     let mut model = Model::default();
-    let initial_tf = match motion {
-        ObstacleMotion::Windmill {
-            hub,
-            shaft_xz,
-            blade_length,
-            blade_half_width,
-            blade_half_thickness,
-            blade_count,
-            ..
-        } => {
-            model.add(
-                Cylinder::new(0.15, 0.26).mesh().resolution(12),
-                Color::srgb(0.45, 0.30, 0.18),
-                Transform::from_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
-            );
-            let count = blade_count.max(1);
-            let len = (blade_length - 0.15).max(0.1);
-            for i in 0..count {
-                let a = TAU * f32::from(i) / f32::from(count);
-                let rot = Quat::from_rotation_z(a);
-                let offset = rot * Vec3::new(0.0, 0.15 + len * 0.5, 0.0);
-                model.add(
-                    Cuboid::new(blade_half_width * 2.0, len, blade_half_thickness * 2.0),
-                    Color::srgb(0.84, 0.62, 0.34),
-                    Transform::from_translation(offset).with_rotation(rot),
-                );
-            }
-            let shaft_dir = Vec3::new(shaft_xz.x, 0.0, shaft_xz.y).normalize_or(Vec3::Z);
-            Transform::from_translation(hub)
-                .with_rotation(Quat::from_rotation_arc(Vec3::Z, shaft_dir))
+    match motion {
+        ObstacleMotion::Windmill { .. } => {
+            attach_windmill_sails(entity, assets, meshes, material, commands);
+            return;
         }
-        ObstacleMotion::Slider {
-            start, half_size, ..
-        } => {
+        ObstacleMotion::Slider { half_size, .. } => {
             model.add(
                 Cuboid::from_size(half_size * 2.0),
                 Color::srgb(0.84, 0.26, 0.22),
@@ -677,10 +646,8 @@ fn spawn_animated_obstacle(
                 Color::srgb(0.96, 0.84, 0.28),
                 Transform::from_xyz(0.0, half_size.y * 0.35, 0.0),
             );
-            Transform::from_translation(start)
         }
         ObstacleMotion::Spinner {
-            pivot,
             half_length,
             half_width,
             height,
@@ -696,21 +663,11 @@ fn spawn_animated_obstacle(
                 Color::srgb(0.76, 0.24, 0.22),
                 Transform::from_xyz(0.0, height * 0.5, 0.0),
             );
-            Transform::from_translation(pivot)
         }
-    };
-
-    let mat = materials.add(StandardMaterial {
-        perceptual_roughness: 0.52,
-        ..default()
-    });
-    commands.spawn((
-        HoleVisual,
-        AnimatedObstacle { motion },
+    }
+    commands.entity(entity).insert((
         Mesh3d(meshes.add(model.build())),
-        MeshMaterial3d(mat),
-        initial_tf,
-        DespawnOnExit(PHASE),
+        MeshMaterial3d(material.clone()),
     ));
 }
 
