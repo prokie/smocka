@@ -3,6 +3,7 @@
 
 pub mod callouts;
 pub mod hud;
+pub mod waypoints;
 
 use bevy::prelude::*;
 

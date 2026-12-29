@@ -24,6 +24,7 @@ use smocka_shared::minigames::outcome::ordinal;
 use smocka_shared::minigames::util::lap_time_label;
 use smocka_shared::players::{local_peer_id, player_color};
 use smocka_shared::ui::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_SHADOW, hud_panel_node};
+use smocka_shared::ui::waypoints::{OffscreenWaypoint, spawn_waypoint};
 
 const PROGRESS_BAR_WIDTH: f32 = 340.0;
 
@@ -48,6 +49,9 @@ struct HintText;
 #[derive(Component)]
 struct BannerText;
 
+#[derive(Component)]
+struct CourseObjectiveWaypoint;
+
 #[derive(Resource, Default)]
 struct HudBanner {
     text: String,
@@ -70,6 +74,7 @@ impl Plugin for HudVisualsPlugin {
                 update_rank_and_clock,
                 update_progress_dots,
                 update_dive_and_hint,
+                update_objective_waypoint,
                 update_banner,
             )
                 .run_if(in_state(PHASE)),
@@ -101,6 +106,15 @@ fn on_banner_cue(trigger: On<RunnerCue>, mut banner: ResMut<HudBanner>) {
 }
 
 fn spawn_hud(mut commands: Commands) {
+    let objective_wp = spawn_waypoint(
+        &mut commands,
+        PHASE,
+        OffscreenWaypoint::new("NEXT", Color::srgb(0.35, 0.90, 1.0)).with_distance(),
+    );
+    commands
+        .entity(objective_wp)
+        .insert(CourseObjectiveWaypoint);
+
     // Top-left: live rank and clock / last-call timer.
     commands.spawn((
         Node {
@@ -401,5 +415,106 @@ fn update_banner(
     };
     if text.0 != shown {
         text.0 = shown.into();
+    }
+}
+
+/// Next 3D objective along `course` for a runner currently at `checkpoint`: the next checkpoint
+/// ahead, or the Finish Plaza once all checkpoints are cleared.
+pub(super) fn course_objective_target(
+    course: &BuiltCourse,
+    checkpoint: u8,
+) -> (Vec3, &'static str, Color) {
+    if let Some(next) = course
+        .checkpoints
+        .iter()
+        .find(|cp| cp.index == checkpoint.saturating_add(1))
+    {
+        (
+            next.spawn_center + Vec3::Y * 1.8,
+            "NEXT",
+            Color::srgb(0.35, 0.90, 1.0),
+        )
+    } else {
+        (
+            Vec3::new(0.0, course.finish_y + 2.0, course.finish_z),
+            "FINISH",
+            Color::srgb(1.0, 0.86, 0.28),
+        )
+    }
+}
+
+#[allow(clippy::type_complexity)]
+fn update_objective_waypoint(
+    course: Option<Single<&BuiltCourse>>,
+    watched: Res<Watched>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    runners: Query<(
+        &Runner,
+        &RunnerState,
+        &RunStatus,
+        Has<InputMarker<CourseInput>>,
+    )>,
+    mut waypoints: Query<&mut OffscreenWaypoint, With<CourseObjectiveWaypoint>>,
+) {
+    let Some(course) = course else {
+        for mut wp in &mut waypoints {
+            wp.enabled = false;
+        }
+        return;
+    };
+    let you = local_peer_id(&local_client);
+    let own_running = you.is_some_and(|you| {
+        runners
+            .iter()
+            .any(|(r, _, s, _)| r.owner == you && *s == RunStatus::Running)
+    });
+    let followed = runners
+        .iter()
+        .find(|(r, _, s, own)| **s == RunStatus::Running && watched.follows(r, *own, own_running))
+        .or_else(|| runners.iter().find(|(.., own)| *own));
+
+    for mut wp in &mut waypoints {
+        let Some((_, state, status, _)) = followed else {
+            wp.enabled = false;
+            continue;
+        };
+        if *status != RunStatus::Running {
+            wp.enabled = false;
+            continue;
+        }
+        let (pos, label, color) = course_objective_target(&course, state.checkpoint);
+        wp.world_pos = pos;
+        if wp.label != label {
+            wp.label = label.into();
+        }
+        wp.color = color;
+        wp.enabled = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::course_objective_target;
+    use crate::config::{CourseLength, HazardSpeed};
+    use crate::course::{BuiltCourse, CourseSpec};
+
+    #[test]
+    fn course_objective_points_to_next_checkpoint_then_finish() {
+        let course = BuiltCourse::generate(CourseSpec {
+            seed: 42,
+            length: CourseLength::Medium,
+            hazards: HazardSpeed::Normal,
+            bumps: true,
+        });
+        assert!(course.checkpoints.len() >= 2);
+
+        let (pos, label, _) = course_objective_target(&course, 0);
+        assert_eq!(label, "NEXT");
+        assert!((pos.z - course.checkpoints[1].spawn_center.z).abs() < 1e-4);
+
+        let last_index = course.checkpoints.last().unwrap().index;
+        let (finish_pos, finish_label, _) = course_objective_target(&course, last_index);
+        assert_eq!(finish_label, "FINISH");
+        assert!((finish_pos.z - course.finish_z).abs() < 1e-4);
     }
 }

@@ -36,6 +36,7 @@ use smocka_shared::minigames::world_bar::{
     WorldBar, WorldBarMaterial, WorldBarMesh, health_bar_color, spawn_world_bar,
 };
 use smocka_shared::players::{PLAYER_COLORS, local_peer_id};
+use smocka_shared::ui::waypoints::{OffscreenWaypoint, ProjectWaypoints, spawn_waypoint};
 use smocka_shootout::pickups::BuffKind;
 
 /// The dark line around characters, like the one around the avatars, and how wide it is (metres).
@@ -548,6 +549,13 @@ impl Plugin for CharactersPlugin {
                 .chain()
                 .run_if(in_state(PHASE)),
         );
+        app.add_systems(
+            PostUpdate,
+            sync_rival_waypoints
+                .after(TransformSystems::Propagate)
+                .before(ProjectWaypoints)
+                .run_if(in_state(PHASE)),
+        );
         app.add_observer(recoil_when_firing);
     }
 }
@@ -558,6 +566,10 @@ type ReadyOpponents<'w, 's> =
 /// World-space enemy HP bar tracking a remote [`Shooter`].
 #[derive(Component)]
 struct ShooterHpBar(Entity);
+
+/// Off-screen directional waypoint tracking a remote rival [`Shooter`].
+#[derive(Component)]
+struct ShooterRivalWaypoint(Entity);
 
 /// Give every remote [`Shooter`] a body once both `Position` and `Rotation` have arrived (avoiding a
 /// 1-frame flash at the origin on interpolated peers). The local player's own body is not drawn.
@@ -659,6 +671,13 @@ fn attach_characters(
             );
             commands.entity(hp_bar).insert(ShooterHpBar(entity));
         }
+        let wp_color = shooter.team.map_or(PLAYER_COLORS[color], Team::color);
+        let wp = spawn_waypoint(
+            &mut commands,
+            PHASE,
+            OffscreenWaypoint::new(shooter.name.clone(), wp_color).with_distance(),
+        );
+        commands.entity(wp).insert(ShooterRivalWaypoint(entity));
     }
 }
 
@@ -683,6 +702,38 @@ fn sync_team_silhouettes(
             && !watched.sees_through(shooter, false);
         if sil.enabled != show {
             sil.enabled = show;
+        }
+    }
+}
+
+/// Keep off-screen rival waypoints anchored to living opponents (hiding teammates in Teams mode).
+fn sync_rival_waypoints(
+    watched: Res<Watched>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    all_shooters: Query<&Shooter>,
+    shooters: Query<(&Shooter, &Health, &GlobalTransform), With<Character>>,
+    mut waypoints: Query<(Entity, &ShooterRivalWaypoint, &mut OffscreenWaypoint)>,
+    mut commands: Commands,
+) {
+    let my_team = local_peer_id(&local_client)
+        .and_then(|me| all_shooters.iter().find(|s| s.owner == me))
+        .and_then(|s| s.team);
+
+    for (entity, ShooterRivalWaypoint(target), mut wp) in &mut waypoints {
+        let Ok((shooter, health, s_tf)) = shooters.get(*target) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        let is_teammate = my_team.is_some() && shooter.team == my_team;
+        let show = health.is_alive() && !watched.sees_through(shooter, false) && !is_teammate;
+        wp.enabled = show;
+        if show {
+            wp.world_pos = s_tf.translation() + Vec3::Y * (PLAYER_HEIGHT * 0.55);
+            if wp.label != shooter.name {
+                wp.label.clone_from(&shooter.name);
+            }
+            let color_idx = usize::from(shooter.color) % PLAYER_COLORS.len();
+            wp.color = shooter.team.map_or(PLAYER_COLORS[color_idx], Team::color);
         }
     }
 }

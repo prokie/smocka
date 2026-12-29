@@ -38,6 +38,7 @@ use crate::session::SessionPhase;
 use crate::sound::{play_sound, play_varied_sound};
 use crate::ui::MenuOverlay;
 use crate::ui::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
+use crate::ui::waypoints::{OffscreenWaypoint, spawn_waypoint};
 
 const SKY_COLOR: Color = Color::srgb(0.06, 0.13, 0.26);
 const GRASS_COLOR: Color = Color::srgb(0.24, 0.56, 0.30);
@@ -249,6 +250,9 @@ struct BoardCamera {
 struct BoardBatteryStation;
 
 #[derive(Component)]
+struct BoardBatteryWaypoint;
+
+#[derive(Component)]
 struct BoardDie {
     player: PeerId,
     index: usize,
@@ -356,6 +360,7 @@ impl Plugin for BoardVisualsPlugin {
                 sync_board_tokens,
                 sync_board_mines,
                 sync_board_hazards,
+                sync_battery_waypoint,
                 animate_board_scene,
                 handle_board_input.run_if(not(any_match_filter::<MenuOverlay>)),
                 update_board_hud,
@@ -1013,6 +1018,12 @@ fn spawn_board_scene(
         Transform::from_translation(tile_world(5, 0.2)),
         DespawnOnExit(SessionPhase::Board),
     ));
+    let battery_wp = spawn_waypoint(
+        &mut commands,
+        SessionPhase::Board,
+        OffscreenWaypoint::new("BATTERY", BATTERY_CORE_COLOR),
+    );
+    commands.entity(battery_wp).insert(BoardBatteryWaypoint);
 
     // Two 3D branch arrows & tile selection rings (hidden unless choosing a branch).
     let arrow_mesh = meshes.add(build_branch_arrow_model().build());
@@ -1517,6 +1528,21 @@ fn sync_board_mines(
                 DespawnOnExit(SessionPhase::Board),
             ));
         }
+    }
+}
+
+/// Keep the off-screen Battery Station waypoint anchored above the station's current tile.
+fn sync_battery_waypoint(
+    board: Option<Single<&BoardState>>,
+    mut waypoints: Query<&mut OffscreenWaypoint, With<BoardBatteryWaypoint>>,
+) {
+    let Some(board) = board else {
+        return;
+    };
+    let pos = tile_world(board.battery_tile, 1.35);
+    for mut waypoint in &mut waypoints {
+        waypoint.world_pos = pos;
+        waypoint.enabled = true;
     }
 }
 

@@ -17,7 +17,7 @@ use super::weapons::{
 use crate::body::{CombatState, Fighter, Gear, Health, SwingPhase};
 use crate::combat::{HitKind, MeleeCombatFeedback};
 use crate::config::{BLADE_PARRY_WINDOW_SECS, PLAYER_HEIGHT, WALK_SPEED};
-use crate::loadout::{ShieldKind, WeaponKind};
+use crate::loadout::{ShieldKind, Team, WeaponKind};
 use crate::spectate::Watched;
 use crate::wizard::WizardState;
 use crate::{LookAngles, MeleeInput, PHASE};
@@ -31,6 +31,7 @@ use smocka_shared::minigames::world_bar::{
     WorldBar, WorldBarMaterial, WorldBarMesh, health_bar_color, spawn_world_bar,
 };
 use smocka_shared::players::{local_peer_id, player_color};
+use smocka_shared::ui::waypoints::{OffscreenWaypoint, ProjectWaypoints, spawn_waypoint};
 
 const STEEL: Color = Color::srgb(0.68, 0.72, 0.78);
 const DARK_STEEL: Color = Color::srgb(0.22, 0.24, 0.28);
@@ -75,6 +76,9 @@ struct KnightBody {
 #[derive(Component)]
 struct KnightNameTag(Entity);
 
+#[derive(Component)]
+struct KnightRivalWaypoint(Entity);
+
 #[derive(Component, Clone, Copy)]
 enum KnightWorldBar {
     Health(Entity),
@@ -97,6 +101,9 @@ impl Plugin for KnightsPlugin {
                 sync_knight_bars
                     .after(PhysicsTransformSystems::PositionToTransform)
                     .before(TransformSystems::Propagate),
+                sync_rival_waypoints
+                    .after(PhysicsTransformSystems::PositionToTransform)
+                    .before(ProjectWaypoints),
                 sync_name_tags.after(TransformSystems::Propagate),
             )
                 .run_if(in_state(PHASE)),
@@ -506,6 +513,14 @@ fn spawn_missing_knights(
             },
             DespawnOnExit(PHASE),
         ));
+        let wp = spawn_waypoint(
+            &mut commands,
+            PHASE,
+            OffscreenWaypoint::new(fighter.name.clone(), color).with_distance(),
+        );
+        commands
+            .entity(wp)
+            .insert(KnightRivalWaypoint(fighter_entity));
 
         if let (Some(bar_mesh), Some(bar_materials)) =
             (bar_mesh.as_deref(), bar_materials.as_deref_mut())
@@ -1051,6 +1066,47 @@ type NameTagFighter<'w> = (
     &'w Transform,
     Has<InputMarker<MeleeInput>>,
 );
+
+fn sync_rival_waypoints(
+    watched: Res<Watched>,
+    local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    fighters: Query<NameTagFighter>,
+    mut waypoints: Query<(Entity, &KnightRivalWaypoint, &mut OffscreenWaypoint)>,
+    mut commands: Commands,
+) {
+    let you = local_peer_id(&local_client);
+    let own_alive = you.is_some_and(|you| {
+        fighters
+            .iter()
+            .any(|(f, h, ..)| f.owner == you && h.is_alive())
+    });
+    let own_team = you.and_then(|you| {
+        fighters
+            .iter()
+            .find(|(f, h, ..)| f.owner == you && h.is_alive())
+            .and_then(|(f, ..)| f.team)
+    });
+
+    for (entity, KnightRivalWaypoint(target), mut wp) in &mut waypoints {
+        let Ok((fighter, health, _, f_tf, own)) = fighters.get(*target) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        let is_teammate = own_alive && own_team.is_some() && fighter.team == own_team;
+        let show =
+            health.is_alive() && !watched.sees_through(fighter, own, own_alive) && !is_teammate;
+        wp.enabled = show;
+        if show {
+            wp.world_pos = f_tf.translation + Vec3::Y * (PLAYER_HEIGHT * 0.55);
+            if wp.label != fighter.name {
+                wp.label.clone_from(&fighter.name);
+            }
+            wp.color = fighter
+                .team
+                .map_or_else(|| player_color(fighter.color), Team::color);
+        }
+    }
+}
 
 fn sync_name_tags(
     watched: Res<Watched>,

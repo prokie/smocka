@@ -73,6 +73,7 @@ use crate::sound::{ChangeVolume, MusicDuck, ResetVolumeSettings, VolumeControl, 
 use crate::tournament::PlaceBet;
 use crate::ui::MenuOverlay;
 use crate::ui::callouts::CalloutsPlugin;
+use crate::ui::waypoints::WaypointsPlugin;
 use crate::updater::{self, UpdateSettings, UpdateState};
 use widgets::{HINT_COLOR, HiddenUnderSettings, label, menu_button, screen};
 
@@ -221,7 +222,7 @@ impl Plugin for MenuPlugin {
             notices::NoticesPlugin,
             tweens::UiTweensPlugin,
         ));
-        app.add_plugins(CalloutsPlugin);
+        app.add_plugins((CalloutsPlugin, WaypointsPlugin));
 
         app.add_systems(PreStartup, use_ui_font);
         app.add_systems(OnEnter(AppState::Connecting), spawn_connecting_screen);
