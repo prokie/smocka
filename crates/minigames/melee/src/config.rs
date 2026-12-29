@@ -23,7 +23,7 @@ pub const PLAYER_CAPSULE_LENGTH: f32 = PLAYER_HEIGHT - 2.0 * PLAYER_RADIUS;
 pub const EYE_HEIGHT: f32 = 1.55;
 
 /// Base horizontal walking speed.
-pub const WALK_SPEED: f32 = 6.2;
+pub const WALK_SPEED: f32 = 5.6;
 /// Speed multiplier while winding up a weapon swing.
 pub const SWING_WINDUP_MOVE_SHARE: f32 = 0.72;
 /// Speed multiplier during a swing's active strike frames.
