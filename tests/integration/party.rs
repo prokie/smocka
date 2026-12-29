@@ -14,7 +14,7 @@ use smocka::party::board::{
 use smocka::party::{
     BoardItem, BoardPhase, BoardRules, BoardState, ChangeRounds, Party, PartyGames, PartyRounds,
     PartyRules, PartyStats, PickBranch, RollDice, SetAllPartyGames, StartParty, TogglePartyGame,
-    UseItem,
+    UseItem, VoteMinigame,
 };
 use smocka::players::Player;
 use smocka::session::{ReturnToLobby, SessionPhase, SessionRules};
@@ -39,6 +39,7 @@ fn quick_party(
     });
     world.insert_resource(PartyRules {
         rounds,
+        vote: Duration::ZERO,
         next_round,
         winner,
         games: games.to_vec(),
@@ -777,5 +778,111 @@ fn simultaneous_tile_clash_and_shrine_storm_damage_players() {
                     && b.players[1].hp == MAX_HP - BUMP_CLASH_DAMAGE
             })
         })
+    });
+}
+
+#[test]
+fn minigame_vote_lets_players_pick_the_next_round_and_gives_last_place_double_weight() {
+    let (mut host, mut client) = pair();
+    let pool = [
+        Minigame::Racing,
+        Minigame::Sumo,
+        Minigame::Minigolf,
+        Minigame::Shootout,
+    ];
+    quick_party(&mut host, 1, &pool, Duration::ZERO, Duration::ZERO);
+    host.0.world_mut().resource_mut::<PartyRules>().vote = Duration::from_secs(30);
+    host.0.world_mut().insert_resource(BoardRules {
+        plan_timeout: Duration::from_secs(30),
+        branch_timeout: Duration::from_secs(30),
+        fixed_roll: Some(1),
+        ..BoardRules::instant()
+    });
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::Board)
+                && board(app).is_some_and(|b| b.phase == BoardPhase::Planning)
+        })
+    });
+
+    // Put the joiner strictly in last place on the board so they receive the 2x underdog vote.
+    let client_id = {
+        let world = host.0.world_mut();
+        let mut state = world.query::<&mut BoardState>().single_mut(world).unwrap();
+        state.players[0].bolts = 18;
+        state.players[1].bolts = 4;
+        state.players[1].id
+    };
+    RollDice::default().apply(host.0.world_mut());
+    RollDice::default().apply(client.0.world_mut());
+
+    // Both apps enter NextRound with a 3-candidate ballot and the joiner marked as a 2x voter.
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::NextRound)
+                && party(app).is_some_and(|p| {
+                    p.next.is_none()
+                        && p.vote.as_ref().is_some_and(|v| {
+                            v.candidates.len() == 3 && v.double_voters == [client_id]
+                        })
+                })
+        })
+    });
+    let candidates = party(&mut host).unwrap().vote.unwrap().candidates;
+    assert_ne!(candidates[0], candidates[1]);
+    assert_ne!(candidates[1], candidates[2]);
+    assert_ne!(candidates[0], candidates[2]);
+
+    // Host votes for candidate 0 (weight 1); joiner votes for candidate 1 (weight 2).
+    // Everyone has voted, so the ballot closes immediately and candidate 1 wins 2-1.
+    VoteMinigame(0).apply(host.0.world_mut());
+    VoteMinigame(1).apply(client.0.world_mut());
+
+    let expected = SessionPhase::Playing(candidates[1]);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| app.phase() == Some(expected))
+    });
+}
+
+#[test]
+fn a_player_leaving_during_minigame_vote_does_not_stall_the_round() {
+    let (mut host, mut first, addr) = connected_pair();
+    let mut second = TestApp::join(addr);
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps.iter_mut().all(|app| app.players() == 3)
+    });
+    let pool = [
+        Minigame::Racing,
+        Minigame::Sumo,
+        Minigame::Minigolf,
+        Minigame::Shootout,
+    ];
+    quick_party(&mut host, 1, &pool, Duration::ZERO, Duration::ZERO);
+    host.0.world_mut().resource_mut::<PartyRules>().vote = Duration::from_secs(30);
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps.iter_mut().all(|app| {
+            app.phase() == Some(SessionPhase::NextRound)
+                && party(app).is_some_and(|p| {
+                    p.next.is_none() && p.vote.as_ref().is_some_and(|v| v.candidates.len() == 3)
+                })
+        })
+    });
+    let picked = party(&mut host).unwrap().vote.unwrap().candidates[0];
+
+    // Host and second joiner vote for candidate 0; first joiner leaves -> resolves immediately.
+    VoteMinigame(0).apply(host.0.world_mut());
+    VoteMinigame(0).apply(second.0.world_mut());
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        party(apps[0]).is_some_and(|p| p.vote.as_ref().is_some_and(|v| v.ballots.len() == 2))
+    });
+
+    first.leave();
+    let expected = SessionPhase::Playing(picked);
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps[0].phase() == Some(expected) && apps[2].phase() == Some(expected)
     });
 }

@@ -15,7 +15,7 @@ use crate::minigames::{
     shootout, skiing, sumo, two_player_pong,
 };
 use crate::network::is_host;
-use crate::party::StartParty;
+use crate::party::{Party, StartParty, VoteMinigame};
 use crate::players::Player;
 use crate::session::{SessionPhase, SkipVotes, VoteSkip, can_start};
 use crate::tournament::{PlaceBet, Tournament};
@@ -40,6 +40,7 @@ impl Plugin for BrainPlugin {
         app.add_systems(
             Update,
             (
+                vote_for_minigame.run_if(in_state(SessionPhase::NextRound)),
                 vote_to_skip,
                 start_a_party.run_if(in_state(SessionPhase::Lobby).and_then(is_host)),
             )
@@ -64,15 +65,45 @@ impl Plugin for BrainPlugin {
     }
 }
 
+/// Cast a random minigame vote as soon as a ballot opens on [`SessionPhase::NextRound`], so bots
+/// never stall the vote timer.
+fn vote_for_minigame(
+    party: Option<Single<&Party>>,
+    mut voted_gen: Local<Option<u32>>,
+    mut commands: Commands,
+) {
+    let Some(vote) = party
+        .as_deref()
+        .filter(|party| party.next.is_none())
+        .and_then(|party| party.vote.as_ref())
+        .filter(|vote| !vote.candidates.is_empty())
+    else {
+        *voted_gen = None;
+        return;
+    };
+    if voted_gen.replace(vote.generation) == Some(vote.generation) {
+        return;
+    }
+    commands.queue(VoteMinigame(
+        rand::rng().random_range(0..vote.candidates.len()),
+    ));
+}
+
 /// Vote to skip each waiting screen as soon as it's up, so only people can hold it open. Before
 /// a tournament match, first bet on someone to win it (which does nothing for its two players).
 fn vote_to_skip(
     phase: Res<State<SessionPhase>>,
     votes: Option<Single<&SkipVotes>>,
+    party: Option<Single<&Party>>,
     tournament: Option<Single<&Tournament>>,
     mut voted: Local<Option<u32>>,
     mut commands: Commands,
 ) {
+    if *phase.get() == SessionPhase::NextRound
+        && party.as_deref().is_some_and(|party| party.next.is_none())
+    {
+        return;
+    }
     let Some(votes) = votes.filter(|_| phase.is_waiting()) else {
         *voted = None;
         return;

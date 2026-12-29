@@ -10,6 +10,7 @@
 
 pub mod awards;
 pub mod board;
+pub mod vote;
 
 pub use awards::{PartyAward, PartyStats};
 pub use board::{
@@ -17,18 +18,26 @@ pub use board::{
     BoardState, BoardVisualsPlugin, MAX_HP, PickBranch, RollDice, UseItem, board_party_winners,
     board_standings, skill_die_value,
 };
+pub use vote::{
+    Ballot, MinigameVote, MinigameVoteRequest, VoteMinigame, VoteOutcome, double_voters_from_board,
+    double_voters_from_points,
+};
 
 use std::time::Duration;
 
 use bevy::prelude::*;
-use lightyear::prelude::{server::Started, *};
+use lightyear::prelude::{
+    server::{ClientOf, Started},
+    *,
+};
 use rand::Rng;
 use rand::seq::IndexedRandom;
 use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
 use crate::config::party::{
-    MAX_ROUNDS, MAX_TOURNAMENT_PLAYERS, MIN_ROUNDS, NEXT_ROUND_DURATION, ROUNDS, WINNER_DURATION,
+    MAX_ROUNDS, MAX_TOURNAMENT_PLAYERS, MIN_ROUNDS, NEXT_ROUND_DURATION, ROUNDS, VOTE_CHOICES,
+    VOTE_DURATION, WINNER_DURATION,
 };
 use crate::config::session::MIN_PLAYERS;
 use crate::emotes::EmoteReceived;
@@ -54,6 +63,10 @@ pub struct Party {
     pub next: Option<Minigame>,
     /// The minigame of the last round played, so it isn't picked twice in a row.
     pub last: Option<Minigame>,
+    /// Active (or just-decided) minigame vote for the coming round.
+    pub vote: Option<MinigameVote>,
+    /// Monotonically incremented on each new vote so stale client vote requests are ignored.
+    pub vote_generation: u32,
     /// Superlative badges handed out when the party finishes (empty until [`SessionPhase::PartyOver`]).
     pub awards: Vec<PartyAward>,
 }
@@ -66,6 +79,8 @@ impl Party {
             played: 0,
             next: None,
             last: None,
+            vote: None,
+            vote_generation: 0,
             awards: Vec::new(),
         }
     }
@@ -94,6 +109,8 @@ pub struct PartyRules {
     /// From [`MIN_ROUNDS`] to [`MAX_ROUNDS`]. Defaults to [`ROUNDS`]. The host picks it in the
     /// lobby.
     pub rounds: u32,
+    /// How long players have to vote on the coming round's minigame. Defaults to [`VOTE_DURATION`].
+    pub vote: Duration,
     /// How long each round's minigame is announced before it starts. Defaults to
     /// [`NEXT_ROUND_DURATION`].
     pub next_round: Duration,
@@ -107,6 +124,7 @@ impl Default for PartyRules {
     fn default() -> Self {
         Self {
             rounds: ROUNDS,
+            vote: VOTE_DURATION,
             next_round: NEXT_ROUND_DURATION,
             winner: WINNER_DURATION,
             games: Minigame::ALL.to_vec(),
@@ -229,6 +247,12 @@ impl Command for ChangeRounds {
 #[derive(Resource, Debug, Default)]
 struct PartyMinigameBag(ShuffleBag<Minigame>);
 
+/// Host only: countdown for an active minigame vote during [`SessionPhase::NextRound`].
+#[derive(Resource, Debug)]
+struct VoteTimer {
+    timer: Timer,
+}
+
 /// Command: the host starts a party of [`PartyRules::rounds`] rounds from the lobby. Everyone's
 /// points start again from 0. Refused unless hosting, in the lobby, with at least
 /// [`MIN_PLAYERS`] players.
@@ -334,13 +358,25 @@ impl Plugin for PartyPlugin {
         app.component::<Party>().replicate();
         app.component::<PartyRounds>().replicate();
         app.component::<PartyGames>().replicate();
+        app.register_message::<MinigameVoteRequest>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.init_resource::<PartyRules>();
         app.add_observer(spawn_party_rounds);
         app.add_observer(spawn_party_games);
         app.add_observer(record_party_emote);
+        app.add_observer(record_minigame_vote);
         app.add_systems(
             Update,
             (publish_party_rounds, publish_party_games).run_if(is_host),
+        );
+        app.add_systems(
+            Update,
+            (
+                receive_minigame_votes.run_if(in_state(SessionPhase::NextRound)),
+                tick_minigame_vote.run_if(resource_exists::<VoteTimer>),
+            )
+                .chain()
+                .run_if(is_host),
         );
         app.add_systems(
             OnEnter(SessionPhase::NextRound),
@@ -383,21 +419,27 @@ fn publish_party_games(rules: Res<PartyRules>, mut games: Single<&mut PartyGames
     games.set_if_neq(PartyGames(rules.games.clone()));
 }
 
-/// Host only: as a round starts, pick its minigame and start it after a moment. With fewer
-/// than two players left, end the party instead.
+/// Host only: as a round starts, open a 3-choice minigame vote (or pick immediately when only one
+/// candidate is playable or voting is disabled). With fewer than two players left, end the party
+/// instead.
+#[allow(clippy::too_many_arguments)]
 fn start_round(
     rules: Res<PartyRules>,
     party: Option<Single<&mut Party>>,
+    board: Option<Single<&BoardState>>,
     mut bag: Option<ResMut<PartyMinigameBag>>,
-    players: Query<&Player>,
+    players: Query<(&Player, &Points)>,
     mut phase: Single<&mut CurrentPhase>,
     mut commands: Commands,
 ) {
+    commands.remove_resource::<VoteTimer>();
     let Some(mut party) = party.map(Single::into_inner) else {
         error!("Starting a party round, but there's no party");
         phase.0 = SessionPhase::Lobby;
         return;
     };
+    party.next = None;
+    party.vote = None;
     let count = players.iter().len();
     if !can_start(count) {
         info!(
@@ -408,30 +450,192 @@ fn start_round(
         return;
     }
     let mut rng = rand::rng();
-    let game = match bag.as_deref_mut() {
+    let playable = games_for(&rules.games, count);
+    let candidates = match bag.as_deref_mut() {
         Some(bag) => {
             bag.0.sync_pool(&rules.games);
-            let playable = games_for(&rules.games, count);
-            bag.0
-                .draw_matching(|game| playable.contains(game), &mut rng)
+            bag.0.sample_candidates(
+                VOTE_CHOICES,
+                |game| playable.contains(game),
+                party.last.as_ref(),
+                &mut rng,
+            )
         }
-        None => pick_minigame(&rules.games, count, party.last, &mut rng),
+        None => {
+            let mut fallback = ShuffleBag::new(playable.clone());
+            fallback.sample_candidates(VOTE_CHOICES, |_| true, party.last.as_ref(), &mut rng)
+        }
     };
-    let Some(game) = game else {
+    if candidates.is_empty() {
         error!("No minigame can be played by {count} players: ending the party");
         phase.0 = SessionPhase::Lobby;
         return;
+    }
+    if candidates.len() == 1 || rules.vote.is_zero() {
+        let game = candidates[0];
+        if let Some(bag) = bag.as_deref_mut() {
+            bag.0.consume(&game);
+        }
+        info!(
+            "Party round {} of {}: {game:?} for {count} players",
+            party.round(),
+            party.rounds
+        );
+        party.next = Some(game);
+        commands.queue(MoveOnAfter {
+            during: SessionPhase::NextRound,
+            wait: rules.next_round,
+            then: Then::Minigame(game),
+        });
+        return;
+    }
+    let double_voters = match board {
+        Some(board) => double_voters_from_board(&board),
+        None => double_voters_from_points(
+            players
+                .iter()
+                .map(|(player, points)| (player.clone(), *points)),
+        ),
     };
+    party.vote_generation = party.vote_generation.wrapping_add(1);
     info!(
-        "Party round {} of {}: {game:?} for {count} players",
+        "Party round {} of {} vote opened: {candidates:?} for {count} players ({} double voter(s))",
+        party.round(),
+        party.rounds,
+        double_voters.len()
+    );
+    party.vote = Some(MinigameVote::new(
+        party.vote_generation,
+        candidates,
+        double_voters,
+    ));
+    commands.insert_resource(VoteTimer {
+        timer: Timer::new(rules.vote, TimerMode::Once),
+    });
+}
+
+/// Host only: receive client vote requests and forward them to [`record_minigame_vote`].
+fn receive_minigame_votes(
+    mut links: Query<(&RemoteId, &mut MessageReceiver<MinigameVoteRequest>), With<ClientOf>>,
+    mut commands: Commands,
+) {
+    for (remote_id, mut receiver) in &mut links {
+        for request in receiver.receive() {
+            commands.trigger(vote::MinigameVoteCast {
+                voter: remote_id.0,
+                request,
+            });
+        }
+    }
+}
+
+/// Host only: record a single player's minigame vote if the ballot is open and matches generation.
+fn record_minigame_vote(
+    cast: On<vote::MinigameVoteCast>,
+    phase: Option<Single<&CurrentPhase>>,
+    party: Option<Single<&mut Party>>,
+    players: Query<&Player>,
+) {
+    if !phase.is_some_and(|phase| phase.0 == SessionPhase::NextRound) {
+        return;
+    }
+    let Some(mut party) = party.map(Single::into_inner) else {
+        return;
+    };
+    if party.next.is_some() {
+        return;
+    }
+    let &vote::MinigameVoteCast { voter, request } = cast.event();
+    let Some(player) = players.iter().find(|player| player.id == voter) else {
+        return;
+    };
+    let Some(vote) = party.vote.as_mut() else {
+        return;
+    };
+    if vote.generation != request.generation {
+        return;
+    }
+    let choice = usize::from(request.choice);
+    if vote.cast(player, choice) {
+        let game = vote.candidates[choice];
+        let weight = vote.weight_for(player.id);
+        debug!("{} voted for {game:?} (weight {weight}x)", player.name());
+    }
+}
+
+/// Host only: close the active minigame vote once everyone has voted or the timer runs out,
+/// then announce the winning minigame for [`PartyRules::next_round`].
+#[allow(clippy::too_many_arguments)]
+fn tick_minigame_vote(
+    time: Res<Time>,
+    rules: Res<PartyRules>,
+    mut timer: ResMut<VoteTimer>,
+    mut phase: Single<&mut CurrentPhase>,
+    party: Option<Single<&mut Party>>,
+    mut bag: Option<ResMut<PartyMinigameBag>>,
+    players: Query<&Player>,
+    mut commands: Commands,
+) {
+    if phase.0 != SessionPhase::NextRound {
+        commands.remove_resource::<VoteTimer>();
+        return;
+    }
+    let Some(mut party) = party.map(Single::into_inner) else {
+        commands.remove_resource::<VoteTimer>();
+        return;
+    };
+    if party.next.is_some() {
+        commands.remove_resource::<VoteTimer>();
+        return;
+    }
+    let present: Vec<PeerId> = players.iter().map(|player| player.id).collect();
+    if !can_start(present.len()) {
+        info!(
+            "Ending the party during vote after {} of {} rounds: {} player(s) left",
+            party.played,
+            party.rounds,
+            present.len()
+        );
+        phase.0 = SessionPhase::Lobby;
+        commands.remove_resource::<VoteTimer>();
+        return;
+    }
+    let Some(vote) = party.vote.as_mut() else {
+        commands.remove_resource::<VoteTimer>();
+        return;
+    };
+    vote.prune_absent(&present);
+    let everyone = vote.all_voted(&present);
+    let timed_out = timer.timer.tick(time.delta()).is_finished();
+    if !everyone && !timed_out {
+        return;
+    }
+    let mut rng = rand::rng();
+    let Some(winner) = vote.resolve(&mut rng) else {
+        error!("Minigame vote closed with no candidates: ending the party");
+        phase.0 = SessionPhase::Lobby;
+        commands.remove_resource::<VoteTimer>();
+        return;
+    };
+    let summary = vote
+        .outcome
+        .as_ref()
+        .map(VoteOutcome::summary)
+        .unwrap_or_default();
+    if let Some(bag) = bag.as_deref_mut() {
+        bag.0.consume(&winner);
+    }
+    info!(
+        "Party round {} of {} vote picked {winner:?} ({summary})",
         party.round(),
         party.rounds
     );
-    party.next = Some(game);
+    party.next = Some(winner);
+    commands.remove_resource::<VoteTimer>();
     commands.queue(MoveOnAfter {
         during: SessionPhase::NextRound,
         wait: rules.next_round,
-        then: Then::Minigame(game),
+        then: Then::Minigame(winner),
     });
 }
 
@@ -448,6 +652,7 @@ fn count_round(
     };
     party.played += 1;
     party.last = party.next.take();
+    party.vote = None;
     if let Some(result) = result {
         if let Some(board) = board.as_deref_mut() {
             board::award_minigame_bolts(board, &result, stats.as_deref_mut());
@@ -470,6 +675,7 @@ fn record_party_emote(trigger: On<EmoteReceived>, mut stats: Option<ResMut<Party
 fn clear_party_stats(mut commands: Commands) {
     commands.remove_resource::<PartyStats>();
     commands.remove_resource::<PartyMinigameBag>();
+    commands.remove_resource::<VoteTimer>();
 }
 
 /// Host only: announce the winner, hand out superlative awards on [`Party::awards`], then go back

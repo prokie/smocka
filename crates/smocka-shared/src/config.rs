@@ -91,8 +91,12 @@ pub mod party {
     /// The most players for whom a party still picks a minigame played as a tournament, such as
     /// Pong. With more, everyone would mostly watch: eight players take seven matches.
     pub const MAX_TOURNAMENT_PLAYERS: usize = 4;
-    /// How long the coming round's minigame is announced before it starts.
-    pub const NEXT_ROUND_DURATION: Duration = Duration::from_secs(4);
+    /// How long players have to vote on the coming round's minigame.
+    pub const VOTE_DURATION: Duration = Duration::from_secs(5);
+    /// How many candidate minigames are offered on each round's ballot.
+    pub const VOTE_CHOICES: usize = 3;
+    /// How long the chosen minigame is announced (and preloaded) before it starts.
+    pub const NEXT_ROUND_DURATION: Duration = Duration::from_secs(3);
     /// How long the party's winner is shown before everyone goes back to the lobby.
     pub const WINNER_DURATION: Duration = Duration::from_secs(8);
 }

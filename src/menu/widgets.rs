@@ -545,6 +545,12 @@ impl Countdown {
         self.timer.reset();
     }
 
+    /// Switch to a new duration and prefix (e.g. when a screen moves from voting to starting).
+    pub fn reset_to(&mut self, duration: Duration, prefix: &'static str) {
+        self.timer = Timer::new(duration, TimerMode::Once);
+        self.prefix = prefix;
+    }
+
     /// How long is left.
     #[cfg(test)]
     pub fn remaining(&self) -> Duration {
@@ -606,10 +612,14 @@ pub fn skip_hint_label(voted: bool, agreed: usize, total: usize) -> String {
 pub(super) fn vote_skip_on_input(
     keys: Res<ButtonInput<KeyCode>>,
     gamepads: Query<&Gamepad>,
+    hints: Query<&Node, With<SkipHint>>,
     votes: Option<Single<&SkipVotes>>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mut commands: Commands,
 ) {
+    if !hints.iter().any(|node| node.display != Display::None) {
+        return;
+    }
     let pressed = keys.any_just_pressed([KeyCode::Space, KeyCode::Enter])
         || gamepads
             .iter()

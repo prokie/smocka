@@ -66,7 +66,7 @@ use crate::minigames::settings::{ChangeSetting, ResetMinigameSettings, SettingId
 use crate::minigames::shooter3d::team::PickShooter3dTeam;
 use crate::minigames::shootout::team::{PickShootoutTeam, TeamPick};
 use crate::network::{HostSession, JoinSession, LeaveSession, close_session};
-use crate::party::{ChangeRounds, SetAllPartyGames, StartParty, TogglePartyGame};
+use crate::party::{ChangeRounds, SetAllPartyGames, StartParty, TogglePartyGame, VoteMinigame};
 use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
 use crate::sound::{ChangeVolume, MusicDuck, ResetVolumeSettings, VolumeControl, VolumeSettings};
@@ -180,6 +180,8 @@ pub enum MenuButton {
     Emote(Emote),
     /// Bet on the player in this seat (0 or 1) of the coming tournament match.
     Bet(usize),
+    /// Vote for candidate minigame `0..3` before the next party round.
+    VoteMinigame(usize),
 }
 
 /// All local UI. Needs a renderer, so headless tests leave it out.
@@ -288,7 +290,12 @@ impl Plugin for MenuPlugin {
                         .or_else(in_state(SessionPhase::NextRound))
                         .or_else(in_state(SessionPhase::PartyOver)),
                 ),
-                party::update_next_round_screen.run_if(in_state(SessionPhase::NextRound)),
+                (
+                    party::update_next_round_screen,
+                    party::update_vote_screen,
+                    party::vote_on_input.run_if(not(any_match_filter::<MenuOverlay>)),
+                )
+                    .run_if(in_state(SessionPhase::NextRound)),
                 party::update_party_over_screen.run_if(in_state(SessionPhase::PartyOver)),
                 (
                     next_match::update_next_match_screen,
@@ -532,6 +539,7 @@ fn on_menu_button(
         }
         MenuButton::Emote(emote) => commands.queue(SendEmote(*emote)),
         MenuButton::Bet(seat) => commands.queue(PlaceBet(*seat)),
+        MenuButton::VoteMinigame(choice) => commands.queue(VoteMinigame(*choice)),
     }
 }
 
