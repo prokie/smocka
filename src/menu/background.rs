@@ -18,7 +18,8 @@ use bevy::window::PrimaryWindow;
 use bevy::world_serialization::{WorldAssetRoot, WorldInstanceReady};
 
 use crate::camera::{
-    GameplayCamera, MENU_SCENE_LAYER, MenuBackdropCamera, VignetteBase, default_vignette,
+    FitUiCamera, GameplayCamera, MENU_SCENE_LAYER, MenuBackdropCamera, VignetteBase,
+    default_vignette,
 };
 use crate::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use crate::minigames::lighting::{Glow, brighter, fill_light};
@@ -134,7 +135,8 @@ struct MenuFlame {
 struct MenuFirefly {
     angle: f32,
     radius: f32,
-    y: f32,
+    /// How high it is at the start. It rises from there, and starts again at the bottom.
+    start_y: f32,
     rise_speed: f32,
     orbit_speed: f32,
     pulse_speed: f32,
@@ -153,7 +155,7 @@ impl Plugin for MenuBackgroundPlugin {
             Update,
             (animate_menu_camera, animate_menu_diorama).run_if(no_gameplay_camera),
         );
-        app.add_systems(PostUpdate, sync_background_visibility);
+        app.add_systems(PostUpdate, sync_background_visibility.before(FitUiCamera));
     }
 }
 
@@ -545,7 +547,7 @@ fn spawn_menu_background(
             let firefly = MenuFirefly {
                 angle: (f * 2.399) % TAU,
                 radius: 3.4 + (f * 1.73 % 6.4),
-                y: 0.6 + (f * 0.93 % 4.4),
+                start_y: 0.6 + (f * 0.93 % 4.4),
                 rise_speed: 0.26 + (index % 4) as f32 * 0.09,
                 orbit_speed: 0.09 + (index % 4) as f32 * 0.03,
                 pulse_speed: 1.4 + (index % 4) as f32 * 0.35,
@@ -761,15 +763,13 @@ fn orbit_runner_transform(runner: OrbitingRunner, elapsed: f32) -> Transform {
 fn firefly_position(mote: MenuFirefly, elapsed: f32) -> Vec3 {
     let angle = mote.angle + elapsed * mote.orbit_speed;
     let radial = mote.radius + (elapsed * 0.55 + mote.phase).sin() * 0.55;
-    Vec3::new(angle.cos() * radial, mote.y, angle.sin() * radial)
+    let y = 0.4 + (mote.start_y - 0.4 + mote.rise_speed * elapsed).rem_euclid(5.0);
+    Vec3::new(angle.cos() * radial, y, angle.sin() * radial)
 }
 
-fn step_firefly(mote: &mut MenuFirefly, elapsed: f32, dt: f32) -> (Vec3, f32) {
-    mote.y = 0.4 + (mote.y - 0.4 + mote.rise_speed * dt).rem_euclid(5.0);
-    let pos = firefly_position(*mote, elapsed);
+fn firefly_scale(mote: MenuFirefly, elapsed: f32) -> f32 {
     let pulse = 0.5 + 0.5 * (elapsed * mote.pulse_speed + mote.phase).sin();
-    let scale = mote.base_scale * (0.45 + 0.85 * pulse * pulse);
-    (pos, scale)
+    mote.base_scale * (0.45 + 0.85 * pulse * pulse)
 }
 
 #[allow(clippy::type_complexity)]
@@ -808,7 +808,7 @@ fn animate_menu_diorama(
         ),
     >,
     mut fireflies: Query<
-        (&mut MenuFirefly, &mut Transform),
+        (&MenuFirefly, &mut Transform),
         (
             Without<OrbitingCar>,
             Without<OrbitingRunner>,
@@ -819,7 +819,6 @@ fn animate_menu_diorama(
     >,
 ) {
     let elapsed = time.elapsed_secs();
-    let dt = time.delta_secs();
 
     for (car, mut transform) in &mut cars {
         *transform = orbit_car_transform(*car, elapsed);
@@ -842,10 +841,9 @@ fn animate_menu_diorama(
         let flicker = 1.0 + 0.18 * (elapsed * 11.0 + flame.phase).sin();
         transform.scale = Vec3::new(1.0, flicker, 1.0);
     }
-    for (mut mote, mut transform) in &mut fireflies {
-        let (pos, scale) = step_firefly(&mut mote, elapsed, dt);
-        transform.translation = pos;
-        transform.scale = Vec3::splat(scale);
+    for (mote, mut transform) in &mut fireflies {
+        transform.translation = firefly_position(*mote, elapsed);
+        transform.scale = Vec3::splat(firefly_scale(*mote, elapsed));
     }
 }
 
@@ -856,11 +854,34 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        MenuBackground, MenuFirefly, MenuSceneRoot, OrbitingCar, assign_menu_render_layer,
-        menu_camera_transform, menu_layer, orbit_car_transform, step_firefly,
-        sync_background_visibility,
+        MenuBackground, MenuBackgroundPlugin, MenuFirefly, MenuSceneRoot, OrbitingCar,
+        assign_menu_render_layer, firefly_position, firefly_scale, menu_camera_transform,
+        menu_layer, orbit_car_transform, sync_background_visibility,
     };
-    use crate::camera::{GameplayCamera, MenuBackdropCamera};
+    use crate::camera::{CameraPlugin, GameplayCamera, MenuBackdropCamera, UiCamera};
+
+    /// Bevy quits the game if they differ for even a frame, as they did when Shootout or Mimic
+    /// started.
+    #[test]
+    fn ui_camera_matches_a_2d_minigame_from_its_first_frame() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, CameraPlugin, MenuBackgroundPlugin));
+        // As Bevy's renderer does.
+        app.register_required_components::<Camera, Msaa>();
+        app.world_mut()
+            .spawn((MenuBackdropCamera, Camera::default(), Msaa::Off));
+        app.update();
+        let ui_msaa = |app: &mut App| {
+            let mut ui = app.world_mut().query_filtered::<&Msaa, With<UiCamera>>();
+            *ui.single(app.world()).unwrap()
+        };
+        assert_eq!(ui_msaa(&mut app), Msaa::Off, "over the menu's backdrop");
+
+        app.world_mut()
+            .spawn((GameplayCamera, Camera2d, Msaa::default()));
+        app.update();
+        assert_eq!(ui_msaa(&mut app), Msaa::default(), "over the minigame");
+    }
 
     #[test]
     fn background_hides_only_while_a_gameplay_camera_exists() {
@@ -927,19 +948,22 @@ mod tests {
             assert!(tf.rotation.is_finite());
         }
 
-        let mut mote = MenuFirefly {
+        let mote = MenuFirefly {
             angle: 0.0,
             radius: 5.0,
-            y: 4.8,
+            start_y: 4.8,
             rise_speed: 1.0,
             orbit_speed: 0.2,
             pulse_speed: 1.5,
             phase: 0.0,
             base_scale: 1.0,
         };
-        let (pos, scale) = step_firefly(&mut mote, 1.0, 1.0);
-        assert!(pos.is_finite() && (0.4..5.4).contains(&pos.y), "{pos}");
-        assert!(scale > 0.0 && scale <= 1.5, "{scale}");
+        for step in 0..60 {
+            let t = step as f32 * 0.5;
+            let (pos, scale) = (firefly_position(mote, t), firefly_scale(mote, t));
+            assert!(pos.is_finite() && (0.4..5.4).contains(&pos.y), "{pos}");
+            assert!(scale > 0.0 && scale <= 1.5, "{scale}");
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Shootout's arena, sizes and speeds. Sizes are in world units, speeds in world units per second,
 //! and angles in radians.
 //!
-//! Each arena's art (`assets/minigames/shootout/<arena>.png`, from `tools/make_art.py`) is drawn
+//! Each arena's art (`assets/minigames/shootout/<arena>.png`, from `make_art.py`) is drawn
 //! from a copy of these and [`arena`](super::arena): keep them in step.
 
 use std::time::Duration;

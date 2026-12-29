@@ -54,8 +54,8 @@ mod tests {
             EMBEDDED_ASSETS.windows(2).all(|pair| pair[0].0 < pair[1].0),
             "EMBEDDED_ASSETS must be strictly sorted for binary_search"
         );
-        assert!(get("menu/background.png").is_some());
-        assert!(get("minigames/two_player_pong/ball.png").is_some());
+        assert!(get("menu/gear.png").is_some());
+        assert!(get("minigames/two_player_pong/paddle_classic.png").is_some());
     }
 
     #[test]
@@ -69,13 +69,13 @@ mod tests {
         let bytes = block_on(async {
             let mut reader = source
                 .reader()
-                .read(std::path::Path::new("menu/background.png"))
+                .read(std::path::Path::new("menu/gear.png"))
                 .await
                 .unwrap();
             let mut buf = Vec::new();
             reader.read_to_end(&mut buf).await.unwrap();
             buf
         });
-        assert_eq!(bytes.as_slice(), get("menu/background.png").unwrap());
+        assert_eq!(bytes.as_slice(), get("menu/gear.png").unwrap());
     }
 }

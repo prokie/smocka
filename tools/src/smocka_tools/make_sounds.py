@@ -5,10 +5,10 @@ Each sound is built from sine tones and noise, shaped by a quick fade in and a d
 a 16-bit mono WAV file next to the minigame's art (assets/minigames/<minigame>/), or in
 assets/menu/. The engine sound loops, so it holds a whole number of cycles of every tone in it, and
 noise that loops fades from its end into its start (`looped`).
-Mimic's clips are real recordings fetched by `tools/fetch_mimic_sounds.py` instead, and music
-isn't made here. Run from the repository root:
+Mimic's clips are real recordings fetched by `fetch_mimic_sounds.py` instead, and music isn't made
+here. Run from the repository root:
 
-    python3 tools/make_sounds.py
+    uv run --project tools make-sounds
 
 Needs nothing outside Python's standard library. The noise is seeded, so the files come out the
 same each time.
@@ -20,9 +20,9 @@ import struct
 import wave
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final, TypeAlias
+from typing import Final
 
-Signal: TypeAlias = list[float]
+type Signal = list[float]
 
 RATE: Final[int] = 44_100
 NYQUIST: Final[float] = RATE / 2.0
@@ -66,7 +66,7 @@ def tone(
     active_harmonics = [
         (n, strength)
         for n, strength in enumerate(harmonics, 1)
-        if strength != 0.0 and max(frequency, frequency * glide) * n < NYQUIST
+        if strength and max(frequency, frequency * glide) * n < NYQUIST
     ]
     if not active_harmonics:
         active_harmonics = [(1, 1.0)]

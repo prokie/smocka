@@ -2,7 +2,7 @@
 //!
 //! Only Windows and X11 let a window bring its own icon. macOS takes it from an app bundle and
 //! Wayland from an installed `.desktop` file, so there this does nothing. The icon of the Windows
-//! executable itself is put in by `build.rs`. Both are drawn by `tools/make_art.py`.
+//! executable itself is put in by `build.rs`. Both are drawn by `make_art.py`.
 
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;

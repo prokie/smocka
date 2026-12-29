@@ -3,7 +3,7 @@
 //!
 //! Each arena has its own cover blocks, centre pickup spots, art (`assets/minigames/shootout/<name>.png`)
 //! and lobby thumbnail (`<name>_thumbnail.png`), all generated from a matching copy in
-//! `tools/make_art.py`. Press `F3` in a shootout to draw the cover and pickup spots over the art.
+//! `make_art.py`. Press `F3` in a shootout to draw the cover and pickup spots over the art.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -61,7 +61,7 @@ impl ArenaId {
     }
 }
 
-/// Static geometry and art paths for one Shootout arena. Keep `tools/make_art.py`'s copy in step,
+/// Static geometry and art paths for one Shootout arena. Keep `make_art.py`'s copy in step,
 /// then redraw the art.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArenaLayout {

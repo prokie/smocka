@@ -6,7 +6,7 @@
 //! build from the exact same geometry. Only which one a round uses ([`ArenaId`]) is replicated.
 //!
 //! Each arena's lobby thumbnail (`assets/minigames/shooter3d/<name>_thumbnail.png`) is drawn from a
-//! matching copy in `tools/make_art.py`.
+//! matching copy in `make_art.py`.
 
 use avian3d::prelude::*;
 use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
@@ -227,7 +227,7 @@ impl Ramp {
 
 /// One complete arena layout: solid blocks, ramps, and 8 player spawn positions (feet coordinates).
 /// Every arena is the same turned half way round, so no side has it better. Keep
-/// `tools/make_art.py`'s copy in step, then redraw the thumbnails.
+/// `make_art.py`'s copy in step, then redraw the thumbnails.
 pub struct ArenaLayout {
     /// 480×270 preview for the lobby tile and setup screen, under `assets/`.
     pub thumbnail: &'static str,

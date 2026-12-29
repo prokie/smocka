@@ -3,6 +3,8 @@ pub mod logging;
 pub mod menu;
 pub mod minigames;
 pub mod music;
+#[cfg(feature = "dev")]
+pub mod shots;
 pub mod window_icon;
 
 #[cfg(not(feature = "dev"))]

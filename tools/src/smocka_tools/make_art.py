@@ -9,21 +9,23 @@ Shapes that gameplay depends on (the racing track, Pong's paddles) use the same 
 minigame's config.rs (crates/minigames/<minigame>/src/config.rs), and the racing track the same
 pieces as crates/minigames/racing/src/track.rs: keep them in step. Run from the repository root:
 
-    python3 tools/make_art.py
+    uv run --project tools make-art
 
-Then press F3 in a race to check that the road edges line up with the art. Needs Pillow.
+Then press F3 in a race to check that the road edges line up with the art.
 """
 
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from itertools import starmap
+from functools import partial
+from itertools import pairwise, starmap
 from pathlib import Path
-from typing import Final, TypeAlias
+from typing import Final
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-RGBA: TypeAlias = tuple[int, int, int, int]
+type RGBA = tuple[int, int, int, int]
+type Vec3 = tuple[float, float, float]
 
 ART_SCALE: Final[int] = 3  # config::display::ART_SCALE
 SUPERSAMPLE: Final[int] = 4
@@ -113,21 +115,12 @@ OVAL: Final[TrackLayout] = TrackLayout(
 )
 TRACKS: Final[list[TrackLayout]] = [FIGURE_EIGHT, OVAL]
 
-# Keep in step with minigames::racing::checkpoint_guide::CHEVRON_SIZE.
-CHEVRON_SIZE: Final[tuple[float, float]] = (10.0, 12.0)
-# Keep in step with minigames::racing::config::BOOST_PAD_LENGTH and BOOST_PAD_WIDTH.
-BOOST_PAD_SIZE: Final[tuple[float, float]] = (28.0, 18.0)
-# Keep in step with minigames::racing::boost_visuals::FLAME_SIZE and SLIPSTREAM_SIZE.
-FLAME_SIZE: Final[tuple[float, float]] = (10.0, 7.0)
-SLIPSTREAM_SIZE: Final[tuple[float, float]] = (24.0, 16.0)
-
 # Keep in step with minigames::pong_royale::config.
 ROYALE_ARENA_HALF: Final[float] = 172.0  # ARENA_HALF
 ROYALE_CORNER: Final[float] = 40.0  # CORNER_SIZE
 ROYALE_PADDLE_DISTANCE: Final[float] = ROYALE_ARENA_HALF - 14.0  # PADDLE_DISTANCE
 
 # Keep in step with minigames::two_player_pong::config.
-WALL_THICKNESS: Final[float] = 4.0  # WALL_THICKNESS
 PADDLE_WIDTH: Final[float] = 8.0  # PADDLE_WIDTH
 PADDLE_HEIGHT: Final[float] = 48.0  # PADDLE_HEIGHT
 BALL_SIZE: Final[float] = 8.0  # BALL_SIZE
@@ -180,10 +173,6 @@ ROAD: Final[RGBA] = (78, 80, 92, 255)
 KERB_RED: Final[RGBA] = (226, 70, 70, 255)
 KERB_WHITE: Final[RGBA] = (245, 245, 245, 255)
 LINE_DARK: Final[RGBA] = (30, 30, 36, 255)
-ARENA: Final[RGBA] = (24, 24, 32, 255)
-ARENA_WALL: Final[RGBA] = (96, 100, 124, 255)
-ARENA_MARK: Final[RGBA] = (52, 54, 70, 255)
-ARENA_OUTSIDE: Final[RGBA] = (16, 16, 22, 255)
 FLOOR_A: Final[RGBA] = (62, 58, 54, 255)
 FLOOR_B: Final[RGBA] = (66, 62, 57, 255)
 FLOOR_LINE: Final[RGBA] = (54, 50, 47, 255)
@@ -191,13 +180,6 @@ WALL: Final[RGBA] = (112, 104, 96, 255)
 WALL_TOP: Final[RGBA] = (138, 129, 119, 255)
 BARREL: Final[RGBA] = (44, 44, 50, 255)
 BOX_JUNCTION: Final[RGBA] = (240, 196, 64, 255)
-BOOST_PAD: Final[RGBA] = (48, 40, 38, 255)
-BOOST_RIM: Final[RGBA] = (255, 176, 48, 255)
-# The boost pad's chevrons, back to front: brighter towards the way it pushes.
-BOOST_CHEVRONS: Final[list[RGBA]] = [(196, 104, 36, 255), (232, 144, 44, 255), (255, 196, 64, 255)]
-FLAME_OUTER: Final[RGBA] = (255, 128, 32, 255)
-FLAME_INNER: Final[RGBA] = (255, 228, 112, 255)
-
 ASSETS: Final[Path] = Path("assets/minigames")
 MENU_ASSETS: Final[Path] = Path("assets/menu")
 EMOTE_ASSETS: Final[Path] = Path("assets/emotes")
@@ -283,7 +265,16 @@ class Canvas:
             width=round(width * self.scale),
         )
 
-    def ellipse(self, x0: float, y0: float, x1: float, y1: float, fill: RGBA, outline: RGBA, width: float) -> None:
+    def ellipse(
+        self,
+        x0: float,
+        y0: float,
+        x1: float,
+        y1: float,
+        fill: RGBA | None,
+        outline: RGBA | None,
+        width: float,
+    ) -> None:
         self.draw.ellipse(
             self.box(x0, y0, x1, y1),
             fill=fill,
@@ -291,10 +282,15 @@ class Canvas:
             width=round(width * self.scale),
         )
 
-    def save(self, path: Path) -> None:
+    def finished(self) -> Image.Image:
+        """The drawing at the size it's used at: ART_SCALE pixels per world unit."""
         size = (round(self.width * ART_SCALE), round(self.height * ART_SCALE))
-        self.image.resize(size, Image.Resampling.LANCZOS).save(path)
-        print(f"Wrote {path} ({size[0]}x{size[1]})")
+        return self.image.resize(size, Image.Resampling.LANCZOS)
+
+    def save(self, path: Path) -> None:
+        image = self.finished()
+        image.save(path)
+        print(f"Wrote {path} ({image.width}x{image.height})")
 
 
 # Racing
@@ -312,7 +308,7 @@ def grid_slots(track: TrackLayout) -> Iterator[tuple[float, float]]:
 
 
 # A point on the track's centre line: x, y, and which way the track runs there (radians).
-TrackPoint: TypeAlias = tuple[float, float, float]
+type TrackPoint = tuple[float, float, float]
 
 
 def track_pieces(track: TrackLayout) -> list[tuple[tuple, list[TrackPoint]]]:
@@ -359,7 +355,7 @@ def offset(point: TrackPoint, distance: float) -> tuple[float, float]:
 def band(canvas: Canvas, points: list[TrackPoint], near: float, far: float, fill: RGBA) -> None:
     """The strip between `near` and `far` to the left of the line through `points` (to the right
     if negative)."""
-    for a, b in zip(points, points[1:]):
+    for a, b in pairwise(points):
         canvas.polygon([offset(a, near), offset(b, near), offset(b, far), offset(a, far)], fill)
 
 
@@ -381,7 +377,7 @@ def kerbs(
         piece: list[TrackPoint] = [points[0]]
         colour = 0
         travelled = 0.0
-        for a, b in zip(points, points[1:]):
+        for a, b in pairwise(points):
             piece.append(b)
             travelled += math.dist(offset(a, far), offset(b, far))
             if travelled >= KERB_SEGMENT:
@@ -411,7 +407,7 @@ def box_junction(canvas: Canvas, crossing: tuple[float, float], half: float) -> 
 
 
 def draw_track(track: TrackLayout) -> None:
-    assert track.start_heading == 0.0, "the start line and grid are only drawn facing right"
+    assert not track.start_heading, "the start line and grid are only drawn facing right"
     half_width = track.road_half_width
     track_w, track_h = track.size
     canvas = Canvas(track_w, track_h, supersample=2)
@@ -461,84 +457,9 @@ def draw_track(track: TrackLayout) -> None:
     canvas.save(ASSETS / f"racing/{track.name}.png")
 
 
-def draw_chevron() -> None:
-    """Pointing right. White, tinted per player in the game, with a dark outline so it shows on
-    the road and the grass."""
-    length, width = CHEVRON_SIZE
-    canvas = Canvas(length, width)
-    x, y = length / 2 - 0.6, width / 2 - 0.6
-    arm = 4.0
-    canvas.polygon(
-        [(-x, y), (-x + arm, y), (x, 0.0), (-x + arm, -y), (-x, -y), (x - arm, 0.0)],
-        WHITE,
-        outline=OUTLINE,
-        width=0.8,
-    )
-    canvas.save(ASSETS / "racing/chevron.png")
-
-
-def draw_boost_pad() -> None:
-    """Pointing right, the way it pushes cars: three chevrons on a dark pad with a glowing rim."""
-    length, width = BOOST_PAD_SIZE
-    canvas = Canvas(length, width)
-    half_l, half_w = length / 2, width / 2
-    canvas.rect(
-        -half_l + 0.5,
-        -half_w + 0.5,
-        half_l - 0.5,
-        half_w - 0.5,
-        BOOST_PAD,
-        radius=3.0,
-        outline=BOOST_RIM,
-        width=1.0,
-    )
-    arm, span, y = 3.0, 7.0, half_w - 3.0
-    for colour, x in zip(BOOST_CHEVRONS, (-10.5, -3.5, 3.5)):
-        canvas.polygon(
-            [(x, y), (x + arm, y), (x + span, 0.0), (x + arm, -y), (x, -y), (x + span - arm, 0.0)],
-            colour,
-        )
-    canvas.save(ASSETS / "racing/boost_pad.png")
-
-
-def draw_flame() -> None:
-    """Pointing left: drawn behind the tail of a boosted car pointing right. A teardrop, round
-    at the car's end."""
-    length, width = FLAME_SIZE
-    canvas = Canvas(length, width)
-    half_l, half_w = length / 2, width / 2
-    for colour, tip, radius in ((FLAME_OUTER, -half_l + 0.3, half_w - 0.3), (FLAME_INNER, -1.5, 1.8)):
-        centre = half_l - half_w
-        canvas.polygon([(tip, 0.0), (centre, radius), (centre, -radius)], colour)
-        canvas.ellipse(centre - radius, -radius, centre + radius, radius, colour, colour, 0.0)
-    canvas.save(ASSETS / "racing/flame.png")
-
-
-def draw_slipstream() -> None:
-    """Streaks of wind beside and behind a car pointing right, fading away behind it. Drawn
-    under the car, centred 8 units behind its middle."""
-    length, width = SLIPSTREAM_SIZE
-    canvas = Canvas(length, width)
-    half_l = length / 2
-    # (y, from x, to x): two along the car's sides, two shorter ones behind it.
-    streaks = [
-        (6.5, -half_l + 1.0, half_l - 1.0),
-        (-6.5, -half_l + 1.0, half_l - 1.0),
-        (2.5, -half_l + 1.0, -1.0),
-        (-2.5, -half_l + 3.0, -3.0),
-    ]
-    pieces = 8
-    for y, start, end in streaks:
-        step = (end - start) / pieces
-        for i in range(pieces):
-            alpha = round(190 * (i + 1) / pieces)
-            x0 = start + i * step
-            canvas.line(x0, y, x0 + step, y, (255, 255, 255, alpha), 0.8)
-    canvas.save(ASSETS / "racing/slipstream.png")
-
-
-def draw_car() -> None:
-    """Pointing right. White and light grey parts are tinted per player."""
+def car_sprite() -> Image.Image:
+    """A car from above, for the thumbnails. Pointing right. White and light grey parts are tinted
+    per player."""
     canvas = Canvas(CAR_LENGTH, CAR_WIDTH)
     half_l, half_w = CAR_LENGTH / 2, CAR_WIDTH / 2
     for x0, x1 in ((-5.6, -2.6), (2.4, 5.4)):
@@ -557,65 +478,10 @@ def draw_car() -> None:
     canvas.rect(-3.6, -0.8, 1.6, 0.8, LIGHT)  # roof stripe
     canvas.rect(1.6, -2.9, 3.9, 2.9, GLASS, radius=0.8)  # windscreen
     canvas.rect(-5.0, -2.5, -3.7, 2.5, GLASS, radius=0.5)  # rear window
-    canvas.save(ASSETS / "racing/car.png")
+    return canvas.finished()
 
 
 # Pong
-
-
-def draw_arena() -> None:
-    canvas = Canvas(VIEW_W, VIEW_H, ARENA)
-    for sign in (1, -1):
-        canvas.rect(-VIEW_W / 2, sign * VIEW_H / 2, VIEW_W / 2, sign * (VIEW_H / 2 - WALL_THICKNESS), ARENA_WALL)
-    # Centre line and circle.
-    dash, gap = 12.0, 10.0
-    y = VIEW_H / 2 - WALL_THICKNESS - gap / 2
-    while y - dash > -VIEW_H / 2 + WALL_THICKNESS:
-        canvas.rect(-1.5, y - dash, 1.5, y, ARENA_MARK, radius=1.5)
-        y -= dash + gap
-    canvas.ellipse(-40, -40, 40, 40, None, ARENA_MARK, 3.0)
-    canvas.save(ASSETS / "two_player_pong/arena.png")
-
-
-def draw_royale_arena() -> None:
-    """A square arena in the middle, a goal on each side and a block in each corner. The walls
-    that close goals are drawn by the game, in ARENA_WALL like the corner blocks."""
-    half, corner = ROYALE_ARENA_HALF, ROYALE_CORNER
-    canvas = Canvas(VIEW_W, VIEW_H, ARENA_OUTSIDE)
-    canvas.rect(-half, -half, half, half, ARENA)
-    # A dashed line along each goal, between the corner blocks.
-    dash, gap = 10.0, 8.0
-    goal = half - corner
-    for sign in (1, -1):
-        along = -goal + gap / 2
-        while along + dash < goal:
-            line = half - 1.0
-            canvas.rect(sign * line - 1.0, along, sign * line + 1.0, along + dash, ARENA_MARK)
-            canvas.rect(along, sign * line - 1.0, along + dash, sign * line + 1.0, ARENA_MARK)
-            along += dash + gap
-    for x in (-1, 1):
-        for y in (-1, 1):
-            canvas.rect(x * half, y * half, x * (half - corner), y * (half - corner), ARENA_WALL, radius=3.0)
-    canvas.ellipse(-36, -36, 36, 36, None, ARENA_MARK, 3.0)
-    canvas.save(ASSETS / "pong_royale/arena.png")
-
-
-def draw_paddle() -> None:
-    """Tinted per side in the game."""
-    canvas = Canvas(PADDLE_WIDTH, PADDLE_HEIGHT)
-    half_w, half_h = PADDLE_WIDTH / 2, PADDLE_HEIGHT / 2
-    canvas.rect(
-        -half_w + 0.3,
-        -half_h + 0.3,
-        half_w - 0.3,
-        half_h - 0.3,
-        WHITE,
-        radius=3.0,
-        outline=OUTLINE,
-        width=0.9,
-    )
-    canvas.rect(-1.0, -half_h + 5, 1.0, half_h - 5, LIGHT, radius=1.0)
-    canvas.save(ASSETS / "two_player_pong/paddle.png")
 
 
 PADDLE_SHAPES: Final[tuple[str, ...]] = ("classic", "bumper", "wedge", "split")  # PaddleShape
@@ -754,13 +620,6 @@ def draw_wood_skin() -> None:
         art.draw = ImageDraw.Draw(art.image)
         paddle_silhouette(art, shape, None, OUTLINE, 0.9)
         art.save(folder / f"{shape}.png")
-
-
-def draw_ball() -> None:
-    canvas = Canvas(BALL_SIZE, BALL_SIZE)
-    half = BALL_SIZE / 2 - 0.3
-    canvas.ellipse(-half, -half, half, half, WHITE, OUTLINE, 0.9)
-    canvas.save(ASSETS / "two_player_pong/ball.png")
 
 
 # Shootout
@@ -1025,7 +884,7 @@ def draw_buff_ring() -> None:
 
 def tinted(sprite: Image.Image, tint: tuple[float, float, float]) -> Image.Image:
     """`sprite` multiplied by `tint`, as the game tints a sprite with its player's colour."""
-    colour = Image.new("RGBA", sprite.size, tuple(round(c * 255) for c in tint) + (255,))
+    colour = Image.new("RGBA", sprite.size, opaque(tint))
     return ImageChops.multiply(sprite, colour)
 
 
@@ -1054,10 +913,10 @@ def save_thumbnail(base: Image.Image, path: Path) -> None:
 
 
 def draw_racing_thumbnails() -> None:
-    """Needs each track's art and car.png. Racing's lobby tile shows the picked track's:
+    """Needs each track's art. Racing's lobby tile shows the picked track's:
     <track>_thumbnail.png (see Layout::thumbnail in track.rs)."""
     folder = ASSETS / "racing"
-    car = Image.open(folder / "car.png").convert("RGBA")
+    car = car_sprite()
     for track in TRACKS:
         base = Image.open(folder / f"{track.name}.png").convert("RGBA")
         scale = THUMBNAIL_SPRITE_SCALE * (track.size[0] / VIEW_W)
@@ -1137,7 +996,7 @@ def draw_sumo_wrestler_3d(
     cx, cz = pos
     fx, fz = math.cos(heading), -math.sin(heading)
     rx, rz = -fz, fx
-    mawashi: RGBA = (*(max(0, min(255, round(c * 255))) for c in tint), 255)
+    mawashi = opaque(tint)
 
     def pt(lx: float, ly: float, lz: float) -> tuple[float, float, float]:
         return sumo_project((cx + fx * lx + rx * lz, ly, cz + fz * lx + rz * lz))
@@ -1208,7 +1067,10 @@ def draw_sumo_thumbnail() -> None:
 
     # Shikiri-sen starting bars.
     for x in (-0.72, 0.72):
-        pts = [sumo_project((x + dx, 0.02, dz))[:2] for dx, dz in ((-0.08, -0.82), (0.08, -0.82), (0.08, 0.82), (-0.08, 0.82))]
+        pts = [
+            sumo_project((x + dx, 0.02, dz))[:2]
+            for dx, dz in ((-0.08, -0.82), (0.08, -0.82), (0.08, 0.82), (-0.08, 0.82))
+        ]
         canvas.polygon(pts, SUMO_IVORY)
 
     # Four crimson cardinal markers on the rim.
@@ -1219,10 +1081,10 @@ def draw_sumo_thumbnail() -> None:
 
     # Draw rammers back-to-front by Z coordinate.
     rammers = [
-        ((-1.2, -4.4), -1.42, PLAYER_TINTS[2]),   # green (back)
-        ((-1.85, -0.15), -0.06, PLAYER_TINTS[0]), # blue (left, clashing)
-        ((1.85, 0.15), math.pi - 0.06, PLAYER_TINTS[1]), # red (right, clashing)
-        ((2.2, 4.1), 1.92, PLAYER_TINTS[3]),      # yellow (front)
+        ((-1.2, -4.4), -1.42, PLAYER_TINTS[2]),  # green (back)
+        ((-1.85, -0.15), -0.06, PLAYER_TINTS[0]),  # blue (left, clashing)
+        ((1.85, 0.15), math.pi - 0.06, PLAYER_TINTS[1]),  # red (right, clashing)
+        ((2.2, 4.1), 1.92, PLAYER_TINTS[3]),  # yellow (front)
     ]
     for pos, heading, tint in sorted(rammers, key=lambda r: r[0][1]):
         draw_sumo_wrestler_3d(canvas, pos, heading, tint)
@@ -1238,6 +1100,7 @@ def draw_sumo_thumbnail() -> None:
         canvas.polygon(pts, color)
 
     save_thumbnail(canvas.image, folder / "thumbnail.png")
+
 
 # Mimic
 
@@ -1358,8 +1221,6 @@ SHOOTER3D_WALL_HEIGHT: Final[float] = 5.2  # WALL_HEIGHT
 SHOOTER3D_PLAYER_RADIUS: Final[float] = 0.4  # PLAYER_RADIUS
 SHOOTER3D_PLAYER_HEIGHT: Final[float] = 1.8  # PLAYER_HEIGHT
 
-Vec3: TypeAlias = tuple[float, float, float]
-
 
 @dataclass(frozen=True)
 class Shooter3dSolid:
@@ -1372,11 +1233,11 @@ class Shooter3dSolid:
     def faces(self) -> list[tuple[Vec3, list[Vec3]]]:
         """Which way each side looks (roughly, for the slope), and its corners in order."""
         (x0, y0, z0), (x1, y1, z1) = self.low, self.high
+        # Where a ramp starts.
+        low_x = {"PosX": x0, "NegX": x1}.get(self.kind)
+        low_z = {"PosZ": z0, "NegZ": z1}.get(self.kind)
         # The top's height over each corner of the floor plan.
-        tops = {(x, z): y1 for x in (x0, x1) for z in (z0, z1)}
-        for x, z in tops:
-            if (self.kind, x) in (("PosX", x0), ("NegX", x1)) or (self.kind, z) in (("PosZ", z0), ("NegZ", z1)):
-                tops[x, z] = y0
+        tops = {(x, z): y0 if x == low_x or z == low_z else y1 for x in (x0, x1) for z in (z0, z1)}
         faces = [((0.0, 1.0, 0.0), [(x, tops[x, z], z) for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1))])]
         for normal, a, b in (
             ((-1.0, 0.0, 0.0), (x0, z0), (x0, z1)),
@@ -1612,16 +1473,21 @@ def project(point: Vec3, eye: Vec3, look_at: Vec3, zoom: float) -> tuple[float, 
     def dot(a: Vec3, b: Vec3) -> float:
         return sum(p * q for p, q in zip(a, b))
 
-    forward = tuple(at - start for at, start in zip(look_at, eye))
-    forward = tuple(part / math.hypot(*forward) for part in forward)
-    right = (-forward[2], 0.0, forward[0])
-    right = tuple(part / math.hypot(*right) for part in right)
+    def minus(a: Vec3, b: Vec3) -> Vec3:
+        return a[0] - b[0], a[1] - b[1], a[2] - b[2]
+
+    def unit(a: Vec3) -> Vec3:
+        length = math.hypot(*a)
+        return a[0] / length, a[1] / length, a[2] / length
+
+    forward = unit(minus(look_at, eye))
+    right = unit((-forward[2], 0.0, forward[0]))
     up = (
         right[1] * forward[2] - right[2] * forward[1],
         right[2] * forward[0] - right[0] * forward[2],
         right[0] * forward[1] - right[1] * forward[0],
     )
-    away = tuple(at - start for at, start in zip(point, eye))
+    away = minus(point, eye)
     scale = zoom / dot(away, forward)
     return dot(away, right) * scale, dot(away, up) * scale, scale
 
@@ -1655,6 +1521,12 @@ def shooter3d_back_to_front(solids: list[Shooter3dSolid]) -> list[Shooter3dSolid
     return ordered
 
 
+def opaque(tint: tuple[float, float, float], brightest: int = 255) -> RGBA:
+    """`tint` as a colour to draw in, with `brightest` for its parts that are 1."""
+    red, green, blue = (round(brightest * part) for part in tint)
+    return red, green, blue, 255
+
+
 def shaded(color: RGBA, shade: float) -> RGBA:
     red, green, blue, alpha = color
     return round(red * shade), round(green * shade), round(blue * shade), alpha
@@ -1665,7 +1537,7 @@ def draw_shooter3d_solid(canvas: Canvas, solid: Shooter3dSolid, palette: Shooter
     for normal, corners in solid.faces():
         # Skip the sides that look away. The top always shows from up there.
         seen = sum(n * (eye - at) for n, eye, at in zip(normal, SHOOTER3D_EYE, corners[0])) > 0
-        if not seen and normal[1] == 0.0:
+        if not seen and not normal[1]:
             continue
         shade = 1.0 if normal[1] else (0.84 if normal[2] else 0.7)
         canvas.polygon([shooter3d_project(corner)[:2] for corner in corners], shaded(top, shade), OUTLINE, 1.4)
@@ -1675,7 +1547,7 @@ def draw_shooter3d_player(canvas: Canvas, feet: Vec3, tint: tuple[float, float, 
     """A capsule with a visor, twice life size so it shows in a thumbnail."""
     x, y, scale = shooter3d_project(feet)
     half, height = SHOOTER3D_PLAYER_RADIUS * 2.0 * scale, SHOOTER3D_PLAYER_HEIGHT * 1.6 * scale
-    fill = (*(round(255 * part) for part in tint), 255)
+    fill = opaque(tint)
     canvas.rect(x - half, y, x + half, y + height, fill, radius=half * 0.98, outline=OUTLINE, width=1.6)
     # Everyone looks in, so the ones at the back face us.
     if feet[2] < 0.0:
@@ -1768,22 +1640,23 @@ def draw_shooter3d_thumbnails() -> None:
     folder = ASSETS / "shooter3d"
     folder.mkdir(parents=True, exist_ok=True)
     hx, hz, wall = SHOOTER3D_HALF_X, SHOOTER3D_HALF_Z, SHOOTER3D_WALL_HEIGHT
+
+    def flat(canvas: Canvas, points: list[Vec3], fill: RGBA) -> None:
+        canvas.polygon([shooter3d_project(point)[:2] for point in points], fill, OUTLINE, 1.8)
+
     for arena in SHOOTER3D_ARENAS:
         palette = arena.palette
         canvas = Canvas(VIEW_W, VIEW_H, palette.sky, supersample=2)
 
-        def flat(points: list[Vec3], fill: RGBA) -> None:
-            canvas.polygon([shooter3d_project(point)[:2] for point in points], fill, OUTLINE, 1.8)
-
-        flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, 0.0, hz), (-hx, 0.0, hz)], palette.floor)
-        lines = [((x, 0.0, -hz), (x, 0.0, hz)) for x in range(-int(hx) + 4, int(hx), 4)]
+        flat(canvas, [(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, 0.0, hz), (-hx, 0.0, hz)], palette.floor)
+        lines: list[tuple[Vec3, Vec3]] = [((x, 0.0, -hz), (x, 0.0, hz)) for x in range(-int(hx) + 4, int(hx), 4)]
         lines += [((-hx, 0.0, z), (hx, 0.0, z)) for z in range(-int(hz) + 4, int(hz), 4)]
         for start, end in lines:
             line = shaded(palette.floor, 0.9)
             canvas.line(*shooter3d_project(start)[:2], *shooter3d_project(end)[:2], line, 1.2)
         # The walls at the back. The near ones would be in the way.
-        flat([(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, wall, -hz), (-hx, wall, -hz)], palette.wall)
-        flat([(hx, 0.0, -hz), (hx, 0.0, hz), (hx, wall, hz), (hx, wall, -hz)], shaded(palette.wall, 0.82))
+        flat(canvas, [(-hx, 0.0, -hz), (hx, 0.0, -hz), (hx, wall, -hz), (-hx, wall, -hz)], palette.wall)
+        flat(canvas, [(hx, 0.0, -hz), (hx, 0.0, hz), (hx, wall, hz), (hx, wall, -hz)], shaded(palette.wall, 0.82))
 
         # Players take their turn among the solids, as boxes just big enough to stand in.
         players = {}
@@ -1832,7 +1705,7 @@ def avatar_cheeks(canvas: Canvas) -> None:
         canvas.ellipse(side * 15.0 - 3.0, -9.0, side * 15.0 + 3.0, -5.0, CHEEK, CHEEK, 0.0)
 
 
-def draw_avatar(name: str, body: "Callable[[Canvas], None]", face: "Callable[[Canvas], None]") -> None:
+def draw_avatar(name: str, body: Callable[[Canvas], None], face: Callable[[Canvas], None]) -> None:
     """One avatar in two layers: `{name}.png`, the body in white and light grey for the game to
     tint in its player's colour, and `{name}_face.png`, the eyes and trimmings, drawn as they
     are. The game draws the mouth (`mouth.png`) over both."""
@@ -2004,70 +1877,6 @@ def draw_gear() -> None:
     print(f"Wrote {path} (64x64)")
 
 
-def draw_leaf() -> None:
-    """A stylized flat-vector leaf drawn white so the menu tints it in twilight foliage shades."""
-    size = 16.0
-    canvas = Canvas(size, size)
-    # Tapered leaf silhouette made from a smooth polygon, pointing right (+x).
-    outline: list[tuple[float, float]] = []
-    steps = 24
-    for i in range(steps + 1):
-        t = i / steps
-        x = -6.5 + 13.0 * t
-        width = 3.8 * math.sin(math.pi * t) * (1.0 - 0.15 * t)
-        outline.append((x, width))
-    for i in range(steps, -1, -1):
-        t = i / steps
-        x = -6.5 + 13.0 * t
-        width = 3.8 * math.sin(math.pi * t) * (1.0 - 0.15 * t)
-        outline.append((x, -width))
-    canvas.draw.polygon(list(starmap(canvas.point, outline)), fill=WHITE)
-    # Subtle centre vein.
-    canvas.line(-6.0, 0.0, 5.2, 0.0, LIGHT, 0.55)
-    MENU_ASSETS.mkdir(parents=True, exist_ok=True)
-    canvas.save(MENU_ASSETS / "leaf.png")
-
-
-def draw_frond() -> None:
-    """A stylized leafy branch silhouette for the menu corners, drawn white so the game tints
-    and sways it gently in the breeze."""
-    canvas = Canvas(64.0, 36.0)
-    # Curved stem entering from the left edge (-32, 6) arching down-right.
-    stem = [(-32.0, 6.0), (-18.0, 4.0), (-4.0, 0.5), (12.0, -4.5), (26.0, -9.5)]
-    for (x0, y0), (x1, y1) in zip(stem, stem[1:]):
-        canvas.line(x0, y0, x1, y1, WHITE, 1.8)
-    # Paired leaves along the branch, getting smaller toward the tip.
-    leaves = [
-        (-24.0, 5.0, 0.55, 8.5),
-        (-22.0, 4.5, -0.75, 7.8),
-        (-13.0, 3.0, 0.42, 8.2),
-        (-12.0, 2.5, -0.82, 7.6),
-        (-2.0, 0.0, 0.32, 7.5),
-        (-1.0, -0.5, -0.88, 7.0),
-        (9.0, -3.5, 0.22, 6.6),
-        (10.0, -4.0, -0.92, 6.2),
-        (19.0, -7.0, 0.12, 5.4),
-        (20.0, -7.5, -0.95, 5.0),
-        (26.5, -9.8, -0.35, 5.2),
-    ]
-    for lx, ly, angle, length in leaves:
-        cos_a, sin_a = math.cos(angle), math.sin(angle)
-        pts: list[tuple[float, float]] = []
-        steps = 12
-        for side in (1.0, -1.0):
-            rng = range(steps + 1) if side > 0 else range(steps, -1, -1)
-            for i in rng:
-                t = i / steps
-                local_x = t * length
-                local_y = side * (length * 0.34) * math.sin(math.pi * t)
-                px = lx + local_x * cos_a - local_y * sin_a
-                py = ly + local_x * sin_a + local_y * cos_a
-                pts.append(canvas.point(px, py))
-        canvas.draw.polygon(pts, fill=WHITE)
-    MENU_ASSETS.mkdir(parents=True, exist_ok=True)
-    canvas.save(MENU_ASSETS / "frond.png")
-
-
 def draw_emotes() -> None:
     """Flat-stylized quick-emote icons (haha, nice, whoa, salt) and a world speech bubble."""
     EMOTE_ASSETS.mkdir(parents=True, exist_ok=True)
@@ -2193,7 +2002,7 @@ def draw_emotes() -> None:
 # Pong, Pong Royale and Curve Fever (3D thumbnails). Everything lies on a table: (x, y) is where it
 # is in the minigame and `up` how high above the table, all in world units.
 
-Point: TypeAlias = tuple[float, float]
+type Point = tuple[float, float]
 
 
 @dataclass(frozen=True)
@@ -2218,7 +2027,7 @@ class Table:
 
     def block(self, canvas: Canvas, low: Point, high: Point, ups: Point, fill: RGBA) -> None:
         """A box between two heights, shaded, in an outline. Draw those at the back first."""
-        bottom, top = ups
+        top = ups[1]
         # The side towards us, and the one towards the middle, if we see it.
         self.wall(canvas, (low[0], low[1]), (high[0], low[1]), ups, shaded(fill, 0.72))
         for x, seen in ((high[0], high[0] < self.eye[0]), (low[0], low[0] > self.eye[0])):
@@ -2232,7 +2041,7 @@ class Table:
         canvas.polygon([self.at(*corner) for corner in corners], fill, OUTLINE, 1.4)
 
 
-def glow(canvas: Canvas, draw: "Callable[[Canvas], None]", spread: float) -> None:
+def glow(canvas: Canvas, draw: Callable[[Canvas], None], spread: float) -> None:
     """What `draw` draws, with its light spreading this many world units around it."""
     layer = Canvas(canvas.width, canvas.height, supersample=canvas.supersample)
     draw(layer)
@@ -2243,7 +2052,7 @@ def glow(canvas: Canvas, draw: "Callable[[Canvas], None]", spread: float) -> Non
 
 
 def player_fill(player: int) -> RGBA:
-    return (*(round(255 * part) for part in PLAYER_TINTS[player]), 255)
+    return opaque(PLAYER_TINTS[player])
 
 
 def lighter(color: RGBA, share: float = 0.5) -> RGBA:
@@ -2347,6 +2156,10 @@ def draw_royale_thumbnail() -> None:
         for player, (low, high) in enumerate(lines):
             table.flat(layer, low, high, lighter(player_fill(player)))
 
+    def lid(middle: Point, layer: Canvas) -> None:
+        x, y = middle
+        table.flat(layer, (x - 11, y - 11), (x + 11, y + 11), ROYALE_NEON, up=20.0)
+
     def corners(ys: tuple[float, ...]) -> None:
         for x in (-1.0, 1.0):
             for y in ys:
@@ -2354,12 +2167,7 @@ def draw_royale_thumbnail() -> None:
                 high = (max(x * goal, x * (half + 8)), max(y * goal, y * (half + 8)))
                 table.block(canvas, low, high, (0.0, 20.0), ROYALE_CORNER_TOP)
                 middle = ((low[0] + high[0]) / 2.0, (low[1] + high[1]) / 2.0)
-
-                def lid(layer: Canvas) -> None:
-                    x, y = middle
-                    table.flat(layer, (x - 11, y - 11), (x + 11, y + 11), ROYALE_NEON, up=20.0)
-
-                glow(canvas, lid, 7.0)
+                glow(canvas, partial(lid, middle), 7.0)
 
     glow(canvas, goals, 8.0)
     d = ROYALE_PADDLE_DISTANCE - 6.0
@@ -2381,108 +2189,11 @@ CURVE_BOTTOM: Final[float] = -168.0
 CURVE_TOP: Final[float] = 148.0
 CURVE_POWERUP_RADIUS: Final[float] = 9.0
 
-CURVE_OUTER_BG: Final[RGBA] = (14, 16, 26, 255)
-CURVE_HEADER_BG: Final[RGBA] = (18, 22, 36, 255)
-CURVE_ARENA_BG: Final[RGBA] = (20, 23, 36, 255)
-CURVE_GRID_MINOR: Final[RGBA] = (28, 33, 52, 255)
-CURVE_GRID_MAJOR: Final[RGBA] = (35, 42, 66, 255)
-CURVE_BORDER_GLOW: Final[RGBA] = (84, 152, 224, 96)
-CURVE_BORDER: Final[RGBA] = (138, 204, 248, 255)
 
-
-def draw_curvefever_backdrop() -> None:
-    """Dark synth-arcade arena with subtle grid, glowing playfield frame, and clean top HUD strip."""
-    canvas = Canvas(VIEW_W, VIEW_H, CURVE_OUTER_BG, supersample=2)
-    half_w, half_h = VIEW_W / 2.0, VIEW_H / 2.0
-
-    # Dedicated top header strip for round & score pills (above CURVE_TOP).
-    canvas.rect(-half_w, CURVE_TOP + 3.0, half_w, half_h, CURVE_HEADER_BG)
-    canvas.line(-half_w, CURVE_TOP + 3.0, half_w, CURVE_TOP + 3.0, CURVE_GRID_MAJOR, 1.0)
-
-    # Playfield interior + subtle geometric grid.
-    canvas.rect(CURVE_LEFT, CURVE_BOTTOM, CURVE_RIGHT, CURVE_TOP, CURVE_ARENA_BG)
-    cx = (CURVE_LEFT + CURVE_RIGHT) * 0.5
-    cy = (CURVE_BOTTOM + CURVE_TOP) * 0.5
-    step = 24.0
-    x = cx
-    idx = 0
-    while x <= CURVE_RIGHT - 1.0:
-        color = CURVE_GRID_MAJOR if idx % 2 == 0 else CURVE_GRID_MINOR
-        canvas.line(x, CURVE_BOTTOM, x, CURVE_TOP, color, 0.7)
-        if idx > 0:
-            canvas.line(2.0 * cx - x, CURVE_BOTTOM, 2.0 * cx - x, CURVE_TOP, color, 0.7)
-        x += step
-        idx += 1
-    y = cy
-    idx = 0
-    while y <= CURVE_TOP - 1.0:
-        color = CURVE_GRID_MAJOR if idx % 2 == 0 else CURVE_GRID_MINOR
-        canvas.line(CURVE_LEFT, y, CURVE_RIGHT, y, color, 0.7)
-        if idx > 0:
-            canvas.line(CURVE_LEFT, 2.0 * cy - y, CURVE_RIGHT, 2.0 * cy - y, color, 0.7)
-        y += step
-        idx += 1
-
-    # Subtle centre reticle ring.
-    canvas.ellipse(cx - 28.0, cy - 28.0, cx + 28.0, cy + 28.0, None, CURVE_GRID_MAJOR, 1.0)
-
-    # Crisp neon wall border (outer soft glow + bright solid wall line).
-    canvas.rect(
-        CURVE_LEFT - 1.5,
-        CURVE_BOTTOM - 1.5,
-        CURVE_RIGHT + 1.5,
-        CURVE_TOP + 1.5,
-        None,
-        radius=3.5,
-        outline=CURVE_BORDER_GLOW,
-        width=4.5,
-    )
-    canvas.rect(
-        CURVE_LEFT,
-        CURVE_BOTTOM,
-        CURVE_RIGHT,
-        CURVE_TOP,
-        None,
-        radius=2.5,
-        outline=CURVE_BORDER,
-        width=1.8,
-    )
-
-    (ASSETS / "curvefever").mkdir(parents=True, exist_ok=True)
-    canvas.save(ASSETS / "curvefever/backdrop.png")
-
-
-def draw_curvefever_sprites() -> None:
-    """Curve head, directional aim chevron, crash starburst, and 7 color-coded power-up orbs."""
+def draw_curvefever_powerups() -> None:
+    """7 color-coded power-up orbs."""
     folder = ASSETS / "curvefever"
     folder.mkdir(parents=True, exist_ok=True)
-
-    # Curve head (white for player tinting, with subtle highlight core).
-    head = Canvas(8.0, 8.0)
-    head.ellipse(-3.3, -3.3, 3.3, 3.3, WHITE, OUTLINE, 0.65)
-    head.ellipse(-1.4, -0.6, 1.4, 2.2, (255, 255, 255, 255), None, 0.0)
-    head.save(folder / "head.png")
-
-    # Directional aim chevron pointing right (+x).
-    arrow = Canvas(12.0, 10.0)
-    arrow.polygon(
-        [(5.0, 0.0), (-3.8, 4.0), (-1.4, 0.0), (-3.8, -4.0)],
-        WHITE,
-        OUTLINE,
-        0.8,
-    )
-    arrow.save(folder / "aim_arrow.png")
-
-    # Crash starburst (white for player tinting).
-    burst = Canvas(22.0, 22.0)
-    burst.ellipse(-9.4, -9.4, 9.4, 9.4, None, (255, 255, 255, 210), 1.4)
-    pts: list[tuple[float, float]] = []
-    for i in range(16):
-        ang = math.pi * i / 8.0
-        r = 8.4 if i % 2 == 0 else 3.6
-        pts.append((math.cos(ang) * r, math.sin(ang) * r))
-    burst.polygon(pts, WHITE)
-    burst.save(folder / "crash_burst.png")
 
     # Helper to draw a crisp circular power-up badge.
     def orb(fill: RGBA, rim: RGBA) -> Canvas:
@@ -2642,36 +2353,39 @@ def draw_curvefever_thumbnail() -> None:
         """Chaikin smoothing, for silky curves."""
         for _ in range(3):
             refined = [stroke[0]]
-            for a, b in zip(stroke, stroke[1:]):
-                refined.append((0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]))
-                refined.append((0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]))
+            for a, b in pairwise(stroke):
+                refined.extend(
+                    [
+                        (0.75 * a[0] + 0.25 * b[0], 0.75 * a[1] + 0.25 * b[1]),
+                        (0.25 * a[0] + 0.75 * b[0], 0.25 * a[1] + 0.75 * b[1]),
+                    ]
+                )
             stroke = [*refined, stroke[-1]]
         return stroke
 
     def trail(layer: Canvas, stroke: list[Point], radius: float, up: float, fill: RGBA) -> None:
         """Balls close together, so it's as wide and as round as a tube."""
-        for a, b in zip(stroke, stroke[1:]):
+        for a, b in pairwise(stroke):
             steps = max(1, round(math.dist(a, b) / 1.2))
             for step in range(steps + 1):
                 part = step / steps
                 x, y = table.at(a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part, up)
                 layer.ellipse(x - radius, y - radius, x + radius, y + radius, fill, fill, 0.0)
 
+    def tubes(strokes: list[list[Point]], color: RGBA, layer: Canvas) -> None:
+        for stroke in strokes:
+            trail(layer, stroke, 4.4, 2.0, shaded(color, 0.72))
+            trail(layer, stroke, 3.4, 3.4, color)
+            trail(layer, stroke, 1.5, 4.8, lighter(color, 0.75))
+
+    def head(at: Point, color: RGBA, layer: Canvas) -> None:
+        x, y = table.at(*at, 6.0)
+        layer.ellipse(x - 7.5, y - 7.5, x + 7.5, y + 7.5, lighter(color, 0.7), WHITE, 1.4)
+
     for color, strokes in curves:
-        strokes = [smooth(stroke) for stroke in strokes]
-
-        def tubes(layer: Canvas) -> None:
-            for stroke in strokes:
-                trail(layer, stroke, 4.4, 2.0, shaded(color, 0.72))
-                trail(layer, stroke, 3.4, 3.4, color)
-                trail(layer, stroke, 1.5, 4.8, lighter(color, 0.75))
-
-        def head(layer: Canvas) -> None:
-            x, y = table.at(*strokes[-1][-1], 6.0)
-            layer.ellipse(x - 7.5, y - 7.5, x + 7.5, y + 7.5, lighter(color, 0.7), WHITE, 1.4)
-
-        glow(canvas, tubes, 6.0)
-        glow(canvas, head, 11.0)
+        smoothed = [smooth(stroke) for stroke in strokes]
+        glow(canvas, partial(tubes, smoothed, color), 6.0)
+        glow(canvas, partial(head, smoothed[-1][-1], color), 11.0)
 
     pickups = [("speed", -26.0, 22.0), ("ghost", 184.0, 12.0), ("clear", -134.0, -68.0)]
     for _, x, y in pickups:
@@ -2729,10 +2443,10 @@ def dodge_circle(x: float, z: float, radius: float, height: float = 0.0) -> list
 def draw_dodge_player(canvas: Canvas, feet: Vec3, tint: tuple[float, float, float], visor: float) -> None:
     """A capsule, bigger than life so it shows, over its shadow. Its visor is `visor` of its half
     width off its middle."""
-    canvas.polygon(dodge_circle(feet[0], feet[2], 0.62), (*(round(part * 0.6) for part in DODGE_FLOOR[:3]), 255))
+    canvas.polygon(dodge_circle(feet[0], feet[2], 0.62), shaded(DODGE_FLOOR, 0.6))
     x, y, scale = dodge_project(feet)
     half, height = 0.62 * scale, 1.95 * scale
-    fill = (*(round(255 * part) for part in tint), 255)
+    fill = opaque(tint)
     canvas.rect(x - half, y, x + half, y + height, fill, radius=half * 0.98, outline=OUTLINE, width=1.8)
     at, wide = x + visor * half, half * 0.55
     canvas.rect(at - wide, y + height * 0.60, at + wide, y + height * 0.77, SHOOTER3D_VISOR, radius=half * 0.2)
@@ -2864,11 +2578,16 @@ def draw_skiing_skier(
     if up > 0.0:
         shade_x, shade_y, _ = skiing_project(x, 0.0, away)
         canvas.ellipse(
-            shade_x - 0.34 * size, shade_y - 0.05 * size, shade_x + 0.34 * size, shade_y + 0.05 * size,
-            SKIING_TRACK, SKIING_TRACK, 0.0,
+            shade_x - 0.34 * size,
+            shade_y - 0.05 * size,
+            shade_x + 0.34 * size,
+            shade_y + 0.05 * size,
+            SKIING_TRACK,
+            SKIING_TRACK,
+            0.0,
         )
-    jacket = (*(round(255 * part) for part in tint), 255)
-    dark = (*(round(170 * part) for part in tint), 255)
+    jacket = opaque(tint)
+    dark = opaque(tint, 170)
     for side in (-1.0, 1.0):
         # Skis towards us, their tips up.
         tip, tail = at(side * 0.20, -0.17), at(side * 0.13, 0.08)
@@ -2892,8 +2611,14 @@ def draw_skiing_skier(
     half = 0.17 * size
     canvas.ellipse(head_x - half, head_y - half, head_x + half, head_y + half, jacket, OUTLINE, 1.8)
     canvas.rect(
-        head_x - 0.8 * half, head_y - 0.42 * half, head_x + 0.8 * half, head_y + 0.28 * half,
-        SKIING_GOGGLES, radius=0.3 * half, outline=OUTLINE, width=1.5,
+        head_x - 0.8 * half,
+        head_y - 0.42 * half,
+        head_x + 0.8 * half,
+        head_y + 0.28 * half,
+        SKIING_GOGGLES,
+        radius=0.3 * half,
+        outline=OUTLINE,
+        width=1.5,
     )
 
 
@@ -2908,7 +2633,9 @@ def draw_skiing_thumbnail() -> None:
         canvas.polygon([(x - half, ridge - 5.0), (x + half, ridge - 5.0), (x, top)], SKIING_PEAK)
         cap = 0.42
         low = top - cap * (height + 5.0)
-        teeth = [(x + cap * half * share, low + dip) for share, dip in ((1.0, 0.0), (0.45, 9.0), (0.0, -4.0), (-0.45, 8.0))]
+        teeth = [
+            (x + cap * half * share, low + dip) for share, dip in ((1.0, 0.0), (0.45, 9.0), (0.0, -4.0), (-0.45, 8.0))
+        ]
         canvas.polygon([(x - cap * half, low), (x, top), *teeth], SKIING_SNOW)
 
     def strip(x0: float, x1: float, fill: RGBA) -> None:
@@ -2921,9 +2648,22 @@ def draw_skiing_thumbnail() -> None:
 
     # The avalanche, over the top and down towards them: shade first, then the snow it's under.
     puffs = [
-        (-15.0, 40.0, 5.2), (-8.0, 42.0, 6.6), (0.0, 43.0, 7.4), (8.5, 42.0, 6.4), (16.0, 40.0, 5.4),
-        (-20.0, 34.0, 3.6), (-12.5, 34.0, 4.2), (-5.0, 35.0, 4.8), (3.5, 35.0, 4.6), (11.5, 34.0, 4.3), (19.5, 34.0, 3.5),
-        (-15.5, 29.0, 2.6), (-9.0, 29.0, 2.9), (-2.0, 30.0, 3.1), (5.5, 29.5, 3.0), (13.0, 29.0, 2.7),
+        (-15.0, 40.0, 5.2),
+        (-8.0, 42.0, 6.6),
+        (0.0, 43.0, 7.4),
+        (8.5, 42.0, 6.4),
+        (16.0, 40.0, 5.4),
+        (-20.0, 34.0, 3.6),
+        (-12.5, 34.0, 4.2),
+        (-5.0, 35.0, 4.8),
+        (3.5, 35.0, 4.6),
+        (11.5, 34.0, 4.3),
+        (19.5, 34.0, 3.5),
+        (-15.5, 29.0, 2.6),
+        (-9.0, 29.0, 2.9),
+        (-2.0, 30.0, 3.1),
+        (5.5, 29.5, 3.0),
+        (13.0, 29.0, 2.7),
     ]
     for x, away, radius in puffs:
         middle_x, middle_y, scale = skiing_project(x, radius * 0.55, away)
@@ -2944,7 +2684,12 @@ def draw_skiing_thumbnail() -> None:
         draw_skiing_tree(canvas, x, away, height)
 
     # Their tracks, back up the slope to where they came from.
-    skiers = [(-4.6, 0.0, 12.0, 3, -0.14), (5.0, 0.0, 6.0, 2, 0.18), (0.9, 1.5, 5.0, 1, 0.05), (-2.6, 0.0, 1.6, 0, -0.2)]
+    skiers = [
+        (-4.6, 0.0, 12.0, 3, -0.14),
+        (5.0, 0.0, 6.0, 2, 0.18),
+        (0.9, 1.5, 5.0, 1, 0.05),
+        (-2.6, 0.0, 1.6, 0, -0.2),
+    ]
     for x, _, away, _, lean in skiers:
         for ski in (-0.16, 0.16):
             path = []
@@ -2952,7 +2697,7 @@ def draw_skiing_thumbnail() -> None:
                 back = step / 24
                 sway = lean * 9.0 * math.sin(back * 5.0) * back
                 path.append(skiing_project(x + ski + sway, 0.0, away + back * (28.0 - away))[:2])
-            for start, end in zip(path, path[1:]):
+            for start, end in pairwise(path):
                 canvas.line(*start, *end, SKIING_TRACK, 1.6)
 
     # A gate around the one in the air.
@@ -2961,7 +2706,9 @@ def draw_skiing_thumbnail() -> None:
         out = side * 0.95 * scale
         for pole in (0.0, out):
             canvas.line(foot_x + pole, foot_y, foot_x + pole, foot_y + 2.1 * scale, SKIING_RED, 0.09 * scale)
-        canvas.rect(foot_x, foot_y + 1.0 * scale, foot_x + out, foot_y + 2.0 * scale, SKIING_RED, outline=OUTLINE, width=1.4)
+        canvas.rect(
+            foot_x, foot_y + 1.0 * scale, foot_x + out, foot_y + 2.0 * scale, SKIING_RED, outline=OUTLINE, width=1.4
+        )
         canvas.rect(foot_x, foot_y + 1.36 * scale, foot_x + out, foot_y + 1.64 * scale, SKIING_SNOW)
 
     for x, up, away, tint, lean in skiers:
@@ -3095,7 +2842,7 @@ def draw_minigolf_thumbnail() -> None:
 def draw_obstacle_course_thumbnail() -> None:
     folder = ASSETS / "obstacle_course"
     folder.mkdir(parents=True, exist_ok=True)
-    hw, hh = VIEW_W / 2, VIEW_H / 2
+    hh = VIEW_H / 2
     sky = (108, 190, 250, 255)
     canvas = Canvas(VIEW_W, VIEW_H, sky)
 
@@ -3161,7 +2908,7 @@ ICON_FOLDER: Final[Path] = Path("icon")
 ICON_SIZE: Final[int] = 256
 # What Windows picks from, for everything from a title bar to large desktop icons.
 ICO_SIZES: Final[tuple[int, ...]] = (16, 24, 32, 48, 64, 128, 256)
-# The evening sky of assets/menu/background.png, from the top down.
+# An evening sky, from the top down.
 ICON_SKY: Final[tuple[RGBA, RGBA]] = ((24, 32, 72, 255), (214, 118, 96, 255))
 ICON_BURST: Final[RGBA] = (255, 214, 92, 255)
 ICON_BURST_CORE: Final[RGBA] = (255, 244, 200, 255)
@@ -3243,17 +2990,8 @@ def draw_icon() -> None:
 def main() -> None:
     for track in TRACKS:
         draw_track(track)
-    draw_car()
-    draw_chevron()
-    draw_boost_pad()
-    draw_flame()
-    draw_slipstream()
-    draw_arena()
-    draw_royale_arena()
-    draw_paddle()
     draw_paddle_shapes()
     draw_wood_skin()
-    draw_ball()
     draw_shootout_arenas()
     draw_gunner()
     draw_paint_ball()
@@ -3261,8 +2999,7 @@ def main() -> None:
     draw_pickups()
     draw_buff_ring()
     draw_mimic_backdrop()
-    draw_curvefever_backdrop()
-    draw_curvefever_sprites()
+    draw_curvefever_powerups()
     draw_heart()
     draw_shooter3d_tiles()
     draw_avatars()
@@ -3281,8 +3018,6 @@ def main() -> None:
     draw_minigolf_thumbnail()
     draw_obstacle_course_thumbnail()
     draw_gear()
-    draw_leaf()
-    draw_frond()
     draw_emotes()
     draw_icon()
 

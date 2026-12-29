@@ -1,4 +1,4 @@
-//! The textures 3D Shooter's arenas are covered in, drawn by `tools/make_art.py` in white and grey
+//! The textures 3D Shooter's arenas are covered in, drawn by `make_art.py` in white and grey
 //! for each arena to tint.
 //!
 //! They repeat over surfaces seen from up close to right across the arena, so they need mipmaps,

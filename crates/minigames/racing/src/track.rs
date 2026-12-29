@@ -3,7 +3,7 @@
 //!
 //! A track is a [`Layout`]: a centre line built from [`Piece`]s, with the road reaching
 //! [`Layout::road_half_width`] either side of it, and art drawn to match
-//! (`assets/minigames/racing/<track>.png`, from `tools/make_art.py`). Its [`BoostPad`]s aren't in
+//! (`assets/minigames/racing/<track>.png`, from `make_art.py`). Its [`BoostPad`]s aren't in
 //! the art: the game draws them where the layout puts them.
 
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -117,7 +117,7 @@ const fn right(radius: f32, degrees: f32) -> Piece {
     }
 }
 
-/// A track as data. Keep `tools/make_art.py`'s copy in step, then redraw the art.
+/// A track as data. Keep `make_art.py`'s copy in step, then redraw the art.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layout {
     /// Size of the track area (and its art) in world units, centred on `(0, 0)`. Larger than the

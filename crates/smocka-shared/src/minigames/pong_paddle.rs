@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::network::is_host;
 use crate::players::{Player, ProfileChannel};
 
-/// Width and height of every paddle shape sprite in world units (`tools/make_art.py`).
+/// Width and height of every paddle shape sprite in world units (`make_art.py`).
 ///
 /// The sprite's centre `(0, 0)` matches the paddle's centre, with the flat back at `-4` and the
 /// front face pointing right (`+x`), protruding up to `+8` for contoured shapes.

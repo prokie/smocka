@@ -3,7 +3,7 @@
 //! Minigame sounds are local: each peer plays them for what it sees on its own screen, worked out
 //! from replicated state it already has, so nothing about them goes over the network. They're
 //! played with [`play_sound`], which makes them follow the player's volume settings. The files are
-//! made by `tools/make_sounds.py`.
+//! made by `make_sounds.py`.
 
 use bevy::prelude::*;
 
