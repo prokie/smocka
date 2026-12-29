@@ -4,11 +4,11 @@
 use bevy::ecs::system::SystemParam;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
-use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
+use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
 use crate::PHASE;
 use crate::body::{CombatState, Fighter, FighterState, Gear, Health};
-use crate::combat::{HitKind, MeleeCombatFeedback};
+use crate::combat::{HitKind, MeleeCombatFeedback, MeleeHitEvent};
 use crate::loadout::Team;
 use crate::pickups::{WeaponRack, find_nearby_rack};
 use crate::spectate::Watched;
@@ -29,6 +29,15 @@ const METEOR_BAR_COLOR: Color = Color::srgb(1.0, 0.45, 0.14);
 const VORTEX_BAR_COLOR: Color = Color::srgb(0.70, 0.36, 1.0);
 const FROST_BAR_COLOR: Color = Color::srgb(0.32, 0.88, 1.0);
 const COOLDOWN_DIM: f32 = 0.45;
+
+const HIT_DEALT_COLOR: Color = Color::WHITE;
+const HIT_TAKEN_COLOR: Color = Color::srgb(1.0, 0.55, 0.50);
+const BLOCK_COLOR: Color = Color::srgb(0.65, 0.80, 1.0);
+const PARRY_COLOR: Color = Color::srgb(1.0, 0.90, 0.28);
+/// For whoever's strike was parried.
+const PARRIED_COLOR: Color = Color::srgb(1.0, 0.64, 0.34);
+const GUARD_BREAK_COLOR: Color = Color::srgb(1.0, 0.56, 0.18);
+const KNOCKOUT_COLOR: Color = Color::srgb(1.0, 0.30, 0.28);
 
 #[derive(Resource, Default)]
 struct HitMarker {
@@ -284,6 +293,62 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
+/// What a parry is called, and its color. Whoever's strike was parried gets another word for it, to
+/// tell the two apart.
+fn parry_label(event: &MeleeHitEvent, you: Option<PeerId>) -> (&'static str, Color) {
+    if you == Some(event.attacker) {
+        ("PARRIED!", PARRIED_COLOR)
+    } else {
+        ("PARRY!", PARRY_COLOR)
+    }
+}
+
+/// The small text that floats up from a strike. Hits and blocks are only shown to the two fighters
+/// in them, so that `you` can tell your own from everyone else's.
+fn strike_popup(event: &MeleeHitEvent, you: Option<PeerId>) -> Option<WorldPopupSpec> {
+    let dealt = you == Some(event.attacker);
+    let taken = you == Some(event.defender);
+    let damage = event.damage;
+    let popup = |text: String, color| {
+        WorldPopupSpec::new(text, event.position + Vec3::Y * 0.55, color)
+            .with_font_size(18.0)
+            .with_duration(1.0)
+    };
+    let shaking = |text: &str, color| {
+        popup(text.into(), color)
+            .with_font_size(20.0)
+            .with_effect(TextEffect::impact_shake())
+    };
+    match event.kind {
+        HitKind::Clean if dealt => Some(popup(format!("HIT! {damage}"), HIT_DEALT_COLOR)),
+        HitKind::Clean if taken => Some(popup(format!("YOU'RE HIT! -{damage}"), HIT_TAKEN_COLOR)),
+        // Some damage gets through a weapon held up without a shield.
+        HitKind::Blocked if dealt && damage > 0 => {
+            Some(popup(format!("BLOCKED {damage}"), BLOCK_COLOR))
+        }
+        HitKind::Blocked if dealt => Some(popup("BLOCKED".into(), BLOCK_COLOR)),
+        HitKind::Blocked if taken && damage > 0 => {
+            Some(popup(format!("BLOCK -{damage}"), BLOCK_COLOR))
+        }
+        HitKind::Blocked if taken => Some(popup("BLOCK".into(), BLOCK_COLOR)),
+        HitKind::Parried => {
+            let (text, color) = parry_label(event, you);
+            Some(shaking(text, color))
+        }
+        HitKind::ShieldBroken if !taken => {
+            Some(shaking("GUARD BREAK!", GUARD_BREAK_COLOR).with_duration(1.1))
+        }
+        HitKind::KnockedOut if !taken => Some(
+            WorldPopupSpec::new("KO!", event.position + Vec3::Y * 0.65, KNOCKOUT_COLOR)
+                .with_font_size(24.0)
+                .with_duration(1.35)
+                .with_rise_speed(1.6)
+                .with_effect(TextEffect::impact_shake()),
+        ),
+        _ => None,
+    }
+}
+
 fn on_combat_feedback(
     trigger: On<MeleeCombatFeedback>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
@@ -298,7 +363,7 @@ fn on_combat_feedback(
         marker.remaining = 0.22;
         marker.color = match event.kind {
             HitKind::Clean => Color::WHITE,
-            HitKind::Blocked => Color::srgb(0.65, 0.80, 1.0),
+            HitKind::Blocked => BLOCK_COLOR,
             HitKind::Parried => Color::srgb(1.0, 0.88, 0.25),
             HitKind::ShieldBroken => Color::srgb(1.0, 0.55, 0.18),
             HitKind::KnockedOut => Color::srgb(1.0, 0.25, 0.25),
@@ -307,10 +372,11 @@ fn on_combat_feedback(
 
     if you == Some(event.attacker) || you == Some(event.defender) {
         let banner = match event.kind {
-            HitKind::Parried => Some(("PARRY!", 42.0, Color::srgb(1.0, 0.90, 0.28), 1.05)),
-            HitKind::ShieldBroken => {
-                Some(("SHIELD BREAK!", 38.0, Color::srgb(1.0, 0.56, 0.18), 1.15))
+            HitKind::Parried => {
+                let (text, color) = parry_label(&event, you);
+                Some((text, 42.0, color, 1.05))
             }
+            HitKind::ShieldBroken => Some(("SHIELD BREAK!", 38.0, GUARD_BREAK_COLOR, 1.15)),
             HitKind::Clean | HitKind::Blocked | HitKind::KnockedOut => None,
         };
         if let Some((text, size, color, duration)) = banner {
@@ -331,44 +397,8 @@ fn on_combat_feedback(
         }
     }
 
-    if you != Some(event.defender) {
-        let popup = match event.kind {
-            HitKind::Parried => Some(
-                WorldPopupSpec::new(
-                    "PARRY!",
-                    event.position + Vec3::Y * 0.55,
-                    Color::srgb(1.0, 0.90, 0.28),
-                )
-                .with_font_size(20.0)
-                .with_duration(1.0)
-                .with_effect(TextEffect::impact_shake()),
-            ),
-            HitKind::ShieldBroken => Some(
-                WorldPopupSpec::new(
-                    "GUARD BREAK!",
-                    event.position + Vec3::Y * 0.55,
-                    Color::srgb(1.0, 0.56, 0.18),
-                )
-                .with_font_size(20.0)
-                .with_duration(1.1)
-                .with_effect(TextEffect::impact_shake()),
-            ),
-            HitKind::KnockedOut => Some(
-                WorldPopupSpec::new(
-                    "KO!",
-                    event.position + Vec3::Y * 0.65,
-                    Color::srgb(1.0, 0.30, 0.28),
-                )
-                .with_font_size(24.0)
-                .with_duration(1.35)
-                .with_rise_speed(1.6)
-                .with_effect(TextEffect::impact_shake()),
-            ),
-            HitKind::Clean | HitKind::Blocked => None,
-        };
-        if let Some(spec) = popup {
-            spawn_world_popup(&mut commands, PHASE, spec);
-        }
+    if let Some(spec) = strike_popup(&event, you) {
+        spawn_world_popup(&mut commands, PHASE, spec);
     }
 }
 
@@ -704,5 +734,50 @@ fn update_hud(
                 text.0.clone_from(&prompt);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::prelude::*;
+    use lightyear::prelude::PeerId;
+
+    use super::strike_popup;
+    use crate::combat::{HitKind, MeleeHitEvent};
+    use crate::loadout::WeaponKind;
+
+    const ATTACKER: PeerId = PeerId::Netcode(1);
+    const DEFENDER: PeerId = PeerId::Netcode(2);
+    const BYSTANDER: PeerId = PeerId::Netcode(3);
+
+    fn text(kind: HitKind, damage: u32, you: PeerId) -> Option<String> {
+        let event = MeleeHitEvent {
+            kind,
+            attacker: ATTACKER,
+            defender: DEFENDER,
+            weapon: WeaponKind::Longsword,
+            position: Vec3::ZERO,
+            damage,
+        };
+        strike_popup(&event, Some(you)).map(|popup| popup.text)
+    }
+
+    #[test]
+    fn both_fighters_are_told_what_a_strike_did_to_them() {
+        let both = |kind, damage| {
+            [ATTACKER, DEFENDER].map(|you| text(kind, damage, you).expect("it's shown to both"))
+        };
+        assert_eq!(both(HitKind::Clean, 24), ["HIT! 24", "YOU'RE HIT! -24"]);
+        assert_eq!(both(HitKind::Parried, 0), ["PARRIED!", "PARRY!"]);
+        assert_eq!(both(HitKind::Blocked, 0), ["BLOCKED", "BLOCK"]);
+        assert_eq!(both(HitKind::Blocked, 6), ["BLOCKED 6", "BLOCK -6"]);
+    }
+
+    #[test]
+    fn others_only_see_the_big_moments() {
+        assert_eq!(text(HitKind::Clean, 24, BYSTANDER), None);
+        assert_eq!(text(HitKind::Blocked, 0, BYSTANDER), None);
+        assert_eq!(text(HitKind::Parried, 0, BYSTANDER).unwrap(), "PARRY!");
+        assert_eq!(text(HitKind::KnockedOut, 24, BYSTANDER).unwrap(), "KO!");
     }
 }

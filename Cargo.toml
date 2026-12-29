@@ -1,10 +1,13 @@
 [workspace]
-members = [".", "crates/smocka-relay", "crates/smocka-shared", "crates/minigames/*"]
+members = [
+    ".",
+    "crates/smocka-relay",
+    "crates/smocka-shared",
+    "crates/minigames/*",
+]
 
 [workspace.package]
-# The game's version. It decides who can play together (see `PROTOCOL_ID`), so every crate of the
-# game inherits it. The relay has its own.
-version = "0.3.4"
+version = "0.3.5"
 edition = "2024"
 license = "MIT"
 
