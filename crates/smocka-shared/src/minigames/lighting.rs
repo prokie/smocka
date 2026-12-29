@@ -93,6 +93,7 @@ impl Plugin for LightingPlugin {
                 apply_glow,
                 apply_shadows,
                 apply_high_quality,
+                defer_other_cameras,
                 apply_atmosphere.after(SurroundingsSystems),
                 remake_materials,
             ),
@@ -199,6 +200,44 @@ fn apply_high_quality(
                     DeferredPrepass,
                 )>()
                 .insert(Msaa::default());
+        }
+    }
+}
+
+/// 3D cameras that don't draw a minigame: the scene behind the menus, and previews in them.
+type OtherCameras<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, Has<DeferredPrepass>),
+    (
+        With<Camera3d>,
+        Without<GameplayCamera>,
+        Without<PreloadCamera>,
+    ),
+>;
+
+/// Have the cameras [`apply_high_quality`] leaves alone draw deferred materials too, without its
+/// effects. Whether materials are deferred is the same for every camera, and one without a
+/// [`DeferredPrepass`] leaves out everything that is. These cameras need [`Msaa::Off`], as deferred
+/// rendering doesn't work with it.
+fn defer_other_cameras(
+    display: Option<Res<DisplaySettings>>,
+    cameras: OtherCameras,
+    mut commands: Commands,
+) {
+    let wanted = display
+        .map(|display| *display)
+        .unwrap_or_default()
+        .high_quality;
+    for (camera, deferred) in &cameras {
+        if wanted && !deferred {
+            commands
+                .entity(camera)
+                .insert((DepthPrepass, DeferredPrepass));
+        } else if deferred && !wanted {
+            commands
+                .entity(camera)
+                .remove::<(DepthPrepass, DeferredPrepass)>();
         }
     }
 }
@@ -578,6 +617,38 @@ mod tests {
         assert_eq!(*app.world().get::<Msaa>(cam).unwrap(), Msaa::default());
         assert!(casts_shadow(&app, sun));
         assert!(!casts_contact(&app, sun));
+    }
+
+    /// They drew nothing but the sky when they didn't.
+    #[test]
+    fn menu_cameras_draw_deferred_materials_in_high_quality() {
+        use bevy::core_pipeline::prepass::{DeferredPrepass, DepthPrepass};
+        use bevy::pbr::ScreenSpaceAmbientOcclusion;
+
+        use crate::camera::MenuBackdropCamera;
+
+        let mut app = App::new();
+        app.add_plugins(LightingPlugin);
+        let world = app.world_mut();
+        let backdrop = world
+            .spawn((MenuBackdropCamera, Camera3d::default(), Msaa::Off))
+            .id();
+        let preview = world.spawn((Camera3d::default(), Msaa::Off)).id();
+
+        for high_quality in [false, true, false] {
+            app.insert_resource(DisplaySettings {
+                high_quality,
+                ..default()
+            });
+            app.update();
+            for camera in [backdrop, preview] {
+                let camera = app.world().entity(camera);
+                assert_eq!(camera.contains::<DeferredPrepass>(), high_quality);
+                assert_eq!(camera.contains::<DepthPrepass>(), high_quality);
+                assert!(!camera.contains::<ScreenSpaceAmbientOcclusion>());
+                assert_eq!(camera.get::<Msaa>(), Some(&Msaa::Off));
+            }
+        }
     }
 
     #[test]
