@@ -118,8 +118,9 @@ pub(super) fn update_results_screen(
         if winner_text.0 != shown {
             winner_text.0 = shown;
         }
-        if summary_text.0 != result.summary {
-            summary_text.0.clone_from(&result.summary);
+        let summary = display_summary(&result);
+        if summary_text.0 != summary {
+            summary_text.0 = summary;
         }
         let rows = result
             .placements
@@ -149,6 +150,30 @@ pub(super) fn update_results_screen(
                 ));
             },
         );
+    }
+}
+
+/// Enrich a minigame's factual summary with playful commentary on shutouts, ties, or mutual KOs.
+pub fn display_summary(result: &MinigameResult) -> String {
+    let summary = result.summary.trim();
+    if let Some((left, right)) = summary.split_once(" - ")
+        && let (Ok(a), Ok(b)) = (left.trim().parse::<u32>(), right.trim().parse::<u32>())
+        && ((a == 0 && b >= 3) || (b == 0 && a >= 3))
+    {
+        return format!("{summary} — Clean sweep!");
+    }
+    match summary {
+        "No survivors" => "No survivors — Mutual destruction!".into(),
+        "Double ring-out!" => "Double ring-out! — Both went swimming!".into(),
+        "" if result.placements.len() > 1
+            && result
+                .placements
+                .iter()
+                .all(|placement| placement.place == 1) =>
+        {
+            "Dead heat!".into()
+        }
+        _ => result.summary.clone(),
     }
 }
 
@@ -241,6 +266,37 @@ mod tests {
         assert_eq!(
             placement_label(&cy, Some(PeerId::Netcode(3))),
             "3rd Cy (you, DNF)"
+        );
+    }
+
+    #[test]
+    fn display_summary_adds_cheeky_flavor_on_shutouts_and_mutual_kos() {
+        use super::display_summary;
+        use crate::minigames::outcome::MinigameResult;
+
+        let make = |summary: &str, placements| MinigameResult {
+            placements,
+            summary: summary.into(),
+        };
+        assert_eq!(
+            display_summary(&make("5 - 0", vec![])),
+            "5 - 0 — Clean sweep!"
+        );
+        assert_eq!(display_summary(&make("5 - 2", vec![])), "5 - 2");
+        assert_eq!(
+            display_summary(&make("No survivors", vec![])),
+            "No survivors — Mutual destruction!"
+        );
+        assert_eq!(
+            display_summary(&make("Double ring-out!", vec![])),
+            "Double ring-out! — Both went swimming!"
+        );
+        assert_eq!(
+            display_summary(&make(
+                "",
+                vec![placement(1, "Ada", 1), placement(2, "Bo", 1)]
+            )),
+            "Dead heat!"
         );
     }
 }

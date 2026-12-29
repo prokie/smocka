@@ -374,6 +374,19 @@ fn play_attempt(
     }
 }
 
+/// Player-facing score line revealed after a Mimic attempt, with cheeky quips on extremes.
+pub fn mimic_score_line(score: u32, note: &str) -> String {
+    if !note.is_empty() {
+        return format!("0 points ({note})");
+    }
+    match score {
+        0..=15 => format!("{score} points — Mic muted?"),
+        16..=35 => format!("{score} points — Bold interpretation"),
+        85..=100 => format!("{score} points — Uncanny!"),
+        _ => format!("{score} points"),
+    }
+}
+
 /// What the title and the line under it say.
 pub fn headline(
     round: &MimicRound,
@@ -418,10 +431,8 @@ pub fn headline(
             Some(attempt) => {
                 let line = if !revealed {
                     "...".into()
-                } else if attempt.note.is_empty() {
-                    format!("{} points", attempt.similarity.score)
                 } else {
-                    format!("0 points ({})", attempt.note)
+                    mimic_score_line(attempt.similarity.score, &attempt.note)
                 };
                 (format!("{}'s attempt", attempt.name), line)
             }
@@ -685,5 +696,17 @@ mod tests {
         assert_eq!(scores_shown(&round(MimicStage::Attempt(0)), false), 0);
         assert_eq!(scores_shown(&round(MimicStage::Attempt(0)), true), 1);
         assert_eq!(scores_shown(&round(MimicStage::Summary), false), 1);
+    }
+
+    #[test]
+    fn mimic_score_line_adds_cheeky_copy_for_extremes_and_preserves_notes() {
+        use super::mimic_score_line;
+
+        assert_eq!(mimic_score_line(0, ""), "0 points — Mic muted?");
+        assert_eq!(mimic_score_line(12, ""), "12 points — Mic muted?");
+        assert_eq!(mimic_score_line(25, ""), "25 points — Bold interpretation");
+        assert_eq!(mimic_score_line(64, ""), "64 points");
+        assert_eq!(mimic_score_line(92, ""), "92 points — Uncanny!");
+        assert_eq!(mimic_score_line(0, "no mic"), "0 points (no mic)");
     }
 }

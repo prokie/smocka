@@ -65,7 +65,7 @@ impl BoardItem {
             Self::ShockGlove => "15 dmg",
             Self::BoltMagnet => "Steal 5B",
             Self::WarpLink => "Swap tile",
-            Self::EmpMine => "15 dmg trap",
+            Self::EmpMine => "Hidden 15 dmg trap",
             Self::StationWarp => "Near station",
         }
     }

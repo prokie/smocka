@@ -17,6 +17,7 @@ use bevy::time::TimeSystems;
 
 use crate::camera::VignetteBase;
 use crate::controls::InputDevice;
+use crate::session::{SessionPhase, WinningMoment};
 
 /// How long a knockout holds the picture, in seconds: 3 frames at 60 Hz.
 const FREEZE_SECONDS: f32 = 0.05;
@@ -40,6 +41,45 @@ const FAST_HIT_SHAKE: (f32, f32) = (0.3, 0.6);
 
 /// Minimum shake intensity that triggers a controller rumble pulse.
 const RUMBLE_MIN_SHAKE: f32 = 0.15;
+
+/// Virtual time scale during the initial slow-mo beat of a [`WinningMoment`].
+const VICTORY_SLOW_SCALE: f32 = 0.32;
+/// Real-time seconds held at [`VICTORY_SLOW_SCALE`] before easing back to normal speed.
+const VICTORY_SLOW_HOLD_SECS: f32 = 0.45;
+/// Real-time seconds to ramp from [`VICTORY_SLOW_SCALE`] back to `1.0`.
+const VICTORY_SLOW_RAMP_SECS: f32 = 0.30;
+/// Real-time seconds for the camera punch-in to reach full zoom.
+const VICTORY_PUNCH_IN_SECS: f32 = 0.24;
+/// Share of vertical FOV trimmed at full victory punch-in on 3D perspective cameras.
+const VICTORY_PERSPECTIVE_ZOOM: f32 = 0.14;
+/// Share of ortho scale trimmed at full victory punch-in on 2D orthographic cameras.
+const VICTORY_ORTHO_ZOOM: f32 = 0.10;
+/// Extra vignette intensity at full victory punch-in.
+const VICTORY_VIGNETTE_BOOST: f32 = 0.10;
+
+/// Local virtual time scale `elapsed` real seconds into a [`WinningMoment`]: slows briefly on the
+/// decisive hit/finish, then eases smoothly back to `1.0`.
+pub fn victory_time_scale(elapsed: f32) -> f32 {
+    if elapsed <= VICTORY_SLOW_HOLD_SECS {
+        return VICTORY_SLOW_SCALE;
+    }
+    let ramp = ((elapsed - VICTORY_SLOW_HOLD_SECS) / VICTORY_SLOW_RAMP_SECS).clamp(0.0, 1.0);
+    let smooth = ramp * ramp * (3.0 - 2.0 * ramp);
+    VICTORY_SLOW_SCALE + (1.0 - VICTORY_SLOW_SCALE) * smooth
+}
+
+/// Normalized camera punch-in amount (`0.0..=1.0`) `elapsed` real seconds into a [`WinningMoment`].
+pub fn victory_punch_in(elapsed: f32) -> f32 {
+    let t = (elapsed / VICTORY_PUNCH_IN_SECS).clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// Local visual state tracking the slow-mo and camera punch-in during a [`WinningMoment`].
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq)]
+struct VictoryMomentVisual {
+    active: bool,
+    elapsed: f32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct RumblePulse {
@@ -174,6 +214,10 @@ pub struct ShakyCamera {
     /// Its place, while it's off it.
     place: Option<Transform>,
     offset: Vec3,
+    /// Perspective FOV saved before a [`WinningMoment`] punch-in, restored in `First`.
+    saved_fov: Option<f32>,
+    /// Orthographic scale saved before a [`WinningMoment`] punch-in, restored in `First`.
+    saved_ortho_scale: Option<f32>,
 }
 
 impl ShakyCamera {
@@ -184,6 +228,8 @@ impl ShakyCamera {
             turn: 0.0,
             place: None,
             offset: Vec3::ZERO,
+            saved_fov: None,
+            saved_ortho_scale: None,
         }
     }
 
@@ -252,8 +298,16 @@ pub struct ImpactPlugin;
 impl Plugin for ImpactPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Impact>();
+        app.init_resource::<VictoryMomentVisual>();
         app.add_message::<GamepadRumbleRequest>();
-        app.add_systems(First, (steady_cameras, fade_impact.after(TimeSystems)));
+        app.add_systems(
+            First,
+            (
+                steady_cameras,
+                fade_impact.after(TimeSystems),
+                drive_victory_moment.after(TimeSystems),
+            ),
+        );
         app.add_systems(
             PostUpdate,
             (
@@ -265,6 +319,36 @@ impl Plugin for ImpactPlugin {
                 send_impact_rumble,
             ),
         );
+    }
+}
+
+/// Drive local slow-mo and punch-in progress from [`WinningMoment`] while a minigame is active,
+/// always restoring `Time<Virtual>` speed to `1.0` once the moment ends.
+fn drive_victory_moment(
+    real_time: Option<Res<Time<Real>>>,
+    virtual_time: Option<ResMut<Time<Virtual>>>,
+    phase: Option<Res<State<SessionPhase>>>,
+    moment: Option<Single<&WinningMoment>>,
+    mut visual: ResMut<VictoryMomentVisual>,
+) {
+    let in_moment = moment.is_some_and(|moment| moment.0)
+        && phase.is_some_and(|phase| phase.get().is_minigame());
+    if in_moment {
+        if !visual.active {
+            visual.active = true;
+            visual.elapsed = 0.0;
+        } else if let Some(real) = real_time {
+            visual.elapsed += real.delta_secs();
+        }
+        if let Some(mut vtime) = virtual_time {
+            vtime.set_relative_speed(victory_time_scale(visual.elapsed));
+        }
+    } else if visual.active {
+        visual.active = false;
+        visual.elapsed = 0.0;
+        if let Some(mut vtime) = virtual_time {
+            vtime.set_relative_speed(1.0);
+        }
     }
 }
 
@@ -299,10 +383,16 @@ fn fade_impact(time: Res<Time>, mut impact: ResMut<Impact>) {
 fn shake_cameras(
     time: Res<Time>,
     impact: Res<Impact>,
-    mut cameras: Query<(&mut Transform, &mut ShakyCamera)>,
+    visual: Res<VictoryMomentVisual>,
+    mut cameras: Query<(&mut Transform, &mut ShakyCamera, Option<&mut Projection>)>,
 ) {
     let sway = impact.sway(time.elapsed_secs());
-    for (mut transform, mut camera) in &mut cameras {
+    let punch = if visual.active {
+        victory_punch_in(visual.elapsed)
+    } else {
+        0.0
+    };
+    for (mut transform, mut camera, projection) in &mut cameras {
         let offset = transform.rotation * (sway * camera.reach).with_z(0.0);
         if sway != Vec3::ZERO {
             camera.place = Some(*transform);
@@ -313,16 +403,46 @@ fn shake_cameras(
         if offset != camera.offset {
             camera.offset = offset;
         }
+        if punch > 0.0
+            && let Some(mut projection) = projection
+        {
+            match projection.as_mut() {
+                Projection::Perspective(persp) => {
+                    camera.saved_fov = Some(persp.fov);
+                    persp.fov *= 1.0 - VICTORY_PERSPECTIVE_ZOOM * punch;
+                }
+                Projection::Orthographic(ortho) => {
+                    camera.saved_ortho_scale = Some(ortho.scale);
+                    ortho.scale *= 1.0 - VICTORY_ORTHO_ZOOM * punch;
+                }
+                Projection::Custom(_) => {}
+            }
+        }
     }
 }
 
-/// Put every camera back where it was before it was shaken.
-fn steady_cameras(mut cameras: Query<(&mut Transform, &mut ShakyCamera)>) {
-    for (mut transform, mut camera) in &mut cameras {
+/// Put every camera back where it was before it was shaken or punched in.
+fn steady_cameras(mut cameras: Query<(&mut Transform, &mut ShakyCamera, Option<&mut Projection>)>) {
+    for (mut transform, mut camera, projection) in &mut cameras {
         if camera.place.is_some()
             && let Some(place) = camera.place.take()
         {
             *transform = place;
+        }
+        if let Some(mut projection) = projection {
+            match projection.as_mut() {
+                Projection::Perspective(persp) => {
+                    if let Some(fov) = camera.saved_fov.take() {
+                        persp.fov = fov;
+                    }
+                }
+                Projection::Orthographic(ortho) => {
+                    if let Some(scale) = camera.saved_ortho_scale.take() {
+                        ortho.scale = scale;
+                    }
+                }
+                Projection::Custom(_) => {}
+            }
         }
     }
 }
@@ -338,9 +458,19 @@ fn apply_chromatic_aberration(impact: Res<Impact>, mut cameras: Query<&mut Chrom
 }
 
 /// Drive [`Vignette`] on 3D gameplay cameras from each camera's [`VignetteBase`] plus any
-/// temporary [`Impact`] pulse.
-fn apply_vignette(impact: Res<Impact>, mut cameras: Query<(&mut Vignette, Option<&VignetteBase>)>) {
-    let boost = (impact.chromatic_intensity() / KNOCKOUT_CHROMATIC) * IMPACT_VIGNETTE_BOOST;
+/// temporary [`Impact`] pulse or [`WinningMoment`] framing.
+fn apply_vignette(
+    impact: Res<Impact>,
+    visual: Res<VictoryMomentVisual>,
+    mut cameras: Query<(&mut Vignette, Option<&VignetteBase>)>,
+) {
+    let impact_boost = (impact.chromatic_intensity() / KNOCKOUT_CHROMATIC) * IMPACT_VIGNETTE_BOOST;
+    let victory_boost = if visual.active {
+        VICTORY_VIGNETTE_BOOST * victory_punch_in(visual.elapsed)
+    } else {
+        0.0
+    };
+    let boost = impact_boost + victory_boost;
     for (mut vignette, base) in &mut cameras {
         let base = base.copied().unwrap_or_default();
         let target = (base.intensity + boost).clamp(0.0, 1.0);
@@ -687,5 +817,97 @@ mod tests {
                 .intensity
                 < 1e-6
         );
+    }
+
+    #[test]
+    fn victory_curves_slow_down_then_recover_and_punch_in_smoothly() {
+        use super::{
+            VICTORY_PUNCH_IN_SECS, VICTORY_SLOW_HOLD_SECS, VICTORY_SLOW_RAMP_SECS,
+            VICTORY_SLOW_SCALE, victory_punch_in, victory_time_scale,
+        };
+
+        assert!((victory_time_scale(0.0) - VICTORY_SLOW_SCALE).abs() < 1e-6);
+        assert!((victory_time_scale(VICTORY_SLOW_HOLD_SECS) - VICTORY_SLOW_SCALE).abs() < 1e-6);
+        let mid = victory_time_scale(VICTORY_SLOW_HOLD_SECS + VICTORY_SLOW_RAMP_SECS * 0.5);
+        assert!(mid > VICTORY_SLOW_SCALE && mid < 1.0, "got {mid}");
+        assert!(
+            (victory_time_scale(VICTORY_SLOW_HOLD_SECS + VICTORY_SLOW_RAMP_SECS) - 1.0).abs()
+                < 1e-6
+        );
+
+        assert!((victory_punch_in(0.0) - 0.0).abs() < 1e-6);
+        let half = victory_punch_in(VICTORY_PUNCH_IN_SECS * 0.5);
+        assert!(half > 0.5 && half < 1.0, "got {half}");
+        assert!((victory_punch_in(VICTORY_PUNCH_IN_SECS) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn winning_moment_slows_virtual_time_and_punches_in_camera_then_restores() {
+        use super::{VICTORY_ORTHO_ZOOM, VICTORY_PERSPECTIVE_ZOOM, VICTORY_SLOW_SCALE};
+        use crate::minigames::Minigame;
+        use crate::session::{SessionPhase, WinningMoment};
+        use bevy::time::TimeUpdateStrategy;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, ImpactPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            100,
+        )));
+        app.insert_resource(State::new(SessionPhase::Playing(Minigame::Sumo)));
+
+        let base_fov = 1.0_f32;
+        let base_ortho = 2.0_f32;
+        let cam3d = app
+            .world_mut()
+            .spawn((
+                ShakyCamera::reaching(1.0),
+                Transform::default(),
+                Projection::Perspective(PerspectiveProjection {
+                    fov: base_fov,
+                    ..default()
+                }),
+            ))
+            .id();
+        let cam2d = app
+            .world_mut()
+            .spawn((
+                ShakyCamera::in_2d(),
+                Transform::default(),
+                Projection::Orthographic(OrthographicProjection {
+                    scale: base_ortho,
+                    ..OrthographicProjection::default_2d()
+                }),
+            ))
+            .id();
+        let moment = app.world_mut().spawn(WinningMoment(true)).id();
+
+        // First frame enters the moment (elapsed = 0.0); second frame advances 0.1 s.
+        app.update();
+        app.update();
+        assert!(
+            (app.world().resource::<Time<Virtual>>().relative_speed() - VICTORY_SLOW_SCALE).abs()
+                < 1e-5
+        );
+        let Projection::Perspective(p) = app.world().get::<Projection>(cam3d).unwrap() else {
+            panic!("expected perspective");
+        };
+        assert!(p.fov < base_fov && p.fov >= base_fov * (1.0 - VICTORY_PERSPECTIVE_ZOOM) - 1e-5);
+        let Projection::Orthographic(o) = app.world().get::<Projection>(cam2d).unwrap() else {
+            panic!("expected orthographic");
+        };
+        assert!(o.scale < base_ortho && o.scale >= base_ortho * (1.0 - VICTORY_ORTHO_ZOOM) - 1e-5);
+
+        // Ending the winning moment restores time speed and both projections cleanly.
+        app.world_mut().get_mut::<WinningMoment>(moment).unwrap().0 = false;
+        app.update();
+        assert!((app.world().resource::<Time<Virtual>>().relative_speed() - 1.0).abs() < 1e-5);
+        let Projection::Perspective(p) = app.world().get::<Projection>(cam3d).unwrap() else {
+            panic!("expected perspective");
+        };
+        assert!((p.fov - base_fov).abs() < 1e-5);
+        let Projection::Orthographic(o) = app.world().get::<Projection>(cam2d).unwrap() else {
+            panic!("expected orthographic");
+        };
+        assert!((o.scale - base_ortho).abs() < 1e-5);
     }
 }

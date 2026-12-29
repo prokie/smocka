@@ -38,6 +38,8 @@ pub struct SumoWrestlerEliminated {
     pub position: Vec2,
     pub facing: f32,
     pub color: u8,
+    /// True when the wrestler walked or charged off the edge without active shove knockback.
+    pub self_ko: bool,
 }
 
 /// Who controls this sumo wrestler. Set once at spawn so it survives if its player leaves.
@@ -296,6 +298,7 @@ fn emit_wrestler_eliminated(
         position: state.position,
         facing: state.facing,
         color: wrestler.color,
+        self_ko: state.knockback.length_squared() < 0.25,
     });
 }
 

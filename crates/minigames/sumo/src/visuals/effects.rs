@@ -197,6 +197,15 @@ impl Effects<'_, '_> {
     }
 }
 
+/// Floating world popup text and accent colour for a Sumo ring-out.
+fn ring_out_popup_label(self_ko: bool) -> (&'static str, Color) {
+    if self_ko {
+        ("SELF-KO!", Color::srgb(1.0, 0.45, 0.26))
+    } else {
+        ("RING OUT!", Color::srgb(1.0, 0.84, 0.26))
+    }
+}
+
 fn spawn_falling_wrestler(
     trigger: On<SumoWrestlerEliminated>,
     wrestler_assets: Option<Res<SumoWrestlerAssets>>,
@@ -259,18 +268,15 @@ fn spawn_falling_wrestler(
         8.5,
         0.42,
     );
+    let (label, accent) = ring_out_popup_label(trigger.self_ko);
     spawn_world_popup(
         &mut effects.commands,
         PHASE,
-        WorldPopupSpec::new(
-            "RING OUT!",
-            origin + Vec3::Y * 1.1,
-            Color::srgb(1.0, 0.84, 0.26),
-        )
-        .with_font_size(24.0)
-        .with_duration(1.35)
-        .with_rise_speed(1.65)
-        .with_effect(TextEffect::impact_shake()),
+        WorldPopupSpec::new(label, origin + Vec3::Y * 1.1, accent)
+            .with_font_size(24.0)
+            .with_duration(1.35)
+            .with_rise_speed(1.65)
+            .with_effect(TextEffect::impact_shake()),
     );
     impact.knockout(SHAKE_ON_RING_OUT);
 }
@@ -455,5 +461,16 @@ fn animate_shards(
         transform.rotate_local_y(shard.spin.y * dt);
         transform.rotate_local_z(shard.spin.z * dt);
         transform.scale = Vec3::splat((1.0 - (shard.age / shard.lasts).powi(2)).max(0.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ring_out_popup_label;
+
+    #[test]
+    fn self_ko_uses_cheeky_label() {
+        assert_eq!(ring_out_popup_label(true).0, "SELF-KO!");
+        assert_eq!(ring_out_popup_label(false).0, "RING OUT!");
     }
 }

@@ -16,8 +16,8 @@ use lightyear::prelude::*;
 
 use super::layout::{TileKind, all_tiles, tile};
 use super::{
-    BATTERY_COST, BoardEvent, BoardItem, BoardPhase, BoardPlayer, BoardState, PickBranch, RollDice,
-    UseItem, board_standings, skill_die_value,
+    BATTERY_COST, BoardEvent, BoardItem, BoardMine, BoardPhase, BoardPlayer, BoardState,
+    PickBranch, RollDice, UseItem, board_standings, skill_die_value,
 };
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::minigames::bursts::{Bursts, PuffBurst, SparkSpray, Throw};
@@ -1443,23 +1443,51 @@ fn on_board_button(
     }
 }
 
-/// Spawn one 3D mine entity per [`BoardMine`](super::BoardMine) using pre-allocated shared assets
-/// (`bomb.glb` when available, falling back to the procedural mine mesh).
+/// Armed EMP mines are visible only to the player who planted them.
+pub(crate) fn mine_visible_to(mine: &BoardMine, viewer: Option<PeerId>) -> bool {
+    viewer == Some(mine.owner)
+}
+
+/// Cheeky floating world popup text for a board knockout.
+pub(crate) fn board_ko_popup_label(killer: Option<PeerId>, bolts_lost: u32) -> String {
+    if bolts_lost == 0 {
+        return "KO!".into();
+    }
+    let unit = if bolts_lost == 1 { "BOLT" } else { "BOLTS" };
+    if killer.is_some() {
+        format!("DONATED {bolts_lost} {unit}!")
+    } else {
+        format!("DROPPED {bolts_lost} {unit}!")
+    }
+}
+
+/// Spawn one 3D mine entity per [`BoardMine`](super::BoardMine) owned by the local player using
+/// pre-allocated shared assets (`bomb.glb` when available, falling back to the procedural mine
+/// mesh). Rivals' mines remain hidden until stepped on.
 fn sync_board_mines(
     board: Option<Single<&BoardState>>,
     materials: Option<Res<BoardMaterials>>,
+    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     mines: Query<(Entity, &BoardMineVisual)>,
     mut commands: Commands,
 ) {
     let (Some(board), Some(materials)) = (board, materials) else {
         return;
     };
+    let you = local_peer_id(&clients);
     for (entity, visual) in &mines {
-        if !board.mines.iter().any(|mine| mine.tile == visual.tile) {
+        if !board
+            .mines
+            .iter()
+            .any(|mine| mine.tile == visual.tile && mine_visible_to(mine, you))
+        {
             commands.entity(entity).despawn();
         }
     }
     for mine in &board.mines {
+        if !mine_visible_to(mine, you) {
+            continue;
+        }
         if mines.iter().any(|(_, visual)| visual.tile == mine.tile) {
             continue;
         }
@@ -2538,6 +2566,7 @@ fn update_board_hud(
 
 fn react_to_board_events(
     board: Option<Single<&BoardState>>,
+    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     sounds: Option<Res<BoardSounds>>,
     mut impact: Option<ResMut<Impact>>,
     mut bursts: Bursts,
@@ -2551,6 +2580,7 @@ fn react_to_board_events(
         return;
     }
     *seen_seq = board.event_seq;
+    let you = local_peer_id(&clients);
     match board.last_event {
         BoardEvent::None => {}
         BoardEvent::RoundStarted => {
@@ -2700,9 +2730,16 @@ fn react_to_board_events(
                 );
             }
         }
-        BoardEvent::ItemUsed { tile: at_tile, .. } => {
+        BoardEvent::ItemUsed {
+            user,
+            item,
+            tile: at_tile,
+        } => {
             if let Some(sounds) = sounds {
                 play_sound(&mut commands, &sounds.item_used, 0.55);
+            }
+            if item == BoardItem::EmpMine && Some(user) != you {
+                return;
             }
             let at = tile_world(at_tile, 0.75);
             let cyan = brighter(ITEM_TILE_COLOR, 4.2);
@@ -2717,6 +2754,19 @@ fn react_to_board_events(
                 },
             );
             bursts.ring(tile_world(at_tile, 0.2), cyan, (0.3, 2.4), 0.45);
+            if item == BoardItem::EmpMine {
+                spawn_world_popup(
+                    &mut commands,
+                    SessionPhase::Board,
+                    WorldPopupSpec::new(
+                        "TRAP ARMED!",
+                        tile_world(at_tile, 1.35),
+                        Color::srgb(0.45, 0.96, 1.0),
+                    )
+                    .with_font_size(20.0)
+                    .with_effect(TextEffect::pop_wave()),
+                );
+            }
         }
         BoardEvent::ItemGained { tile: at_tile, .. } => {
             if let Some(sounds) = sounds {
@@ -2784,7 +2834,12 @@ fn react_to_board_events(
             );
             bursts.ring(tile_world(at_tile, 0.22), spark, (0.3, 2.5), 0.45);
         }
-        BoardEvent::KnockedOut { tile: at_tile, .. } => {
+        BoardEvent::KnockedOut {
+            tile: at_tile,
+            killer,
+            bolts_lost,
+            ..
+        } => {
             if let Some(sounds) = sounds {
                 play_sound(&mut commands, &sounds.knockout, 0.7);
             }
@@ -2809,12 +2864,12 @@ fn react_to_board_events(
                 &mut commands,
                 SessionPhase::Board,
                 WorldPopupSpec::new(
-                    "KO!",
+                    board_ko_popup_label(killer, bolts_lost),
                     tile_world(at_tile, 1.55),
                     Color::srgb(1.0, 0.28, 0.28),
                 )
-                .with_font_size(26.0)
-                .with_duration(1.45)
+                .with_font_size(24.0)
+                .with_duration(1.5)
                 .with_effect(TextEffect::impact_shake()),
             );
         }
@@ -2823,7 +2878,12 @@ fn react_to_board_events(
 
 #[cfg(test)]
 mod tests {
-    use super::{CAMERA_OFFSET, die_face_normal, die_rotation_for_face};
+    use lightyear::prelude::PeerId;
+
+    use super::{
+        BoardMine, CAMERA_OFFSET, board_ko_popup_label, die_face_normal, die_rotation_for_face,
+        mine_visible_to,
+    };
 
     #[test]
     fn every_die_face_settles_pointing_toward_the_camera_and_opposites_sum_to_seven() {
@@ -2840,5 +2900,27 @@ mod tests {
                 "face {face} settled facing {facing}, expected {to_camera}"
             );
         }
+    }
+
+    #[test]
+    fn emp_mines_are_only_visible_to_their_owner() {
+        let ada = PeerId::Netcode(1);
+        let bo = PeerId::Netcode(2);
+        let mine = BoardMine {
+            tile: 4,
+            owner: ada,
+        };
+        assert!(mine_visible_to(&mine, Some(ada)));
+        assert!(!mine_visible_to(&mine, Some(bo)));
+        assert!(!mine_visible_to(&mine, None));
+    }
+
+    #[test]
+    fn board_ko_popup_label_highlights_donated_or_dropped_bolts() {
+        let ada = PeerId::Netcode(1);
+        assert_eq!(board_ko_popup_label(Some(ada), 6), "DONATED 6 BOLTS!");
+        assert_eq!(board_ko_popup_label(Some(ada), 1), "DONATED 1 BOLT!");
+        assert_eq!(board_ko_popup_label(None, 4), "DROPPED 4 BOLTS!");
+        assert_eq!(board_ko_popup_label(Some(ada), 0), "KO!");
     }
 }

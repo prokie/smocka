@@ -561,7 +561,7 @@ fn hold_the_ending(
 /// Host only: when the [`WinningMoment`] has been up long enough, move on from the minigame. If the
 /// session left the minigame first (the host went back to the lobby, say), drop its ending.
 fn end_the_winning_moment(
-    time: Res<Time>,
+    time: Res<Time<Real>>,
     mut held: ResMut<HeldEnding>,
     session: Single<(&CurrentPhase, &mut WinningMoment)>,
     mut commands: Commands,
