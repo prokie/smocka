@@ -11,11 +11,12 @@ use smocka::minigames::melee::arena::ArenaCollider;
 use smocka::minigames::melee::body::{
     CombatState, Fighter, FighterState, Gear, Health, body_center_from_feet,
 };
+use smocka::minigames::melee::combat::{MeleeCombatFeedback, MeleeHitEvent};
 use smocka::minigames::melee::config::STAMINA_MAX;
 use smocka::minigames::melee::loadout::{
     Loadout, MeleeMode, PickMeleeTeam, Team, TeamPick, WeaponKind,
 };
-use smocka::minigames::melee::pickups::WeaponRack;
+use smocka::minigames::melee::pickups::{LocalPickupTaken, PickupTaken, WeaponRack};
 use smocka::minigames::melee::round::MeleeRules;
 use smocka::minigames::melee::spectate::Watched;
 use smocka::minigames::melee::wizard::{SpellKind, WizardState};
@@ -202,6 +203,95 @@ fn melee_fighter_picks_up_greatsword_from_rack() {
         })
     });
     release(&mut host, KeyCode::KeyE);
+}
+
+/// Every hit and pickup an app got feedback for, in order.
+#[derive(Resource, Default)]
+struct FeedbackSeen {
+    hits: Vec<MeleeHitEvent>,
+    pickups: Vec<PickupTaken>,
+}
+
+#[test]
+fn melee_joiner_gets_the_hosts_hit_and_pickup_feedback() {
+    let (mut host, mut client) = melee_pair(MeleeMode::FreeForAll, 1);
+    for app in [&mut host.0, &mut client.0] {
+        app.init_resource::<FeedbackSeen>();
+        app.add_observer(
+            |hit: On<MeleeCombatFeedback>, mut seen: ResMut<FeedbackSeen>| {
+                seen.hits.push(hit.0);
+            },
+        );
+        app.add_observer(
+            |pickup: On<LocalPickupTaken>, mut seen: ResMut<FeedbackSeen>| {
+                seen.pickups.push(pickup.0);
+            },
+        );
+    }
+
+    // The joiner strikes the host once: only the host resolves the hit, and tells the joiner.
+    {
+        let world = host.0.world_mut();
+        for (fighter, mut pos, mut state) in world
+            .query::<(&Fighter, &mut Position, &mut FighterState)>()
+            .iter_mut(world)
+        {
+            state.pitch = 0.0;
+            if hosts(fighter.owner) {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, -9.0));
+                state.yaw = std::f32::consts::PI;
+            } else {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, -7.2));
+                state.yaw = 0.0;
+            }
+        }
+    }
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(120));
+    hold_mouse(&mut client, MouseButton::Left);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        !apps[0].0.world().resource::<FeedbackSeen>().hits.is_empty()
+    });
+    release_mouse(&mut client, MouseButton::Left);
+
+    // The host takes the greatsword from its rack.
+    {
+        let world = host.0.world_mut();
+        for (fighter, mut pos, mut state) in world
+            .query::<(&Fighter, &mut Position, &mut FighterState)>()
+            .iter_mut(world)
+        {
+            if hosts(fighter.owner) {
+                pos.0 = body_center_from_feet(Vec3::new(0.0, 1.4, 1.0));
+                state.yaw = 0.0;
+            }
+        }
+    }
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(60));
+    hold(&mut host, KeyCode::KeyE);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        !apps[0]
+            .0
+            .world()
+            .resource::<FeedbackSeen>()
+            .pickups
+            .is_empty()
+    });
+    release(&mut host, KeyCode::KeyE);
+
+    // The joiner hears of both, and only once.
+    update_until(&mut [&mut host, &mut client], |apps| {
+        let seen = apps[1].0.world().resource::<FeedbackSeen>();
+        !seen.hits.is_empty() && !seen.pickups.is_empty()
+    });
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(100));
+    let on_host = host.0.world().resource::<FeedbackSeen>();
+    let on_client = client.0.world().resource::<FeedbackSeen>();
+    assert_eq!(on_host.hits.len(), 1);
+    assert!(joiners(on_host.hits[0].attacker) && hosts(on_host.hits[0].defender));
+    assert_eq!(on_host.pickups.len(), 1);
+    assert!(hosts(on_host.pickups[0].fighter));
+    assert_eq!(on_client.hits, on_host.hits);
+    assert_eq!(on_client.pickups, on_host.pickups);
 }
 
 #[test]

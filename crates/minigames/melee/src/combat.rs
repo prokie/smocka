@@ -69,7 +69,8 @@ impl Plugin for CombatPlugin {
         app.add_channel::<MeleeChannel>(ChannelSettings {
             mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
             ..default()
-        });
+        })
+        .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<MeleeHitEvent>()
             .add_direction(NetworkDirection::ServerToClient);
 
