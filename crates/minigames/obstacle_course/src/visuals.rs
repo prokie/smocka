@@ -28,6 +28,7 @@ use smocka_shared::minigames::lighting::{
     Glow, brighter, color_grading, fill_light, shadows, sunlight,
 };
 use smocka_shared::minigames::model::Model;
+use smocka_shared::minigames::sky::{SkyClouds, SkyDome};
 use smocka_shared::minigames::surroundings::Surroundings;
 use smocka_shared::players::local_peer_id;
 
@@ -46,6 +47,29 @@ const AMBIENT_BRIGHTNESS: f32 = 205.0;
 /// Makes up for the colour that tonemapping takes away.
 const SATURATION: f32 = 1.45;
 const TOWARD_SUN: Vec3 = Vec3::new(22.0, 38.0, 18.0);
+
+/// Full-sphere floating sky dome with sunlit haze at the horizon, cloud-lit blue below (no
+/// planetary ground under the suspended course), and high-altitude drifting cumulus clouds.
+const SKY_DOME: SkyDome = SkyDome {
+    zenith: Color::srgb(0.06, 0.32, 0.84),
+    mid_sky: Color::srgb(0.14, 0.52, 0.94),
+    horizon: HAZE_COLOR,
+    ground: Color::srgb(0.36, 0.66, 0.95),
+    sun_color: SUN_COLOR,
+    toward_sun: TOWARD_SUN,
+    brightness: 1.45,
+    horizon_seed: 0x4F42_5354_0001,
+    horizon_layers: &[],
+    clouds: Some(SkyClouds {
+        count: 26,
+        distance: (290.0, 380.0),
+        elevation: (0.14, 0.45),
+        top_color: Color::srgb(1.0, 1.0, 0.99),
+        shade_color: Color::srgb(0.68, 0.82, 0.98),
+        drift_rad_per_sec: 0.0042,
+        seed: 0x4F42_5354_0002,
+    }),
+};
 
 /// What lights the course from all around. It floats in the open, so there's sky on every side, and
 /// sunlit clouds below.
@@ -103,6 +127,7 @@ fn spawn_camera_and_clouds(
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
         // Not `OpenSky`: that draws the ground below the horizon, and there's only sky below here.
+        SKY_DOME,
         color_grading(0.01, SATURATION, 1.05),
         Projection::Perspective(PerspectiveProjection {
             fov: (fov as f32).to_radians(),
@@ -114,7 +139,7 @@ fn spawn_camera_and_clouds(
             ..default()
         },
         DistanceFog {
-            color: HAZE_COLOR,
+            color: SKY_DOME.horizon_light(),
             falloff: FogFalloff::Linear {
                 start: 68.0,
                 end: 220.0,

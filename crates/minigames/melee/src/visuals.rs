@@ -37,14 +37,15 @@ use smocka_shared::camera::{
 use smocka_shared::display::DisplaySettings;
 use smocka_shared::minigames::impact::{ShakeCameras, ShakyCamera};
 use smocka_shared::minigames::lighting::{
-    Glow, arena_shadows, color_grading, fill_light, sunlight,
+    Glow, OpenSky, arena_shadows, color_grading, fill_light, sunlight,
 };
+use smocka_shared::minigames::sky::{HorizonLayer, SkyClouds, SkyDome};
 use smocka_shared::minigames::surroundings::{Surroundings, SurroundingsSystems};
 use smocka_shared::players::local_peer_id;
 use smocka_shared::ui::MenuOverlay;
 use wizard_visuals::WizardVisualsPlugin;
 
-const SKY_COLOR: Color = Color::srgb(0.42, 0.36, 0.34);
+const SKY_COLOR: Color = Color::srgb(0.32, 0.48, 0.76);
 const HAZE_COLOR: Color = Color::srgb(0.55, 0.45, 0.38);
 const SUN_COLOR: Color = Color::srgb(1.0, 0.88, 0.72);
 const SUN_ILLUMINANCE: f32 = 12_000.0;
@@ -52,6 +53,50 @@ const FILL_COLOR: Color = Color::srgb(0.52, 0.62, 0.82);
 const FILL_ILLUMINANCE: f32 = 2_400.0;
 const AMBIENT_BRIGHTNESS: f32 = 420.0;
 const TOWARD_SUN: Vec3 = Vec3::new(16.0, 26.0, 12.0);
+
+/// Distant medieval highlands and rolling dusk foothills encircling the arena beyond its walls.
+const HORIZON_LAYERS: &[HorizonLayer] = &[
+    HorizonLayer {
+        distance: 410.0,
+        max_height: 98.0,
+        feet_y: -18.0,
+        lit_color: Color::srgb(0.38, 0.36, 0.48),
+        shade_color: Color::srgb(0.24, 0.23, 0.34),
+        haziness: 0.40,
+        sharp_peaks: true,
+    },
+    HorizonLayer {
+        distance: 265.0,
+        max_height: 36.0,
+        feet_y: -12.0,
+        lit_color: Color::srgb(0.28, 0.32, 0.24),
+        shade_color: Color::srgb(0.17, 0.20, 0.18),
+        haziness: 0.22,
+        sharp_peaks: false,
+    },
+];
+
+/// Warm golden-hour sky dome (for standard quality), highland horizon ridges, and drifting clouds.
+const SKY_DOME: SkyDome = SkyDome {
+    zenith: Color::srgb(0.14, 0.28, 0.62),
+    mid_sky: Color::srgb(0.32, 0.48, 0.76),
+    horizon: Color::srgb(0.88, 0.76, 0.62),
+    ground: Color::srgb(0.24, 0.20, 0.19),
+    sun_color: SUN_COLOR,
+    toward_sun: TOWARD_SUN,
+    brightness: 1.42,
+    horizon_seed: 0x4D45_4C45_0001,
+    horizon_layers: HORIZON_LAYERS,
+    clouds: Some(SkyClouds {
+        count: 28,
+        distance: (280.0, 365.0),
+        elevation: (0.28, 0.63),
+        top_color: Color::srgb(1.0, 0.93, 0.82),
+        shade_color: Color::srgb(0.56, 0.52, 0.64),
+        drift_rad_per_sec: 0.004,
+        seed: 0x4D45_4C45_0002,
+    }),
+};
 
 /// What the armour in the Castle Yard reflects: hazy evening sky over dark walls and sunlit stone.
 const CASTLE_YARD_SURROUNDINGS: Surroundings = Surroundings {
@@ -133,6 +178,8 @@ fn spawn_camera(display: Option<Res<DisplaySettings>>, mut commands: Commands) {
         gameplay_camera_3d(PHASE),
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
+        OpenSky,
+        SKY_DOME,
         color_grading(0.045, 1.06, 1.06),
         Projection::Perspective(PerspectiveProjection {
             fov: (fov as f32).to_radians(),

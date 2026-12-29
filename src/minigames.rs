@@ -96,7 +96,7 @@ impl Plugin for MinigameVisualsPlugin {
             countdown::CountdownVisualsPlugin,
             shader_preload::ShaderPreloadPlugin,
         ));
-        app.add_plugins((outline::OutlinePlugin, tumble::TumblePlugin));
+        app.add_plugins((outline::OutlinePlugin, sky::SkyPlugin, tumble::TumblePlugin));
         app.add_plugins((
             two_player_pong::PongVisualsPlugin,
             racing::RacingVisualsPlugin,

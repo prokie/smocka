@@ -31,6 +31,7 @@ use smocka_shared::minigames::lighting::{
     Glow, OpenSky, color_grading, fill_light, shadows, sunlight,
 };
 use smocka_shared::minigames::model::Model;
+use smocka_shared::minigames::sky::{HorizonLayer, SkyClouds, SkyDome};
 use smocka_shared::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use smocka_shared::minigames::surroundings::Surroundings;
 use smocka_shared::players::local_peer_id;
@@ -48,6 +49,39 @@ const AMBIENT_BRIGHTNESS: f32 = 220.0;
 /// Makes up for the colour that tonemapping takes away.
 const SATURATION: f32 = 1.25;
 const TOWARD_SUN: Vec3 = Vec3::new(18.0, 32.0, 14.0);
+
+/// Distant hazy blue mountain ridge rising beyond Minigolf's rolling green park hills.
+const HORIZON_LAYERS: &[HorizonLayer] = &[HorizonLayer {
+    distance: 420.0,
+    max_height: 76.0,
+    feet_y: -18.0,
+    lit_color: Color::srgb(0.32, 0.52, 0.76),
+    shade_color: Color::srgb(0.22, 0.38, 0.62),
+    haziness: 0.42,
+    sharp_peaks: true,
+}];
+
+/// Sunny park sky dome (for standard quality), distant mountain ridge, and drifting cumulus clouds.
+const SKY_DOME: SkyDome = SkyDome {
+    zenith: Color::srgb(0.08, 0.34, 0.82),
+    mid_sky: Color::srgb(0.16, 0.52, 0.92),
+    horizon: HAZE_COLOR,
+    ground: Color::srgb(0.24, 0.50, 0.26),
+    sun_color: SUN_COLOR,
+    toward_sun: TOWARD_SUN,
+    brightness: 1.42,
+    horizon_seed: 0x474F_4C46_0001,
+    horizon_layers: HORIZON_LAYERS,
+    clouds: Some(SkyClouds {
+        count: 28,
+        distance: (285.0, 370.0),
+        elevation: (0.16, 0.42),
+        top_color: Color::srgb(1.0, 1.0, 0.99),
+        shade_color: Color::srgb(0.64, 0.78, 0.96),
+        drift_rad_per_sec: 0.004,
+        seed: 0x474F_4C46_0002,
+    }),
+};
 
 /// What the balls reflect: a sunny sky over the hills and the grass.
 const SURROUNDINGS: Surroundings = Surroundings {
@@ -108,6 +142,7 @@ fn spawn_camera_and_park(
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
         OpenSky,
+        SKY_DOME,
         color_grading(0.025, SATURATION, 1.04),
         Projection::Perspective(PerspectiveProjection {
             fov: (fov as f32).to_radians(),

@@ -18,6 +18,7 @@ pub mod pong_paddle;
 pub mod runner_figure;
 pub mod settings;
 pub mod shader_preload;
+pub mod sky;
 pub mod smoothing;
 pub mod sounds;
 pub mod surface_grain;
