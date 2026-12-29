@@ -80,78 +80,115 @@ impl Command for HostSession {
     type Out = Result;
 
     fn apply(self, world: &mut World) -> Result {
-        let addr = self.addr;
-        // Before checking the port, so a previous session's server on the same port lets go of it.
-        despawn_old_session(world);
-        if let Err(error) = check_can_bind(addr) {
-            if let Some(mut reason) = world.get_resource_mut::<SessionEndReason>() {
-                reason.0 = Some(describe_host_error(&error, addr));
-            }
-            return Err(format!("Not hosting: can't bind {addr}: {error}").into());
+        host(world, self.addr, Audience::Everyone)
+    }
+}
+
+/// Command: like [`HostSession`], for one person playing with bots. Nobody else can find or join
+/// the session: it listens on any free port of this computer only, gets no room code and isn't
+/// announced on the local network.
+#[derive(Debug, Clone, Copy)]
+pub struct HostSoloSession;
+
+impl Command for HostSoloSession {
+    type Out = Result;
+
+    fn apply(self, world: &mut World) -> Result {
+        let any_port = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        host(world, any_port, Audience::Nobody)
+    }
+}
+
+/// On the server of a session started with [`HostSoloSession`].
+#[derive(Component, Debug)]
+pub struct SoloServer;
+
+/// Who a hosted session is open to, besides the host and its bots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Audience {
+    Everyone,
+    Nobody,
+}
+
+/// Start a server on `addr` and a local client in this process.
+fn host(world: &mut World, addr: SocketAddr, audience: Audience) -> Result {
+    // Before checking the port, so a previous session's server on the same port lets go of it.
+    despawn_old_session(world);
+    if let Err(error) = check_can_bind(addr) {
+        if let Some(mut reason) = world.get_resource_mut::<SessionEndReason>() {
+            reason.0 = Some(describe_host_error(&error, addr));
         }
-        if let Some(mut target) = world.get_resource_mut::<ConnectingTarget>() {
-            target.0 = Some("Starting session...".into());
-        }
-        enter_connecting(world);
+        return Err(format!("Not hosting: can't bind {addr}: {error}").into());
+    }
+    if let Some(mut target) = world.get_resource_mut::<ConnectingTarget>() {
+        target.0 = Some("Starting session...".into());
+    }
+    enter_connecting(world);
 
-        let server_config = server::NetcodeConfig {
-            // We bind to `0.0.0.0`, which Lightyear only matches against loopback addresses in a
-            // connect token, so with the check on, joins over LAN (`192.168.x.y`) get ignored.
-            server_addr_check: false,
-            ..server::NetcodeConfig::default()
-                .with_protocol_id(PROTOCOL_ID)
-                .with_key(Key::from(PRIVATE_KEY))
-        };
+    let server_config = server::NetcodeConfig {
+        // We bind to `0.0.0.0`, which Lightyear only matches against loopback addresses in a
+        // connect token, so with the check on, joins over LAN (`192.168.x.y`) get ignored.
+        server_addr_check: false,
+        ..server::NetcodeConfig::default()
+            .with_protocol_id(PROTOCOL_ID)
+            .with_key(Key::from(PRIVATE_KEY))
+    };
 
-        let server = world
-            .spawn((
-                Name::from("HostServer"),
-                NetcodeServer::new(server_config),
-                LocalAddr(addr),
-                ServerUdpIo,
-                // Each joiner's link gets a copy of the conditioner, if any.
-                Endpoint::new(receive_conditioner(world)),
-            ))
-            .id();
+    let server = world
+        .spawn((
+            Name::from("HostServer"),
+            NetcodeServer::new(server_config),
+            LocalAddr(addr),
+            ServerUdpIo,
+            // Each joiner's link gets a copy of the conditioner, if any.
+            Endpoint::new(receive_conditioner(world)),
+        ))
+        .id();
 
-        let relay_enabled = world
+    if audience == Audience::Nobody {
+        world.entity_mut(server).insert(SoloServer);
+    }
+
+    let relay_enabled = audience == Audience::Everyone
+        && world
             .get_resource::<RelayConfig>()
             .is_some_and(RelayConfig::is_enabled);
-        if relay_enabled {
-            match RelayServerIo::new() {
-                Ok(relay_io) => {
-                    world.entity_mut(server).insert(relay_io);
-                    if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
-                        *status = RelayRoomStatus::Connecting;
-                    }
-                }
-                Err(err) => {
-                    warn!("Couldn't open relay socket: {err}; hosting LAN only");
-                    if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
-                        *status =
-                            RelayRoomStatus::Unavailable("Relay unavailable (LAN only)".into());
-                    }
+    if relay_enabled {
+        match RelayServerIo::new() {
+            Ok(relay_io) => {
+                world.entity_mut(server).insert(relay_io);
+                if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
+                    *status = RelayRoomStatus::Connecting;
                 }
             }
-        } else if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
-            *status = RelayRoomStatus::Idle;
+            Err(err) => {
+                warn!("Couldn't open relay socket: {err}; hosting LAN only");
+                if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
+                    *status = RelayRoomStatus::Unavailable("Relay unavailable (LAN only)".into());
+                }
+            }
         }
-
-        world.trigger(Start { entity: server });
-
-        let client = world
-            .spawn((
-                Name::from("HostClient"),
-                Client,
-                LinkOf { endpoint: server },
-            ))
-            .id();
-        world.trigger(Connect { entity: client });
-
-        info!("Hosting on {addr}");
-        log_simulated_lag(world);
-        Ok(())
+    } else if let Some(mut status) = world.get_resource_mut::<RelayRoomStatus>() {
+        *status = RelayRoomStatus::Idle;
     }
+
+    world.trigger(Start { entity: server });
+
+    let client = world
+        .spawn((
+            Name::from("HostClient"),
+            Client,
+            LinkOf { endpoint: server },
+        ))
+        .id();
+    world.trigger(Connect { entity: client });
+
+    match audience {
+        Audience::Everyone => info!("Hosting on {addr}"),
+        Audience::Nobody => info!("Hosting a solo session, on this computer only"),
+    }
+    log_simulated_lag(world);
+    Ok(())
 }
 
 /// Command: connect to the host at `addr` over UDP.

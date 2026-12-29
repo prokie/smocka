@@ -7,8 +7,8 @@
 //!
 //! [`BrainPlugin`] plays for:
 //!
-//! - the bots the host adds in the lobby (see [`ChangeBots`]), each on a thread of its own inside
-//!   the host's process, and
+//! - the bots the host adds in the lobby (see [`ChangeBots`]) or starts a solo session with, each on
+//!   a thread of its own inside the host's process, and
 //! - players started with `--headless`, unless they're also started with `--idle`.
 //!
 //! Each minigame has its own brain, in the `bot` module of its crate. It runs every tick, right
@@ -21,4 +21,4 @@ mod brain;
 mod crew;
 
 pub use brain::BrainPlugin;
-pub use crew::{BotNamesInOrder, Bots, BotsAtStart, ChangeBots, CrewPlugin, MAX_SEATS};
+pub use crew::{BotNamesInOrder, Bots, BotsAtStart, ChangeBots, CrewPlugin, MAX_SEATS, SOLO_BOTS};

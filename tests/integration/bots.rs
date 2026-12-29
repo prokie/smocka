@@ -7,14 +7,17 @@ use std::time::{Duration, Instant};
 use bevy::prelude::*;
 use lightyear::prelude::PeerId;
 use smocka::app_state::AppState;
-use smocka::bots::{Bots, BotsAtStart, BrainPlugin, ChangeBots, MAX_SEATS};
+use smocka::bots::{Bots, BotsAtStart, BrainPlugin, ChangeBots, MAX_SEATS, SOLO_BOTS};
 use smocka::minigames::Minigame;
 use smocka::minigames::outcome::MinigameEnded;
 use smocka::minigames::sumo::wrestler::{SumoWrestler, SumoWrestlerState};
+use smocka::network::{
+    HostSoloSession, LanDiscoveryConfig, LanHostBeacon, RelayConfig, RelayRoomStatus,
+};
 use smocka::party::{BoardRules, Party, PartyRules, StartParty};
 use smocka::session::{SessionPhase, SessionRules};
 
-use crate::common::{TestApp, update_for, update_until, update_until_within};
+use crate::common::{TestApp, silent_addr, update_for, update_until, update_until_within};
 
 /// How long bots get to join: each starts a whole app, and other tests keep the machine busy.
 const JOINING: Duration = Duration::from_secs(20);
@@ -113,6 +116,46 @@ fn only_the_host_can_add_bots_and_they_leave_with_it() {
     update_until(&mut [&mut host], |apps| apps[0].players() == 1);
     update_for(&mut [&mut host], Duration::from_millis(500));
     assert_eq!((host.players(), bots(&host)), (1, 0));
+}
+
+#[test]
+fn a_solo_session_has_bots_to_play_with_and_nobody_else_can_find_it() {
+    let mut host = TestApp::new();
+    // Room codes and LAN discovery are on, as in the real game.
+    let (relay, relay_addr) = silent_addr();
+    relay.set_nonblocking(true).unwrap();
+    let world = host.0.world_mut();
+    world.insert_resource(RelayConfig::with_addr(relay_addr));
+    world.insert_resource(LanDiscoveryConfig::loopback_host());
+    HostSoloSession.apply(world).unwrap();
+    update_until_within(&mut [&mut host], JOINING, |apps| {
+        bots_in(apps[0]) == SOLO_BOTS && apps[0].players() == SOLO_BOTS + 1
+    });
+
+    let asked_relay = || relay.recv_from(&mut [0; 1500]).is_ok();
+    let announced = |host: &TestApp| host.0.world().contains_resource::<LanHostBeacon>();
+    let room = |host: &TestApp| host.0.world().resource::<RelayRoomStatus>().clone();
+    assert!(host.host_addr().ip().is_loopback());
+    assert!(!announced(&host));
+    assert!(!asked_relay());
+    assert!(matches!(room(&host), RelayRoomStatus::Idle));
+
+    host.start_minigame(Minigame::Sumo);
+    update_until(&mut [&mut host], |apps| {
+        wrestlers(apps[0]).len() == SOLO_BOTS + 1
+    });
+
+    // Hosting for others afterwards is open to them again, and starts without bots.
+    host.leave();
+    update_until(&mut [&mut host], |apps| {
+        apps[0].app_state() == AppState::MainMenu
+    });
+    host.start_hosting();
+    update_until(&mut [&mut host], |apps| {
+        apps[0].players() == 1 && announced(apps[0]) && asked_relay()
+    });
+    assert!(matches!(room(&host), RelayRoomStatus::Connecting));
+    assert_eq!(bots(&host), 0);
 }
 
 /// Where every wrestler is, as the host has it.

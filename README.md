@@ -28,10 +28,15 @@ are built in, with nothing to unzip.
 
 ### Playing alone, or with too few players
 
-The host can add **bots** in the lobby, with *−* and *+* next to **Bots** under the player list, up
-to eight players in all. They play every minigame, walk the party board, bet in tournaments, and
-vote to skip every waiting screen at once, so only people hold a party up. When someone joins a
-full lobby, a bot makes room for them. Bots leave with the host.
+**Play with bots** in the main menu starts a game just for you, with three bots. Nobody else can
+find or join it, and it works without a network connection.
+
+When you host, you can fill up with **bots** too: press **+ Add bot** under the player list in the
+lobby, up to eight players in all, or **Remove bot** to take the last one away. When someone joins
+a full lobby, a bot makes room for them. Bots leave with the host.
+
+Bots play every minigame, walk the party board, bet in tournaments, and vote to skip every waiting
+screen at once, so only people hold a party up.
 
 ## Minigames and controls
 

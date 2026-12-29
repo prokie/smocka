@@ -13,7 +13,7 @@ use bevy::prelude::*;
 use lightyear::prelude::LocalAddr;
 use lightyear::prelude::server::ServerUdpIo;
 
-use super::Hosting;
+use super::{Hosting, SoloServer};
 use crate::app_state::AppState;
 use crate::config::network::{LAN_DISCOVERY_PORT, PROTOCOL_ID};
 use crate::players::Player;
@@ -324,6 +324,7 @@ fn open_nonblocking_socket(addr: SocketAddr, broadcast: bool) -> std::io::Result
 fn serve_lan_probes(
     config: Res<LanDiscoveryConfig>,
     hosting: Hosting,
+    solo: Query<(), With<SoloServer>>,
     server_addrs: Query<&LocalAddr, With<ServerUdpIo>>,
     players: Query<&Player>,
     profile: Option<Res<LocalProfile>>,
@@ -332,7 +333,7 @@ fn serve_lan_probes(
     mut warned_bind_error: Local<bool>,
     mut commands: Commands,
 ) {
-    if !config.enabled || !hosting.is_hosting() {
+    if !config.enabled || !hosting.is_hosting() || !solo.is_empty() {
         if beacon.is_some() {
             commands.remove_resource::<LanHostBeacon>();
         }

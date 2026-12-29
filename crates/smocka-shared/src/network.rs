@@ -8,7 +8,10 @@ mod transport;
 pub use lag::{LagPreset, SimulatedLag};
 pub use lan::{DiscoveredLanGame, LanDiscoveryConfig, LanGames, LanHostBeacon};
 pub use relay::{RelayConfig, RelayRoomStatus, RoomCode, SessionRoomCode};
-pub use transport::{HostSession, JoinRoomSession, JoinSession, LeaveSession, close_session};
+pub use transport::{
+    HostSession, HostSoloSession, JoinRoomSession, JoinSession, LeaveSession, SoloServer,
+    close_session,
+};
 
 use crate::app_state::AppState;
 use crate::config::network::{SEND_INTERVAL, SERVER_PORT, TICK_RATE};

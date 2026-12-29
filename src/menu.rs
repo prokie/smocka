@@ -65,7 +65,7 @@ use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
 use crate::minigames::settings::{ChangeSetting, ResetMinigameSettings, SettingId};
 use crate::minigames::shooter3d::team::PickShooter3dTeam;
 use crate::minigames::shootout::team::{PickShootoutTeam, TeamPick};
-use crate::network::{HostSession, JoinSession, LeaveSession, close_session};
+use crate::network::{HostSession, HostSoloSession, JoinSession, LeaveSession, close_session};
 use crate::party::{ChangeRounds, SetAllPartyGames, StartParty, TogglePartyGame, VoteMinigame};
 use crate::profile::{LastAddress, LocalProfile};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
@@ -87,6 +87,8 @@ const UI_FONT: &[u8] = include_bytes!(concat!(
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuButton {
     Host,
+    /// Start a session for one person and some bots, which nobody else can join.
+    PlayWithBots,
     Join,
     /// Join a game discovered on the local network.
     JoinLan(SocketAddr),
@@ -405,6 +407,7 @@ fn on_menu_button(
     match button {
         // A failure leaves the app in this menu, and `show_session_end_reason` shows why.
         MenuButton::Host => commands.queue_handled(HostSession { addr: HOST_ADDR }, warn),
+        MenuButton::PlayWithBots => commands.queue_handled(HostSoloSession, warn),
         MenuButton::Join => {
             let typed = join_fields
                 .address

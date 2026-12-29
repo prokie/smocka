@@ -15,7 +15,7 @@ use super::widgets::{
     icon_button_node, label, primary_button, screen, scroll_fade, show_rows, small_button,
     status_line, text_slot_width,
 };
-use crate::bots::{Bots, MAX_SEATS};
+use crate::bots::Bots;
 use crate::config::party::{MAX_ROUNDS, MIN_ROUNDS};
 use crate::controls::InputDevice;
 use crate::minigames::Minigame;
@@ -46,7 +46,7 @@ impl Plugin for LobbyMenuPlugin {
                 dim_disabled_thumbnails,
                 update_thumbnails,
                 update_round_picker,
-                update_bot_picker,
+                update_bot_buttons,
                 update_party_games_button,
             )
                 .run_if(in_state(SessionPhase::Lobby)),
@@ -93,6 +93,9 @@ const COPIED_FEEDBACK_SECONDS: f32 = 1.5;
 /// What a [`CopyRoomCodeButton`] reads, and what it reads just after it's pressed.
 const COPY_LABEL: &str = "Copy";
 const COPIED_LABEL: &str = "Copied!";
+/// What the host's buttons to add a bot, and to remove the last one added, read.
+const ADD_BOT_LABEL: &str = "+ Add bot";
+const REMOVE_BOT_LABEL: &str = "Remove bot";
 
 /// A minigame's thumbnail on its tile in the lobby, and which picture it shows (see
 /// [`update_thumbnails`]).
@@ -269,10 +272,6 @@ impl LobbyNav<'_, '_> {
 #[derive(Component)]
 pub struct RoundsText;
 
-/// How many bots the host has added.
-#[derive(Component)]
-pub struct BotsText;
-
 /// Lobby button opening the Party Games picker and displaying how many minigames are included.
 #[derive(Component)]
 pub struct PartyGamesButton;
@@ -286,9 +285,10 @@ pub fn party_games_button_label(selected: usize, total: usize) -> String {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct ColorSwatch(pub u8);
 
-/// The lobby: the title, then two columns, then the hint. On the left, who's here, the host's pick
-/// of how many bots play along, and the colour you pick. On the right, what to play: a party, or one minigame from a grid. Two columns keep
-/// it short enough for eight players in a 720-pixel-high window.
+/// The lobby: the title, then two columns, then the hint. On the left, who's here, the host's
+/// buttons to add and remove bots, and the colour you pick. On the right, what to play: a party, or
+/// one minigame from a grid. Two columns keep it short enough for eight players in a
+/// 720-pixel-high window.
 pub(super) fn spawn_lobby_screen(
     hosting: Hosting,
     assets: Res<AssetServer>,
@@ -355,16 +355,21 @@ pub(super) fn spawn_lobby_screen(
         ))
         .id();
     if hosting.is_hosting() {
-        let bots = picker(
-            "Bots",
-            None,
-            BotsText,
-            ("-", "+"),
-            MAX_SEATS.to_string().len(),
-            Some(MenuButton::ChangeBots),
-            &mut commands,
-        );
-        commands.entity(players).add_child(bots);
+        // Right under the players, where the next one will show up.
+        commands.entity(players).with_child((
+            Node {
+                column_gap: px(12),
+                ..default()
+            },
+            children![
+                fitted_button(MenuButton::ChangeBots(1), ADD_BOT_LABEL, ADD_BOT_LABEL),
+                fitted_button(
+                    MenuButton::ChangeBots(-1),
+                    REMOVE_BOT_LABEL,
+                    REMOVE_BOT_LABEL
+                ),
+            ],
+        ));
     }
     commands
         .entity(players)
@@ -957,9 +962,11 @@ fn update_lobby_preview(
 
 /// Keep the hint and the start buttons up to date with how many players are here and which
 /// party games are selected.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_lobby_hint(
     players: Query<&Player>,
     hosting: Hosting,
+    bots: Res<Bots>,
     party_games: Option<Single<&PartyGames>>,
     party_rules: Option<Res<PartyRules>>,
     mut hint: Single<&mut Text, With<LobbyHint>>,
@@ -976,6 +983,7 @@ pub(super) fn update_lobby_hint(
     apply_lobby_hint(
         hosting.is_hosting(),
         players.iter().len(),
+        bots.count(),
         selected,
         &mut hint,
         &buttons,
@@ -986,6 +994,7 @@ pub(super) fn update_lobby_hint(
 fn apply_lobby_hint(
     hosting: bool,
     player_count: usize,
+    bot_count: usize,
     selected: &[Minigame],
     hint: &mut Text,
     buttons: &Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
@@ -1001,7 +1010,7 @@ fn apply_lobby_hint(
             "No selected party game fits this player count."
         }
     } else {
-        lobby_hint(hosting, startable)
+        lobby_hint(hosting, startable, bot_count > 0)
     };
     if hint.0 != shown {
         hint.0 = shown.to_string();
@@ -1077,23 +1086,17 @@ pub(super) fn update_round_picker(
     );
 }
 
-/// Host only: show how many bots there are, and disable "-" without any and "+" when there's no
-/// room for more.
-pub(super) fn update_bot_picker(
+/// Host only: disable the button to remove a bot when there are none, and the one to add a bot when
+/// there's no room for more.
+pub(super) fn update_bot_buttons(
     bots: Res<Bots>,
     players: Query<&Player>,
-    text: Option<Single<&mut Text, With<BotsText>>>,
     buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
     mut commands: Commands,
 ) {
-    let Some(mut text) = text else {
-        return;
-    };
-    show_pick(
+    disable_at_limits(
         bots.count() as u32,
-        bots.count().to_string(),
         (0, bots.room(players) as u32),
-        &mut text,
         &buttons,
         &mut commands,
         |action| match action {
@@ -1108,7 +1111,7 @@ pub(super) fn update_bot_picker(
 pub(super) fn show_pick(
     value: u32,
     shown: String,
-    (min, max): (u32, u32),
+    limits: (u32, u32),
     text: &mut Text,
     buttons: &Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
     commands: &mut Commands,
@@ -1117,6 +1120,18 @@ pub(super) fn show_pick(
     if text.0 != shown {
         text.0 = shown;
     }
+    disable_at_limits(value, limits, buttons, commands, change_of);
+}
+
+/// Disable the buttons that `change_of` says change `value` once it's at the end of `(min, max)`
+/// they move it towards.
+fn disable_at_limits(
+    value: u32,
+    (min, max): (u32, u32),
+    buttons: &Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
+    commands: &mut Commands,
+    change_of: impl Fn(&MenuButton) -> Option<i32>,
+) {
     for (button, action, disabled) in buttons {
         let Some(change) = change_of(action) else {
             continue;
@@ -1156,11 +1171,14 @@ pub fn player_label(player: &Player, you: Option<PeerId>) -> String {
     line
 }
 
-pub fn lobby_hint(hosting: bool, startable: bool) -> &'static str {
-    match (hosting, startable) {
-        (true, true) => "Start a party when everyone is here.",
-        (true, false) => "Waiting for at least one more player. Or add a bot to play with.",
-        (false, _) => "Waiting for the host to start.",
+/// What happens next in the lobby. `has_bots` counts bots still on their way in, which take a moment
+/// to join.
+pub fn lobby_hint(hosting: bool, startable: bool, has_bots: bool) -> &'static str {
+    match (hosting, startable, has_bots) {
+        (true, true, _) => "Start a party when everyone is here.",
+        (true, false, true) => "The bots are on their way.",
+        (true, false, false) => "Waiting for at least one more player. Or add a bot to play with.",
+        (false, ..) => "Waiting for the host to start.",
     }
 }
 
@@ -1265,11 +1283,15 @@ mod tests {
 
     #[test]
     fn joiners_wait_for_the_host() {
-        assert_eq!(lobby_hint(false, true), "Waiting for the host to start.");
         assert_eq!(
-            lobby_hint(true, false),
+            lobby_hint(false, true, false),
+            "Waiting for the host to start."
+        );
+        assert_eq!(
+            lobby_hint(true, false, false),
             "Waiting for at least one more player. Or add a bot to play with."
         );
+        assert_eq!(lobby_hint(true, false, true), "The bots are on their way.");
     }
 
     /// The path of the picture `game`'s tile shows, as [`Thumbnail::shown`] and as the loaded
@@ -1577,35 +1599,33 @@ mod tests {
     }
 
     #[test]
-    fn the_host_picks_how_many_bots_there_are_until_every_seat_is_taken() {
-        use super::{BotsText, update_bot_picker};
+    fn the_host_can_add_bots_until_every_seat_is_taken() {
+        use super::update_bot_buttons;
         use crate::bots::{Bots, MAX_SEATS};
         use bevy::ecs::system::RunSystemOnce;
 
         let mut world = World::new();
         world.init_resource::<Bots>();
-        let text = world.spawn((BotsText, Text::new(""))).id();
         let fewer = world.spawn(MenuButton::ChangeBots(-1)).id();
         let more = world.spawn(MenuButton::ChangeBots(1)).id();
         let rounds = world.spawn(MenuButton::ChangeRounds(-1)).id();
         let disabled = |world: &World, button| world.get::<InteractionDisabled>(button).is_some();
 
         world.spawn(player(PeerId::Local(0), 1, "Ada"));
-        world.run_system_once(update_bot_picker).unwrap();
-        assert_eq!(world.get::<Text>(text).unwrap().0, "0");
+        world.run_system_once(update_bot_buttons).unwrap();
         assert!(disabled(&world, fewer) && !disabled(&world, more));
         assert!(!disabled(&world, rounds));
 
         for number in 2..=MAX_SEATS as u32 {
             world.spawn(player(PeerId::Netcode(number.into()), number, "Bo"));
         }
-        world.run_system_once(update_bot_picker).unwrap();
+        world.run_system_once(update_bot_buttons).unwrap();
         assert!(disabled(&world, fewer) && disabled(&world, more));
     }
 
     #[test]
     fn the_hosts_lobby_with_eight_players_fits_in_a_720_pixel_high_window() {
-        use super::{LobbyHint, LobbyPreview, update_bot_picker, update_player_list};
+        use super::{LobbyHint, LobbyPreview, update_bot_buttons, update_player_list};
         use crate::bots::Bots;
         use lightyear::connection::network_topology::NetworkingMetadata;
         use lightyear::prelude::server::{Server, Started};
@@ -1619,7 +1639,7 @@ mod tests {
             .add_systems(Startup, spawn_lobby_screen)
             .add_systems(
                 Update,
-                (update_player_list, update_room_code_bar, update_bot_picker),
+                (update_player_list, update_room_code_bar, update_bot_buttons),
             );
         app.world_mut().spawn((Server, Started));
         for number in 1..=8 {
@@ -1685,7 +1705,7 @@ mod tests {
                     move |mut hint: Single<&mut Text, With<LobbyHint>>,
                           buttons: Query<(Entity, &MenuButton, Has<InteractionDisabled>)>,
                           mut commands: Commands| {
-                        apply_lobby_hint(true, 2, &games, &mut hint, &buttons, &mut commands);
+                        apply_lobby_hint(true, 2, 0, &games, &mut hint, &buttons, &mut commands);
                     },
                 )
                 .unwrap();

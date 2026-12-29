@@ -1,5 +1,5 @@
-//! The title screen: the player's name, hosting, joining an address, and why the last session
-//! ended.
+//! The title screen: the player's name, hosting, playing alone with bots, joining an address, and
+//! why the last session ended.
 
 use bevy::app::OnAppExitSystems;
 use bevy::ecs::error::warn;
@@ -15,7 +15,7 @@ use bevy::ui_widgets::{Button, ScrollArea};
 use super::MenuButton;
 use super::widgets::{
     BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, corner_button, destructive_button, label, menu_button,
-    primary_button, screen, status_line, text_field, update_menu_button,
+    primary_button, primary_wide_button, screen, status_line, text_field, update_menu_button,
 };
 use crate::app_state::{AppState, CONNECT_FAILED_MESSAGE, SessionEndReason};
 use crate::config::network::VERSION;
@@ -187,7 +187,17 @@ pub(super) fn spawn_main_menu(
                 ),
             ],
         ));
-        screen.spawn(primary_button(MenuButton::Host, "Host game"));
+        // Side by side, as there's no room for another row in a 720-pixel-high window.
+        screen.spawn((
+            Node {
+                column_gap: px(12),
+                ..default()
+            },
+            children![
+                primary_wide_button(MenuButton::Host, "Host game"),
+                primary_wide_button(MenuButton::PlayWithBots, "Play with bots"),
+            ],
+        ));
         screen.spawn((
             Node {
                 column_gap: px(12),
@@ -621,6 +631,50 @@ mod tests {
         assert_eq!(world.resource::<LastAddress>().0, "192.168.1.42");
         let mut texts = world.query_filtered::<&Text, With<MenuMessage>>();
         assert!(texts.single(&world).unwrap().0.contains("isn't an address"));
+    }
+
+    #[test]
+    fn hosting_and_playing_with_bots_are_side_by_side_and_the_menu_fits_a_small_window() {
+        use super::{LanGamesSection, UpdateSettings, spawn_main_menu};
+        use crate::menu::MenuButton;
+        use crate::menu::widgets::tests::{assert_texts_fit_their_buttons, text_layout_app};
+        use crate::profile::LocalProfile;
+        use bevy::ui::UiGlobalTransform;
+
+        let mut app = text_layout_app(1280, 720);
+        app.init_resource::<SessionEndReason>()
+            .insert_resource(LocalProfile { name: "Ada".into() })
+            .insert_resource(LastAddress("192.168.1.42".into()))
+            .insert_resource(UpdateSettings {
+                check_for_updates: true,
+            })
+            .add_systems(Startup, spawn_main_menu);
+        app.update();
+        // Hidden without any LAN games, so its text is never measured.
+        let mut hidden = app
+            .world_mut()
+            .query_filtered::<Entity, With<LanGamesSection>>();
+        let hidden = hidden.single(app.world()).unwrap();
+        app.world_mut().despawn(hidden);
+        app.update();
+
+        let world = app.world_mut();
+        assert_texts_fit_their_buttons(world);
+        // Each button's top left and bottom right corner.
+        let mut buttons = world.query::<(&MenuButton, &ComputedNode, &UiGlobalTransform)>();
+        let corners = |wanted: MenuButton| {
+            let (_, node, at) = buttons
+                .iter(world)
+                .find(|(button, ..)| **button == wanted)
+                .unwrap();
+            let half = node.size() / 2.0;
+            (at.translation - half, at.translation + half)
+        };
+        let [host, bots, quit] =
+            [MenuButton::Host, MenuButton::PlayWithBots, MenuButton::Quit].map(corners);
+        assert_eq!(host.0.y, bots.0.y);
+        assert!(host.1.x < bots.0.x, "{host:?} overlaps {bots:?}");
+        assert!(quit.1.y <= 720.0, "{quit:?}");
     }
 
     fn address_focused(world: &mut World) -> bool {

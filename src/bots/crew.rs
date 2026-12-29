@@ -17,7 +17,7 @@ use rand::seq::IteratorRandom;
 use super::BrainPlugin;
 use crate::SmockaPlugin;
 use crate::app_state::AppState;
-use crate::network::{JoinSession, LeaveSession, is_host};
+use crate::network::{JoinSession, LeaveSession, SoloServer, is_host};
 use crate::players::{PLAYER_COLORS, Player};
 use crate::profile::LocalProfile;
 use crate::session::SessionPhase;
@@ -25,6 +25,10 @@ use crate::session::SessionPhase;
 /// Bots are only added up to this many players, people included: as many as the largest minigames
 /// seat, and as there are colours.
 pub const MAX_SEATS: usize = PLAYER_COLORS.len();
+
+/// How many bots join a solo session (see [`HostSoloSession`](crate::network::HostSoloSession)) as
+/// it starts, unless [`BotsAtStart`] says otherwise.
+pub const SOLO_BOTS: usize = 3;
 
 /// What bots are called. More than [`MAX_SEATS`], so there's always one left.
 const NAMES: [&str; 12] = [
@@ -56,10 +60,7 @@ pub struct CrewPlugin;
 impl Plugin for CrewPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Bots>();
-        app.add_systems(
-            OnEnter(AppState::InSession),
-            add_first_bots.run_if(resource_exists::<BotsAtStart>.and_then(is_host)),
-        );
+        app.add_systems(OnEnter(AppState::InSession), add_first_bots.run_if(is_host));
         app.add_systems(OnExit(AppState::InSession), send_bots_away);
         app.add_systems(
             Update,
@@ -218,8 +219,16 @@ impl Command for ChangeBots {
     }
 }
 
-fn add_first_bots(at_start: Res<BotsAtStart>, mut commands: Commands) {
-    let count = at_start.0.min(MAX_SEATS);
+fn add_first_bots(
+    at_start: Option<Res<BotsAtStart>>,
+    solo: Query<(), With<SoloServer>>,
+    mut commands: Commands,
+) {
+    let count = match at_start {
+        Some(at_start) => at_start.0.min(MAX_SEATS),
+        None if !solo.is_empty() => SOLO_BOTS,
+        None => return,
+    };
     commands.queue(ChangeBots(count as i32));
 }
 
