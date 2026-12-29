@@ -1125,6 +1125,7 @@ def main() -> None:
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     import make_minigolf_models
+    import make_obstacle_course_models
     import make_tier1_models
     import make_tier2_models
     import make_wizard_models
@@ -1134,6 +1135,7 @@ def main() -> None:
     knight_preview_path = parse_flag_arg(sys.argv, "--knight-preview")
     wizard_preview_path = parse_flag_arg(sys.argv, "--wizard-preview")
     minigolf_preview_path = parse_flag_arg(sys.argv, "--minigolf-preview")
+    obstacle_course_preview_path = parse_flag_arg(sys.argv, "--obstacle-course-preview")
     tier1_preview_path = parse_flag_arg(sys.argv, "--tier1-preview")
     tier2_preview_path = parse_flag_arg(sys.argv, "--tier2-preview")
     tier2_props_preview_path = parse_flag_arg(sys.argv, "--tier2-props-preview")
@@ -1152,6 +1154,8 @@ def main() -> None:
         make_wizard_models.export_wizard()
     if game in ("minigolf", "all"):
         make_minigolf_models.export_minigolf()
+    if game in ("obstacle_course", "all"):
+        make_obstacle_course_models.export_obstacle_course()
 
     tier1_games = (
         list(make_tier1_models.GAME_EXPORTS.keys())
@@ -1184,6 +1188,10 @@ def main() -> None:
     if minigolf_preview_path is not None:
         make_minigolf_models.render_minigolf_preview(minigolf_preview_path)
         print(f"Rendered minigolf preview {minigolf_preview_path}")
+
+    if obstacle_course_preview_path is not None:
+        make_obstacle_course_models.render_obstacle_course_preview(obstacle_course_preview_path)
+        print(f"Rendered obstacle course preview {obstacle_course_preview_path}")
 
     if tier1_preview_path is not None:
         make_tier1_models.render_tier1_preview(tier1_preview_path)

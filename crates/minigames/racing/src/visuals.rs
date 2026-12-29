@@ -26,6 +26,7 @@ use super::minimap::MinimapPlugin;
 use super::progress::{RaceProgress, lap_label, position_label, running_order};
 use super::race::{RaceStatus, status_label};
 use super::skid_marks::SkidMarksPlugin;
+use super::sky::RacingSkyPlugin;
 use super::sounds::RacingSoundsPlugin;
 use super::track::{Track, TrackId};
 use smocka_shared::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
@@ -177,6 +178,7 @@ impl Plugin for RacingVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             RacingCameraPlugin,
+            RacingSkyPlugin,
             MinimapPlugin,
             SkidMarksPlugin,
             RacingSoundsPlugin,

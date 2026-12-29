@@ -263,6 +263,10 @@ wizards to `tools/make_wizard_models.py` and Minigolf to `tools/make_minigolf_mo
 - **Minigolf** (`assets/minigames/minigolf/`): `windmill.glb` and its `windmill_sails.glb`,
   `castle_arch.glb`, `timber_arch.glb`, `pine.glb`, `boulder.glb`, `lantern.glb`, `flower_bed.glb` and
   `flagstick.glb`.
+- **Obstacle Course** (`assets/minigames/obstacle_course/`): `sweeper_beam.glb`, `piston_ram.glb`,
+  `piston_housing.glb`, `pendulum_hammer.glb`, `pendulum_frame.glb`, `bumper.glb`,
+  `checkpoint_arch.glb`, `finish_arch.glb`, `floating_island.glb`, `hot_air_balloon.glb` and
+  `crowd_blimp.glb`.
 
 ```sh
 blender --background --python tools/make_models.py -- --game all
@@ -273,6 +277,7 @@ blender --background --python tools/make_models.py -- --game racing --tier1-prev
 blender --background --python tools/make_models.py -- --game dodge --tier2-preview /tmp/tier2.png
 blender --background --python tools/make_models.py -- --game skiing --tier2-props-preview /tmp/props.png
 blender --background --python tools/make_models.py -- --game minigolf --minigolf-preview /tmp/golf.png
+blender --background --python tools/make_models.py -- --game obstacle_course --obstacle-course-preview /tmp/obstacle.png
 ```
 
 ## Sound

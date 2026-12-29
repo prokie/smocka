@@ -4,6 +4,7 @@
 mod course_mesh;
 mod effects;
 mod hud;
+mod props;
 mod runners;
 
 use bevy::prelude::*;
@@ -115,8 +116,8 @@ fn spawn_camera_and_clouds(
         DistanceFog {
             color: HAZE_COLOR,
             falloff: FogFalloff::Linear {
-                start: 55.0,
-                end: 175.0,
+                start: 68.0,
+                end: 220.0,
             },
             ..default()
         },
@@ -138,25 +139,38 @@ fn spawn_camera_and_clouds(
         DespawnOnExit(PHASE),
     ));
 
-    // Fluffy low-poly sky clouds drifting far below and beside the suspended gauntlet.
+    // Fluffy multi-puff cumulus sky clouds drifting far below and beside the suspended gauntlet.
     let mut clouds = Model::default();
-    let cloud_white = Color::srgb(0.96, 0.98, 1.0);
-    for i in 0..24 {
+    let cloud_top = Color::srgb(0.99, 0.99, 1.0);
+    let cloud_belly = Color::srgb(0.84, 0.91, 0.99);
+    for i in 0..32 {
         let side = if i % 2 == 0 { -1.0 } else { 1.0 };
-        let x = side * (16.0 + (i % 4) as f32 * 8.5);
-        let y = -10.0 - (i % 3) as f32 * 4.5;
-        let z = 12.0 - i as f32 * 10.5;
-        let base_r = 4.2 + (i % 3) as f32 * 1.4;
+        let x = side * (16.5 + (i % 4) as f32 * 9.5);
+        let y = -11.5 - (i % 3) as f32 * 4.2 + if i % 5 == 0 { 16.0 } else { 0.0 };
+        let z = 14.0 - i as f32 * 9.5;
+        let base_r = 4.0 + (i % 3) as f32 * 1.3;
         clouds.add(
-            Sphere::new(base_r).mesh().ico(1).unwrap(),
-            cloud_white,
-            Transform::from_xyz(x, y, z).with_scale(Vec3::new(1.5, 0.55, 1.2)),
+            Sphere::new(base_r).mesh().ico(2).unwrap(),
+            cloud_belly,
+            Transform::from_xyz(x, y - 0.35, z).with_scale(Vec3::new(1.65, 0.45, 1.25)),
         );
         clouds.add(
-            Sphere::new(base_r * 0.72).mesh().ico(1).unwrap(),
-            cloud_white,
-            Transform::from_xyz(x + base_r * 0.9, y + 0.4, z - 0.8)
-                .with_scale(Vec3::new(1.3, 0.55, 1.1)),
+            Sphere::new(base_r * 0.85).mesh().ico(2).unwrap(),
+            cloud_top,
+            Transform::from_xyz(x - base_r * 0.25, y + 0.55, z + 0.2)
+                .with_scale(Vec3::new(1.25, 0.62, 1.05)),
+        );
+        clouds.add(
+            Sphere::new(base_r * 0.70).mesh().ico(2).unwrap(),
+            cloud_top,
+            Transform::from_xyz(x + base_r * 0.85, y + 0.35, z - 0.7)
+                .with_scale(Vec3::new(1.25, 0.55, 1.0)),
+        );
+        clouds.add(
+            Sphere::new(base_r * 0.55).mesh().ico(2).unwrap(),
+            cloud_top,
+            Transform::from_xyz(x - base_r * 0.95, y + 0.20, z - 0.4)
+                .with_scale(Vec3::new(1.10, 0.48, 0.95)),
         );
     }
     let cloud_mat = materials.add(StandardMaterial {
