@@ -1,11 +1,12 @@
 //! Local-only 3D visuals and HUD for Medieval Melee: third-person orbit camera, cursor grab,
-//! lighting, procedural/Blender weapons & shields, knights, flickering braziers, fire ring,
-//! spark/splinter bursts, and combat HUD.
+//! lighting, procedural/Blender weapons & shields, knights, tumbling knockouts, flickering braziers,
+//! fire ring, spark/splinter bursts, and combat HUD.
 
 mod arena_mesh;
 mod effects;
 mod hud;
 mod knights;
+mod knockouts;
 pub mod weapons;
 mod wizard_visuals;
 
@@ -29,6 +30,7 @@ use arena_mesh::ArenaVisualsPlugin;
 use effects::EffectsPlugin;
 use hud::HudPlugin;
 use knights::KnightsPlugin;
+use knockouts::KnockoutsPlugin;
 use smocka_shared::camera::{
     BASE_VIGNETTE_INTENSITY, GameplayCamera, VignetteBase, gameplay_camera_3d,
 };
@@ -96,6 +98,7 @@ impl Plugin for MeleeVisualsPlugin {
             MeleeSoundsPlugin,
             ArenaVisualsPlugin,
             KnightsPlugin,
+            KnockoutsPlugin,
             EffectsPlugin,
             HudPlugin,
             WizardVisualsPlugin,

@@ -186,7 +186,7 @@ fn visual_app() -> TestApp {
     TestApp(app)
 }
 
-fn connected_visual_pair() -> (TestApp, TestApp) {
+pub fn connected_visual_pair() -> (TestApp, TestApp) {
     let mut host = visual_app();
     let addr = host.start_hosting();
     let mut client = visual_app();

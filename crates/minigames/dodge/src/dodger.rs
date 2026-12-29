@@ -125,6 +125,11 @@ impl Hearts {
 pub struct DodgerKnockedOut {
     pub owner: PeerId,
     pub position: Vec3,
+    /// How it moved when this peer last heard of it. Only the host, and a joiner whose own dodger
+    /// it was, surely know the velocity the hit threw it at.
+    pub velocity: Vec3,
+    /// See [`DodgerState::facing`].
+    pub facing: f32,
     pub color: u8,
 }
 
@@ -218,6 +223,8 @@ fn notice_knockout(
         commands.trigger(DodgerKnockedOut {
             owner: dodger.owner,
             position: state.position,
+            velocity: state.velocity,
+            facing: state.facing,
             color: dodger.color,
         });
     }
@@ -395,7 +402,11 @@ mod tests {
             color: 2,
         };
         let here = world.spawn(player.clone()).id();
-        let state = DodgerState::standing_at(Vec2::new(1.0, 2.0));
+        let state = DodgerState {
+            velocity: Vec3::new(6.5, 4.5, 0.0),
+            facing: 0.5,
+            ..DodgerState::standing_at(Vec2::new(1.0, 2.0))
+        };
         let remove = |world: &mut World, left: u32| {
             let entity = world.spawn((dodger(), state, hearts(left))).id();
             world.despawn(entity);
@@ -408,6 +419,8 @@ mod tests {
             DodgerKnockedOut {
                 owner: ADA,
                 position: Vec3::new(1.0, 0.0, 2.0),
+                velocity: Vec3::new(6.5, 4.5, 0.0),
+                facing: 0.5,
                 color: 2,
             }
         );

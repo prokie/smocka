@@ -1,6 +1,6 @@
 //! Local-only visuals for Dodge: one fixed camera over the whole arena, the platform, the
-//! dodgers, and in `visuals/` the hazards, those at the cannons, the hearts to pick up, the effects
-//! and the HUD.
+//! dodgers, and in `visuals/` the hazards, those at the cannons, the hearts to pick up, those knocked
+//! out, the effects and the HUD.
 //!
 //! Hazards are drawn at the moment the dodgers this player cares about are drawn at (see
 //! [`ViewClock`]), so what looks like a hit is one.
@@ -10,6 +10,7 @@ mod effects;
 mod hazard_visuals;
 mod heart_visuals;
 mod hud;
+mod knockouts;
 
 use std::f32::consts::FRAC_PI_2;
 
@@ -36,6 +37,7 @@ pub use hazard_visuals::{BallBurst, BombExploded, CannonFired, LaserLit};
 use hazard_visuals::{HazardVisualsPlugin, glowing};
 use heart_visuals::HeartVisualsPlugin;
 use hud::HudPlugin;
+use knockouts::KnockoutsPlugin;
 use smocka_shared::camera::{GameplayCamera, gameplay_camera_3d};
 use smocka_shared::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use smocka_shared::minigames::impact::{ShakyCamera, unfrozen};
@@ -140,6 +142,7 @@ impl Plugin for DodgeVisualsPlugin {
             HazardVisualsPlugin,
             CannoneerVisualsPlugin,
             HeartVisualsPlugin,
+            KnockoutsPlugin,
             HudPlugin,
         ));
         app.add_systems(OnEnter(PHASE), (spawn_camera_and_sun, spawn_arena));
@@ -484,6 +487,9 @@ fn insert_figure(
 }
 
 /// Draw every dodger where it is, between ticks. One that was just hit blinks.
+///
+/// A joiner sees their own last hit before the host confirms that they're out. Until then their
+/// dodger flies on as the hit threw it, for its knockout to take over from (see [`knockouts`]).
 fn draw_dodgers(
     fixed: Res<Time<Fixed>>,
     time: Res<Time>,
@@ -501,7 +507,7 @@ fn draw_dodgers(
             // As much thinner as it's taller.
             let wide = 1.0 / tall.sqrt();
             body.scale = Vec3::new(wide, tall, wide);
-            let hidden = hearts.left == 0 || (blinked_off && hearts.is_safe(timeline.tick()));
+            let hidden = hearts.left > 0 && blinked_off && hearts.is_safe(timeline.tick());
             visibility.set_if_neq(if hidden {
                 Visibility::Hidden
             } else {

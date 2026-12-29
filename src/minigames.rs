@@ -89,13 +89,14 @@ impl Plugin for MinigameVisualsPlugin {
             wind_sway::WindSwayPlugin,
             world_bar::WorldBarPlugin,
             gltf_models::GltfModelsPlugin,
+            runner_figure::RunnerFigurePlugin,
             tabletop::TabletopPlugin,
             bursts::BurstsPlugin,
             paddle_model::PaddleModelPlugin,
             countdown::CountdownVisualsPlugin,
             shader_preload::ShaderPreloadPlugin,
         ));
-        app.add_plugins(outline::OutlinePlugin);
+        app.add_plugins((outline::OutlinePlugin, tumble::TumblePlugin));
         app.add_plugins((
             two_player_pong::PongVisualsPlugin,
             racing::RacingVisualsPlugin,

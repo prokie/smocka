@@ -23,6 +23,7 @@ use crate::wrestler::{
 use smocka_shared::minigames::bursts::spawn_flash_light;
 use smocka_shared::minigames::impact::{Impact, unfrozen};
 use smocka_shared::minigames::lighting::brighter;
+use smocka_shared::minigames::tumble::{Tumble, tumble_in_open_air};
 use smocka_shared::players::player_color;
 use smocka_shared::ui::callouts::{TextEffect, WorldPopupSpec, spawn_world_popup};
 
@@ -65,13 +66,6 @@ struct EffectMeshes {
 struct DustCooldown(Timer);
 
 #[derive(Component)]
-struct FallingWrestler {
-    age: f32,
-    velocity: Vec3,
-    angular_velocity: Vec3,
-}
-
-#[derive(Component)]
 struct Puff {
     age: f32,
     lasts: f32,
@@ -106,7 +100,7 @@ impl Plugin for EffectsPlugin {
             Update,
             (
                 spawn_slide_dust,
-                animate_falling_wrestlers,
+                tumble_in_open_air,
                 animate_puffs,
                 animate_shards,
             )
@@ -225,20 +219,20 @@ fn spawn_falling_wrestler(
             color,
             false,
         );
+        let facing = facing_rotation(trigger.facing);
+        let spin = Vec3::new(
+            rng.random_range(-6.0..6.0),
+            rng.random_range(-4.5..4.5),
+            if origin.x >= 0.0 { -5.5 } else { 5.5 },
+        );
         effects
             .commands
             .spawn((
-                FallingWrestler {
-                    age: 0.0,
-                    velocity: outward * FALL_OUTWARD_SPEED + Vec3::Y * FALL_UP_SPEED,
-                    angular_velocity: Vec3::new(
-                        rng.random_range(-6.0..6.0),
-                        rng.random_range(-4.5..4.5),
-                        if origin.x >= 0.0 { -5.5 } else { 5.5 },
-                    ),
-                },
-                Transform::from_translation(origin).with_rotation(facing_rotation(trigger.facing)),
-                Visibility::default(),
+                Tumble::thrown(outward * FALL_OUTWARD_SPEED + Vec3::Y * FALL_UP_SPEED)
+                    .spinning(facing * spin)
+                    .with_gravity(GRAVITY)
+                    .lasting(FALL_DURATION),
+                Transform::from_translation(origin).with_rotation(facing),
                 DespawnOnExit(PHASE),
             ))
             .add_child(rig.pivot);
@@ -279,33 +273,6 @@ fn spawn_falling_wrestler(
             .with_effect(TextEffect::impact_shake()),
     );
     impact.knockout(SHAKE_ON_RING_OUT);
-}
-
-fn animate_falling_wrestlers(
-    time: Res<Time>,
-    mut falling: Query<(Entity, &mut FallingWrestler, &mut Transform)>,
-    mut commands: Commands,
-) {
-    let dt = time.delta_secs();
-    for (entity, mut wrestler, mut transform) in &mut falling {
-        wrestler.age += dt;
-        if wrestler.age >= FALL_DURATION {
-            commands.entity(entity).despawn();
-            continue;
-        }
-        wrestler.velocity.y -= GRAVITY * dt;
-        transform.translation += wrestler.velocity * dt;
-        transform.rotate_local_x(wrestler.angular_velocity.x * dt);
-        transform.rotate_local_y(wrestler.angular_velocity.y * dt);
-        transform.rotate_local_z(wrestler.angular_velocity.z * dt);
-        let progress = wrestler.age / FALL_DURATION;
-        let shrink = if progress > 0.72 {
-            1.0 - (progress - 0.72) / 0.28
-        } else {
-            1.0
-        };
-        transform.scale = Vec3::splat(shrink.max(0.05));
-    }
 }
 
 fn spawn_clash_sparks(

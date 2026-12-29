@@ -1,6 +1,6 @@
 //! Third-person medieval knight meshes for every fighter: greathelm with plume, plate cuirass,
 //! coloured surcoat, pauldrons, animated legs, articulated weapon & shield arms, and floating
-//! name tags for other players.
+//! name tags for other players. In `knockouts`, what becomes of them when they're knocked out.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -47,10 +47,14 @@ const WEAPON_REST_ROT: Quat = Quat::from_xyzw(-0.319_308_94, 0.0, 0.0, 0.947_650
 const SHIELD_REST_POS: Vec3 = Vec3::new(-0.40, 0.08, -0.24);
 const SHIELD_BLOCK_POS: Vec3 = Vec3::new(-0.18, 0.16, -0.38);
 
+/// How long a knight stands there with no health left, in seconds, for the news of the knockout
+/// that throws it to arrive. Joiners get the two separately.
+const AWAIT_KNOCKOUT_SECS: f32 = 0.25;
+
 #[derive(Component)]
-struct KnightBody {
+pub(super) struct KnightBody {
     target: Entity,
-    owner: PeerId,
+    pub(super) owner: PeerId,
     torso: Entity,
     left_leg: Entity,
     right_leg: Entity,
@@ -70,7 +74,21 @@ struct KnightBody {
     flinch_side: f32,
     flinch_kind: HitKind,
     recoil_timer: f32,
+    /// How long it has had no health left, in seconds.
+    dead_for: f32,
     fallback_mat: Handle<StandardMaterial>,
+}
+
+impl KnightBody {
+    /// The parts of each arm and leg, the one it hangs from first.
+    pub(super) fn limbs(&self) -> [Vec<Entity>; 4] {
+        [
+            vec![self.left_leg],
+            vec![self.right_leg],
+            vec![self.right_upper_arm, self.right_forearm, self.weapon_arm],
+            vec![self.left_upper_arm, self.left_forearm, self.shield_arm],
+        ]
+    }
 }
 
 #[derive(Component)]
@@ -324,7 +342,8 @@ pub(super) fn place_limb(tf: &mut Transform, start: Vec3, end: Vec3, up_hint: Ve
 fn spawn_missing_knights(
     assets: Res<AssetServer>,
     fighters: Query<(Entity, &Fighter, &Gear)>,
-    existing: Query<&KnightBody>,
+    // Not their bodies: those are gone once they're knocked out.
+    existing: Query<&KnightNameTag>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     bar_mesh: Option<Res<WorldBarMesh>>,
@@ -335,7 +354,7 @@ fn spawn_missing_knights(
     let mut upper_arm_mesh: Option<Handle<Mesh>> = None;
     let mut forearm_mesh: Option<Handle<Mesh>> = None;
     for (fighter_entity, fighter, gear) in &fighters {
-        if existing.iter().any(|k| k.target == fighter_entity) {
+        if existing.iter().any(|tag| tag.0 == fighter_entity) {
             continue;
         }
         let mat = mat
@@ -482,6 +501,8 @@ fn spawn_missing_knights(
                     flinch_side: 1.0,
                     flinch_kind: HitKind::Clean,
                     recoil_timer: 0.0,
+                    // Until it's seen alive: whoever joins late doesn't see those already out.
+                    dead_for: f32::INFINITY,
                     fallback_mat: mat,
                 },
                 Transform::default(),
@@ -608,12 +629,16 @@ fn sync_knight_bodies(
             continue;
         };
         if !health.is_alive() {
-            *vis = Visibility::Hidden;
+            body.dead_for += dt;
+            if body.dead_for > AWAIT_KNOCKOUT_SECS {
+                *vis = Visibility::Hidden;
+            }
             if silhouette.enabled {
                 silhouette.enabled = false;
             }
             continue;
         }
+        body.dead_for = 0.0;
         let show_sil = my_team.is_some() && fighter.team == my_team && Some(fighter.owner) != you;
         if silhouette.enabled != show_sil {
             silhouette.enabled = show_sil;

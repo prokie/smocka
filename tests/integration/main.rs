@@ -7,6 +7,7 @@ mod common;
 mod curvefever;
 mod dodge;
 mod emotes;
+mod knockouts;
 mod leaks;
 mod lobby;
 mod melee;
