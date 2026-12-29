@@ -1,10 +1,11 @@
 //! Shootout's sounds: firing a paint ball, dodge rolls, paint splatting on walls, gunner hits, knockouts,
-//! centre pickups and the sudden-death border warning.
+//! centre pickups, paint mortars and the sudden-death border warning.
 //!
 //! Each peer plays them locally from what it sees: firing when a [`PaintBall`] spawns, wall hits
 //! from [`PaintBallWallHit`], dodge rolls from [`GunnerRolled`], non-fatal gunner hits when a gunner's replicated [`Health`] drops,
-//! knockouts from [`GunnerKnockedOut`], pickups when a [`Pickup`] is removed mid-round, and
-//! sudden death when [`SafeZone::active`] turns true.
+//! knockouts from [`GunnerKnockedOut`], pickups when a [`Pickup`] is removed mid-round, mortars as
+//! their bombs are drawn being fired and landing, and sudden death when [`SafeZone::active`] turns
+//! true.
 
 use bevy::prelude::*;
 
@@ -13,9 +14,10 @@ use super::gunner::{Gunner, GunnerKnockedOut, Health};
 use super::pickups::Pickup;
 use super::roll::GunnerRolled;
 use super::shots::{PaintBall, PaintBallWallHit};
+use super::visuals::{PaintBombFired, PaintBombLanded};
 use super::zone::SafeZone;
 use smocka_shared::session::SessionPhase;
-use smocka_shared::sound::{play_sound, play_varied_sound};
+use smocka_shared::sound::{play_sound, play_varied_sound, sound_effect_at_speed};
 
 const SHOT_SOUND: &str = "minigames/shootout/shot.wav";
 const ROLL_SOUND: &str = "minigames/shootout/roll.wav";
@@ -32,6 +34,10 @@ const HIT_VOLUME: f32 = 0.55;
 const KNOCKOUT_VOLUME: f32 = 0.65;
 const PICKUP_VOLUME: f32 = 0.55;
 const SUDDEN_DEATH_VOLUME: f32 = 0.65;
+/// Mortars sound like shots and splats, but slower, and so deeper.
+const MORTAR_SPEED: f32 = 0.55;
+const MORTAR_VOLUME: f32 = 0.55;
+const BOMB_LANDS_VOLUME: f32 = 0.6;
 
 /// The last [`Health::remaining`] this peer saw on a gunner, so it only plays a hit sound when
 /// health drops after spawn.
@@ -79,6 +85,8 @@ impl Plugin for ShootoutSoundsPlugin {
         app.add_observer(play_wall_hit_sound);
         app.add_observer(play_knockout_sound);
         app.add_observer(play_pickup_sound);
+        app.add_observer(play_mortar_sound);
+        app.add_observer(play_bomb_sound);
         app.add_systems(
             Update,
             (play_hit_sounds, play_sudden_death_sound).run_if(in_state(PHASE)),
@@ -170,6 +178,34 @@ fn play_pickup_sound(
     }
     if let Some(sounds) = sounds {
         play_sound(&mut commands, &sounds.pickup, PICKUP_VOLUME);
+    }
+}
+
+fn play_mortar_sound(
+    _trigger: On<PaintBombFired>,
+    sounds: Option<Res<ShootoutSounds>>,
+    mut commands: Commands,
+) {
+    if let Some(sounds) = sounds {
+        commands.spawn(sound_effect_at_speed(
+            &sounds.shot,
+            MORTAR_VOLUME,
+            MORTAR_SPEED,
+        ));
+    }
+}
+
+fn play_bomb_sound(
+    _trigger: On<PaintBombLanded>,
+    sounds: Option<Res<ShootoutSounds>>,
+    mut commands: Commands,
+) {
+    if let Some(sounds) = sounds {
+        commands.spawn(sound_effect_at_speed(
+            &sounds.wall_hit,
+            BOMB_LANDS_VOLUME,
+            MORTAR_SPEED,
+        ));
     }
 }
 

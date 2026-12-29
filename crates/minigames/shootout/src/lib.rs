@@ -1,10 +1,12 @@
 //! Shootout: a top-down free-for-all or team battle in an arena with cover. Players walk, aim,
-//! shoot dodgeable paint balls and roll out of their way until one gunner — or one team — is left standing.
+//! shoot dodgeable paint balls and roll out of their way until one gunner — or one team — is left
+//! standing. Whoever is out fires a paint mortar at those who aren't.
 
 pub mod arena;
 pub mod bot;
 pub mod config;
 pub mod gunner;
+pub mod mortar;
 pub mod movement;
 pub mod pickups;
 pub mod roll;
@@ -39,9 +41,9 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Shootout);
 /// player per spawn point.
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Shootout",
-    summary: "Top-down arena firefight — dodge cover and be the last standing.",
+    summary: "Be the last one standing — those who are out fire paint mortars!",
     goal: "DODGE & SHOOT!",
-    controls_hint: "WASD move · Mouse aim · Left Click shoot",
+    controls_hint: "WASD move · Mouse aim · Left Click shoot · Space roll",
     min_players: 2,
     max_players: SPAWNS.len(),
     // The default arena's: see `thumbnail`.
@@ -155,6 +157,8 @@ pub enum ShootoutSystems {
     Fire,
     /// Move paint balls along their lines and resolve wall and gunner hits.
     MoveBalls,
+    /// Fire paint mortars, and hit the gunners near where their bombs land.
+    Mortars,
     /// Shrink the sudden-death safe zone and damage gunners outside it.
     Zone,
     /// End the shootout when at most one gunner remains.
@@ -175,6 +179,7 @@ impl Plugin for ShootoutPlugin {
             movement::MovementPlugin,
             pickups::PickupsPlugin,
             shots::ShotsPlugin,
+            mortar::MortarPlugin,
             zone::ZonePlugin,
             round::RoundPlugin,
         ));
@@ -185,6 +190,7 @@ impl Plugin for ShootoutPlugin {
                 ShootoutSystems::Pickups,
                 ShootoutSystems::Fire,
                 ShootoutSystems::MoveBalls,
+                ShootoutSystems::Mortars,
                 ShootoutSystems::Zone,
                 ShootoutSystems::Finish,
             )

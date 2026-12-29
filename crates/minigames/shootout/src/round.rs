@@ -58,6 +58,8 @@ pub struct ShootoutDirector {
     mode: ShootoutMode,
     /// Knocked-out gunners in the order they went out, with the tick they were knocked out on.
     knocked_out: Vec<(Gunner, Tick)>,
+    /// Those who went out and don't have a paint mortar yet, and where they went out.
+    waiting: Vec<(Gunner, Vec2)>,
     /// Set once the shootout has handed control back to the session, so it only does that once.
     over: bool,
 }
@@ -67,15 +69,37 @@ impl ShootoutDirector {
     pub fn new(mode: ShootoutMode) -> Self {
         Self {
             mode,
-            knocked_out: Vec::new(),
-            over: false,
+            ..Self::default()
         }
     }
 
-    /// Record that `gunner` was knocked out on `tick`.
-    pub fn record_knockout(&mut self, gunner: Gunner, tick: Tick) {
+    /// Record that `gunner` was knocked out on `tick`, at `spot`.
+    pub fn record_knockout(&mut self, gunner: Gunner, tick: Tick, spot: Vec2) {
+        self.waiting.push((gunner.clone(), spot));
         self.knocked_out.push((gunner, tick));
     }
+
+    /// Whether the shootout has ended.
+    pub(super) fn is_over(&self) -> bool {
+        self.over
+    }
+
+    /// Whether anyone who went out is waiting for a paint mortar (see [`mortar`](super::mortar)).
+    pub(super) fn has_waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Those waiting for a paint mortar, and where they went out. They don't wait any longer.
+    pub(super) fn take_waiting(&mut self) -> Vec<(Gunner, Vec2)> {
+        std::mem::take(&mut self.waiting)
+    }
+}
+
+/// Who [`apply_damage`] hits, and where they are.
+pub struct Target<'a> {
+    pub entity: Entity,
+    pub gunner: &'a Gunner,
+    pub position: Vec2,
 }
 
 /// Host only: deal one hit of damage to `target` from `source`. When health reaches zero, records
@@ -83,12 +107,12 @@ impl ShootoutDirector {
 pub fn apply_damage(
     director: Option<&mut ShootoutDirector>,
     commands: &mut Commands,
-    target: Entity,
-    gunner: &Gunner,
+    target: Target,
     health: &mut Health,
     tick: Tick,
     source: &str,
 ) -> bool {
+    let gunner = target.gunner;
     health.remaining = health.remaining.saturating_sub(1);
     debug!(
         "{} ({:?}) hit by {source} ({}/{} hp left)",
@@ -100,9 +124,9 @@ pub fn apply_damage(
             gunner.name, gunner.owner, tick.0
         );
         if let Some(director) = director {
-            director.record_knockout(gunner.clone(), tick);
+            director.record_knockout(gunner.clone(), tick, target.position);
         }
-        commands.entity(target).despawn();
+        commands.entity(target.entity).despawn();
         return true;
     }
     false
@@ -163,7 +187,7 @@ fn start_round(
 /// Host only: once at most one gunner (free-for-all) or one team (teams) is left, either finish
 /// the shootout with placements or abandon it if nobody was knocked out (meaning every other
 /// player or the whole opposing team left).
-fn end_shootout(
+pub(super) fn end_shootout(
     mut director: ResMut<ShootoutDirector>,
     gunners: Query<&Gunner>,
     mut commands: Commands,

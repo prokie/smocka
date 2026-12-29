@@ -48,8 +48,9 @@ Melee and Minigolf also share mouse/gamepad look sensitivity and *Invert Y* ther
   and boost pads over the track.
 - **Shootout:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick aim, left
   click / right trigger fire, `Space` / `Left Shift` / gamepad `A` dodge roll (the bar under you
-  shows cooldown). Free-for-All or Teams across four arenas; the host picks whether paint balls
-  bounce. `F3` draws cover blocks and pickup spots.
+  shows cooldown). Knocked out, you take over a paint mortar on the wall: the mouse or the move
+  controls aim it and firing lobs a bomb over cover. Free-for-All or Teams across four arenas; the
+  host picks whether paint balls bounce. `F3` draws cover blocks and pickup spots.
 - **Pong Royale:** up to four players, one per side — `W` / `S` / `↑` / `↓` / left stick on left
   or right sides, `A` / `D` / `←` / `→` / left stick on bottom or top.
 - **Sumo:** `W` / `A` / `S` / `D` / arrows / left stick move, `Space` / `Left Shift` / gamepad `A`

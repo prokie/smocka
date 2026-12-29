@@ -1,7 +1,7 @@
 //! Shootout's panning camera: follows this player's gunner smoothly with subtle aim look-ahead so
 //! downrange cover and incoming shots come into view cleanly, clamped inside the arena's outer
-//! walls so the void outside never shows. Spectators and knocked-out players follow a surviving
-//! gunner the same way.
+//! walls so the void outside never shows. Spectators follow a surviving gunner the same way. Those
+//! who are out and have a mortar see as much of the arena as fits, to find someone to fire at.
 
 use std::cmp::Reverse;
 
@@ -11,6 +11,7 @@ use lightyear::prelude::input::native::InputMarker;
 use super::SyncGunnerTransform;
 use crate::config::{ARENA_HEIGHT, ARENA_WIDTH};
 use crate::gunner::{Gunner, GunnerState, Health};
+use crate::mortar::MortarAim;
 use crate::team::Team;
 use crate::{PHASE, ShootoutInput};
 use smocka_shared::camera::gameplay_camera_2d;
@@ -21,6 +22,8 @@ use smocka_shared::minigames::impact::{ShakeCameras, ShakyCamera, unfrozen};
 const AIM_LOOK_AHEAD: f32 = 36.0;
 /// Exponential follow rate (per second): crisp enough for aiming while gliding smoothly.
 const FOLLOW_RATE: f32 = 8.0;
+/// How fast the camera zooms out to show the arena, as an exponential rate (per second).
+const ZOOM_RATE: f32 = 4.0;
 
 /// Shootout's gameplay camera and its first-frame snapping state.
 #[derive(Component, Default)]
@@ -70,8 +73,18 @@ pub fn clamp_camera(target: Vec2, arena_size: Vec2, view_size: Vec2) -> Vec2 {
 
 /// Move `current` smoothly toward `target` over `dt` seconds with frame-rate-independent damping.
 pub fn step_camera(current: Vec2, target: Vec2, dt: f32) -> Vec2 {
-    let alpha = 1.0 - (-FOLLOW_RATE * dt.max(0.0)).exp();
-    current.lerp(target, alpha)
+    current.lerp(target, damped(FOLLOW_RATE, dt))
+}
+
+/// How much of the way to go in `dt` seconds, approaching at `rate` per second.
+fn damped(rate: f32, dt: f32) -> f32 {
+    1.0 - (-rate * dt.max(0.0)).exp()
+}
+
+/// How far to zoom out a camera that shows `view_size` when it isn't, for it to show as much of an
+/// arena of `arena_size` as it can without anything outside.
+pub fn overview_scale(arena_size: Vec2, view_size: Vec2) -> f32 {
+    (arena_size / view_size).min_element().max(1.0)
 }
 
 type FocusGunner = (
@@ -83,20 +96,25 @@ type FocusGunner = (
 );
 
 /// Pan the shootout camera to follow this player's gunner (or a surviving teammate / gunner for
-/// spectators and knocked-out players), smoothly with aim look-ahead and clamped inside the arena.
+/// spectators), smoothly with aim look-ahead and clamped inside the arena. With a mortar, zoom out
+/// and follow its mark as far as the arena doesn't fit.
 fn follow_gunner(
     time: Res<Time>,
     gunners: Query<FocusGunner>,
-    camera: Single<(&mut Transform, &Projection, &mut ShootoutCamera), Without<Gunner>>,
+    own_mortar: Query<&MortarAim, With<InputMarker<ShootoutInput>>>,
+    camera: Single<(&mut Transform, &mut Projection, &mut ShootoutCamera), Without<Gunner>>,
 ) {
-    let (mut cam_transform, projection, mut follow) = camera.into_inner();
+    let (mut cam_transform, mut projection, mut follow) = camera.into_inner();
+    let own_mortar = own_mortar.iter().next();
     let focus = gunners
         .iter()
         .find(|(_, _, _, _, own)| *own)
         .map(|(gunner, state, _, transform, _)| {
             follow.own_team = gunner.team;
-            (state.aim, transform.translation.truncate(), true)
+            let position = transform.translation.truncate();
+            (camera_target(position, state.aim), true)
         })
+        .or_else(|| own_mortar.map(|aim| (aim.mark, false)))
         .or_else(|| {
             let own_team = follow.own_team;
             gunners
@@ -109,26 +127,29 @@ fn follow_gunner(
                     )
                 })
                 .map(|(_, state, _, transform, _)| {
-                    (state.aim, transform.translation.truncate(), false)
+                    let position = transform.translation.truncate();
+                    (camera_target(position, state.aim), false)
                 })
         });
-    let Some((aim, position, is_own)) = focus else {
+    let Some((target, is_own)) = focus else {
         return;
     };
 
-    let view_size = match projection {
-        Projection::Orthographic(ortho) => {
-            let area = ortho.area.size();
-            if area.x > 0.0 && area.y > 0.0 {
-                area
-            } else {
-                Vec2::new(VIEW_WIDTH, VIEW_HEIGHT)
-            }
-        }
-        _ => Vec2::new(VIEW_WIDTH, VIEW_HEIGHT),
-    };
     let arena_size = Vec2::new(ARENA_WIDTH, ARENA_HEIGHT);
-    let desired = clamp_camera(camera_target(position, aim), arena_size, view_size);
+    let mut view_size = Vec2::new(VIEW_WIDTH, VIEW_HEIGHT);
+    if let Projection::Orthographic(ortho) = &mut *projection {
+        let area = ortho.area.size();
+        if area.x > 0.0 && area.y > 0.0 {
+            view_size = area;
+        }
+        if own_mortar.is_some() {
+            let overview = overview_scale(arena_size, view_size / ortho.scale);
+            ortho.scale = ortho
+                .scale
+                .lerp(overview, damped(ZOOM_RATE, time.delta_secs()));
+        }
+    }
+    let desired = clamp_camera(target, arena_size, view_size);
 
     let next = if !follow.initialized || (is_own && !follow.snapped_to_own) {
         follow.initialized = true;
@@ -156,12 +177,15 @@ mod tests {
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        AIM_LOOK_AHEAD, ShootoutCamera, camera_target, clamp_camera, follow_gunner, step_camera,
+        AIM_LOOK_AHEAD, ShootoutCamera, camera_target, clamp_camera, follow_gunner, overview_scale,
+        step_camera,
     };
     use crate::ShootoutInput;
     use crate::config::{ARENA_HEIGHT, ARENA_WIDTH};
     use crate::gunner::{Gunner, GunnerState, Health};
+    use crate::mortar::MortarAim;
     use crate::team::Team;
+    use lightyear::prelude::Tick;
     use smocka_shared::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 
     #[test]
@@ -275,6 +299,43 @@ mod tests {
             .translation
             .truncate();
         assert!(spectating.y < second.y, "{spectating} vs {second}");
+    }
+
+    #[test]
+    fn a_mortar_sees_as_much_of_the_arena_as_fits_without_showing_the_void() {
+        let arena = Vec2::new(ARENA_WIDTH, ARENA_HEIGHT);
+        assert_eq!(overview_scale(arena, arena / 1.5), 1.5);
+        // On a taller or a wider screen, as much as fits one way.
+        for view in [Vec2::new(640.0, 400.0), Vec2::new(840.0, 360.0)] {
+            let shown = view * overview_scale(arena, view);
+            assert!(shown.cmple(arena + 1e-3).all(), "{shown}");
+            assert!(shown.x > arena.x - 1e-3 || shown.y > arena.y - 1e-3);
+        }
+
+        let (mut world, camera) = camera_world(0.1);
+        world.spawn((
+            MortarAim {
+                mark: Vec2::new(200.0, 100.0),
+                loaded_at: Tick(0),
+            },
+            InputMarker::<ShootoutInput>::default(),
+        ));
+        let mut scale = 1.0;
+        for _ in 0..40 {
+            world.run_system_once(follow_gunner).unwrap();
+            // As Bevy does before the next frame.
+            let mut projection = world.get_mut::<Projection>(camera).unwrap();
+            let Projection::Orthographic(ortho) = &mut *projection else {
+                unreachable!()
+            };
+            assert!(ortho.scale >= scale, "it only zooms out");
+            scale = ortho.scale;
+            let size = Vec2::new(VIEW_WIDTH, VIEW_HEIGHT) * scale;
+            ortho.area = Rect::from_center_size(Vec2::ZERO, size);
+        }
+        assert!((scale - 1.5).abs() < 1e-3, "{scale}");
+        let at = world.get::<Transform>(camera).unwrap().translation;
+        assert!(at.truncate().length() < 0.5, "in the middle: {at}");
     }
 
     #[test]

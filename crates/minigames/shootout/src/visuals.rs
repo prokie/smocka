@@ -1,13 +1,17 @@
 //! Local-only visuals for the shootout: camera, arena, gunner and paint-ball sprites, white hit
-//! flash, crosshair cursor, and the focused sub-plugins for paint splatters, health bars, centre
-//! pickups, dodge rolls and the sudden-death border.
+//! flash, crosshair cursor, and the focused sub-plugins for the HUD, paint splatters, health bars,
+//! centre pickups, dodge rolls, paint mortars and the sudden-death border.
 
 mod camera;
 mod health_bars;
+mod hud;
+mod mortars;
 mod pickups;
 mod roll;
 mod splats;
 mod zone;
+
+pub(crate) use mortars::{PaintBombFired, PaintBombLanded};
 
 use bevy::prelude::*;
 use bevy::window::{CursorIcon, CursorSystems, PrimaryWindow, SystemCursorIcon};
@@ -86,6 +90,8 @@ impl Plugin for ShootoutVisualsPlugin {
             health_bars::HealthBarsPlugin,
             pickups::PickupVisualsPlugin,
             roll::RollVisualsPlugin,
+            mortars::MortarVisualsPlugin,
+            hud::HudPlugin,
             zone::ZoneVisualsPlugin,
         ));
         app.init_resource::<ArenaGizmos>();
@@ -290,16 +296,16 @@ fn sync_paint_ball_transform(
     }
 }
 
-/// Show a crosshair cursor while this player controls a gunner, and the normal cursor while
-/// watching.
+/// Show a crosshair cursor while this player controls a gunner or a mortar, and the normal cursor
+/// while watching.
 fn update_crosshair_cursor(
-    own_gunner: Query<(), With<InputMarker<ShootoutInput>>>,
+    own_figure: Query<(), With<InputMarker<ShootoutInput>>>,
     window: Single<(Entity, Option<&CursorIcon>), With<PrimaryWindow>>,
     mut commands: Commands,
 ) {
     let (window, cursor) = *window;
     let crosshair = CursorIcon::System(SystemCursorIcon::Crosshair);
-    if !own_gunner.is_empty() {
+    if !own_figure.is_empty() {
         if cursor != Some(&crosshair) {
             commands.entity(window).insert(crosshair);
         }

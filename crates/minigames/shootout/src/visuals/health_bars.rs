@@ -109,17 +109,23 @@ fn build_health_bar(
             }
             bar.spawn((
                 GunnerName,
-                Text2d::new(gunner.name.clone()),
-                // Draw at ART_SCALE and shrink back down so text stays crisp when the camera zooms.
-                TextFont {
-                    font_size: FontSize::Px(NAME_FONT_SIZE * ART_SCALE),
-                    ..default()
-                },
-                TextColor(Color::WHITE),
-                Transform::from_xyz(0.0, side * NAME_OFFSET_Y, 0.1)
-                    .with_scale(Vec3::splat(1.0 / ART_SCALE)),
+                gunner_name(&gunner.name, 1.0, Vec2::Y * side * NAME_OFFSET_Y),
             ));
         });
+}
+
+/// A label with a player's `name`, `at` from the middle of its parent.
+pub(super) fn gunner_name(name: &str, alpha: f32, at: Vec2) -> impl Bundle {
+    (
+        Text2d::new(name),
+        // Draw at ART_SCALE and shrink back down so text stays crisp when the camera zooms.
+        TextFont {
+            font_size: FontSize::Px(NAME_FONT_SIZE * ART_SCALE),
+            ..default()
+        },
+        TextColor(Color::WHITE.with_alpha(alpha)),
+        Transform::from_translation(at.extend(0.1)).with_scale(Vec3::splat(1.0 / ART_SCALE)),
+    )
 }
 
 /// `+1.0` to draw the health bar and name above a gunner at `y`, or `-1.0` to flip them below so

@@ -30,7 +30,7 @@ use super::config::{
 };
 use super::gunner::{Gunner, GunnerState, Health, NextShot};
 use super::pickups::{BuffKind, GunnerBuff};
-use super::round::{ShootoutDirector, apply_damage};
+use super::round::{ShootoutDirector, Target, apply_damage};
 use super::shootout_input::ShootoutInput;
 use super::team::Team;
 use super::{PHASE, ShootoutSystems, paint_ball_bounces};
@@ -481,14 +481,17 @@ fn step_paint_balls(
                 });
                 if ball.authoritative
                     && undecided
-                    && let Ok((_, gunner, _, mut health)) = gunners.get_mut(target)
+                    && let Ok((entity, gunner, at, mut health)) = gunners.get_mut(target)
                 {
                     let source = format!("{:?}", ball.shooter);
                     let knocked_out = apply_damage(
                         state.director.as_deref_mut(),
                         &mut commands,
-                        target,
-                        gunner,
+                        Target {
+                            entity,
+                            gunner,
+                            position: at.position,
+                        },
                         &mut health,
                         tick,
                         &source,

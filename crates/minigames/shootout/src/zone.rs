@@ -12,7 +12,7 @@ use super::config::{
     ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, SAFE_ZONE_MIN_HALF_HEIGHT, SAFE_ZONE_MIN_HALF_WIDTH,
 };
 use super::gunner::{Gunner, GunnerState, Health};
-use super::round::{ShootoutDirector, ShootoutRules, apply_damage};
+use super::round::{ShootoutDirector, ShootoutRules, Target, apply_damage};
 use super::{PHASE, ShootoutSystems};
 use smocka_shared::network::is_host;
 use smocka_shared::session::undecided;
@@ -161,8 +161,11 @@ fn step_safe_zone(
             if apply_damage(
                 director.as_deref_mut(),
                 &mut commands,
-                entity,
-                gunner,
+                Target {
+                    entity,
+                    gunner,
+                    position: gunner_state.position,
+                },
                 &mut health,
                 tick,
                 "the sudden-death zone",

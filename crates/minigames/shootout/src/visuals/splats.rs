@@ -1,5 +1,5 @@
 //! Persistent paint splatter decals left on the arena floor when paint balls hit walls or gunners,
-//! or when a gunner is knocked out.
+//! when paint bombs land, or when a gunner is knocked out.
 
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
@@ -8,7 +8,9 @@ use bevy::prelude::*;
 use rand::RngExt;
 
 use super::SPLAT_Z;
+use super::mortars::PaintBombLanded;
 use crate::PHASE;
+use crate::config::BOMB_REACH;
 use crate::gunner::GunnerKnockedOut;
 use crate::shots::{PaintBallGunnerHit, PaintBallWallHit};
 use smocka_shared::players::player_color;
@@ -18,6 +20,9 @@ const PAINT_SPLAT_IMAGE: &str = "minigames/shootout/paint_splat.png";
 const WALL_SPLAT_SIZE: f32 = 14.0;
 const HIT_SPLAT_SIZE: f32 = 20.0;
 const KNOCKOUT_BURST_COUNT: usize = 6;
+/// A paint bomb leaves a big splat in the middle and smaller ones around it.
+const BOMB_SPLAT_SIZE: f32 = 34.0;
+const BOMB_BURST_COUNT: usize = 7;
 const SPLAT_ALPHA: f32 = 0.85;
 const MAX_SPLATS: usize = 160;
 
@@ -39,6 +44,7 @@ impl Plugin for PaintSplatsPlugin {
         app.add_observer(splat_on_wall_hit);
         app.add_observer(splat_on_gunner_hit);
         app.add_observer(splat_on_knockout);
+        app.add_observer(splat_on_bomb);
     }
 }
 
@@ -133,6 +139,33 @@ fn splat_on_knockout(
             HIT_SPLAT_SIZE * 0.9,
         );
     }
+}
+
+fn splat_on_bomb(
+    trigger: On<PaintBombLanded>,
+    mut splats: ResMut<PaintSplats>,
+    mut commands: Commands,
+) {
+    let bomb = trigger.event();
+    let mut rng = rand::rng();
+    for index in 0..BOMB_BURST_COUNT {
+        let angle = index as f32 * (TAU / BOMB_BURST_COUNT as f32) + rng.random_range(-0.3..0.3);
+        let offset = Vec2::from_angle(angle) * BOMB_REACH * rng.random_range(0.45..0.8);
+        spawn_splat(
+            &mut commands,
+            &mut splats,
+            bomb.position + offset,
+            bomb.color,
+            HIT_SPLAT_SIZE,
+        );
+    }
+    spawn_splat(
+        &mut commands,
+        &mut splats,
+        bomb.position,
+        bomb.color,
+        BOMB_SPLAT_SIZE,
+    );
 }
 
 #[cfg(test)]

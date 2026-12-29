@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::gunner::{Gunner, GunnerState};
+use super::mortar::{Mortar, MortarAim};
 use smocka_shared::camera::GameplayCamera;
 use smocka_shared::controls::{AnalogAxis, actions, analog_vec2, fired, strength};
 use smocka_shared::minigames::impact::ShakyCamera;
@@ -31,7 +32,12 @@ const MOUSE_WAKE_DISTANCE: f32 = 1.0;
 /// direction. Closer than this, the gunner keeps its current aim instead of snapping right.
 const MOUSE_MIN_DISTANCE: f32 = 0.5;
 
-/// What a player is doing with their gunner this tick.
+/// How near the cursor a mortar's mark slows down (in world units), so it stops there rather than
+/// shaking back and forth.
+const MARK_SLOWS_WITHIN: f32 = 32.0;
+
+/// What a player is doing with their gunner this tick, or with their paint mortar once they're out:
+/// then walking moves its mark, and it doesn't aim or roll.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default, Reflect)]
 pub struct ShootoutInput {
     /// Which way to walk: `+1.0` right, `-1.0` left, `0.0` neither.
@@ -71,6 +77,15 @@ impl ShootoutInput {
         }
     }
 
+    /// The input for moving in `direction` (up to length 1) and doing nothing else.
+    pub fn moving(direction: Vec2) -> Self {
+        Self {
+            walk_x: AnalogAxis::from_f32(direction.x),
+            walk_y: AnalogAxis::from_f32(direction.y),
+            ..Self::default()
+        }
+    }
+
     /// Which way to walk, clamped to length `<= 1.0`. Preserves partial stick deflection and
     /// arbitrary angles.
     pub fn walk(self) -> Vec2 {
@@ -85,14 +100,14 @@ impl ShootoutInput {
     }
 }
 
-/// Which input is currently aiming this player's gunner. Starts on the mouse, switches to the
-/// right stick when it's pushed past [`AIM_DEADZONE`], and switches back to the mouse once the
-/// cursor moves.
+/// Which input is currently aiming this player's gunner, or their paint mortar. Starts on the
+/// mouse, switches to the right stick when it's pushed past [`AIM_DEADZONE`] (or, for a mortar, to
+/// the move controls), and switches back to the mouse once the cursor moves.
 #[derive(Component, Debug, Default, Clone, Copy, PartialEq)]
 pub struct AimTracker {
     mode: AimMode,
-    /// Where the cursor was last seen in the window (logical pixels), anchored while on the right
-    /// stick so even slow cumulative mouse movement wakes mouse aim.
+    /// Where the cursor was last seen in the window (logical pixels), anchored while off the mouse
+    /// so even slow cumulative mouse movement wakes mouse aim.
     last_cursor: Option<Vec2>,
 }
 
@@ -100,7 +115,8 @@ pub struct AimTracker {
 enum AimMode {
     #[default]
     Mouse,
-    RightStick,
+    /// The right stick, or a mortar's move controls.
+    Pushed,
 }
 
 impl AimTracker {
@@ -120,11 +136,50 @@ impl AimTracker {
         gunner_position: Vec2,
     ) -> Option<f32> {
         if stick.length() >= AIM_DEADZONE {
-            self.mode = AimMode::RightStick;
-            self.last_cursor = cursor_screen;
+            self.push(cursor_screen);
             return Some(stick.to_angle());
         }
+        self.notice_mouse(cursor_screen);
+        match self.mode {
+            AimMode::Mouse => {
+                let to_cursor = cursor_world? - gunner_position;
+                (to_cursor.length() >= MOUSE_MIN_DISTANCE).then(|| to_cursor.to_angle())
+            }
+            AimMode::Pushed => None,
+        }
+    }
 
+    /// Work out which way to move a mortar's mark this tick, and how fast, up to length 1: with
+    /// the move controls if they're held (`walk`), or else towards the cursor. Once they've been
+    /// used, the mark stays where they left it until the mouse moves.
+    pub fn steer(
+        &mut self,
+        walk: Vec2,
+        cursor_screen: Option<Vec2>,
+        cursor_world: Option<Vec2>,
+        mark: Vec2,
+    ) -> Vec2 {
+        if walk != Vec2::ZERO {
+            self.push(cursor_screen);
+            return walk;
+        }
+        self.notice_mouse(cursor_screen);
+        match (self.mode, cursor_world) {
+            (AimMode::Mouse, Some(cursor)) => {
+                ((cursor - mark) / MARK_SLOWS_WITHIN).clamp_length_max(1.0)
+            }
+            _ => Vec2::ZERO,
+        }
+    }
+
+    /// Take aim away from the mouse, until it moves away from `cursor_screen`.
+    fn push(&mut self, cursor_screen: Option<Vec2>) {
+        self.mode = AimMode::Pushed;
+        self.last_cursor = cursor_screen;
+    }
+
+    /// Give aim back to the mouse if it has moved.
+    fn notice_mouse(&mut self, cursor_screen: Option<Vec2>) {
         let cursor_moved = match (cursor_screen, self.last_cursor) {
             (Some(now), Some(previous)) => now.distance(previous) >= MOUSE_WAKE_DISTANCE,
             (Some(_), None) => true,
@@ -135,14 +190,6 @@ impl AimTracker {
             self.last_cursor = cursor_screen;
         } else if cursor_screen.is_none() || self.mode == AimMode::Mouse {
             self.last_cursor = cursor_screen;
-        }
-
-        match self.mode {
-            AimMode::Mouse => {
-                let to_cursor = cursor_world? - gunner_position;
-                (to_cursor.length() >= MOUSE_MIN_DISTANCE).then(|| to_cursor.to_angle())
-            }
-            AimMode::RightStick => None,
         }
     }
 }
@@ -156,8 +203,8 @@ pub fn right_stick<'a>(gamepads: impl IntoIterator<Item = &'a Gamepad>) -> Vec2 
         .unwrap_or(Vec2::ZERO)
 }
 
-/// Buffers this player's input for the host. Nobody else predicts a player's gunner, so the host
-/// doesn't pass inputs on.
+/// Buffers this player's input for the host. Nobody else predicts a player's gunner or mortar, so
+/// the host doesn't pass inputs on.
 pub struct ShootoutInputPlugin;
 
 impl Plugin for ShootoutInputPlugin {
@@ -176,6 +223,7 @@ impl Plugin for ShootoutInputPlugin {
             >,
         );
         app.add_observer(mark_controlled::<Gunner, ShootoutInput>);
+        app.add_observer(mark_controlled::<Mortar, ShootoutInput>);
     }
 }
 
@@ -244,35 +292,54 @@ impl AimDevices<'_, '_> {
     }
 }
 
-/// Only the locally controlled gunner has an [`InputMarker`]; without one (a spectator, or a
-/// player knocked out) this system is skipped.
+/// What this player controls: their gunner, or their mortar once they're out.
+type OwnFigure = (
+    Option<&'static GunnerState>,
+    Option<&'static MortarAim>,
+    &'static mut ActionState<ShootoutInput>,
+);
+
+/// Only what this player controls has an [`InputMarker`]; a spectator has nothing that does.
 fn buffer_shootout_input(
     actions: ShootoutActions,
     mut aim_tracker: Single<&mut AimTracker>,
     aim_devices: AimDevices,
-    mut gunner: Single<
-        (&GunnerState, &mut ActionState<ShootoutInput>),
-        With<InputMarker<ShootoutInput>>,
-    >,
+    mut own: Query<OwnFigure, With<InputMarker<ShootoutInput>>>,
 ) {
+    if own.is_empty() {
+        return;
+    }
     let AimReading {
         stick,
         cursor_screen,
         cursor_world,
     } = aim_devices.read();
-    let (state, ref mut input) = *gunner;
-    let aim = aim_tracker.aim(stick, cursor_screen, cursor_world, state.position);
-    input.0 = ShootoutInput {
-        aim,
-        fire: fired(&actions.fire),
-        roll: fired(&actions.dash),
-        ..ShootoutInput::walking_analog(
-            strength(actions.up.0, actions.up.1),
-            strength(actions.down.0, actions.down.1),
-            strength(actions.left.0, actions.left.1),
-            strength(actions.right.0, actions.right.1),
-        )
-    };
+    let walking = ShootoutInput::walking_analog(
+        strength(actions.up.0, actions.up.1),
+        strength(actions.down.0, actions.down.1),
+        strength(actions.left.0, actions.left.1),
+        strength(actions.right.0, actions.right.1),
+    );
+    let fire = fired(&actions.fire);
+    for (gunner, mortar, mut input) in &mut own {
+        input.0 = match (gunner, mortar) {
+            (Some(gunner), _) => ShootoutInput {
+                aim: aim_tracker.aim(stick, cursor_screen, cursor_world, gunner.position),
+                fire,
+                roll: fired(&actions.dash),
+                ..walking
+            },
+            (None, Some(mortar)) => {
+                let mark = mortar.mark;
+                let steer = aim_tracker.steer(walking.walk(), cursor_screen, cursor_world, mark);
+                ShootoutInput {
+                    fire,
+                    ..ShootoutInput::moving(steer)
+                }
+            }
+            (None, None) => ShootoutInput::default(),
+        };
+    }
 }
 
 #[cfg(test)]
@@ -391,6 +458,40 @@ mod tests {
             Vec2::ZERO,
         );
         assert!(close(aim, Some(PI)), "{aim:?}");
+    }
+
+    #[test]
+    fn a_mortars_mark_goes_to_the_cursor_and_stops_there() {
+        let mut tracker = AimTracker::default();
+        let screen = Some(Vec2::new(300.0, 200.0));
+        let cursor = Vec2::new(100.0, 40.0);
+        let mut steer = |mark| tracker.steer(Vec2::ZERO, screen, Some(cursor), mark);
+        let far = steer(cursor - Vec2::X * 300.0);
+        assert!((far - Vec2::X).length() < 1e-5, "{far}");
+        let near = steer(cursor - Vec2::Y * 4.0);
+        assert!(near.y > 0.0 && near.length() < 0.2, "{near}");
+        assert_eq!(steer(cursor), Vec2::ZERO);
+        // The cursor is outside the window.
+        assert_eq!(
+            tracker.steer(Vec2::ZERO, None, None, Vec2::ZERO),
+            Vec2::ZERO
+        );
+    }
+
+    #[test]
+    fn a_mortars_mark_stays_where_the_move_controls_left_it_until_the_mouse_moves() {
+        let mut tracker = AimTracker::default();
+        let resting = Vec2::new(200.0, 150.0);
+        let world = Some(Vec2::new(-100.0, 0.0));
+        let up = Vec2::Y * 0.5;
+        assert_eq!(tracker.steer(up, Some(resting), world, Vec2::ZERO), up);
+        assert_eq!(
+            tracker.steer(Vec2::ZERO, Some(resting), world, Vec2::ZERO),
+            Vec2::ZERO
+        );
+        let moved = Some(resting + Vec2::X * 5.0);
+        let steer = tracker.steer(Vec2::ZERO, moved, world, Vec2::ZERO);
+        assert!(steer.x < -0.9, "{steer}");
     }
 
     #[test]

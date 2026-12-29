@@ -13,7 +13,8 @@ const ZONE_BORDER_COLOR: Color = Color::srgba(1.0, 0.3, 0.25, 0.92);
 const ZONE_BORDER_THICKNESS: f32 = 2.0;
 const SUDDEN_DEATH_BANNER_SECONDS: f32 = 2.5;
 const SUDDEN_DEATH_TEXT_SIZE: f32 = 34.0;
-const SUDDEN_DEATH_TOP_MARGIN: f32 = 20.0;
+/// Clear of the HUD at the top.
+const SUDDEN_DEATH_TOP_MARGIN: f32 = 64.0;
 
 /// One of four translucent crimson strips covering the floor outside [`SafeZone`].
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]

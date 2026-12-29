@@ -11,8 +11,8 @@ use crate::gunner::Gunner;
 use crate::pickups::{BuffKind, GunnerBuff, Pickup, PickupKind};
 use smocka_shared::minigames::impact::unfrozen;
 
-const PICKUP_SPREAD_IMAGE: &str = "minigames/shootout/pickup_spread.png";
-const PICKUP_RAPID_IMAGE: &str = "minigames/shootout/pickup_rapid.png";
+pub(super) const PICKUP_SPREAD_IMAGE: &str = "minigames/shootout/pickup_spread.png";
+pub(super) const PICKUP_RAPID_IMAGE: &str = "minigames/shootout/pickup_rapid.png";
 const PICKUP_SHIELD_IMAGE: &str = "minigames/shootout/pickup_shield.png";
 const BUFF_RING_IMAGE: &str = "minigames/shootout/buff_ring.png";
 const BUFF_RING_SIZE: f32 = 2.0 * GUNNER_RADIUS + 10.0;

@@ -88,6 +88,39 @@ pub const SAFE_ZONE_MIN_HALF_HEIGHT: f32 = 72.0;
 /// How often a gunner standing outside the sudden-death safe zone takes a hit.
 pub const ZONE_DAMAGE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// How fast the mark of someone firing a paint mortar moves, in world units per second: much
+/// faster than those running from it.
+pub const MARK_SPEED: f32 = 480.0;
+/// How far from the middle of the arena a mark can go: as far as a gunner's centre can.
+pub const MARK_LIMIT: Vec2 = Vec2::new(
+    ARENA_HALF_WIDTH - GUNNER_RADIUS,
+    ARENA_HALF_HEIGHT - GUNNER_RADIUS,
+);
+/// How long a paint bomb is in the air: enough to see where it lands and walk away from there.
+pub const BOMB_FLIGHT: Duration = Duration::from_millis(1200);
+/// How far from where a paint bomb lands it hits gunners, to their centre.
+pub const BOMB_REACH: f32 = 30.0;
+/// How long it takes to load a mortar again, and to load it the first time.
+pub const MORTAR_RELOAD: Duration = Duration::from_millis(5000);
+pub const FIRST_BOMB_AFTER: Duration = Duration::from_millis(1500);
+/// How long a paint bomb is kept after landing, for peers that see it land a moment later.
+pub const BOMB_KEPT_FOR: Duration = Duration::from_millis(1000);
+/// Where the mortars are, on the wall around the arena. None of them are where the HUD would cover
+/// them: the middle of the top, and the bottom.
+pub const MORTAR_POSTS: [Vec2; 8] = [
+    Vec2::new(-170.0, POST_Y),
+    Vec2::new(170.0, POST_Y),
+    Vec2::new(-340.0, POST_Y),
+    Vec2::new(340.0, POST_Y),
+    Vec2::new(-POST_X, 90.0),
+    Vec2::new(POST_X, 90.0),
+    Vec2::new(-POST_X, -90.0),
+    Vec2::new(POST_X, -90.0),
+];
+/// As close to the edge of the arena's picture as a gunner's figure fits.
+const POST_X: f32 = ARENA_WIDTH / 2.0 - GUNNER_RADIUS - 1.0;
+const POST_Y: f32 = ARENA_HEIGHT / 2.0 - GUNNER_RADIUS - 1.0;
+
 /// A block `width` by `height`, centred on (`x`, `y`).
 const fn block(x: f32, y: f32, width: f32, height: f32) -> Rect {
     Rect {
@@ -129,8 +162,9 @@ pub const SPAWNS: [Vec2; 8] = [
 #[cfg(test)]
 mod tests {
     use super::{
-        ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, COVER, GUNNER_RADIUS, PICKUP_RADIUS, PICKUP_SPOTS,
-        SAFE_ZONE_MIN_HALF_HEIGHT, SAFE_ZONE_MIN_HALF_WIDTH, SPAWNS,
+        ARENA_HALF_HEIGHT, ARENA_HALF_WIDTH, BOMB_FLIGHT, BOMB_REACH, COVER, GUNNER_RADIUS,
+        GUNNER_SPEED, MORTAR_POSTS, PICKUP_RADIUS, PICKUP_SPOTS, SAFE_ZONE_MIN_HALF_HEIGHT,
+        SAFE_ZONE_MIN_HALF_WIDTH, SPAWNS,
     };
 
     #[test]
@@ -179,5 +213,21 @@ mod tests {
         let min_corridor = 2.0 * GUNNER_RADIUS;
         assert!(SAFE_ZONE_MIN_HALF_WIDTH - centre.half_size().x >= min_corridor);
         assert!(SAFE_ZONE_MIN_HALF_HEIGHT - centre.half_size().y >= min_corridor);
+    }
+    #[test]
+    fn everyone_who_can_be_out_gets_a_mortar_post_of_their_own() {
+        // The last one standing doesn't need one.
+        assert!(MORTAR_POSTS.len() >= SPAWNS.len() - 1);
+        for (i, a) in MORTAR_POSTS.iter().enumerate() {
+            for b in &MORTAR_POSTS[i + 1..] {
+                assert!(a.distance(*b) > 8.0 * GUNNER_RADIUS, "{a} and {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_gunner_right_under_a_paint_bomb_has_time_to_react_and_walk_away() {
+        let walking = BOMB_REACH / GUNNER_SPEED;
+        assert!(BOMB_FLIGHT.as_secs_f32() - walking > 0.7);
     }
 }

@@ -19,9 +19,10 @@ use smocka::minigames::shootout::config::{
     ROLL_COOLDOWN_SECONDS, ROLL_SECONDS, ROLL_SPEED, SPAWNS,
 };
 use smocka::minigames::shootout::gunner::{Gunner, GunnerState, Health};
+use smocka::minigames::shootout::mortar::{Mortar, MortarAim, PaintBomb};
 use smocka::minigames::shootout::pickups::{BuffKind, GunnerBuff, Pickup, PickupKind};
 use smocka::minigames::shootout::roll::GunnerRolled;
-use smocka::minigames::shootout::round::ShootoutRules;
+use smocka::minigames::shootout::round::{ShootoutDirector, ShootoutRules};
 use smocka::minigames::shootout::shots::{PaintBall, PaintBallPosition};
 use smocka::minigames::shootout::team::{
     PickShootoutTeam, PlayerShootoutTeam, ShootoutMode, Team, TeamPick,
@@ -1125,6 +1126,174 @@ fn team_shootout_keeps_going_after_one_teammate_falls_and_both_teammates_win_tog
         assert_eq!(place_of(bo_id), Some(1));
         assert_eq!(place_of(cy_id), Some(3));
     }
+}
+
+/// The mortar on this app, if there's one, where it aims, and whether it's predicted here.
+fn mortar(app: &mut TestApp) -> Option<(Mortar, MortarAim, bool)> {
+    let world = app.0.world_mut();
+    world
+        .query::<(&Mortar, &MortarAim, Has<Predicted>)>()
+        .iter(world)
+        .next()
+        .map(|(mortar, aim, predicted)| (mortar.clone(), *aim, predicted))
+}
+
+fn bombs(app: &mut TestApp) -> Vec<PaintBomb> {
+    let world = app.0.world_mut();
+    world.query::<&PaintBomb>().iter(world).copied().collect()
+}
+
+/// Host only: put `owner`'s gunner at `position`, able to take `hits` more hits.
+fn put(host: &mut TestApp, owner: PeerId, position: Vec2, hits: u32) {
+    let world = host.0.world_mut();
+    let mut gunners = world.query::<(&Gunner, &mut GunnerState, &mut Health)>();
+    for (gunner, mut state, mut health) in gunners.iter_mut(world) {
+        if gunner.owner == owner {
+            state.position = position;
+            health.remaining = hits;
+        }
+    }
+}
+
+/// Have the host shoot `victim`, and wait until every app sees them at a mortar.
+fn send_to_a_mortar(apps: &mut [&mut TestApp], shooter: PeerId, victim: PeerId) {
+    put(apps[0], shooter, Vec2::new(-60.0, 140.0), 3);
+    put(apps[0], victim, Vec2::new(40.0, 140.0), 1);
+    let world = apps[0].0.world_mut();
+    for (gunner, mut state) in world.query::<(&Gunner, &mut GunnerState)>().iter_mut(world) {
+        if gunner.owner == shooter {
+            state.aim = 0.0;
+        }
+    }
+    hold_mouse(apps[0], MouseButton::Left);
+    update_until(apps, |apps| {
+        apps.iter_mut()
+            .all(|app| mortar(app).is_some_and(|(mortar, ..)| mortar.owner == victim))
+    });
+    release_mouse(apps[0], MouseButton::Left);
+}
+
+#[test]
+fn whoever_is_knocked_out_fires_a_paint_mortar_at_those_still_standing() {
+    let (mut host, mut bo, addr) = connected_pair();
+    let mut cy = TestApp::join(addr);
+    update_until_within(
+        &mut [&mut host, &mut bo, &mut cy],
+        Duration::from_secs(15),
+        |apps| apps.iter_mut().all(|app| app.players() == 3),
+    );
+    let ids: Vec<PeerId> = host.player_list().iter().map(|player| player.id).collect();
+    let [ada_id, bo_id, cy_id] = ids[..] else {
+        panic!("{ids:?}");
+    };
+    skip_countdown(&mut host);
+    host.start_minigame(Minigame::Shootout);
+    let apps = &mut [&mut host, &mut bo, &mut cy];
+    update_until(apps, |apps| {
+        apps.iter_mut().all(|app| gunners(app).len() == 3)
+    });
+    put(apps[0], cy_id, Vec2::new(200.0, -140.0), 3);
+    send_to_a_mortar(apps, ada_id, bo_id);
+    assert!(mortar(apps[1]).unwrap().2, "they predict their own mark");
+    assert!(!mortar(apps[2]).unwrap().2, "nobody else does");
+
+    // They aim with the keys they walked with, on every peer.
+    let (_, before, _) = mortar(apps[0]).unwrap();
+    hold(apps[1], KeyCode::KeyA);
+    update_until(apps, |apps| {
+        apps.iter_mut()
+            .all(|app| mortar(app).unwrap().1.mark.x < before.mark.x - 10.0)
+    });
+    apps[1]
+        .0
+        .world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .release(KeyCode::KeyA);
+    update_for(apps, Duration::from_millis(300));
+
+    // Shooting fires at the mark, and everyone sees where the bomb lands before it does.
+    let target = Vec2::new(200.0, -140.0);
+    for app in [0, 1] {
+        let world = apps[app].0.world_mut();
+        let mut aims = world.query::<&mut MortarAim>();
+        aims.single_mut(world).unwrap().mark = target;
+    }
+    hold_mouse(apps[1], MouseButton::Left);
+    update_until(apps, |apps| {
+        apps.iter_mut().all(|app| !bombs(app).is_empty())
+    });
+    release_mouse(apps[1], MouseButton::Left);
+    let is = |id: PeerId| move |owner: PeerId| owner == id;
+    for app in apps.iter_mut() {
+        let bomb = bombs(app)[0];
+        assert_eq!(bomb.fired_by, bo_id);
+        assert!(bomb.target.distance(target) < 1.0, "{bomb:?}");
+        assert_eq!(health(app, is(cy_id)), Some(3), "it's still in the air");
+    }
+
+    // It hits whoever is still there, once, and nobody else.
+    update_until(apps, |apps| {
+        apps.iter_mut().all(|app| health(app, is(cy_id)) == Some(2))
+    });
+    update_until(apps, |apps| {
+        apps.iter_mut().all(|app| bombs(app).is_empty())
+    });
+    for app in apps.iter_mut() {
+        assert_eq!(health(app, is(cy_id)), Some(2));
+        assert_eq!(health(app, is(ada_id)), Some(3));
+    }
+
+    // Leaving frees the mortar.
+    apps[1].leave();
+    update_until(apps, |apps| {
+        mortar(apps[0]).is_none() && mortar(apps[2]).is_none()
+    });
+}
+
+#[test]
+fn a_mortar_spares_its_own_team_and_can_win_the_shootout() {
+    let (mut host, mut blue_mate, mut red_foe, host_id, bo_id, cy_id) = team_shootout_trio();
+    let apps = &mut [&mut host, &mut blue_mate, &mut red_foe];
+    let middle = Vec2::new(-200.0, -140.0);
+    put(apps[0], host_id, middle, 1);
+    {
+        // Knock Bo out as a paint ball would, without having to aim one.
+        let world = apps[0].0.world_mut();
+        let (entity, gunner) = world
+            .query::<(Entity, &Gunner)>()
+            .iter(world)
+            .find(|(_, gunner)| gunner.owner == bo_id)
+            .map(|(entity, gunner)| (entity, gunner.clone()))
+            .unwrap();
+        let tick = world.resource::<lightyear::prelude::LocalTimeline>().tick();
+        world
+            .resource_mut::<ShootoutDirector>()
+            .record_knockout(gunner, tick, middle);
+        world.despawn(entity);
+    }
+    update_until(apps, |apps| {
+        apps.iter_mut()
+            .all(|app| mortar(app).is_some_and(|(mortar, ..)| mortar.team == Some(Team::Blue)))
+    });
+
+    // Their bomb lands on both of the others, but only hits the other team. That ends the round, so
+    // Cy doesn't get a mortar.
+    put(apps[0], cy_id, middle + Vec2::X * 20.0, 1);
+    hold_mouse(apps[1], MouseButton::Left);
+    update_until(apps, |apps| {
+        assert!(mortar(apps[0]).is_none_or(|(mortar, ..)| mortar.owner == bo_id));
+        apps.iter_mut()
+            .all(|app| app.phase() == Some(SessionPhase::Results))
+    });
+    for app in apps.iter_mut() {
+        let world = app.0.world_mut();
+        let result = world.query::<&MinigameResult>().single(world).unwrap();
+        assert_eq!(result.summary, "Blue team wins");
+    }
+    update_until(apps, |apps| {
+        apps.iter_mut()
+            .all(|app| mortar(app).is_none() && bombs(app).is_empty())
+    });
 }
 
 #[test]

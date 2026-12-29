@@ -124,6 +124,7 @@ fn visual_app() -> TestApp {
         GizmoPlugin,
     ));
     app.init_asset::<StandardMaterial>();
+    app.init_asset::<ColorMaterial>();
     app.init_asset::<AudioSource>();
     app.init_asset::<Font>();
     app.init_resource::<DisplaySettings>();
