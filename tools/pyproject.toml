@@ -1,5 +1,5 @@
 # The Python tools: `uv run --project tools <command>`, from the repository root. The Blender scripts
-# (make_models.py and the two it uses) aren't in here: they run in Blender's own Python.
+# (make_models.py and the three it uses) aren't in here: they run in Blender's own Python.
 [project]
 name = "smocka-tools"
 version = "0.1.0"

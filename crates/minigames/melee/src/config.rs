@@ -145,6 +145,10 @@ pub const WIZARD_MIN_PITCH: f32 = -78.0_f32.to_radians();
 pub const WIZARD_MAX_PITCH: f32 = 30.0_f32.to_radians();
 /// Maximum raycast targeting distance for wizard spells (metres).
 pub const WIZARD_AIM_RANGE: f32 = 48.0;
+/// How far above and to the right of a wizard its line of sight passes (metres): far enough for its
+/// hat and staff not to cover what it aims at.
+pub const WIZARD_AIM_LIFT_Y: f32 = 0.95;
+pub const WIZARD_AIM_SHOULDER_X: f32 = 1.25;
 
 /// Cooldown for Arcane Meteor (seconds).
 pub const METEOR_COOLDOWN_SECS: f32 = 4.0;

@@ -1,5 +1,5 @@
 //! Local-only 3D visuals for Fallen Wizards and their world-shaking spells:
-//! - Floating 3D spectral wizard avatars (pointed hat, glowing robe, orbiting rune halo, staff).
+//! - Floating wizard avatars (`.glb` robes, arms, staff and spellbook, and a turning rune circle).
 //! - Live arcane targeting reticle on the arena floor for the local wizard.
 //! - Interactive courtyard props (barrels, crates, loose stone blocks) that physically explode
 //!   skyward, orbit inside gravity vortices, bounce off arena walls, and crash back down.
@@ -24,12 +24,15 @@ use crate::config::{
     METEOR_IMPACT_DELAY_SECS, METEOR_RADIUS, VORTEX_DURATION_SECS, VORTEX_RADIUS,
 };
 use crate::melee_input::{LookAngles, MeleeInput};
+use crate::visuals::knights::{FOREARM_LEN, UPPER_ARM_LEN, place_limb, solve_two_bone_ik};
 use crate::wizard::{LocalWizardSpell, SpellKind, SpellPhase, WizardState, resolve_spell_target};
 use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::bursts::spawn_flash_light;
 use smocka_shared::minigames::effect_materials::EffectMaterials;
+use smocka_shared::minigames::gltf_models::{TeamColorTint, attach_glb_or_mesh};
 use smocka_shared::minigames::impact::{Impact, unfrozen};
 use smocka_shared::minigames::lighting::brighter;
+use smocka_shared::minigames::model::Model;
 use smocka_shared::players::player_color;
 
 const METEOR_COLOR: Color = Color::srgb(1.0, 0.42, 0.10);
@@ -45,18 +48,104 @@ const PROP_FRICTION: f32 = 0.78;
 const PROP_WALL_MARGIN: f32 = 0.6;
 const CAST_ANIM_SECS: f32 = 0.35;
 
+// These match the models: see `tools/make_wizard_models.py`.
+/// The right shoulder. The left one is its mirror image.
+const WIZARD_SHOULDER: Vec3 = Vec3::new(0.25, 0.24, -0.02);
+/// How far up the staff its crystal is.
+const ORB_HEIGHT: f32 = 0.90;
+const ORB_SIZE: Vec3 = Vec3::new(0.105, 0.135, 0.105);
+const ORB_COLOR: Color = Color::srgb(0.78, 0.48, 1.0);
+/// Just below the boots.
+const HALO_Y: f32 = -0.95;
+
+/// The models a wizard is put together from.
+#[derive(Clone, Copy)]
+enum WizardPart {
+    /// Everything that doesn't move by itself, from the hat to the boots.
+    Body,
+    /// From the shoulder along `-Z` to the elbow, for either side.
+    UpperArm,
+    /// From the elbow along `-Z` to a fist round something upright, for either side.
+    Forearm,
+    /// Along `+Y`, held at its origin.
+    Staff,
+    /// Open, with its pages up and its reader towards `+Z`.
+    Tome,
+    /// The rune circle below its feet.
+    Halo,
+}
+
+impl WizardPart {
+    const fn glb_path(self) -> &'static str {
+        match self {
+            Self::Body => "minigames/melee/wizard.glb",
+            Self::UpperArm => "minigames/melee/wizard_upper_arm.glb",
+            Self::Forearm => "minigames/melee/wizard_forearm.glb",
+            Self::Staff => "minigames/melee/wizard_staff.glb",
+            Self::Tome => "minigames/melee/wizard_tome.glb",
+            Self::Halo => "minigames/melee/wizard_halo.glb",
+        }
+    }
+
+    /// A plain version in simple shapes, for when the `.glb` is missing.
+    fn fallback(self, color: Color) -> Model {
+        const DARK: Color = Color::srgb(0.17, 0.14, 0.33);
+        const GOLD: Color = Color::srgb(0.86, 0.68, 0.24);
+        const WOOD: Color = Color::srgb(0.36, 0.22, 0.12);
+        const PAPER: Color = Color::srgb(0.93, 0.86, 0.69);
+        let mut m = Model::default();
+        match self {
+            Self::Body => {
+                m.add(
+                    Cone::new(0.44, 1.32),
+                    color,
+                    Transform::from_xyz(0.0, -0.10, 0.0),
+                );
+                m.add(Sphere::new(0.24), DARK, Transform::from_xyz(0.0, 0.52, 0.0));
+                m.add(
+                    Cylinder::new(0.45, 0.05),
+                    color,
+                    Transform::from_xyz(0.0, 0.70, 0.0),
+                );
+                m.add(
+                    Cone::new(0.27, 0.68),
+                    color,
+                    Transform::from_xyz(0.0, 1.04, 0.0),
+                );
+            }
+            Self::UpperArm => m.add_stick(Vec3::ZERO, Vec3::NEG_Z * UPPER_ARM_LEN, 0.07, color),
+            Self::Forearm => m.add_stick(Vec3::ZERO, Vec3::NEG_Z * FOREARM_LEN, 0.06, color),
+            Self::Staff => m.add_stick(Vec3::NEG_Y * 0.8, Vec3::Y * 0.8, 0.03, WOOD),
+            Self::Tome => m.add(Cuboid::new(0.34, 0.04, 0.24), PAPER, Transform::IDENTITY),
+            Self::Halo => m.add(Torus::new(0.71, 0.75), GOLD, Transform::IDENTITY),
+        }
+        m
+    }
+}
+
 /// Floating 3D wizard avatar synced to an eliminated [`Fighter`]'s [`WizardState`].
 #[derive(Component)]
 struct WizardAvatar {
     target: Entity,
     halo: Entity,
-    staff_pivot: Entity,
+    staff: Entity,
+    tome: Entity,
+    /// The right one, then the left.
+    arms: [WizardArm; 2],
     orb: Entity,
     orb_mat: Handle<StandardMaterial>,
     last_cast: Option<Tick>,
     cast_flash: f32,
     cast_color: Color,
     ascended: bool,
+}
+
+/// A sleeve in two halves, the lower one with the hand.
+struct WizardArm {
+    /// `1.0` for the right one, `-1.0` for the left.
+    side: f32,
+    upper: Entity,
+    forearm: Entity,
 }
 
 /// Arcane ground targeting ring shown only to the local player while in wizard form.
@@ -300,13 +389,13 @@ fn spawn_reticle(
         ..default()
     });
     let outer_mesh = meshes.add(
-        Torus::new(0.05, 1.45)
+        Torus::new(1.36, 1.45)
             .mesh()
             .minor_resolution(8)
             .major_resolution(32),
     );
     let inner_mesh = meshes.add(
-        Torus::new(0.04, 0.55)
+        Torus::new(0.48, 0.55)
             .mesh()
             .minor_resolution(8)
             .major_resolution(24),
@@ -335,6 +424,7 @@ fn spawn_reticle(
 }
 
 fn spawn_missing_wizard_avatars(
+    assets: Res<AssetServer>,
     fighters: Query<(Entity, &Fighter)>,
     existing: Query<&WizardAvatar>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -345,36 +435,14 @@ fn spawn_missing_wizard_avatars(
         if existing.iter().any(|a| a.target == entity) {
             continue;
         }
-        let base_color = player_color(fighter.color);
-        let robe_mat = materials.add(StandardMaterial {
-            base_color,
-            emissive: LinearRgba::from(base_color) * 0.45,
-            perceptual_roughness: 0.55,
-            ..default()
-        });
-        let hat_mat = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.14, 0.10, 0.24),
-            emissive: LinearRgba::from(base_color) * 0.25,
-            perceptual_roughness: 0.5,
-            ..default()
-        });
-        let gold_mat = materials.add(StandardMaterial {
-            base_color: brighter(Color::srgb(1.0, 0.82, 0.28), 3.2),
-            unlit: true,
-            ..default()
-        });
-        let glow_eye_mat = materials.add(StandardMaterial {
-            base_color: brighter(Color::srgb(0.85, 0.96, 1.0), 6.0),
-            unlit: true,
-            ..default()
-        });
-        let staff_mat = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.36, 0.22, 0.12),
-            perceptual_roughness: 0.7,
+        let color = player_color(fighter.color);
+        let tint = TeamColorTint::new(color);
+        let fallback_mat = materials.add(StandardMaterial {
+            perceptual_roughness: 0.6,
             ..default()
         });
         let orb_mat = materials.add(StandardMaterial {
-            base_color: brighter(Color::srgb(0.78, 0.48, 1.0), 7.0),
+            base_color: brighter(ORB_COLOR, 7.0),
             unlit: true,
             ..default()
         });
@@ -386,97 +454,55 @@ fn spawn_missing_wizard_avatars(
                 DespawnOnExit(PHASE),
             ))
             .id();
+        let mut attach = |part: WizardPart, tint: TeamColorTint, at: Transform| {
+            let model = commands
+                .spawn((at, Visibility::Inherited, ChildOf(root)))
+                .id();
+            attach_glb_or_mesh(
+                &mut commands,
+                &assets,
+                model,
+                part.glb_path(),
+                tint,
+                || meshes.add(part.fallback(color).build()),
+                fallback_mat.clone(),
+            );
+            model
+        };
 
-        // Tapered spectral robe + trim ring.
-        commands.spawn((
-            Mesh3d(meshes.add(Cone::new(0.44, 1.32))),
-            MeshMaterial3d(robe_mat),
-            Transform::from_xyz(0.0, -0.10, 0.0),
-            ChildOf(root),
-        ));
-        commands.spawn((
-            Mesh3d(meshes.add(Torus::new(0.035, 0.43))),
-            MeshMaterial3d(gold_mat.clone()),
-            Transform::from_xyz(0.0, -0.72, 0.0),
-            ChildOf(root),
-        ));
+        attach(WizardPart::Body, tint, Transform::IDENTITY);
+        let halo = attach(
+            WizardPart::Halo,
+            tint.without_shadow(),
+            Transform::from_xyz(0.0, HALO_Y, 0.0),
+        );
+        let (staff_pose, tome_pose) = held_items(0.0, 0.0);
+        let staff = attach(WizardPart::Staff, tint, staff_pose);
+        let tome = attach(WizardPart::Tome, tint, tome_pose);
+        let arms = [1.0, -1.0].map(|side| WizardArm {
+            side,
+            upper: attach(WizardPart::UpperArm, tint, Transform::IDENTITY),
+            forearm: attach(WizardPart::Forearm, tint, Transform::IDENTITY),
+        });
 
-        // Shadowed hood head + twin glowing arcane eyes facing -Z.
-        commands.spawn((
-            Mesh3d(meshes.add(Sphere::new(0.24).mesh().ico(1).unwrap())),
-            MeshMaterial3d(hat_mat.clone()),
-            Transform::from_xyz(0.0, 0.52, 0.0),
-            ChildOf(root),
-        ));
-        for side in [-0.08_f32, 0.08] {
-            commands.spawn((
-                Mesh3d(meshes.add(Sphere::new(0.035).mesh().ico(0).unwrap())),
-                MeshMaterial3d(glow_eye_mat.clone()),
-                NotShadowCaster,
-                Transform::from_xyz(side, 0.54, -0.21),
-                ChildOf(root),
-            ));
-        }
-
-        // Iconic pointed wizard hat (brim + gold band + tilted spire).
-        commands.spawn((
-            Mesh3d(meshes.add(Cylinder::new(0.54, 0.05))),
-            MeshMaterial3d(hat_mat.clone()),
-            Transform::from_xyz(0.0, 0.72, 0.0).with_rotation(Quat::from_rotation_x(0.10)),
-            ChildOf(root),
-        ));
-        commands.spawn((
-            Mesh3d(meshes.add(Torus::new(0.038, 0.27))),
-            MeshMaterial3d(gold_mat.clone()),
-            Transform::from_xyz(0.0, 0.78, 0.02),
-            ChildOf(root),
-        ));
-        commands.spawn((
-            Mesh3d(meshes.add(Cone::new(0.29, 0.78))),
-            MeshMaterial3d(hat_mat),
-            Transform::from_xyz(0.0, 1.14, 0.07).with_rotation(Quat::from_rotation_x(0.18)),
-            ChildOf(root),
-        ));
-
-        // Orbiting arcane halo hovering beneath the wizard.
-        let halo = commands
-            .spawn((
-                Mesh3d(meshes.add(Torus::new(0.035, 0.72))),
-                MeshMaterial3d(gold_mat),
-                NotShadowCaster,
-                Transform::from_xyz(0.0, -0.92, 0.0),
-                ChildOf(root),
-            ))
-            .id();
-
-        // Arcane staff held forward-right with a blazing crystal orb tip.
-        let staff_pivot = commands
-            .spawn((
-                Transform::from_xyz(0.46, 0.10, -0.26).with_rotation(Quat::from_rotation_x(-0.35)),
-                Visibility::Inherited,
-                ChildOf(root),
-            ))
-            .id();
-        commands.spawn((
-            Mesh3d(meshes.add(Cylinder::new(0.036, 1.65))),
-            MeshMaterial3d(staff_mat),
-            Transform::from_xyz(0.0, 0.0, 0.0),
-            ChildOf(staff_pivot),
-        ));
+        // The crystal between the staff's claws isn't part of its model, as it lights up in the colour
+        // of each spell.
         let orb = commands
             .spawn((
-                Mesh3d(meshes.add(Sphere::new(0.16).mesh().ico(1).unwrap())),
+                Mesh3d(meshes.add(Sphere::new(1.0).mesh().ico(0).unwrap())),
                 MeshMaterial3d(orb_mat.clone()),
                 NotShadowCaster,
-                Transform::from_xyz(0.0, 0.90, 0.0),
-                ChildOf(staff_pivot),
+                orb_pose(staff_pose, 0.0, 0.0),
+                ChildOf(root),
             ))
             .id();
 
         commands.entity(root).insert(WizardAvatar {
             target: entity,
             halo,
-            staff_pivot,
+            staff,
+            tome,
+            arms,
             orb,
             orb_mat,
             last_cast: None,
@@ -484,6 +510,34 @@ fn spawn_missing_wizard_avatars(
             cast_color: VORTEX_COLOR,
             ascended: false,
         });
+    }
+}
+
+/// Where the wizard holds its staff and has its spellbook, at rest (`cast` is 0) up to the middle of
+/// casting a spell (1).
+fn held_items(cast: f32, elapsed: f32) -> (Transform, Transform) {
+    let staff = Transform::from_xyz(0.46 - cast * 0.08, 0.10 + cast * 0.16, -0.26 - cast * 0.18)
+        .with_rotation(Quat::from_rotation_x(-0.35 - cast * 0.85));
+    let hover = (elapsed * 1.9).sin() * 0.02;
+    let tome = Transform::from_xyz(-0.34, 0.07 + hover + cast * 0.12, -0.36)
+        .with_rotation(Quat::from_rotation_x(0.50));
+    (staff, tome)
+}
+
+/// Where the right hand grips `staff`, and the left one is under `tome`.
+fn hand_targets(staff: Transform, tome: Transform) -> [Vec3; 2] {
+    [
+        staff.transform_point(Vec3::Y * 0.04),
+        tome.transform_point(Vec3::NEG_Y * 0.06),
+    ]
+}
+
+/// The crystal, slowly turning at the top of `staff`. It swells during a cast, within the claws.
+fn orb_pose(staff: Transform, cast: f32, elapsed: f32) -> Transform {
+    Transform {
+        translation: staff.transform_point(Vec3::Y * ORB_HEIGHT),
+        rotation: staff.rotation * Quat::from_rotation_y(elapsed * 1.5),
+        scale: ORB_SIZE * (1.0 + cast * 0.45 + 0.06 * (elapsed * 6.0).sin()),
     }
 }
 
@@ -586,18 +640,38 @@ fn sync_wizard_avatars(
         } else {
             0.0
         };
-        if let Ok(mut staff_tf) = parts.get_mut(avatar.staff_pivot) {
-            staff_tf.translation = Vec3::new(0.46, 0.10 + cast_t * 0.25, -0.26 - cast_t * 0.45);
-            staff_tf.rotation = Quat::from_rotation_x(-0.35 - cast_t * 0.85);
+        let (staff_pose, tome_pose) = held_items(cast_t, elapsed);
+        for (part, pose) in [
+            (avatar.staff, staff_pose),
+            (avatar.tome, tome_pose),
+            (avatar.orb, orb_pose(staff_pose, cast_t, elapsed)),
+        ] {
+            if let Ok(mut part_tf) = parts.get_mut(part) {
+                *part_tf = pose;
+            }
         }
-        if let Ok(mut orb_tf) = parts.get_mut(avatar.orb) {
-            orb_tf.scale = Vec3::splat(1.0 + cast_t * 1.25 + 0.12 * (elapsed * 6.0).sin());
+        for (arm, target) in avatar.arms.iter().zip(hand_targets(staff_pose, tome_pose)) {
+            let mirror = Vec3::new(arm.side, 1.0, 1.0);
+            let shoulder = WIZARD_SHOULDER * mirror;
+            let (elbow, hand) = solve_two_bone_ik(
+                shoulder,
+                target,
+                Vec3::new(0.85, -0.45, 0.35) * mirror,
+                UPPER_ARM_LEN,
+                FOREARM_LEN,
+            );
+            if let Ok(mut upper_tf) = parts.get_mut(arm.upper) {
+                place_limb(&mut upper_tf, shoulder, elbow, Vec3::Y);
+            }
+            if let Ok(mut forearm_tf) = parts.get_mut(arm.forearm) {
+                place_limb(&mut forearm_tf, elbow, hand, Vec3::Y);
+            }
         }
         if let Some(mut mat) = materials.get_mut(&avatar.orb_mat) {
             let color = if cast_t > 0.05 {
                 avatar.cast_color
             } else {
-                Color::srgb(0.78, 0.48, 1.0)
+                ORB_COLOR
             };
             mat.base_color = brighter(color, 7.0 + cast_t * 6.0);
         }
@@ -1686,6 +1760,26 @@ fn step_visual_vortices(
             if dist < 24.0 {
                 let strength = (1.0 - dist / 24.0) * 0.34;
                 impact.shake(strength);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wizards_hands_reach_what_they_hold() {
+        let reach = UPPER_ARM_LEN + FOREARM_LEN - 0.005;
+        for step in 0..=20 {
+            let cast = step as f32 / 20.0;
+            for elapsed in [0.0, 0.8, 2.5] {
+                let (staff, tome) = held_items(cast, elapsed);
+                let [right, left] = hand_targets(staff, tome);
+                let left_shoulder = WIZARD_SHOULDER * Vec3::new(-1.0, 1.0, 1.0);
+                assert!(right.distance(WIZARD_SHOULDER) < reach, "staff at {cast}");
+                assert!(left.distance(left_shoulder) < reach, "book at {cast}");
             }
         }
     }

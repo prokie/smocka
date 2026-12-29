@@ -23,7 +23,7 @@ use super::config::{ARENA_HALF_X, ARENA_HALF_Z};
 use super::melee_input::{LookAngles, MeleeInput};
 use super::sounds::MeleeSoundsPlugin;
 use super::spectate::Watched;
-use super::wizard::WizardState;
+use super::wizard::{WizardState, wizard_aim_origin};
 use super::zone::FireRing;
 use arena_mesh::ArenaVisualsPlugin;
 use effects::EffectsPlugin;
@@ -78,9 +78,7 @@ const CAMERA_DISTANCE: f32 = 4.6;
 const CAMERA_SHOULDER_X: f32 = 0.35;
 const CAMERA_WALL_MARGIN: f32 = 0.35;
 const CAMERA_MIN_DISTANCE: f32 = 0.85;
-const WIZARD_CAMERA_DISTANCE: f32 = 3.9;
-const WIZARD_CAMERA_LIFT_Y: f32 = 0.85;
-const WIZARD_CAMERA_SHOULDER_X: f32 = 0.30;
+const WIZARD_CAMERA_DISTANCE: f32 = 4.3;
 const WIZARD_VIGNETTE_COLOR: Color = Color::srgb(0.08, 0.02, 0.16);
 const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X + 2.0, 8.5, -ARENA_HALF_Z + 2.0);
 /// Health fraction below which the screen edges pulse crimson.
@@ -307,9 +305,7 @@ type CameraFighterRow<'w> = (
 
 fn wizard_camera_pose(wizard_pos: Vec3, yaw: f32, pitch: f32) -> (Vec3, Quat) {
     let rot = look_rotation(yaw, pitch);
-    let pivot = wizard_pos + Vec3::Y * WIZARD_CAMERA_LIFT_Y;
-    let offset = rot * Vec3::new(WIZARD_CAMERA_SHOULDER_X, 0.0, WIZARD_CAMERA_DISTANCE);
-    let mut pos = pivot + offset;
+    let mut pos = wizard_aim_origin(wizard_pos, yaw) + rot * Vec3::Z * WIZARD_CAMERA_DISTANCE;
     pos.y = pos.y.max(1.4);
     (pos, rot)
 }
@@ -405,6 +401,7 @@ fn sync_camera(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wizard::wizard_aim_at;
 
     #[test]
     fn third_person_camera_orbits_and_clamps_to_walls() {
@@ -426,6 +423,25 @@ mod tests {
         let (min_clamped, _) = third_person_camera_pose(fighter, 0.0, pitch, Some(0.2));
         let min_dist = (min_clamped - pivot).length();
         assert!((min_dist - CAMERA_MIN_DISTANCE).abs() < 1e-4);
+    }
+
+    #[test]
+    fn wizards_see_what_they_aim_at_past_themselves() {
+        let wizard = Vec3::new(2.0, 6.5, -3.0);
+        for target in [
+            Vec3::new(2.0, 0.0, -14.0),
+            Vec3::new(-7.0, 0.0, 1.0),
+            Vec3::new(5.0, 0.0, -3.0),
+        ] {
+            let (yaw, pitch) = wizard_aim_at(wizard, target);
+            let (camera, rot) = wizard_camera_pose(wizard, yaw, pitch);
+            let sight = rot * Vec3::NEG_Z;
+            let missed_by = (target - camera).reject_from(sight).length();
+            assert!(missed_by < 0.01, "not in the crosshair: {missed_by}");
+            // The staff reaches about 0.65 m to the right.
+            let to_side = (rot.inverse() * (wizard - camera)).x;
+            assert!(to_side < -0.9, "in the way: {to_side}");
+        }
     }
 
     #[test]

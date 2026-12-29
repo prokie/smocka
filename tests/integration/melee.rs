@@ -19,7 +19,7 @@ use smocka::minigames::melee::loadout::{
 use smocka::minigames::melee::pickups::{LocalPickupTaken, PickupTaken, WeaponRack};
 use smocka::minigames::melee::round::MeleeRules;
 use smocka::minigames::melee::spectate::Watched;
-use smocka::minigames::melee::wizard::{SpellKind, WizardState};
+use smocka::minigames::melee::wizard::{SpellKind, WizardState, wizard_aim_at};
 use smocka::minigames::melee::zone::FireRing;
 use smocka::minigames::melee::{HEALTH_SETTING, MODE_SETTING};
 use smocka::minigames::outcome::MinigameResult;
@@ -832,9 +832,7 @@ fn melee_eliminated_fighter_becomes_wizard_and_casts_non_damaging_spells() {
 
     // Bo flies forward & upward toward Cy, then aims straight down at Cy and casts Frostquake (E).
     let cy_pos = Vec3::new(0.0, 0.9, -4.0);
-    let to_cy = cy_pos - start_wiz_pos;
-    let aim_yaw = (-to_cy.x).atan2(-to_cy.z);
-    let aim_pitch = to_cy.y.atan2(Vec2::new(to_cy.x, to_cy.z).length().max(0.1));
+    let (aim_yaw, aim_pitch) = wizard_aim_at(start_wiz_pos, cy_pos);
     bo.0.world_mut()
         .resource_mut::<smocka::minigames::melee::LookAngles>()
         .set(aim_yaw, aim_pitch);
@@ -860,9 +858,7 @@ fn melee_eliminated_fighter_becomes_wizard_and_casts_non_damaging_spells() {
     );
 
     // Re-aim straight at Cy from the new hover height and cast Frostquake (E).
-    let to_cy = cy_pos - risen_pos;
-    let aim_yaw = (-to_cy.x).atan2(-to_cy.z);
-    let aim_pitch = to_cy.y.atan2(Vec2::new(to_cy.x, to_cy.z).length().max(0.1));
+    let (aim_yaw, aim_pitch) = wizard_aim_at(risen_pos, cy_pos);
     {
         let mut look =
             bo.0.world_mut()

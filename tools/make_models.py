@@ -1126,10 +1126,12 @@ def main() -> None:
         sys.path.insert(0, scripts_dir)
     import make_tier1_models
     import make_tier2_models
+    import make_wizard_models
 
     game = (parse_str_flag_arg(sys.argv, "--game") or "all").lower()
     preview_path = parse_flag_arg(sys.argv, "--preview")
     knight_preview_path = parse_flag_arg(sys.argv, "--knight-preview")
+    wizard_preview_path = parse_flag_arg(sys.argv, "--wizard-preview")
     tier1_preview_path = parse_flag_arg(sys.argv, "--tier1-preview")
     tier2_preview_path = parse_flag_arg(sys.argv, "--tier2-preview")
     tier2_props_preview_path = parse_flag_arg(sys.argv, "--tier2-props-preview")
@@ -1144,6 +1146,8 @@ def main() -> None:
             export_selected(out, objs)
             print(f"Exported {out} ({out.stat().st_size} bytes)")
         make_tier2_models.export_games(["melee_props"])
+    if game in ("melee_wizard", "melee", "all"):
+        make_wizard_models.export_wizard()
 
     tier1_games = (
         list(make_tier1_models.GAME_EXPORTS.keys())
@@ -1168,6 +1172,10 @@ def main() -> None:
     if knight_preview_path is not None:
         render_knight_preview(knight_preview_path)
         print(f"Rendered knight preview {knight_preview_path}")
+
+    if wizard_preview_path is not None:
+        make_wizard_models.render_wizard_preview(wizard_preview_path)
+        print(f"Rendered wizard preview {wizard_preview_path}")
 
     if tier1_preview_path is not None:
         make_tier1_models.render_tier1_preview(tier1_preview_path)

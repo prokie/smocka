@@ -22,7 +22,7 @@ use crate::config::{
 use crate::loadout::{Loadout, PickMeleeLoadout};
 use crate::melee_input::MeleeInput;
 use crate::pickups::WeaponRack;
-use crate::wizard::{SpellKind, WizardState};
+use crate::wizard::{SpellKind, WizardState, wizard_aim_at};
 use crate::zone::FireRing;
 use smocka_shared::bots::look::Look;
 use smocka_shared::bots::play;
@@ -170,18 +170,9 @@ fn fight(
         let Some(target_pos) = target_pos else {
             return;
         };
-        let to_target = target_pos - wizard.position;
-        let horiz = Vec2::new(to_target.x, to_target.z).length().max(0.1);
-        let desired_yaw = (-to_target.x).atan2(-to_target.z);
-        let desired_pitch = to_target.y.atan2(horiz);
-        look.turn_towards(
-            Look {
-                yaw: desired_yaw,
-                pitch: desired_pitch,
-            },
-            TURN_SPEED * 0.7,
-            dt,
-        );
+        let horiz = (target_pos - wizard.position).xz().length();
+        let (yaw, pitch) = wizard_aim_at(wizard.position, target_pos);
+        look.turn_towards(Look { yaw, pitch }, TURN_SPEED * 0.7, dt);
         *wizard_wait -= dt;
         let mut strike = false;
         let mut block = false;

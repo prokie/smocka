@@ -19,8 +19,8 @@ use super::config::{
     METEOR_IMPACT_DELAY_SECS, METEOR_KNOCKBACK_HORIZ, METEOR_KNOCKBACK_UP, METEOR_RADIUS,
     METEOR_STUN_SECS, VORTEX_COOLDOWN_SECS, VORTEX_DURATION_SECS, VORTEX_END_POP_HORIZ,
     VORTEX_END_POP_UP, VORTEX_PULL_SPEED, VORTEX_RADIUS, VORTEX_SLOW_PCT, VORTEX_SWIRL_SPEED,
-    WIZARD_AIM_RANGE, WIZARD_ASCEND_SPEED, WIZARD_BOUNDS_MARGIN, WIZARD_FLY_SPEED, WIZARD_MAX_Y,
-    WIZARD_MIN_Y, WIZARD_START_Y,
+    WIZARD_AIM_LIFT_Y, WIZARD_AIM_RANGE, WIZARD_AIM_SHOULDER_X, WIZARD_ASCEND_SPEED,
+    WIZARD_BOUNDS_MARGIN, WIZARD_FLY_SPEED, WIZARD_MAX_Y, WIZARD_MIN_Y, WIZARD_START_Y,
 };
 use super::melee_input::MeleeInput;
 use super::{MeleeSystems, PHASE};
@@ -217,14 +217,33 @@ pub fn clamp_wizard_position(pos: Vec3) -> Vec3 {
     )
 }
 
-/// Compute where a wizard aiming from `origin` along `(yaw, pitch)` targets on the arena geometry
+/// Where the line of sight of a wizard at `position` passes it, over its right shoulder. Its camera
+/// is behind this point and its spells are aimed from it, so they land where the crosshair is.
+pub fn wizard_aim_origin(position: Vec3, yaw: f32) -> Vec3 {
+    let right = Quat::from_rotation_y(yaw) * Vec3::X;
+    position + Vec3::Y * WIZARD_AIM_LIFT_Y + right * WIZARD_AIM_SHOULDER_X
+}
+
+/// The `(yaw, pitch)` with which a wizard at `position` has `target` in its crosshair, or as close
+/// to it as it gets when `target` is right below.
+pub fn wizard_aim_at(position: Vec3, target: Vec3) -> (f32, f32) {
+    let to_target = target - position;
+    let distance = to_target.xz().length().max(0.1);
+    let aside = (WIZARD_AIM_SHOULDER_X / distance).min(1.0);
+    let yaw = (-to_target.x).atan2(-to_target.z) + aside.asin();
+    let ahead = (distance * (1.0 - aside * aside).sqrt()).max(0.1);
+    (yaw, (to_target.y - WIZARD_AIM_LIFT_Y).atan2(ahead))
+}
+
+/// Compute where a wizard at `position` looking along `(yaw, pitch)` targets on the arena geometry
 /// or floor plane. Shared between host spell execution and the client's aiming reticle.
 pub fn resolve_spell_target(
-    origin: Vec3,
+    position: Vec3,
     yaw: f32,
     pitch: f32,
     spatial_query: &SpatialQuery,
 ) -> Vec3 {
+    let origin = wizard_aim_origin(position, yaw);
     let dir = look_direction(yaw, pitch).normalize_or(Vec3::NEG_Z);
     let filter = SpatialQueryFilter::from_mask(MeleeLayer::Arena);
     if let Ok(ray_dir) = Dir3::new(dir)
@@ -598,6 +617,26 @@ mod tests {
         let target = fallback_ground_target(origin, down_forward);
         assert_eq!(target.y, 0.0);
         assert!(target.z < -4.0 && target.z > -ARENA_HALF_Z);
+    }
+
+    #[test]
+    fn wizards_can_get_anyone_in_their_crosshair() {
+        let wizard = Vec3::new(3.0, 6.5, -2.0);
+        for target in [
+            Vec3::new(3.0, 0.9, -12.0),
+            Vec3::new(-9.0, 0.9, 7.0),
+            Vec3::new(4.5, 2.0, -1.0),
+            Vec3::new(14.0, 0.9, -2.0),
+        ] {
+            let (yaw, pitch) = wizard_aim_at(wizard, target);
+            let to_target = target - wizard_aim_origin(wizard, yaw);
+            let missed_by = to_target.reject_from(look_direction(yaw, pitch)).length();
+            assert!(missed_by < 0.01, "{target}: {missed_by}");
+        }
+
+        // Right below, it can't, but it's a small miss in a sane direction.
+        let (yaw, pitch) = wizard_aim_at(wizard, wizard.with_y(0.9));
+        assert!(yaw.is_finite() && pitch < -1.2);
     }
 
     #[test]

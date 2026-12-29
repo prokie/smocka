@@ -38,8 +38,8 @@ const DARK_STEEL: Color = Color::srgb(0.22, 0.24, 0.28);
 const GOLD: Color = Color::srgb(0.86, 0.68, 0.24);
 const HIP_Y: f32 = -0.18;
 const LEG_LENGTH: f32 = 0.72;
-const UPPER_ARM_LEN: f32 = 0.26;
-const FOREARM_LEN: f32 = 0.28;
+pub(super) const UPPER_ARM_LEN: f32 = 0.26;
+pub(super) const FOREARM_LEN: f32 = 0.28;
 const RIGHT_SHOULDER: Vec3 = Vec3::new(0.34, 0.26, -0.02);
 const LEFT_SHOULDER: Vec3 = Vec3::new(-0.34, 0.26, -0.02);
 const WEAPON_REST_POS: Vec3 = Vec3::new(0.40, 0.10, -0.26);
@@ -270,7 +270,7 @@ fn forearm_model() -> Model {
 
 /// Analytic 2-bone IK solver returning `(elbow, clamped_hand)` for a limb anchored at `shoulder`
 /// reaching toward `target`, bending toward `pole`.
-fn solve_two_bone_ik(
+pub(super) fn solve_two_bone_ik(
     shoulder: Vec3,
     target: Vec3,
     pole: Vec3,
@@ -305,7 +305,7 @@ fn solve_two_bone_ik(
 }
 
 /// Position a `-Z`-aligned limb segment from `start` pointing to `end`.
-fn place_limb(tf: &mut Transform, start: Vec3, end: Vec3, up_hint: Vec3) {
+pub(super) fn place_limb(tf: &mut Transform, start: Vec3, end: Vec3, up_hint: Vec3) {
     tf.translation = start;
     let diff = end - start;
     if diff.length_squared() < 1e-6 {
