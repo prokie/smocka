@@ -112,6 +112,10 @@ pub struct LanGamesSection;
 #[derive(Component)]
 pub struct LanGamesList;
 
+/// How many characters wide the address field is: the longest IPv4 address and port
+/// (`255.255.255.255:65535`), and one more for the cursor after it.
+const ADDRESS_VISIBLE_CHARS: f32 = 22.0;
+
 /// Fixed width for [`UpdateCheckToggle`] so toggling `"On"` / `"Off"` never shifts it.
 const UPDATE_TOGGLE_WIDTH: f32 = 200.0;
 
@@ -164,6 +168,8 @@ pub(super) fn spawn_main_menu(
                 label(format!("Version {VERSION}"), 16.0, HINT_COLOR),
             ],
         ))
+        // The title screen shows the scene off instead of darkening it: it has little text.
+        .insert(BackgroundColor(Color::NONE))
         .id();
     commands.entity(root).add_child(update_button);
     commands.entity(root).with_children(|screen| {
@@ -197,7 +203,7 @@ pub(super) fn spawn_main_menu(
                     children![
                         (
                             AddressInput,
-                            text_field(last_address.0.clone(), 64, 14.0),
+                            text_field(last_address.0.clone(), 64, ADDRESS_VISIBLE_CHARS),
                             AutoFocus,
                         ),
                         (

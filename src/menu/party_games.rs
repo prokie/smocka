@@ -52,7 +52,12 @@ pub struct PartyGamesSubtitle;
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PartyGameToggle(pub Minigame);
 
-/// Checkmark indicator (`"[✓]"` / `"[ ]"`) inside a [`PartyGameToggle`].
+/// What a [`PartyGameCheck`] says when its minigame is selected, and when it isn't. The tick is a
+/// square root sign, as the UI font has no `✓`.
+const CHECKED: &str = "[√]";
+const UNCHECKED: &str = "[ ]";
+
+/// Checkmark indicator ([`CHECKED`] / [`UNCHECKED`]) inside a [`PartyGameToggle`].
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 struct PartyGameCheck(Minigame);
 
@@ -145,7 +150,7 @@ fn open_party_games(world: &mut World, hosting: bool) {
                             (
                                 PartyGameCheck(game),
                                 Pickable::IGNORE,
-                                label("[✓]", 16.0, SELECTED_BORDER_COLOR),
+                                label(CHECKED, 16.0, SELECTED_BORDER_COLOR),
                                 TextLayout::no_wrap(),
                             ),
                             (
@@ -326,7 +331,7 @@ fn update_party_games_screen(
     }
     for (PartyGameCheck(game), mut text, mut color) in &mut checks {
         let on = selected.contains(game);
-        let mark = if on { "[✓]" } else { "[ ]" };
+        let mark = if on { CHECKED } else { UNCHECKED };
         if text.0 != mark {
             text.0 = mark.into();
         }
@@ -386,8 +391,9 @@ mod tests {
     use bevy::ui::InteractionDisabled;
 
     use super::{
-        ClosePartyGames, OpenPartyGames, PartyGameCheck, PartyGamesScreen, PartyGamesSubtitle,
-        open_party_games, party_games_badge, party_games_subtitle, update_party_games_screen,
+        CHECKED, ClosePartyGames, OpenPartyGames, PartyGameCheck, PartyGamesScreen,
+        PartyGamesSubtitle, UNCHECKED, open_party_games, party_games_badge, party_games_subtitle,
+        update_party_games_screen,
     };
     use crate::menu::MenuButton;
     use crate::minigames::{Minigame, register_all};
@@ -473,14 +479,14 @@ mod tests {
             &mut world,
             MenuButton::SetAllPartyGames(false)
         ));
-        assert_eq!(check(&mut world, Minigame::Racing), "[✓]");
+        assert_eq!(check(&mut world, Minigame::Racing), CHECKED);
 
         // Toggle Racing off: both All and None enabled.
         world.commands().queue(TogglePartyGame(Minigame::Racing));
         world.flush();
         world.run_system_once(update_party_games_screen).unwrap();
         assert_eq!(subtitle(&mut world), party_games_subtitle(total - 1, total));
-        assert_eq!(check(&mut world, Minigame::Racing), "[ ]");
+        assert_eq!(check(&mut world, Minigame::Racing), UNCHECKED);
         assert!(!is_disabled(&mut world, MenuButton::SetAllPartyGames(true)));
         assert!(!is_disabled(
             &mut world,

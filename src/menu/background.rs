@@ -29,7 +29,7 @@ use crate::minigames::water::{StylizedWater, StylizedWaterMaterial};
 use crate::minigames::wind_sway::{WindSway, WindSwayTarget};
 use crate::players::PLAYER_COLORS;
 
-/// Behind all menu screens, overlays and notices (which keep the default `GlobalZIndex(0)`).
+/// Behind all menu screens (`GlobalZIndex(-1)`), overlays and notices (0 and up).
 const BACKGROUND_Z_INDEX: i32 = -10;
 /// Soft translucent twilight veil over the 3D diorama so white menu text stays crisp everywhere.
 const SCRIM_COLOR: Color = Color::srgba(0.03, 0.05, 0.11, 0.34);

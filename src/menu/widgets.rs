@@ -114,9 +114,9 @@ const SCROLLBAR_ACTIVE_COLOR: Color = Color::srgb(0.85, 0.85, 0.9);
 #[derive(Component, Debug)]
 pub struct ColumnScrollbar;
 
-/// What a [`scroll_fade`] fades to. The menus' backdrop is a picture, so this is its evening sky
-/// about where the lobby's grid ends: what fades seems to dissolve into it.
-const FADE_COLOR: Color = Color::srgb(0.36, 0.31, 0.37);
+/// What a [`scroll_fade`] fades to: about the colour of the scene behind the menus where the
+/// lobby's grid ends, darkened by [`SCREEN_BACKDROP`], so what fades seems to dissolve into it.
+const FADE_COLOR: Color = Color::srgb(0.14, 0.15, 0.175);
 
 /// A [`scroll_fade`] over the bottom `height` pixels of `area`.
 #[derive(Component, Debug)]
@@ -130,7 +130,14 @@ pub struct ScrollFade {
 #[derive(Component, Debug, Clone, Copy)]
 pub struct HiddenUnderSettings;
 
-/// A full-window column, centred, that is despawned when `state` is left.
+/// Darkens the scene behind a [`screen`], so that even [`HINT_COLOR`] text is readable over its
+/// brightest parts, such as the snow on the cabin's roof.
+const SCREEN_BACKDROP: Color = Color::srgba(0.05, 0.07, 0.12, 0.85);
+/// Behind everything with the default `GlobalZIndex(0)`, so that [`SCREEN_BACKDROP`] doesn't darken
+/// what stays up across screens, such as the emote bar.
+const SCREEN_Z_INDEX: i32 = -1;
+
+/// A full-window column, centred, over a dark backdrop, that is despawned when `state` is left.
 pub fn screen<S: States>(state: S) -> impl Bundle {
     (
         DespawnOnExit(state),
@@ -146,6 +153,8 @@ pub fn screen<S: States>(state: S) -> impl Bundle {
             row_gap: px(16),
             ..default()
         },
+        BackgroundColor(SCREEN_BACKDROP),
+        GlobalZIndex(SCREEN_Z_INDEX),
     )
 }
 

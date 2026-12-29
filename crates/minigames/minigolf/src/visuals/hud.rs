@@ -325,10 +325,11 @@ fn update_leaderboard(
         .iter()
         .map(|s| {
             let live = balls.iter().find(|(b, _)| b.owner == s.player);
+            // Words, as the UI font has no `✓` or `✗`.
             let status = match live {
-                Some((_, st)) if st.phase == BallPhase::Sunk => format!("✓{}", st.strokes),
+                Some((_, st)) if st.phase == BallPhase::Sunk => format!("in {}", st.strokes),
                 Some((_, st)) if st.phase == BallPhase::StrokeLimit => {
-                    format!("✗{MAX_STROKES_PER_HOLE}")
+                    format!("max {MAX_STROKES_PER_HOLE}")
                 }
                 Some((_, st)) => format!("{}", st.strokes),
                 None => "-".into(),
