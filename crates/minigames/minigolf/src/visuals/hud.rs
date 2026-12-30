@@ -15,7 +15,8 @@ use crate::minigolf_input::MinigolfInput;
 use crate::round::{GolfMatch, format_par_delta, stroke_callout};
 use crate::sounds::BallCue;
 use crate::spectate::Watched;
-use smocka_shared::controls::InputDevice;
+use smocka_shared::controls::{Controls, InputDevice, Verb};
+use smocka_shared::minigames::Minigame;
 use smocka_shared::players::{local_peer_id, player_color};
 use smocka_shared::ui::callouts::{
     PrettyText, TextEffect, WorldPopupSpec, pretty_text_node, spawn_world_popup,
@@ -387,6 +388,7 @@ fn update_leaderboard(
 
 #[allow(clippy::too_many_arguments)]
 fn update_power_and_hints(
+    controls: Option<Res<Controls>>,
     device: Option<Res<InputDevice>>,
     watched: Res<Watched>,
     golf_match: Option<Single<&GolfMatch>>,
@@ -397,7 +399,24 @@ fn update_power_and_hints(
     mut stroke_text: Single<&mut Text, (With<StrokeText>, Without<HintText>)>,
     mut hint_text: Single<&mut Text, (With<HintText>, Without<StrokeText>)>,
 ) {
-    let gamepad = matches!(device.as_deref().copied(), Some(InputDevice::Gamepad));
+    let active_device = device.as_deref().copied().unwrap_or_default();
+    let key_for = |verb: Verb, fallback_kb: &str, fallback_pad: &str| {
+        controls
+            .as_deref()
+            .and_then(|c| c.hud_label(Minigame::Minigolf, verb, active_device))
+            .unwrap_or_else(|| match active_device {
+                InputDevice::KeyboardMouse => fallback_kb.into(),
+                InputDevice::Gamepad => fallback_pad.into(),
+            })
+    };
+    let switch_hint = controls
+        .as_deref()
+        .map(|c| c.switch_player_hint(Minigame::Minigolf, active_device))
+        .unwrap_or_else(|| match active_device {
+            InputDevice::KeyboardMouse => "A / D: switch player".into(),
+            InputDevice::Gamepad => "LB / RB: switch player".into(),
+        });
+    let overview = key_for(Verb::Jump, "Space", "A");
     let you = local_peer_id(&local_client);
     let own = balls
         .iter()
@@ -406,10 +425,10 @@ fn update_power_and_hints(
     let Some((_, state, _)) = own else {
         frame_vis.set_if_neq(Visibility::Hidden);
         stroke_text.0 = "Spectating".into();
-        hint_text.0 = if gamepad {
-            "LB / RB switch player · A overview".into()
+        hint_text.0 = if switch_hint.is_empty() {
+            format!("{overview} overview")
         } else {
-            "A / D or Right Click switch player · Space overview".into()
+            format!("{switch_hint} · {overview} overview")
         };
         return;
     };
@@ -425,12 +444,11 @@ fn update_power_and_hints(
             fill.1.0 = power_color(shown_charge);
             let next_stroke = state.strokes + 1;
             stroke_text.0 = format!("Stroke {next_stroke} / {MAX_STROKES_PER_HOLE}");
-            hint_text.0 = if gamepad {
-                "Hold RT to charge & release to putt · LT cancel · A overview".into()
-            } else {
-                "Hold Left Click to charge & release to putt · Right Click cancel · Space overview"
-                    .into()
-            };
+            let putt = key_for(Verb::Fire, "Left Click", "RT");
+            let cancel = key_for(Verb::Block, "Right Click", "LT");
+            hint_text.0 = format!(
+                "Hold {putt} to charge & release to putt · {cancel} cancel · {overview} overview"
+            );
         }
         BallPhase::Rolling { .. } => {
             frame_vis.set_if_neq(Visibility::Hidden);
@@ -454,8 +472,8 @@ fn update_power_and_hints(
                 format!("Stroke limit ({MAX_STROKES_PER_HOLE})")
             };
             hint_text.0 = match watching_name {
-                Some(name) if gamepad => format!("Watching {name} · LB / RB switch"),
-                Some(name) => format!("Watching {name} · A / D or Right Click switch"),
+                Some(name) if !switch_hint.is_empty() => format!("Watching {name} · {switch_hint}"),
+                Some(name) => format!("Watching {name}"),
                 None => "Waiting for next hole...".into(),
             };
         }

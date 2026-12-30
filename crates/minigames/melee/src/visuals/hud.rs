@@ -14,7 +14,8 @@ use crate::pickups::{WeaponRack, find_nearby_rack};
 use crate::spectate::Watched;
 use crate::wizard::{LocalWizardSpell, SpellKind, SpellPhase, WizardState};
 use crate::zone::FireRing;
-use smocka_shared::controls::InputDevice;
+use smocka_shared::controls::{Controls, InputDevice, Verb};
+use smocka_shared::minigames::Minigame;
 use smocka_shared::players::local_peer_id;
 use smocka_shared::ui::callouts::{
     TextEffect, WorldPopupSpec, spawn_screen_callout, spawn_world_popup,
@@ -475,6 +476,7 @@ fn update_hud(
     time: Res<Time>,
     fixed: Res<Time<Fixed>>,
     timeline: Res<LocalTimeline>,
+    controls: Option<Res<Controls>>,
     device: Option<Res<InputDevice>>,
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
@@ -620,10 +622,19 @@ fn update_hud(
                 text.0 = status.into();
             }
         }
-        let (k1, k2, k3) = match device.as_deref().copied().unwrap_or_default() {
-            InputDevice::KeyboardMouse => ("LMB", "RMB", "E"),
-            InputDevice::Gamepad => ("RT", "LT", "X"),
+        let active_device = device.as_deref().copied().unwrap_or_default();
+        let key_for = |verb: Verb, fallback_kb: &str, fallback_pad: &str| {
+            controls
+                .as_deref()
+                .and_then(|c| c.hud_label(Minigame::Melee, verb, active_device))
+                .unwrap_or_else(|| match active_device {
+                    InputDevice::KeyboardMouse => fallback_kb.into(),
+                    InputDevice::Gamepad => fallback_pad.into(),
+                })
         };
+        let k1 = key_for(Verb::Fire, "Left Click", "RT");
+        let k2 = key_for(Verb::Block, "Right Click", "LT");
+        let k3 = key_for(Verb::Interact, "E", "X");
         let tag = |cd: f32, spell: SpellKind| {
             if cd <= 0.0 {
                 spell.name().to_string()
@@ -643,18 +654,21 @@ fn update_hud(
             }
         }
         let prompt = if wizard.last_cast_tick.is_none() {
-            match device.as_deref().copied().unwrap_or_default() {
+            let rise = key_for(Verb::Jump, "Space", "A");
+            match active_device {
                 InputDevice::KeyboardMouse => {
-                    "WASD fly · Space rise · LMB Meteor · RMB Vortex · E Frostquake"
+                    format!("WASD fly · {rise} rise · {k1} Meteor · {k2} Vortex · {k3} Frostquake")
                 }
-                InputDevice::Gamepad => "Fly over the arena · RT Meteor · LT Vortex · X Frostquake",
+                InputDevice::Gamepad => format!(
+                    "Fly over the arena · {rise} rise · {k1} Meteor · {k2} Vortex · {k3} Frostquake"
+                ),
             }
         } else {
-            ""
+            String::new()
         };
         for mut text in &mut texts.prompt_q {
             if text.0 != prompt {
-                text.0 = prompt.into();
+                text.0.clone_from(&prompt);
             }
         }
         return;
@@ -688,6 +702,7 @@ fn update_hud(
             node.width = percent(stam_pct);
             bg.0 = stam_color;
         }
+        let active_device = device.as_deref().copied().unwrap_or_default();
         let status = if own_alive {
             if combat.is_staggered(tick) {
                 format!("HP {}/{}  ·  STUNNED!", health.remaining, health.max)
@@ -697,11 +712,18 @@ fn update_hud(
                 format!("HP {}/{}", health.remaining, health.max)
             }
         } else {
-            let hint = match device.as_deref().copied().unwrap_or_default() {
-                InputDevice::KeyboardMouse => "A/D/Click to switch",
-                InputDevice::Gamepad => "LB / RB to switch",
-            };
-            format!("Watching {} ({hint})", fighter.name)
+            let hint = controls
+                .as_deref()
+                .map(|c| c.switch_player_hint(Minigame::Melee, active_device))
+                .unwrap_or_else(|| match active_device {
+                    InputDevice::KeyboardMouse => "A / D: switch player".into(),
+                    InputDevice::Gamepad => "LB / RB: switch player".into(),
+                });
+            if hint.is_empty() {
+                format!("Watching {}", fighter.name)
+            } else {
+                format!("Watching {} · {hint}", fighter.name)
+            }
         };
         for mut text in &mut texts.status_q {
             if text.0 != status {
@@ -723,8 +745,15 @@ fn update_hud(
             }
         }
         let prompt = if own_alive {
+            let interact = controls
+                .as_deref()
+                .and_then(|c| c.hud_label(Minigame::Melee, Verb::Interact, active_device))
+                .unwrap_or_else(|| match active_device {
+                    InputDevice::KeyboardMouse => "E".into(),
+                    InputDevice::Gamepad => "X".into(),
+                });
             find_nearby_rack(tf.translation, state.yaw, racks.iter())
-                .map(|(_, _, offer)| format!("[E] Pick up {}", offer.name()))
+                .map(|(_, _, offer)| format!("[{interact}] Pick up {}", offer.name()))
                 .unwrap_or_default()
         } else {
             String::new()

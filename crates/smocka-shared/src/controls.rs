@@ -519,6 +519,19 @@ impl Control {
             Control::Stick { axis, positive } => stick_name(axis, positive),
         }
     }
+
+    /// Compact player-facing name for in-game HUD hints: `E`, `Left Click`, `RT`, `LStick left`.
+    pub fn hud_name(self) -> String {
+        match self {
+            Control::Key(key) => key_name(key),
+            Control::Mouse(MouseButton::Left) => "Left Click".into(),
+            Control::Mouse(MouseButton::Right) => "Right Click".into(),
+            Control::Mouse(MouseButton::Middle) => "Middle Click".into(),
+            Control::Mouse(button) => mouse_name(button),
+            Control::Button(button) => button_name(button),
+            Control::Stick { axis, positive } => stick_name(axis, positive),
+        }
+    }
 }
 
 fn mouse_name(button: MouseButton) -> String {
@@ -730,6 +743,37 @@ impl Controls {
             .get(&action.game)
             .and_then(|verbs| verbs.get(&action.verb))
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// Compact HUD label for `verb` in `game` on `device` (e.g. `"E"`, `"Left Click"`, `"X"`,
+    /// `"RT"`), or `None` if unbound for that device.
+    pub fn hud_label(&self, game: Minigame, verb: Verb, device: InputDevice) -> Option<String> {
+        let column = match device {
+            InputDevice::KeyboardMouse => BindingColumn::Primary,
+            InputDevice::Gamepad => BindingColumn::Gamepad,
+        };
+        self.in_column(ControlAction::new(game, verb), column)
+            .map(Control::hud_name)
+    }
+
+    /// Consistent spectator camera-switch prompt for `game` on `device`:
+    /// `"A / D: switch player"` (from the player's actual Left/Right bindings) or
+    /// `"LB / RB: switch player"` on gamepad, or empty if both are unbound.
+    pub fn switch_player_hint(&self, game: Minigame, device: InputDevice) -> String {
+        match device {
+            InputDevice::Gamepad => "LB / RB: switch player".into(),
+            InputDevice::KeyboardMouse => {
+                let bound: Vec<String> = [Verb::Left, Verb::Right]
+                    .into_iter()
+                    .filter_map(|verb| self.hud_label(game, verb, InputDevice::KeyboardMouse))
+                    .collect();
+                if bound.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}: switch player", bound.join(" / "))
+                }
+            }
+        }
     }
 
     /// How to play `game` for someone whose part in it has changed: `intro`, and under it the

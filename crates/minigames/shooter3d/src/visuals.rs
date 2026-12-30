@@ -51,7 +51,7 @@ use paint::PaintPlugin;
 use props::PropsPlugin;
 use scenery::SceneryPlugin;
 use smocka_shared::camera::{GameplayCamera, gameplay_camera_3d};
-use smocka_shared::controls::{ControlAction, Controls, InputDevice, Verb};
+use smocka_shared::controls::{Controls, InputDevice};
 use smocka_shared::display::DisplaySettings;
 use smocka_shared::minigames::Minigame;
 use smocka_shared::minigames::countdown::StartTick;
@@ -60,6 +60,7 @@ use smocka_shared::minigames::lighting::{Glow, color_grading};
 use smocka_shared::minigames::outcome::ordinal;
 use smocka_shared::players::{local_peer_id, player_color};
 use smocka_shared::ui::MenuOverlay;
+use smocka_shared::ui::scale::world_to_ui;
 use splats::PaintSplatsPlugin;
 use weapons::{WeaponPadsPlugin, WeaponsInHand, weapon_color};
 
@@ -787,28 +788,7 @@ fn update_watched_panel(
     ui.panel.set_if_neq(Visibility::Inherited);
     ui.name.0.0.clone_from(&shooter.name);
     ui.name.1.0 = player_color(shooter.color);
-    ui.hint.0 = match active_device {
-        InputDevice::Gamepad => "LB / RB: switch player".into(),
-        InputDevice::KeyboardMouse => switch_hint(&controls),
-    };
-}
-
-/// "A / D: switch player", with the first control bound to each of Strafe left and right. Just
-/// one of them if the other is unbound, and empty if both are.
-fn switch_hint(controls: &Controls) -> String {
-    let bound: Vec<String> = [Verb::Left, Verb::Right]
-        .into_iter()
-        .filter_map(|verb| {
-            controls
-                .get(ControlAction::new(Minigame::Shooter3d, verb))
-                .first()
-        })
-        .map(|control| control.name())
-        .collect();
-    if bound.is_empty() {
-        return String::new();
-    }
-    format!("{}: switch player", bound.join(" / "))
+    ui.hint.0 = controls.switch_player_hint(Minigame::Shooter3d, active_device);
 }
 
 /// Format whole seconds as `M:SS`.
@@ -1009,6 +989,7 @@ fn has_line_of_sight(spatial_query: &SpatialQuery, from: Vec3, target_center: Ve
 fn update_name_tags(
     mut commands: Commands,
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
+    ui_scale: Res<UiScale>,
     watched: Res<Watched>,
     spatial_query: SpatialQuery,
     targets: Query<(&GlobalTransform, &Health, &Shooter)>,
@@ -1033,13 +1014,13 @@ fn update_name_tags(
             continue;
         }
         let head = target_center + Vec3::Y * NAME_TAG_HEIGHT;
-        match camera.world_to_viewport(camera_transform, head) {
-            Ok(screen_pos) => {
-                node.left = px(screen_pos.x - 32.0);
-                node.top = px(screen_pos.y - 12.0);
+        match world_to_ui(camera, camera_transform, &ui_scale, head) {
+            Some(at) => {
+                node.left = px(at.x - 32.0);
+                node.top = px(at.y - 12.0);
                 *visibility = Visibility::Visible;
             }
-            Err(_) => {
+            None => {
                 *visibility = Visibility::Hidden;
             }
         }
@@ -1054,7 +1035,7 @@ mod tests {
 
     use super::{
         Down, EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, personal_ko_line, score_line,
-        switch_hint, sync_fov, team_score_line,
+        sync_fov, team_score_line,
     };
     use crate::body::{Shooter, ShooterState, look_rotation};
     use crate::round::{ScoreEntry, Scoreboard};
@@ -1189,23 +1170,37 @@ mod tests {
 
     #[test]
     fn switch_hint_names_the_bound_controls() {
+        use smocka_shared::controls::InputDevice;
         crate::register();
         let left = ControlAction::new(Minigame::Shooter3d, Verb::Left);
         let right = ControlAction::new(Minigame::Shooter3d, Verb::Right);
         let mut controls = Controls::defaults_for([Minigame::Shooter3d]);
-        assert_eq!(switch_hint(&controls), "A / D: switch player");
+        assert_eq!(
+            controls.switch_player_hint(Minigame::Shooter3d, InputDevice::KeyboardMouse),
+            "A / D: switch player"
+        );
+        assert_eq!(
+            controls.switch_player_hint(Minigame::Shooter3d, InputDevice::Gamepad),
+            "LB / RB: switch player"
+        );
 
         controls.bind(right, BindingColumn::Primary, Control::Key(KeyCode::KeyK));
         // The last first: clearing the primary key moves the other one up.
         for column in BindingColumn::ALL.into_iter().rev() {
             controls.clear(left, column);
         }
-        assert_eq!(switch_hint(&controls), "K: switch player");
+        assert_eq!(
+            controls.switch_player_hint(Minigame::Shooter3d, InputDevice::KeyboardMouse),
+            "K: switch player"
+        );
 
         for column in BindingColumn::ALL.into_iter().rev() {
             controls.clear(right, column);
         }
-        assert_eq!(switch_hint(&controls), "");
+        assert_eq!(
+            controls.switch_player_hint(Minigame::Shooter3d, InputDevice::KeyboardMouse),
+            ""
+        );
     }
 
     #[test]

@@ -18,7 +18,8 @@ use crate::run::{LastCall, RunStatus, running_order};
 use crate::runner::{Runner, RunnerState};
 use crate::sounds::RunnerCue;
 use crate::spectate::Watched;
-use smocka_shared::controls::InputDevice;
+use smocka_shared::controls::{Controls, InputDevice, Verb};
+use smocka_shared::minigames::Minigame;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::outcome::ordinal;
 use smocka_shared::minigames::util::lap_time_label;
@@ -345,6 +346,7 @@ fn update_progress_dots(
 
 #[allow(clippy::too_many_arguments)]
 fn update_dive_and_hint(
+    controls: Option<Res<Controls>>,
     device: Option<Res<InputDevice>>,
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
@@ -357,7 +359,14 @@ fn update_dive_and_hint(
     mut dive_fill: Single<(&mut Node, &mut BackgroundColor), With<DiveBarFill>>,
     mut hint: Single<&mut Text, With<HintText>>,
 ) {
-    let gamepad = matches!(device.as_deref().copied(), Some(InputDevice::Gamepad));
+    let active_device = device.as_deref().copied().unwrap_or_default();
+    let switch_hint = controls
+        .as_deref()
+        .map(|c| c.switch_player_hint(Minigame::ObstacleCourse, active_device))
+        .unwrap_or_else(|| match active_device {
+            InputDevice::KeyboardMouse => "A / D: switch player".into(),
+            InputDevice::Gamepad => "LB / RB: switch player".into(),
+        });
     let you = local_peer_id(&local_client);
     let own = runners
         .iter()
@@ -365,10 +374,10 @@ fn update_dive_and_hint(
 
     let Some((_, state, status, _)) = own else {
         dive_fill.0.width = percent(0);
-        hint.0 = if gamepad {
-            "Spectating · LB / RB switch player".into()
+        hint.0 = if switch_hint.is_empty() {
+            "Spectating".into()
         } else {
-            "Spectating · A / D switch player".into()
+            format!("Spectating · {switch_hint}")
         };
         return;
     };
@@ -381,10 +390,22 @@ fn update_dive_and_hint(
         } else {
             Color::srgb(0.42, 0.56, 0.72)
         };
-        hint.0 = if gamepad {
-            "LStick run · A jump · X dive".into()
-        } else {
-            "WASD / Arrows run · Space jump · E dive".into()
+        let key_for = |verb: Verb, fallback_kb: &str, fallback_pad: &str| {
+            controls
+                .as_deref()
+                .and_then(|c| c.hud_label(Minigame::ObstacleCourse, verb, active_device))
+                .unwrap_or_else(|| match active_device {
+                    InputDevice::KeyboardMouse => fallback_kb.into(),
+                    InputDevice::Gamepad => fallback_pad.into(),
+                })
+        };
+        let jump = key_for(Verb::Jump, "Space", "A");
+        let dive = key_for(Verb::Interact, "E", "X");
+        hint.0 = match active_device {
+            InputDevice::Gamepad => format!("LStick run · {jump} jump · {dive} dive"),
+            InputDevice::KeyboardMouse => {
+                format!("WASD / Arrows run · {jump} jump · {dive} dive")
+            }
         };
     } else {
         dive_fill.0.width = percent(0);
@@ -393,8 +414,8 @@ fn update_dive_and_hint(
             .and_then(|id| runners.iter().find(|(r, ..)| r.owner == id))
             .map(|(r, ..)| r.name.as_str());
         hint.0 = match watching {
-            Some(name) if gamepad => format!("Watching {name} · LB / RB switch"),
-            Some(name) => format!("Watching {name} · A / D switch"),
+            Some(name) if !switch_hint.is_empty() => format!("Watching {name} · {switch_hint}"),
+            Some(name) => format!("Watching {name}"),
             None => "Finished! Waiting for results...".into(),
         };
     }
