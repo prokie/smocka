@@ -15,7 +15,7 @@ use super::weapons::{
     weapon_model,
 };
 use crate::body::{CombatState, Fighter, Gear, Health, SwingPhase};
-use crate::combat::{HitKind, MeleeCombatFeedback};
+use crate::combat::{HitKind, MeleeCombatFeedback, active_sweep_curve};
 use crate::config::{BLADE_PARRY_WINDOW_SECS, PLAYER_HEIGHT, WALK_SPEED};
 use crate::loadout::{ShieldKind, Team, WeaponKind};
 use crate::spectate::Watched;
@@ -743,10 +743,18 @@ fn sync_knight_bodies(
         }
 
         let side = if combat.swing_side >= 0 { 1.0 } else { -1.0 };
+        let active_weapon = if swing_phase.is_some() {
+            combat.swing_weapon
+        } else {
+            gear.weapon
+        };
         let two_handed = gear.weapon.is_two_handed();
-        let width = if two_handed { 1.24 } else { 1.0 };
-        let is_mace = gear.weapon == WeaponKind::Mace;
-        let is_spear = gear.weapon == WeaponKind::Spear;
+        // Scale slash sweep width directly from `WeaponStats::cone_half_angle_deg` (baseline:
+        // Longsword) so visual arc width matches the real swept hitbox.
+        const BASELINE_SLASH_HALF_DEG: f32 = WeaponKind::Longsword.stats().cone_half_angle_deg;
+        let arc_scale = active_weapon.stats().cone_half_angle_deg / BASELINE_SLASH_HALF_DEG;
+        let is_mace = active_weapon == WeaponKind::Mace;
+        let is_spear = active_weapon == WeaponKind::Spear;
 
         let parry_active = combat.blocking
             && combat.block_start.is_some_and(|start| {
@@ -764,13 +772,13 @@ fn sync_knight_bodies(
             WEAPON_REST_POS + Vec3::new(0.14 * side, 0.22, 0.26)
         };
         let slash_cock_rot = if is_mace {
-            Quat::from_euler(EulerRot::YXZ, -0.75 * side, 0.15, -0.45 * side)
+            Quat::from_euler(EulerRot::YXZ, -0.80 * side * arc_scale, 0.15, -0.45 * side)
         } else {
-            Quat::from_euler(EulerRot::YXZ, -1.10 * side * width, -0.25, -0.55 * side)
+            Quat::from_euler(EulerRot::YXZ, -1.10 * side * arc_scale, -0.25, -0.55 * side)
         };
         let slash_follow_pos = WEAPON_REST_POS + Vec3::new(-0.42 * side, -0.06, -0.10);
         let slash_follow_rot =
-            Quat::from_euler(EulerRot::YXZ, 1.30 * side * width, -1.35, 0.85 * side);
+            Quat::from_euler(EulerRot::YXZ, 1.30 * side * arc_scale, -1.35, 0.85 * side);
 
         let spear_cock_pos = WEAPON_REST_POS + Vec3::new(0.04, 0.06, 0.34);
         let spear_cock_rot = Quat::from_rotation_x(-1.30);
@@ -784,13 +792,14 @@ fn sync_knight_bodies(
                 torso_tf.translation = Vec3::new(0.0, bob * 0.5, 0.08);
                 torso_tf.rotation = Quat::from_euler(EulerRot::YXZ, 0.15 * recoil_curve, 0.28, 0.0);
             } else {
+                let torso_arc = arc_scale.clamp(0.75, 1.25);
                 let (mut twist, mut lean) = match (swing_phase, is_spear) {
                     (Some(SwingPhase::Windup(t)), true) => {
                         let w = 1.0 - (1.0 - t).powi(2);
                         (-0.28 * w, 0.06 * w)
                     }
                     (Some(SwingPhase::Active(t)), true) => {
-                        let s = 1.0 - (1.0 - t).powi(3);
+                        let s = active_sweep_curve(t);
                         let arc = (s * PI).sin();
                         (-0.28 + 0.44 * s, -0.18 * arc)
                     }
@@ -800,16 +809,16 @@ fn sync_knight_bodies(
                     }
                     (Some(SwingPhase::Windup(t)), false) => {
                         let w = 1.0 - (1.0 - t).powi(2);
-                        (-0.32 * side * w, 0.08 * w)
+                        (-0.32 * side * torso_arc * w, 0.08 * w)
                     }
                     (Some(SwingPhase::Active(t)), false) => {
-                        let s = 1.0 - (1.0 - t).powi(3);
+                        let s = active_sweep_curve(t);
                         let arc = (s * PI).sin();
-                        ((-0.32 + 0.70 * s) * side, -0.16 * arc)
+                        ((-0.32 + 0.70 * s) * side * torso_arc, -0.16 * arc)
                     }
                     (Some(SwingPhase::Recovery(t)), false) => {
                         let r = t * t * (3.0 - 2.0 * t);
-                        (0.38 * side * (1.0 - r), 0.0)
+                        (0.38 * side * torso_arc * (1.0 - r), 0.0)
                     }
                     (None, _) => (0.0, 0.0),
                 };
@@ -852,7 +861,7 @@ fn sync_knight_bodies(
                             )
                         }
                         SwingPhase::Active(t) => {
-                            let s = 1.0 - (1.0 - t).powi(3);
+                            let s = active_sweep_curve(t);
                             (
                                 spear_cock_pos.lerp(spear_extend_pos, s),
                                 spear_cock_rot.slerp(spear_extend_rot, s),
@@ -876,7 +885,7 @@ fn sync_knight_bodies(
                             )
                         }
                         SwingPhase::Active(t) => {
-                            let s = 1.0 - (1.0 - t).powi(3);
+                            let s = active_sweep_curve(t);
                             let arc = (s * PI).sin();
                             let p = slash_cock_pos.lerp(slash_follow_pos, s)
                                 + Vec3::new(0.0, 0.06 * arc, -0.20 * arc);

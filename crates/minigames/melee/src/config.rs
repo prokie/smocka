@@ -24,6 +24,13 @@ pub const EYE_HEIGHT: f32 = 1.55;
 
 /// Base horizontal walking speed.
 pub const WALK_SPEED: f32 = 5.6;
+/// Horizontal acceleration on the ground (~150 ms to reach [`WALK_SPEED`], metres per second²).
+pub const GROUND_ACCELERATION: f32 = WALK_SPEED / 0.15;
+/// Horizontal braking deceleration on the ground (~100 ms to stop from [`WALK_SPEED`], metres per
+/// second²).
+pub const GROUND_BRAKING: f32 = WALK_SPEED / 0.10;
+/// Horizontal steering acceleration while airborne (metres per second²).
+pub const AIR_ACCELERATION: f32 = 15.0;
 /// Speed multiplier while winding up a weapon swing.
 pub const SWING_WINDUP_MOVE_SHARE: f32 = 0.72;
 /// Speed multiplier during a swing's active strike frames.

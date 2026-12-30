@@ -12,13 +12,14 @@ use super::arena::MeleeLayer;
 use super::body::{CombatState, Fighter, FighterState, Gear, Health, SwingPhase};
 use super::combat::ticks_for;
 use super::config::{
-    GRAVITY, GROUND_PROBE_DISTANCE, JUMP_SPEED, JUMP_STAMINA_COST, KNOCKBACK_DECAY,
-    MAX_SLOPE_ANGLE, PLAYER_HEIGHT, PLAYER_RADIUS, RAMP_SNAP_DISTANCE, STAGGER_MOVE_SHARE,
-    STAMINA_REGEN_DELAY_SECS, SWING_ACTIVE_MOVE_SHARE, SWING_RECOVERY_MOVE_SHARE,
-    SWING_WINDUP_MOVE_SHARE, WALK_SPEED,
+    AIR_ACCELERATION, GRAVITY, GROUND_ACCELERATION, GROUND_BRAKING, GROUND_PROBE_DISTANCE,
+    JUMP_SPEED, JUMP_STAMINA_COST, KNOCKBACK_DECAY, MAX_SLOPE_ANGLE, PLAYER_HEIGHT, PLAYER_RADIUS,
+    RAMP_SNAP_DISTANCE, STAGGER_MOVE_SHARE, STAMINA_REGEN_DELAY_SECS, SWING_ACTIVE_MOVE_SHARE,
+    SWING_RECOVERY_MOVE_SHARE, SWING_WINDUP_MOVE_SHARE, WALK_SPEED,
 };
 use super::melee_input::MeleeInput;
 use super::{MeleeSystems, PHASE};
+use smocka_shared::minigames::util::approach_velocity;
 
 const SEPARATION_PASSES: usize = 3;
 const GROUND_PROBE_LIFT: f32 = 0.04;
@@ -98,7 +99,14 @@ fn step_fighter(
         KNOCKBACK_DECAY
     };
     let knockback = state.knockback.with_y(0.0) * (-kb_decay * dt).exp();
-    let horiz = wish_velocity(input, yaw, speed_scale) + lunge + state.knockback.with_y(0.0);
+    let wish = wish_velocity(input, yaw, speed_scale).xz();
+    let (accel, brake) = if state.grounded {
+        (GROUND_ACCELERATION, GROUND_BRAKING)
+    } else {
+        (AIR_ACCELERATION, AIR_ACCELERATION)
+    };
+    let mut walk_vel = approach_velocity(state.walk_velocity, wish, accel, brake, dt);
+    let horiz = Vec3::new(walk_vel.x, 0.0, walk_vel.y) + lunge + state.knockback.with_y(0.0);
 
     let mut pos = position;
     let mut vertical_speed = if launched_up {
@@ -126,6 +134,12 @@ fn step_fighter(
                 |hit| {
                     if is_walkable(**hit.normal) {
                         climbed_slope = true;
+                    } else if let Some(wall) = Vec2::new(hit.normal.x, hit.normal.z).try_normalize()
+                    {
+                        let into = walk_vel.dot(wall);
+                        if into < 0.0 {
+                            walk_vel -= wall * into;
+                        }
                     }
                     MoveAndSlideHitResponse::Accept
                 },
@@ -171,6 +185,13 @@ fn step_fighter(
             |hit| {
                 if is_walkable(**hit.normal) && vertical_speed <= 0.0 {
                     landed = true;
+                } else if !is_walkable(**hit.normal)
+                    && let Some(wall) = Vec2::new(hit.normal.x, hit.normal.z).try_normalize()
+                {
+                    let into = walk_vel.dot(wall);
+                    if into < 0.0 {
+                        walk_vel -= wall * into;
+                    }
                 }
                 MoveAndSlideHitResponse::Accept
             },
@@ -183,10 +204,15 @@ fn step_fighter(
         }
     }
 
+    if walk_vel.length_squared() < 1e-8 {
+        walk_vel = Vec2::ZERO;
+    }
+    let final_horiz = Vec3::new(walk_vel.x, 0.0, walk_vel.y) + lunge + state.knockback.with_y(0.0);
     let next_state = FighterState {
         yaw,
         pitch,
         grounded,
+        walk_velocity: walk_vel,
         knockback: if knockback.length_squared() < 1e-4 {
             Vec3::ZERO
         } else {
@@ -197,7 +223,7 @@ fn step_fighter(
     (
         pos,
         rotation,
-        Vec3::new(horiz.x, vertical_speed, horiz.z),
+        Vec3::new(final_horiz.x, vertical_speed, final_horiz.z),
         next_state,
         jumping,
     )
@@ -350,5 +376,149 @@ fn separate_fighters(mut fighters: Query<(&mut Position, &Health), With<Fighter>
             pos.0 = positions[idx];
             idx += 1;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use avian3d::prelude::*;
+    use bevy::ecs::system::SystemState;
+    use bevy::prelude::*;
+
+    use super::step_fighter;
+    use crate::arena::{COLOSSEUM, MeleeLayer};
+    use crate::body::{FighterState, body_center_from_feet, fighter_collider};
+    use crate::config::WALK_SPEED;
+    use crate::melee_input::MeleeInput;
+    use smocka_shared::controls::AnalogAxis;
+    use smocka_shared::network::NetworkPlugin;
+    use smocka_shared::physics::PhysicsPlugin;
+
+    const DT: Duration = Duration::from_nanos(7_812_500); // 128 Hz
+
+    fn arena_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            NetworkPlugin,
+            PhysicsPlugin,
+        ));
+        app.finish();
+        app.cleanup();
+        app.world_mut().resource_mut::<Time<Physics>>().unpause();
+        let layers = CollisionLayers::new(MeleeLayer::Arena, LayerMask::ALL);
+        for block in COLOSSEUM.blocks() {
+            let size = block.size();
+            app.world_mut().spawn((
+                RigidBody::Static,
+                Collider::cuboid(size.x, size.y, size.z),
+                layers,
+                Position(block.center()),
+                Transform::from_translation(block.center()),
+            ));
+        }
+        app.update();
+        app.world_mut().run_schedule(FixedPostUpdate);
+        app
+    }
+
+    fn simulate(
+        app: &mut App,
+        mut pos: Vec3,
+        mut vel: Vec3,
+        mut state: FighterState,
+        input: MeleeInput,
+        ticks: usize,
+    ) -> (Vec3, Vec3, FighterState) {
+        let collider = fighter_collider();
+        let mut sys = SystemState::<MoveAndSlide>::new(app.world_mut());
+        let move_and_slide = sys.get(app.world()).unwrap();
+        for _ in 0..ticks {
+            let (p, _, v, s, _) = step_fighter(
+                &move_and_slide,
+                &collider,
+                pos,
+                vel,
+                state,
+                input,
+                1.0,
+                Vec3::ZERO,
+                true,
+                DT,
+            );
+            pos = p;
+            vel = v;
+            state = s;
+        }
+        (pos, vel, state)
+    }
+
+    #[test]
+    fn ground_movement_accelerates_smoothly_and_brakes_faster() {
+        let mut app = arena_app();
+        let start = body_center_from_feet(Vec3::new(0.0, 0.0, 6.0));
+        let state = FighterState {
+            yaw: 0.0,
+            ..FighterState::facing_center(Vec3::new(0.0, 0.0, 6.0))
+        };
+        let forward = MeleeInput {
+            move_z: AnalogAxis::FULL,
+            ..default()
+        };
+
+        // Halfway through the ~150 ms ramp, still building speed.
+        let (mid_pos, mid_vel, mid_state) =
+            simulate(&mut app, start, Vec3::ZERO, state, forward, 10);
+        let mid_speed = mid_vel.xz().length();
+        assert!(
+            mid_speed > 1.5 && mid_speed < WALK_SPEED - 0.8,
+            "mid-ramp speed = {mid_speed}"
+        );
+
+        // By ~160 ms total (21 ticks), reaches full WALK_SPEED without overshooting.
+        let (full_pos, full_vel, full_state) =
+            simulate(&mut app, mid_pos, mid_vel, mid_state, forward, 11);
+        assert!(
+            (full_vel.xz().length() - WALK_SPEED).abs() < 1e-3,
+            "full speed = {}",
+            full_vel.xz().length()
+        );
+
+        // Releasing movement brakes to a full stop within ~110 ms (14 ticks).
+        let (_, stopped_vel, stopped_state) = simulate(
+            &mut app,
+            full_pos,
+            full_vel,
+            full_state,
+            MeleeInput::default(),
+            14,
+        );
+        assert_eq!(stopped_vel.xz(), Vec2::ZERO);
+        assert_eq!(stopped_state.walk_velocity, Vec2::ZERO);
+    }
+
+    #[test]
+    fn knockback_does_not_leak_into_walk_velocity() {
+        let mut app = arena_app();
+        let start = body_center_from_feet(Vec3::new(0.0, 0.0, 6.0));
+        let state = FighterState {
+            yaw: 0.0,
+            knockback: Vec3::new(6.0, 0.0, 0.0),
+            ..FighterState::facing_center(Vec3::new(0.0, 0.0, 6.0))
+        };
+
+        let (_, _, after) = simulate(
+            &mut app,
+            start,
+            Vec3::ZERO,
+            state,
+            MeleeInput::default(),
+            64,
+        );
+        assert_eq!(after.walk_velocity, Vec2::ZERO);
+        assert!(after.knockback.length() < 0.05);
     }
 }

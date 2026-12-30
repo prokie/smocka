@@ -80,12 +80,13 @@ impl Gear {
     }
 }
 
-/// Predicted fighter look angles, grounded flag and decaying horizontal knockback.
+/// Predicted fighter look angles, grounded flag, smoothed walking velocity and decaying knockback.
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct FighterState {
     pub yaw: f32,
     pub pitch: f32,
     pub grounded: bool,
+    pub walk_velocity: Vec2,
     pub knockback: Vec3,
     pub life: u16,
 }
@@ -103,6 +104,7 @@ impl FighterState {
             yaw,
             pitch: DEFAULT_PITCH,
             grounded: true,
+            walk_velocity: Vec2::ZERO,
             knockback: Vec3::ZERO,
             life: 0,
         }
@@ -123,6 +125,7 @@ impl Ease for FighterState {
                 } else {
                     end.grounded
                 },
+                walk_velocity: start.walk_velocity.lerp(end.walk_velocity, t),
                 knockback: start.knockback.lerp(end.knockback, t),
                 life: end.life,
             }
@@ -318,9 +321,20 @@ impl CombatState {
     }
 }
 
-/// Host-only: tracks which swing start tick has already resolved its hit window.
-#[derive(Component, Clone, Copy, Debug, Default)]
-pub struct ResolvedSwing(pub Option<Tick>);
+/// Host-only: tracks a swing's swept active-frame progress and which defenders it has already hit
+/// so multi-tick active windows never hit the same defender twice and only apply whiff recovery
+/// penalties if the active window finishes without connecting.
+#[derive(Component, Clone, Debug, Default)]
+pub struct ResolvedSwing {
+    /// Start tick of the swing currently being tracked.
+    pub swing_start: Option<Tick>,
+    /// Normalized `0.0..=1.0` active-phase progress already swept up through the previous tick.
+    pub swept_t: f32,
+    /// Defenders already hit by this swing (clean, blocked, or parried).
+    pub hit_defenders: Vec<Entity>,
+    /// Whether this swing has finished its active window (completed or interrupted by a parry).
+    pub finished: bool,
+}
 
 /// Host-only: previous tick's `interact` button state for rising-edge weapon rack pickups.
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -420,6 +434,7 @@ fn interpolate_fighter_pose(
             } else {
                 end.4.grounded
             },
+            walk_velocity: start.4.walk_velocity.lerp(end.4.walk_velocity, t),
             knockback: start.4.knockback.lerp(end.4.knockback, t),
             life: end.4.life,
         },

@@ -12,7 +12,7 @@ use rand::RngExt;
 
 use crate::PHASE;
 use crate::body::{CombatState, Fighter, Gear, Health, SwingPhase};
-use crate::combat::{HitKind, MeleeCombatFeedback};
+use crate::combat::{BLADE_MIN_REACH, HitKind, MeleeCombatFeedback, active_sweep_curve};
 use crate::loadout::WeaponKind;
 use crate::pickups::LocalPickupTaken;
 use smocka_shared::minigames::bursts::spawn_flash_light;
@@ -21,12 +21,11 @@ use smocka_shared::minigames::impact::{Impact, unfrozen};
 use smocka_shared::minigames::lighting::brighter;
 use smocka_shared::players::local_peer_id;
 
-const SLASH_LIFETIME: f32 = 0.16;
 const GLINT_LIFETIME: f32 = 0.11;
 
 #[derive(Resource, Default)]
 struct SwingVfxState {
-    slash_mesh: Option<Handle<Mesh>>,
+    slash_meshes: HashMap<WeaponKind, Handle<Mesh>>,
     thrust_mesh: Option<Handle<Mesh>>,
     glint_mesh: Option<Handle<Mesh>>,
     ring_mesh: Option<Handle<Mesh>>,
@@ -34,14 +33,29 @@ struct SwingVfxState {
     last_slash: HashMap<Entity, Tick>,
 }
 
+#[derive(Clone, Copy)]
+enum SwingVfxMotion {
+    /// Crescent slash rotating smoothly along [`active_sweep_curve`] across the weapon's true arc.
+    Slash {
+        base_rot: Quat,
+        start_yaw: f32,
+        end_yaw: f32,
+        sweep_duration: f32,
+    },
+    /// Spear thrust streak extending along `-Z` from [`BLADE_MIN_REACH`] to full `reach`.
+    Thrust {
+        max_length: f32,
+        sweep_duration: f32,
+    },
+}
+
 #[derive(Component)]
 struct SlashVfx {
     age: f32,
     lifetime: f32,
-    spin_speed: f32,
     base_scale: Vec3,
     color: Color,
-    forward_vel: Vec3,
+    motion: SwingVfxMotion,
 }
 
 #[derive(Component)]
@@ -92,10 +106,10 @@ fn clear_swing_vfx_state(mut state: ResMut<SwingVfxState>) {
     state.last_slash.clear();
 }
 
-/// Double-sided curved crescent slash ribbon in the XZ plane, centred around `-Z`.
-fn slash_arc_mesh() -> Mesh {
+/// Double-sided curved crescent slash ribbon in the XZ plane, centred around `-Z` and spanning
+/// `±ribbon_half_arc` radians out to unit radius `1.0`.
+fn slash_arc_mesh(ribbon_half_arc: f32) -> Mesh {
     const SEGMENTS: usize = 12;
-    const HALF_ARC: f32 = 55.0_f32.to_radians();
     const OUTER_R: f32 = 1.0;
     const INNER_R: f32 = 0.56;
 
@@ -103,7 +117,7 @@ fn slash_arc_mesh() -> Mesh {
     let mut normals = Vec::with_capacity((SEGMENTS + 1) * 2);
     for i in 0..=SEGMENTS {
         let u = i as f32 / SEGMENTS as f32;
-        let angle = -HALF_ARC + u * (2.0 * HALF_ARC);
+        let angle = -ribbon_half_arc + u * (2.0 * ribbon_half_arc);
         // Taper the blade width cleanly toward both ends of the crescent.
         let taper = (u * PI).sin().powf(0.65);
         let inner = OUTER_R - (OUTER_R - INNER_R) * taper;
@@ -553,48 +567,61 @@ fn spawn_swing_vfx(
                         .thrust_mesh
                         .get_or_insert_with(|| meshes.add(thrust_streak_mesh()))
                         .clone();
-                    let scale = Vec3::new(1.0, 1.0, stats.reach * 0.82);
+                    let max_length = (stats.reach - BLADE_MIN_REACH).max(0.25);
                     let forward = tf.rotation * Vec3::NEG_Z;
+                    let init_scale = Vec3::new(1.0, 1.0, max_length * 0.15);
                     commands.spawn((
                         SlashVfx {
                             age: 0.0,
-                            lifetime: SLASH_LIFETIME,
-                            spin_speed: 0.0,
-                            base_scale: scale,
+                            lifetime: stats.active_secs * 1.15,
+                            base_scale: Vec3::ONE,
                             color,
-                            forward_vel: forward * 4.5,
+                            motion: SwingVfxMotion::Thrust {
+                                max_length,
+                                sweep_duration: stats.active_secs,
+                            },
                         },
                         Mesh3d(mesh),
                         MeshMaterial3d(mat),
-                        Transform::from_translation(origin + forward * 0.35)
+                        Transform::from_translation(origin + forward * BLADE_MIN_REACH)
                             .with_rotation(tf.rotation)
-                            .with_scale(scale),
+                            .with_scale(init_scale),
                         DespawnOnExit(PHASE),
                     ));
                 } else {
+                    let half_arc = stats.cone_half_angle_deg.to_radians();
+                    let ribbon_half = half_arc * 0.5;
                     let mesh = state
-                        .slash_mesh
-                        .get_or_insert_with(|| meshes.add(slash_arc_mesh()))
+                        .slash_meshes
+                        .entry(weapon)
+                        .or_insert_with(|| meshes.add(slash_arc_mesh(ribbon_half)))
                         .clone();
-                    let reach_scale = stats.reach * 0.82;
+                    let reach_scale = stats.reach;
                     let lead_scale = Vec3::new(reach_scale, 1.0, reach_scale);
-                    let lead_tilt = Quat::from_euler(EulerRot::YXZ, -0.22 * side, 0.0, 0.16 * side);
-                    let lead_life = stats.active_secs.max(0.13);
+                    let lead_roll = Quat::from_rotation_z(0.16 * side);
+                    let start_yaw = -(half_arc - ribbon_half) * side;
+                    let end_yaw = (half_arc - ribbon_half) * side;
+                    let lead_base_rot = tf.rotation * lead_roll;
                     let _ = gear;
-                    // Leading steel-bright edge arc.
+                    // Leading steel-bright edge arc sweeping cleanly inside `±cone_half_angle_deg`
+                    // at the weapon's true `reach`.
                     commands.spawn((
                         SlashVfx {
                             age: 0.0,
-                            lifetime: lead_life,
-                            spin_speed: 4.2 * side,
+                            lifetime: stats.active_secs,
                             base_scale: lead_scale,
                             color,
-                            forward_vel: Vec3::ZERO,
+                            motion: SwingVfxMotion::Slash {
+                                base_rot: lead_base_rot,
+                                start_yaw,
+                                end_yaw,
+                                sweep_duration: stats.active_secs,
+                            },
                         },
                         Mesh3d(mesh.clone()),
                         MeshMaterial3d(mat),
                         Transform::from_translation(origin)
-                            .with_rotation(tf.rotation * lead_tilt)
+                            .with_rotation(lead_base_rot * Quat::from_rotation_y(start_yaw))
                             .with_scale(lead_scale),
                         DespawnOnExit(PHASE),
                     ));
@@ -602,21 +629,26 @@ fn spawn_swing_vfx(
                     // Wider translucent trailing wake slightly behind the blade.
                     let wake_color = color.with_alpha(color.alpha() * 0.50);
                     let wake_mat = effect_mats.fading(&mut materials, wake_color, 1.0);
-                    let wake_scale = Vec3::new(stats.reach * 0.88, 1.0, stats.reach * 0.88);
-                    let wake_tilt = Quat::from_euler(EulerRot::YXZ, -0.44 * side, 0.0, 0.12 * side);
+                    let wake_scale = Vec3::new(stats.reach * 0.96, 1.0, stats.reach * 0.96);
+                    let wake_base_rot = tf.rotation * Quat::from_rotation_z(0.12 * side);
+                    let wake_life = stats.active_secs * 1.35;
                     commands.spawn((
                         SlashVfx {
                             age: 0.0,
-                            lifetime: stats.active_secs * 1.45,
-                            spin_speed: 3.1 * side,
+                            lifetime: wake_life,
                             base_scale: wake_scale,
                             color: wake_color,
-                            forward_vel: Vec3::ZERO,
+                            motion: SwingVfxMotion::Slash {
+                                base_rot: wake_base_rot,
+                                start_yaw,
+                                end_yaw,
+                                sweep_duration: wake_life,
+                            },
                         },
                         Mesh3d(mesh),
                         MeshMaterial3d(wake_mat),
                         Transform::from_translation(origin + Vec3::Y * 0.02)
-                            .with_rotation(tf.rotation * wake_tilt)
+                            .with_rotation(wake_base_rot * Quat::from_rotation_y(start_yaw))
                             .with_scale(wake_scale),
                         DespawnOnExit(PHASE),
                     ));
@@ -624,7 +656,7 @@ fn spawn_swing_vfx(
                     // Heavy weapons shed a few bright steel-air spark motes along the outer arc.
                     if heavy {
                         let spark_pos = origin
-                            + tf.rotation * Vec3::new(0.25 * side, 0.05, -stats.reach * 0.72);
+                            + tf.rotation * Vec3::new(0.25 * side, 0.05, -stats.reach * 0.85);
                         spawn_burst(
                             &mut commands,
                             &mut meshes,
@@ -683,12 +715,28 @@ fn step_swing_vfx(
             continue;
         }
         let left = (1.0 - slash.age / slash.lifetime).clamp(0.0, 1.0);
-        tf.translation += slash.forward_vel * dt;
-        if slash.spin_speed != 0.0 {
-            tf.rotate_local_y(slash.spin_speed * dt);
+        match slash.motion {
+            SwingVfxMotion::Slash {
+                base_rot,
+                start_yaw,
+                end_yaw,
+                sweep_duration,
+            } => {
+                let sweep_t = (slash.age / sweep_duration.max(1e-4)).clamp(0.0, 1.0);
+                let yaw = start_yaw + (end_yaw - start_yaw) * active_sweep_curve(sweep_t);
+                tf.rotation = base_rot * Quat::from_rotation_y(yaw);
+                let grow = 1.0 + (1.0 - left) * 0.04;
+                tf.scale = slash.base_scale * Vec3::new(grow, 1.0, grow);
+            }
+            SwingVfxMotion::Thrust {
+                max_length,
+                sweep_duration,
+            } => {
+                let sweep_t = (slash.age / sweep_duration.max(1e-4)).clamp(0.0, 1.0);
+                let length = max_length * (0.15 + 0.85 * active_sweep_curve(sweep_t));
+                tf.scale = Vec3::new(1.0, 1.0, length);
+            }
         }
-        let grow = 1.0 + (1.0 - left) * 0.14;
-        tf.scale = slash.base_scale * Vec3::new(grow, 1.0, grow);
         mat.0 = effect_mats.fading(&mut materials, slash.color, left);
     }
 

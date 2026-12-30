@@ -615,7 +615,7 @@ fn melee_joiner_walks_and_turns() {
         .resource_mut::<smocka::minigames::melee::LookAngles>()
         .set(target_yaw, 0.0);
     hold(&mut client, KeyCode::KeyW);
-    update_for(&mut [&mut host, &mut client], Duration::from_millis(450));
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(550));
     release(&mut client, KeyCode::KeyW);
 
     let joiner_pose = |app: &mut TestApp| -> (Vec3, f32) {

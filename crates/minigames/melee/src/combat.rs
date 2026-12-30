@@ -8,9 +8,7 @@ use lightyear::prelude::{server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
 use super::arena::MeleeLayer;
-use super::body::{
-    CombatState, Fighter, FighterState, Gear, Health, ResolvedSwing, eye_position, look_direction,
-};
+use super::body::{CombatState, Fighter, FighterState, Gear, Health, ResolvedSwing, eye_position};
 use super::config::{
     BLADE_GUARD_DAMAGE_SHARE, BLADE_PARRY_WINDOW_SECS, BLOCK_ARC_HALF_DEG, BLOCK_KNOCKBACK,
     GUARD_BREAK_STAGGER_SECS, PARRY_COOLDOWN_SECS, PARRY_KNOCKBACK, PARRY_STAGGER_SECS,
@@ -208,36 +206,103 @@ struct FighterSnapshot {
     alive: bool,
 }
 
-/// Pure geometric check: is `defender_pos` within `reach` and `cone_half_deg` of an attack from
-/// `attacker_eye` along `attacker_dir`?
-pub fn in_melee_cone(
-    attacker_eye: Vec3,
-    attacker_dir: Vec3,
+/// Radius of the cutting blade capsule used for swept active-frame hit detection (metres).
+pub const BLADE_RADIUS: f32 = 0.14;
+/// Distance from the fighter's chest origin to the start of the active blade/head (metres), so
+/// targets standing behind the attacker are never clipped by the hilt.
+pub const BLADE_MIN_REACH: f32 = 0.25;
+
+/// Easing curve shared by swept blade hit detection and knight swing visuals during
+/// [`SwingPhase::Active`](super::body::SwingPhase::Active).
+pub fn active_sweep_curve(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+/// Ordering key along a swing's sweep so multiple targets touched within the same tick are
+/// resolved in physical contact order (nearest-first for Spear thrusts, starting-edge-first for
+/// slashes).
+fn hit_order_key(
+    weapon: WeaponKind,
+    attack_origin: Vec3,
+    attacker_yaw: f32,
+    swing_side: i8,
+    hit_point: Vec3,
+) -> f32 {
+    let rel_xz = Vec2::new(hit_point.x - attack_origin.x, hit_point.z - attack_origin.z);
+    let forward = Vec2::new(-attacker_yaw.sin(), -attacker_yaw.cos());
+    if weapon == WeaponKind::Spear {
+        return rel_xz.dot(forward);
+    }
+    let left = Vec2::new(-attacker_yaw.cos(), attacker_yaw.sin());
+    let side = if swing_side >= 0 { 1.0 } else { -1.0 };
+    rel_xz.dot(left).atan2(rel_xz.dot(forward)) * side
+}
+
+/// Pure geometric test: does `weapon`'s blade sweeping across normalized active-phase progress
+/// `[prev_t, curr_t]` from `attack_origin` along `attacker_yaw` (with `swing_side` `+1`
+/// right-to-left or `-1` left-to-right) intersect the defender capsule at `defender_pos`?
+///
+/// Slashing weapons sweep a blade capsule across `±cone_half_angle_deg`; [`WeaponKind::Spear`]
+/// thrusts straight forward along `attacker_yaw` from the hilt out to `reach`. Returns the
+/// contact point on the defender capsule when hit.
+pub fn swept_blade_hit(
+    weapon: WeaponKind,
+    attack_origin: Vec3,
+    attacker_yaw: f32,
+    swing_side: i8,
+    prev_t: f32,
+    curr_t: f32,
     defender_pos: Vec3,
-    reach: f32,
-    cone_half_deg: f32,
 ) -> Option<Vec3> {
+    let stats = weapon.stats();
+    let max_tip = (stats.reach - BLADE_RADIUS).max(BLADE_MIN_REACH);
+    let s0 = active_sweep_curve(prev_t.min(curr_t));
+    let s1 = active_sweep_curve(prev_t.max(curr_t));
+
     let half_seg = PLAYER_CAPSULE_LENGTH * 0.5;
-    let bottom = defender_pos - Vec3::Y * half_seg;
-    let top = defender_pos + Vec3::Y * half_seg;
-    // Closest point on defender's capsule centerline to the eye-level attack ray.
-    let seg_dir = top - bottom;
-    let t = if seg_dir.length_squared() > 1e-6 {
-        ((attacker_eye - bottom).dot(seg_dir) / seg_dir.length_squared()).clamp(0.0, 1.0)
+    let clamped_y = attack_origin
+        .y
+        .clamp(defender_pos.y - half_seg, defender_pos.y + half_seg);
+    let defender_closest = Vec3::new(defender_pos.x, clamped_y, defender_pos.z);
+
+    let rel_xz = Vec2::new(
+        defender_closest.x - attack_origin.x,
+        defender_closest.z - attack_origin.z,
+    );
+    let forward = Vec2::new(-attacker_yaw.sin(), -attacker_yaw.cos());
+    let left = Vec2::new(-attacker_yaw.cos(), attacker_yaw.sin());
+
+    let blade_point = if weapon == WeaponKind::Spear {
+        let tip = BLADE_MIN_REACH + (max_tip - BLADE_MIN_REACH) * s1;
+        let along = rel_xz.dot(forward).clamp(BLADE_MIN_REACH, tip);
+        Vec3::new(
+            attack_origin.x + forward.x * along,
+            attack_origin.y,
+            attack_origin.z + forward.y * along,
+        )
     } else {
-        0.5
+        let side = if swing_side >= 0 { 1.0 } else { -1.0 };
+        let half_arc = stats.cone_half_angle_deg.to_radians();
+        let a0 = (-1.0 + 2.0 * s0) * half_arc * side;
+        let a1 = (-1.0 + 2.0 * s1) * half_arc * side;
+        let (arc_min, arc_max) = if a0 <= a1 { (a0, a1) } else { (a1, a0) };
+
+        let local_fwd = rel_xz.dot(forward);
+        let local_left = rel_xz.dot(left);
+        let target_angle = local_left.atan2(local_fwd);
+        let clamped_angle = target_angle.clamp(arc_min, arc_max);
+        let blade_dir = forward * clamped_angle.cos() + left * clamped_angle.sin();
+        let along = rel_xz.dot(blade_dir).clamp(BLADE_MIN_REACH, max_tip);
+        Vec3::new(
+            attack_origin.x + blade_dir.x * along,
+            attack_origin.y,
+            attack_origin.z + blade_dir.y * along,
+        )
     };
-    let closest = bottom + seg_dir * t;
-    let to_target = closest - attacker_eye;
-    let dist = to_target.length();
-    if dist > reach + PLAYER_RADIUS || dist < 1e-4 {
-        return None;
-    }
-    let cos_angle = attacker_dir.dot(to_target / dist);
-    if cos_angle < cone_half_deg.to_radians().cos() {
-        return None;
-    }
-    Some(closest)
+
+    let hit_radius = PLAYER_RADIUS + BLADE_RADIUS;
+    (blade_point.distance_squared(defender_closest) <= hit_radius * hit_radius)
+        .then_some(defender_closest)
 }
 
 /// Whether `defender`'s frontal guard covers an incoming attack originating at `attacker_pos`.
@@ -407,45 +472,75 @@ fn resolve_melee_hits(
     let mut events_to_send: Vec<MeleeHitEvent> = Vec::new();
 
     for attacker in &snapshots {
-        if !attacker.alive {
-            continue;
-        }
-        let Some(swing_start) = attacker.combat.swing_start else {
+        let Some(swing_start) = attacker.combat.swing_start.filter(|_| attacker.alive) else {
+            if let Ok((_, _, _, _, _, _, _, mut resolved)) = fighters.get_mut(attacker.entity)
+                && resolved.swing_start.is_some()
+            {
+                *resolved = ResolvedSwing::default();
+            }
             continue;
         };
         let stats = attacker.combat.swing_weapon.stats();
-        let active_tick = swing_start + ticks_for(stats.windup_secs, dt);
-        if tick < active_tick {
+        let elapsed = (tick - swing_start).max(0) as f32 * dt;
+        if elapsed < stats.windup_secs {
             continue;
         }
-        let Ok((_, _, _, _, _, _, _, mut resolved)) = fighters.get_mut(attacker.entity) else {
-            continue;
+        let active_elapsed = elapsed - stats.windup_secs;
+        let curr_t = (active_elapsed / stats.active_secs.max(1e-4)).clamp(0.0, 1.0);
+        let finishing = active_elapsed >= stats.active_secs;
+
+        let (prev_t, already_hit) = {
+            let Ok((_, _, _, _, _, a_combat, a_health, mut resolved)) =
+                fighters.get_mut(attacker.entity)
+            else {
+                continue;
+            };
+            // Skip if an earlier resolution on this same tick knocked out or parried this attacker.
+            if !a_health.is_alive() || a_combat.swing_start != Some(swing_start) {
+                continue;
+            }
+            if resolved.swing_start != Some(swing_start) {
+                resolved.swing_start = Some(swing_start);
+                resolved.swept_t = 0.0;
+                resolved.hit_defenders.clear();
+                resolved.finished = false;
+            }
+            if resolved.finished {
+                continue;
+            }
+            let prev = resolved.swept_t;
+            resolved.swept_t = curr_t;
+            (prev, resolved.hit_defenders.clone())
         };
-        if resolved.0 == Some(swing_start) {
-            continue;
-        }
-        resolved.0 = Some(swing_start);
 
         let eye = eye_position(attacker.pos);
         // Aim strikes horizontally at chest height so orbiting the third-person camera down never
         // makes narrow attacks (like the spear) whiff into the floor.
         let attack_origin = attacker.pos + Vec3::Y * 0.25;
-        let dir = look_direction(attacker.state.yaw, 0.0);
-        let mut hit_any = false;
+        let mut newly_hit: Vec<Entity> = Vec::new();
+        let mut swing_stopped = false;
 
-        for defender in &snapshots {
+        // Collect all defenders intersected during this tick's sweep and sort them in physical
+        // contact order so stop-on-block / Spear stop-on-hit always resolves the earliest target.
+        let mut candidates: Vec<(usize, Vec3, f32)> = Vec::new();
+        for (idx, defender) in snapshots.iter().enumerate() {
             if defender.entity == attacker.entity || !defender.alive {
                 continue;
             }
             if attacker.fighter.team.is_some() && attacker.fighter.team == defender.fighter.team {
                 continue;
             }
-            let Some(hit_point) = in_melee_cone(
+            if already_hit.contains(&defender.entity) {
+                continue;
+            }
+            let Some(hit_point) = swept_blade_hit(
+                attacker.combat.swing_weapon,
                 attack_origin,
-                dir,
+                attacker.state.yaw,
+                attacker.combat.swing_side,
+                prev_t,
+                curr_t,
                 defender.pos,
-                stats.reach,
-                stats.cone_half_angle_deg,
             ) else {
                 continue;
             };
@@ -460,7 +555,27 @@ fn resolve_melee_hits(
             {
                 continue;
             }
+            let order = hit_order_key(
+                attacker.combat.swing_weapon,
+                attack_origin,
+                attacker.state.yaw,
+                attacker.combat.swing_side,
+                hit_point,
+            );
+            candidates.push((idx, hit_point, order));
+        }
+        candidates.sort_by(|(idx_a, pt_a, ord_a), (idx_b, pt_b, ord_b)| {
+            ord_a
+                .total_cmp(ord_b)
+                .then_with(|| {
+                    pt_a.distance_squared(attack_origin)
+                        .total_cmp(&pt_b.distance_squared(attack_origin))
+                })
+                .then_with(|| snapshots[*idx_a].owner.cmp(&snapshots[*idx_b].owner))
+        });
 
+        for (defender_idx, hit_point, _) in candidates {
+            let defender = &snapshots[defender_idx];
             let block_age = defender
                 .combat
                 .block_start
@@ -474,7 +589,7 @@ fn resolve_melee_hits(
                 continue;
             }
 
-            hit_any = true;
+            newly_hit.push(defender.entity);
             let outcome = evaluate_strike(
                 attacker.combat.swing_weapon,
                 defender.gear,
@@ -565,14 +680,32 @@ fn resolve_melee_hits(
             };
             events_to_send.push(event);
             commands.trigger(MeleeCombatFeedback(event));
+
+            // Stop the swing on a parry, an intact block (shield break still cleaves through), or
+            // any Spear thrust contact.
+            if outcome.parry
+                || event_kind == HitKind::Blocked
+                || attacker.combat.swing_weapon == WeaponKind::Spear
+            {
+                swing_stopped = true;
+                break;
+            }
         }
 
-        if !hit_any
-            && let Ok((_, _, _, _, _, mut a_combat, _, _)) = fighters.get_mut(attacker.entity)
+        if let Ok((_, _, _, _, _, mut a_combat, _, mut resolved)) =
+            fighters.get_mut(attacker.entity)
         {
-            let extra_ticks = ticks_for(WHIFF_REGEN_EXTRA_SECS, dt);
-            let base = a_combat.stamina_regen_at.unwrap_or(tick);
-            a_combat.stamina_regen_at = Some(base + extra_ticks);
+            resolved.hit_defenders.extend(newly_hit);
+            if swing_stopped {
+                resolved.finished = true;
+            } else if finishing {
+                resolved.finished = true;
+                if resolved.hit_defenders.is_empty() {
+                    let extra_ticks = ticks_for(WHIFF_REGEN_EXTRA_SECS, dt);
+                    let base = a_combat.stamina_regen_at.unwrap_or(tick);
+                    a_combat.stamina_regen_at = Some(base + extra_ticks);
+                }
+            }
         }
     }
 
@@ -598,17 +731,138 @@ fn receive_hit_events(
 mod tests {
     use bevy::math::Vec3;
 
-    use super::{HitKind, evaluate_strike, guard_covers_attack, in_melee_cone};
-    use crate::body::{Gear, look_direction};
+    use super::{HitKind, evaluate_strike, guard_covers_attack, swept_blade_hit};
+    use crate::body::Gear;
     use crate::loadout::{Loadout, ShieldKind, WeaponKind};
 
     #[test]
-    fn melee_cone_hits_in_front_and_misses_behind_or_out_of_reach() {
-        let eye = Vec3::new(0.0, 1.55, 0.0);
-        let forward = Vec3::NEG_Z;
-        assert!(in_melee_cone(eye, forward, Vec3::new(0.0, 0.9, -2.0), 2.35, 32.0).is_some());
-        assert!(in_melee_cone(eye, forward, Vec3::new(0.0, 0.9, 2.0), 2.35, 32.0).is_none());
-        assert!(in_melee_cone(eye, forward, Vec3::new(0.0, 0.9, -5.0), 2.35, 32.0).is_none());
+    fn swept_blade_hits_in_front_and_misses_behind_or_out_of_reach() {
+        let origin = Vec3::new(0.0, 1.15, 0.0);
+        assert!(
+            swept_blade_hit(
+                WeaponKind::Longsword,
+                origin,
+                0.0,
+                1,
+                0.0,
+                1.0,
+                Vec3::new(0.0, 0.9, -2.0),
+            )
+            .is_some()
+        );
+        assert!(
+            swept_blade_hit(
+                WeaponKind::Longsword,
+                origin,
+                0.0,
+                1,
+                0.0,
+                1.0,
+                Vec3::new(0.0, 0.9, 2.0),
+            )
+            .is_none()
+        );
+        assert!(
+            swept_blade_hit(
+                WeaponKind::Longsword,
+                origin,
+                0.0,
+                1,
+                0.0,
+                1.0,
+                Vec3::new(0.0, 0.9, -5.0),
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn slash_sweeps_progressively_from_starting_side_to_follow_through() {
+        let origin = Vec3::new(0.0, 1.15, 0.0);
+        // Facing -Z with swing_side = +1 sweeps from +X (right) toward -X (left).
+        let right_target = Vec3::new(1.1, 0.9, -1.9);
+        let left_target = Vec3::new(-1.1, 0.9, -1.9);
+
+        // Early in Active, the blade hits the right side but hasn't reached the left yet.
+        assert!(
+            swept_blade_hit(
+                WeaponKind::Greatsword,
+                origin,
+                0.0,
+                1,
+                0.0,
+                0.08,
+                right_target,
+            )
+            .is_some()
+        );
+        assert!(
+            swept_blade_hit(
+                WeaponKind::Greatsword,
+                origin,
+                0.0,
+                1,
+                0.0,
+                0.08,
+                left_target,
+            )
+            .is_none()
+        );
+
+        // Later in Active, the blade reaches the left side.
+        assert!(
+            swept_blade_hit(
+                WeaponKind::Greatsword,
+                origin,
+                0.0,
+                1,
+                0.35,
+                0.75,
+                left_target,
+            )
+            .is_some()
+        );
+
+        // Opposite swing_side (-1) sweeps left-to-right instead.
+        assert!(
+            swept_blade_hit(
+                WeaponKind::Greatsword,
+                origin,
+                0.0,
+                -1,
+                0.0,
+                0.08,
+                left_target,
+            )
+            .is_some()
+        );
+        assert!(
+            swept_blade_hit(
+                WeaponKind::Greatsword,
+                origin,
+                0.0,
+                -1,
+                0.0,
+                0.08,
+                right_target,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn spear_thrust_extends_forward_over_active_window_and_hits_ramps() {
+        let origin = Vec3::new(0.0, 1.15, 0.0);
+        let close = Vec3::new(0.0, 0.9, -1.2);
+        let far = Vec3::new(0.0, 0.9, -3.1);
+        let on_ramp = Vec3::new(0.0, 1.45, -2.0);
+
+        // Early thrust doesn't reach far target yet.
+        assert!(swept_blade_hit(WeaponKind::Spear, origin, 0.0, 1, 0.0, 0.12, far).is_none());
+        // Full extension hits close, far, and slightly elevated ramp targets.
+        assert!(swept_blade_hit(WeaponKind::Spear, origin, 0.0, 1, 0.0, 1.0, close).is_some());
+        assert!(swept_blade_hit(WeaponKind::Spear, origin, 0.0, 1, 0.4, 1.0, far).is_some());
+        assert!(swept_blade_hit(WeaponKind::Spear, origin, 0.0, 1, 0.0, 1.0, on_ramp).is_some());
     }
 
     #[test]
@@ -711,21 +965,349 @@ mod tests {
     }
 
     #[test]
-    fn horizontal_strike_cone_hits_flat_and_ramp_targets() {
-        let spear = WeaponKind::Spear.stats();
-        let origin = Vec3::new(0.0, 0.9, 0.0) + Vec3::Y * 0.25;
-        let dir = look_direction(0.0, 0.0);
+    fn active_window_hits_once_when_blade_sweeps_over_target_and_penalizes_full_whiffs_once() {
+        use avian3d::prelude::{Physics, PhysicsTime, Position};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::prelude::*;
+        use lightyear::prelude::{LocalTimeline, PeerId};
+        use smocka_shared::network::NetworkPlugin;
+        use smocka_shared::physics::PhysicsPlugin;
 
-        // Close-range target on flat ground is hit even with Spear's narrow cone.
-        let close = Vec3::new(0.0, 0.9, -1.2);
-        assert!(
-            in_melee_cone(origin, dir, close, spear.reach, spear.cone_half_angle_deg).is_some()
+        use super::{resolve_melee_hits, ticks_for};
+        use crate::body::{CombatState, Fighter, FighterState, Health, ResolvedSwing};
+        use crate::config::{STAMINA_REGEN_DELAY_SECS, WHIFF_REGEN_EXTRA_SECS};
+        use crate::round::MeleeDirector;
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            NetworkPlugin,
+            PhysicsPlugin,
+        ));
+        app.insert_resource(MeleeDirector::default());
+        app.finish();
+        app.cleanup();
+        app.world_mut().resource_mut::<Time<Physics>>().unpause();
+        app.update();
+        app.world_mut().run_schedule(FixedPostUpdate);
+        let step = app.world().resource::<Time<Fixed>>().timestep();
+        app.world_mut()
+            .resource_mut::<Time<Fixed>>()
+            .advance_by(step);
+
+        let dt = app.world().resource::<Time<Fixed>>().delta_secs();
+        let swing_start = app.world().resource::<LocalTimeline>().tick();
+        let weapon = WeaponKind::Greatsword;
+        let stats = weapon.stats();
+        let regen_base = swing_start + ticks_for(STAMINA_REGEN_DELAY_SECS, dt);
+
+        let attacker = app
+            .world_mut()
+            .spawn((
+                Fighter {
+                    owner: PeerId::Netcode(1),
+                    name: "A".into(),
+                    color: 0,
+                    team: None,
+                },
+                Position(Vec3::new(0.0, 0.9, 0.0)),
+                FighterState {
+                    yaw: 0.0,
+                    ..FighterState::facing_center(Vec3::new(0.0, 0.0, 1.0))
+                },
+                Gear::from_loadout(Loadout::Berserker),
+                CombatState {
+                    swing_start: Some(swing_start),
+                    swing_weapon: weapon,
+                    swing_side: 1, // sweeps +X (right) -> -X (left)
+                    stamina_regen_at: Some(regen_base),
+                    ..default()
+                },
+                Health::full(100),
+                ResolvedSwing::default(),
+            ))
+            .id();
+
+        // Defender stands on the follow-through (-X) side of the Greatsword arc.
+        let defender = app
+            .world_mut()
+            .spawn((
+                Fighter {
+                    owner: PeerId::Netcode(2),
+                    name: "B".into(),
+                    color: 1,
+                    team: None,
+                },
+                Position(Vec3::new(-1.1, 0.9, -1.9)),
+                FighterState::facing_center(Vec3::new(-1.1, 0.0, -1.9)),
+                Gear::from_loadout(Loadout::Knight),
+                CombatState::default(),
+                Health::full(100),
+                ResolvedSwing::default(),
+            ))
+            .id();
+
+        let windup_ticks = ticks_for(stats.windup_secs, dt);
+        let active_ticks = ticks_for(stats.active_secs, dt);
+
+        // First active tick: blade is still on the +X side, so defender on -X is unharmed.
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(windup_ticks);
+        app.world_mut().run_system_once(resolve_melee_hits).unwrap();
+        assert_eq!(app.world().get::<Health>(defender).unwrap().remaining, 100);
+
+        // Step through the rest of Active + several Recovery ticks: defender is hit exactly once.
+        for _ in 1..=(active_ticks + 5) {
+            app.world_mut()
+                .resource_mut::<LocalTimeline>()
+                .apply_delta(1);
+            app.world_mut().run_system_once(resolve_melee_hits).unwrap();
+        }
+        assert_eq!(
+            app.world().get::<Health>(defender).unwrap().remaining,
+            100 - stats.damage,
+            "defender should take exactly one hit across the entire active window"
+        );
+        // Because the swing connected, no whiff penalty is added.
+        assert_eq!(
+            app.world()
+                .get::<CombatState>(attacker)
+                .unwrap()
+                .stamina_regen_at,
+            Some(regen_base)
         );
 
-        // Target slightly up a ramp stays inside the cone.
-        let on_ramp = Vec3::new(0.0, 1.45, -2.0);
-        assert!(
-            in_melee_cone(origin, dir, on_ramp, spear.reach, spear.cone_half_angle_deg).is_some()
+        // Now move defender out of reach and start a second swing that whiffs completely.
+        app.world_mut().get_mut::<Position>(defender).unwrap().0 = Vec3::new(0.0, 0.9, -10.0);
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(20);
+        let swing2 = app.world().resource::<LocalTimeline>().tick();
+        let regen2 = swing2 + ticks_for(STAMINA_REGEN_DELAY_SECS, dt);
+        {
+            let mut combat = app.world_mut().get_mut::<CombatState>(attacker).unwrap();
+            combat.swing_start = Some(swing2);
+            combat.stamina_regen_at = Some(regen2);
+        }
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(windup_ticks);
+        for _ in 0..=(active_ticks + 5) {
+            app.world_mut().run_system_once(resolve_melee_hits).unwrap();
+            app.world_mut()
+                .resource_mut::<LocalTimeline>()
+                .apply_delta(1);
+        }
+        assert_eq!(
+            app.world()
+                .get::<CombatState>(attacker)
+                .unwrap()
+                .stamina_regen_at,
+            Some(regen2 + ticks_for(WHIFF_REGEN_EXTRA_SECS, dt)),
+            "a full whiff adds WHIFF_REGEN_EXTRA_SECS exactly once after Active finishes"
         );
+    }
+
+    #[test]
+    fn intact_block_and_spear_stop_swings_while_shield_break_cleaves_through() {
+        use avian3d::prelude::{Physics, PhysicsTime, Position};
+        use bevy::ecs::system::RunSystemOnce;
+        use bevy::prelude::*;
+        use lightyear::prelude::{LocalTimeline, PeerId};
+        use smocka_shared::network::NetworkPlugin;
+        use smocka_shared::physics::PhysicsPlugin;
+
+        use super::{resolve_melee_hits, ticks_for};
+        use crate::body::{CombatState, Fighter, FighterState, Health, ResolvedSwing};
+        use crate::round::MeleeDirector;
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            NetworkPlugin,
+            PhysicsPlugin,
+        ));
+        app.insert_resource(MeleeDirector::default());
+        app.finish();
+        app.cleanup();
+        app.world_mut().resource_mut::<Time<Physics>>().unpause();
+        app.update();
+        app.world_mut().run_schedule(FixedPostUpdate);
+        let step = app.world().resource::<Time<Fixed>>().timestep();
+        app.world_mut()
+            .resource_mut::<Time<Fixed>>()
+            .advance_by(step);
+        let dt = app.world().resource::<Time<Fixed>>().delta_secs();
+
+        // Advance past parry window so a blocker spawned at tick 0 is late-blocking (not parrying).
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(60);
+
+        let spawn_fighter = |app: &mut App, id: u64, pos: Vec3, yaw: f32, loadout: Loadout| {
+            app.world_mut()
+                .spawn((
+                    Fighter {
+                        owner: PeerId::Netcode(id),
+                        name: format!("P{id}"),
+                        color: id as u8,
+                        team: None,
+                    },
+                    Position(pos),
+                    FighterState {
+                        yaw,
+                        ..FighterState::facing_center(Vec3::new(pos.x, 0.0, pos.z))
+                    },
+                    Gear::from_loadout(loadout),
+                    CombatState::default(),
+                    Health::full(100),
+                    ResolvedSwing::default(),
+                ))
+                .id()
+        };
+
+        let attacker = spawn_fighter(
+            &mut app,
+            1,
+            Vec3::new(0.0, 0.9, 0.0),
+            0.0,
+            Loadout::Berserker,
+        );
+        // Blocker on the +X (starting) side of a right-to-left Greatsword slash; unblocked ally on -X.
+        let blocker = spawn_fighter(
+            &mut app,
+            2,
+            Vec3::new(0.9, 0.9, -1.9),
+            std::f32::consts::PI,
+            Loadout::Knight,
+        );
+        let bystander = spawn_fighter(
+            &mut app,
+            3,
+            Vec3::new(-0.9, 0.9, -1.9),
+            std::f32::consts::PI,
+            Loadout::Knight,
+        );
+
+        // Blocker has held block long enough to be past the parry window.
+        let old_block_tick = app.world().resource::<LocalTimeline>().tick() - 50;
+        {
+            let mut c = app.world_mut().get_mut::<CombatState>(blocker).unwrap();
+            c.blocking = true;
+            c.block_start = Some(old_block_tick);
+        }
+
+        // Case 1: Intact Heater shield catches the Greatsword swing -> bystander stays untouched.
+        let gs = WeaponKind::Greatsword.stats();
+        let swing1 = app.world().resource::<LocalTimeline>().tick();
+        {
+            let mut c = app.world_mut().get_mut::<CombatState>(attacker).unwrap();
+            c.swing_start = Some(swing1);
+            c.swing_weapon = WeaponKind::Greatsword;
+            c.swing_side = 1;
+        }
+        let windup = ticks_for(gs.windup_secs, dt);
+        let active = ticks_for(gs.active_secs, dt);
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(windup);
+        for _ in 0..=(active + 2) {
+            app.world_mut().run_system_once(resolve_melee_hits).unwrap();
+            app.world_mut()
+                .resource_mut::<LocalTimeline>()
+                .apply_delta(1);
+        }
+        assert!(
+            app.world().get::<Gear>(blocker).unwrap().shield_hp < ShieldKind::Heater.max_hp(),
+            "blocker's shield should have absorbed the hit"
+        );
+        assert_eq!(
+            app.world().get::<Health>(bystander).unwrap().remaining,
+            100,
+            "intact shield block should stop the slash before hitting the bystander"
+        );
+
+        // Case 2: Low-HP shield breaks on Greatsword hit -> swing cleaves through into bystander.
+        app.world_mut().get_mut::<Gear>(blocker).unwrap().shield_hp = 10;
+        let swing2 = app.world().resource::<LocalTimeline>().tick();
+        {
+            let mut c = app.world_mut().get_mut::<CombatState>(attacker).unwrap();
+            c.swing_start = Some(swing2);
+            c.swing_weapon = WeaponKind::Greatsword;
+            c.swing_side = 1;
+        }
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(windup);
+        for _ in 0..=(active + 2) {
+            app.world_mut().run_system_once(resolve_melee_hits).unwrap();
+            app.world_mut()
+                .resource_mut::<LocalTimeline>()
+                .apply_delta(1);
+        }
+        assert!(
+            app.world().get::<Gear>(blocker).unwrap().shield.is_none(),
+            "blocker's shield should shatter"
+        );
+        assert_eq!(
+            app.world().get::<Health>(bystander).unwrap().remaining,
+            100 - gs.damage,
+            "breaking a shield should let the slash cleave through to the bystander"
+        );
+
+        // Case 3: Spear thrust stops on the first fighter in line and spares the one behind.
+        app.world_mut()
+            .get_mut::<Health>(blocker)
+            .unwrap()
+            .remaining = 100;
+        app.world_mut()
+            .get_mut::<Health>(bystander)
+            .unwrap()
+            .remaining = 100;
+        app.world_mut()
+            .get_mut::<CombatState>(blocker)
+            .unwrap()
+            .blocking = false;
+        app.world_mut().get_mut::<Position>(blocker).unwrap().0 = Vec3::new(0.0, 0.9, -1.4);
+        app.world_mut().get_mut::<Position>(bystander).unwrap().0 = Vec3::new(0.0, 0.9, -2.5);
+        let sp = WeaponKind::Spear.stats();
+        let swing3 = app.world().resource::<LocalTimeline>().tick();
+        {
+            let mut c = app.world_mut().get_mut::<CombatState>(attacker).unwrap();
+            c.swing_start = Some(swing3);
+            c.swing_weapon = WeaponKind::Spear;
+        }
+        app.world_mut()
+            .resource_mut::<LocalTimeline>()
+            .apply_delta(ticks_for(sp.windup_secs, dt));
+        for _ in 0..=(ticks_for(sp.active_secs, dt) + 2) {
+            app.world_mut().run_system_once(resolve_melee_hits).unwrap();
+            app.world_mut()
+                .resource_mut::<LocalTimeline>()
+                .apply_delta(1);
+        }
+        assert_eq!(
+            app.world().get::<Health>(blocker).unwrap().remaining,
+            100 - sp.damage,
+            "nearest fighter should take the Spear hit"
+        );
+        assert_eq!(
+            app.world().get::<Health>(bystander).unwrap().remaining,
+            100,
+            "Spear thrust should stop on the first target hit"
+        );
+
+        // Case 4: Clearing swing_start eagerly clears ResolvedSwing.
+        app.world_mut()
+            .get_mut::<CombatState>(attacker)
+            .unwrap()
+            .swing_start = None;
+        app.world_mut().run_system_once(resolve_melee_hits).unwrap();
+        let resolved = app.world().get::<ResolvedSwing>(attacker).unwrap();
+        assert!(resolved.swing_start.is_none());
+        assert!(resolved.hit_defenders.is_empty());
     }
 }

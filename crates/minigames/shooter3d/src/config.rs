@@ -22,6 +22,13 @@ pub const EYE_HEIGHT: f32 = 1.55;
 
 /// Horizontal walking speed (metres per second).
 pub const WALK_SPEED: f32 = 7.5;
+/// Horizontal acceleration on the ground (~150 ms to reach [`WALK_SPEED`], metres per second²).
+pub const GROUND_ACCELERATION: f32 = WALK_SPEED / 0.15;
+/// Horizontal braking deceleration on the ground (~100 ms to stop from [`WALK_SPEED`], metres per
+/// second²).
+pub const GROUND_BRAKING: f32 = WALK_SPEED / 0.10;
+/// Horizontal steering acceleration while airborne (metres per second²).
+pub const AIR_ACCELERATION: f32 = 20.0;
 /// Upward velocity when jumping from the ground (metres per second).
 pub const JUMP_SPEED: f32 = 8.0;
 /// Downward acceleration while airborne (metres per second squared).

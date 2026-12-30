@@ -11,11 +11,12 @@ use lightyear::prelude::*;
 use super::arena::ShooterLayer;
 use super::body::{Health, Shooter, ShooterState};
 use super::config::{
-    GRAVITY, GROUND_PROBE_DISTANCE, JUMP_SPEED, MAX_SLOPE_ANGLE, PLAYER_HEIGHT, PLAYER_RADIUS,
-    RAMP_SNAP_DISTANCE, WALK_SPEED,
+    AIR_ACCELERATION, GRAVITY, GROUND_ACCELERATION, GROUND_BRAKING, GROUND_PROBE_DISTANCE,
+    JUMP_SPEED, MAX_SLOPE_ANGLE, PLAYER_HEIGHT, PLAYER_RADIUS, RAMP_SNAP_DISTANCE, WALK_SPEED,
 };
 use super::shooter_input::ShooterInput;
 use super::{PHASE, Shooter3dSystems};
+use smocka_shared::minigames::util::approach_velocity;
 
 /// Separation passes per tick to resolve chains of overlapping players.
 const SEPARATION_PASSES: usize = 3;
@@ -72,7 +73,14 @@ pub fn step_player(
     let arena_filter = SpatialQueryFilter::from_mask(ShooterLayer::Arena);
     let config = MoveAndSlideConfig::default();
 
-    let horiz = wish_velocity(input, yaw);
+    let wish = wish_velocity(input, yaw).xz();
+    let (accel, brake) = if state.grounded {
+        (GROUND_ACCELERATION, GROUND_BRAKING)
+    } else {
+        (AIR_ACCELERATION, AIR_ACCELERATION)
+    };
+    let mut horiz_xz = approach_velocity(velocity.xz(), wish, accel, brake, dt);
+    let horiz = Vec3::new(horiz_xz.x, 0.0, horiz_xz.y);
     let jumping = state.grounded && input.jump;
 
     let mut pos = position;
@@ -101,6 +109,12 @@ pub fn step_player(
                 |hit| {
                     if is_walkable(**hit.normal) {
                         climbed_slope = true;
+                    } else if let Some(wall) = Vec2::new(hit.normal.x, hit.normal.z).try_normalize()
+                    {
+                        let into = horiz_xz.dot(wall);
+                        if into < 0.0 {
+                            horiz_xz -= wall * into;
+                        }
                     }
                     MoveAndSlideHitResponse::Accept
                 },
@@ -149,6 +163,11 @@ pub fn step_player(
             |hit| {
                 if is_walkable(**hit.normal) {
                     landed_on_walkable = true;
+                } else if let Some(wall) = Vec2::new(hit.normal.x, hit.normal.z).try_normalize() {
+                    let into = horiz_xz.dot(wall);
+                    if into < 0.0 {
+                        horiz_xz -= wall * into;
+                    }
                 }
                 MoveAndSlideHitResponse::Accept
             },
@@ -172,7 +191,10 @@ pub fn step_player(
         }
     }
 
-    let final_vel = Vec3::new(horiz.x, vertical_speed, horiz.z);
+    if horiz_xz.length_squared() < 1e-8 {
+        horiz_xz = Vec2::ZERO;
+    }
+    let final_vel = Vec3::new(horiz_xz.x, vertical_speed, horiz_xz.y);
     let next_state = ShooterState {
         yaw,
         pitch,
@@ -623,5 +645,79 @@ mod tests {
         );
         assert!(land_state.grounded);
         assert!(land_vel.y.abs() < 1e-4);
+    }
+
+    #[test]
+    fn ground_movement_accelerates_smoothly_and_brakes_faster() {
+        let mut app = arena_app();
+        let start = body_center_from_feet(Vec3::new(0.0, 0.0, 6.0));
+        let state = ShooterState {
+            yaw: 0.0,
+            pitch: 0.0,
+            grounded: true,
+            life: 0,
+        };
+        let forward = ShooterInput::from_actions(true, false, false, false, 0.0, 0.0, false, false);
+
+        // After ~75 ms (half of the 150 ms ramp), still ramping up and below full speed.
+        let (mid_pos, mid_vel, mid_state) =
+            simulate(&mut app, start, Vec3::ZERO, state, forward, 10);
+        let mid_speed = mid_vel.xz().length();
+        assert!(
+            mid_speed > 2.0 && mid_speed < WALK_SPEED - 1.0,
+            "mid-ramp speed = {mid_speed}"
+        );
+
+        // By ~160 ms total (21 ticks), reaches full WALK_SPEED without overshooting.
+        let (full_pos, full_vel, full_state) =
+            simulate(&mut app, mid_pos, mid_vel, mid_state, forward, 11);
+        assert!(
+            (full_vel.xz().length() - WALK_SPEED).abs() < 1e-3,
+            "full speed = {}",
+            full_vel.xz().length()
+        );
+
+        // Releasing movement brakes to a dead stop within ~110 ms (14 ticks).
+        let (_, stopped_vel, _) = simulate(
+            &mut app,
+            full_pos,
+            full_vel,
+            full_state,
+            ShooterInput::default(),
+            14,
+        );
+        assert_eq!(stopped_vel.xz(), Vec2::ZERO);
+    }
+
+    #[test]
+    fn air_steering_changes_velocity_more_gradually_than_ground() {
+        let mut app = arena_app();
+        let start = body_center_from_feet(Vec3::new(0.0, 3.0, 6.0));
+        let airborne = ShooterState {
+            yaw: 0.0,
+            pitch: 0.0,
+            grounded: false,
+            life: 0,
+        };
+        let forward = ShooterInput::from_actions(true, false, false, false, 0.0, 0.0, false, false);
+        let (_, air_vel, _) = simulate(&mut app, start, Vec3::ZERO, airborne, forward, 10);
+        let grounded = ShooterState {
+            grounded: true,
+            ..airborne
+        };
+        let (_, ground_vel, _) = simulate(
+            &mut app,
+            body_center_from_feet(Vec3::new(0.0, 0.0, 6.0)),
+            Vec3::ZERO,
+            grounded,
+            forward,
+            10,
+        );
+        assert!(
+            air_vel.xz().length() < ground_vel.xz().length(),
+            "air={} should be less than ground={}",
+            air_vel.xz().length(),
+            ground_vel.xz().length()
+        );
     }
 }
