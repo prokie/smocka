@@ -66,7 +66,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
         },
         ControlInfo {
             verb: Verb::Brake,
-            name: "Brake/reverse",
+            name: "Brake / reverse",
         },
         ControlInfo {
             verb: Verb::Left,

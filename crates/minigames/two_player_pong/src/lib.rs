@@ -48,11 +48,11 @@ pub const INFO: MinigameInfo = MinigameInfo {
     controls: &[
         ControlInfo {
             verb: Verb::Up,
-            name: "Up",
+            name: "Move up",
         },
         ControlInfo {
             verb: Verb::Down,
-            name: "Down",
+            name: "Move down",
         },
     ],
 };

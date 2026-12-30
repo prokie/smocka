@@ -57,7 +57,7 @@ impl TrackId {
     /// Every track, in the order the lobby's setting lists them.
     pub const ALL: [TrackId; 2] = [TrackId::FigureEight, TrackId::Oval];
     /// What the lobby calls each track, in [`ALL`](Self::ALL)'s order.
-    pub const NAMES: [&'static str; 2] = ["Figure eight", "Oval"];
+    pub const NAMES: [&'static str; 2] = ["Figure Eight", "Oval"];
 
     /// The track a [`TRACK_SETTING`](super::TRACK_SETTING) value picks: its index in
     /// [`ALL`](Self::ALL).

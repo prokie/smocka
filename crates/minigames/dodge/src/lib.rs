@@ -43,7 +43,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Dodge);
 /// once, up to [`MAX_PLAYERS`].
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Dodge",
-    summary: "Leap lasers and dodge cannonballs & bombs — knocked-out players man cannons!",
+    summary: "Leap lasers and dodge cannonballs & bombs — knocked-out players man cannons.",
     goal: "DODGE EVERYTHING!",
     controls_hint: "WASD move · Space jump",
     min_players: 2,

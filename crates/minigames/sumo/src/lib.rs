@@ -33,7 +33,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Sumo);
 /// once, up to [`MAX_PLAYERS`].
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Sumo",
-    summary: "Knock rivals off the shrinking ring — those who are out throw cushions!",
+    summary: "Knock rivals off the shrinking ring — those who are out throw cushions.",
     goal: "SHOVE THEM OUT!",
     controls_hint: "WASD move · Space charge bash",
     min_players: 2,

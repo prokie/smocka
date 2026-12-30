@@ -41,7 +41,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::Shootout);
 /// player per spawn point.
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Shootout",
-    summary: "Be the last one standing — those who are out fire paint mortars!",
+    summary: "Be the last one standing — those who are out fire paint mortars.",
     goal: "DODGE & SHOOT!",
     controls_hint: "WASD move · Mouse aim · Left Click shoot · Space roll",
     min_players: 2,
@@ -71,7 +71,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
             labels: &ArenaId::NAMES,
         },
         Setting {
-            name: "Paint ball bounce",
+            name: "Paintball bounce",
             min: 0,
             max: 1,
             default: 1,
@@ -222,7 +222,7 @@ mod tests {
     fn paint_balls_bounce_unless_the_host_turns_it_off() {
         crate::register();
         let setting = BOUNCE_SETTING.setting();
-        assert_eq!(setting.name, "Paint ball bounce");
+        assert_eq!(setting.name, "Paintball bounce");
         assert_eq!(setting.label(0), "Off");
         assert_eq!(setting.label(1), "On");
 

@@ -32,7 +32,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     name: "Minigolf",
     summary: "Simultaneous 3D minigolf across handcrafted courses — fewest strokes wins.",
     goal: "FEWEST PUTTS WINS!",
-    controls_hint: "Mouse aim · Hold Left Click to putt · Space overview",
+    controls_hint: "Mouse aim · Hold Left Click to putt · Right Click cancel · Space overview",
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/minigolf/thumbnail.png",

@@ -42,7 +42,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     name: "Medieval Melee",
     summary: "Third-person sword, axe, and shield combat — last fighter standing wins.",
     goal: "KNOCK THEM OUT!",
-    controls_hint: "WASD move · Left Click attack · Right Click block · E pickup",
+    controls_hint: "WASD move · Space jump · Left Click strike · Right Click block · E pick up",
     min_players: 2,
     max_players: arena::CASTLE_YARD.spawns.len(),
     // The default arena's: see `thumbnail`.
@@ -97,7 +97,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
         },
         ControlInfo {
             verb: Verb::Block,
-            name: "Block / Parry",
+            name: "Block / parry",
         },
         ControlInfo {
             verb: Verb::Interact,

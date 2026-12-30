@@ -119,7 +119,7 @@ fn the_summary_lists_a_games_settings() {
     values.set(laps, 4);
     assert_eq!(
         values.summary(Minigame::Racing),
-        "Laps: 4 · Track: Figure eight"
+        "Laps: 4 · Track: Figure Eight"
     );
     values.set(track, 1);
     assert_eq!(values.summary(Minigame::Racing), "Laps: 4 · Track: Oval");

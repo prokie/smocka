@@ -47,7 +47,7 @@ pub const PHASE: SessionPhase = SessionPhase::Playing(Minigame::BlendIn);
 /// once, up to [`MAX_PLAYERS`].
 pub const INFO: MinigameInfo = MinigameInfo {
     name: "Blend In",
-    summary: "Run secret errands in a crowd of lookalikes, and pounce on whoever isn't one of them!",
+    summary: "Run secret errands in a crowd of lookalikes, and pounce on whoever isn't one of them.",
     goal: "ACT NATURAL!",
     controls_hint: "WASD walk · Space pounce",
     min_players: 2,
