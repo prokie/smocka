@@ -50,6 +50,7 @@ use crate::display::{ChangeFov, ChangeFpsCap, DisplayToggle, ResetDisplaySetting
 use crate::emotes::{Emote, SendEmote};
 use crate::minigames::Minigame;
 use crate::minigames::countdown::CountdownText;
+use crate::minigames::icefall::heroes::{HeroKind, PickHero};
 use crate::minigames::melee::loadout::{Loadout, PickMeleeLoadout, PickMeleeTeam};
 use crate::minigames::paddle_skin::{PaddleSkin, PickPaddleSkin};
 use crate::minigames::pong_paddle::{PaddleShape, PickPaddleShape};
@@ -102,6 +103,8 @@ pub enum MenuButton {
     PickMeleeLoadout(Loadout),
     /// Pick this player's Medieval Melee team on the setup screen.
     PickMeleeTeam(TeamPick),
+    /// Pick who this player defends Icefall Keep as on the setup screen.
+    PickHero(HeroKind),
     StartParty,
     /// Change how many rounds the next party has by this many.
     ChangeRounds(i32),
@@ -420,6 +423,7 @@ fn on_menu_button(
         MenuButton::PickShooter3dTeam(pick) => commands.queue(PickShooter3dTeam(*pick)),
         MenuButton::PickMeleeLoadout(loadout) => commands.queue(PickMeleeLoadout(*loadout)),
         MenuButton::PickMeleeTeam(pick) => commands.queue(PickMeleeTeam(*pick)),
+        MenuButton::PickHero(hero) => commands.queue(PickHero(*hero)),
         MenuButton::StartParty => commands.queue(StartParty),
         MenuButton::ChangeRounds(change) => commands.queue(ChangeRounds(*change)),
         MenuButton::ChangeBots(change) => commands.queue(ChangeBots(*change)),

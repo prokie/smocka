@@ -115,7 +115,8 @@ pub fn track_for_state(
                 Minigame::Shooter3d => Some(MusicTrackId::Shooter3d),
                 Minigame::Dodge => Some(MusicTrackId::Dodge),
                 Minigame::Skiing => Some(MusicTrackId::Skiing),
-                Minigame::Melee => Some(MusicTrackId::Melee),
+                // Icefall Keep has no music of its own yet, and is as much of a battle.
+                Minigame::Melee | Minigame::IcefallKeep => Some(MusicTrackId::Melee),
                 // Blend In has no music of its own yet, and is as unhurried.
                 Minigame::Minigolf | Minigame::BlendIn => Some(MusicTrackId::Minigolf),
                 Minigame::ObstacleCourse => Some(MusicTrackId::ObstacleCourse),

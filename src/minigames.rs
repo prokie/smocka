@@ -10,6 +10,7 @@
 pub use smocka_blend_in as blend_in;
 pub use smocka_curvefever as curvefever;
 pub use smocka_dodge as dodge;
+pub use smocka_icefall as icefall;
 pub use smocka_melee as melee;
 pub use smocka_mimic as mimic;
 pub use smocka_minigolf as minigolf;
@@ -43,6 +44,7 @@ pub fn register_all() {
     minigolf::register();
     obstacle_course::register();
     blend_in::register();
+    icefall::register();
 }
 
 /// Replicated types must be registered in the same order on every peer: keep the plugin order.
@@ -71,6 +73,7 @@ impl Plugin for MinigamesPlugin {
             minigolf::MinigolfPlugin,
             obstacle_course::ObstacleCoursePlugin,
             blend_in::BlendInPlugin,
+            icefall::IcefallPlugin,
         ));
     }
 }
@@ -115,6 +118,7 @@ impl Plugin for MinigameVisualsPlugin {
             minigolf::MinigolfVisualsPlugin,
             obstacle_course::ObstacleCourseVisualsPlugin,
             blend_in::BlendInVisualsPlugin,
+            icefall::IcefallVisualsPlugin,
         ));
     }
 }
@@ -158,7 +162,7 @@ mod tests {
     use super::shootout::ARENA_SETTING;
     use super::shootout::arena::ArenaId;
     use super::{
-        Minigame, blend_in, curvefever, dodge, melee, mimic, minigolf, obstacle_course,
+        Minigame, blend_in, curvefever, dodge, icefall, melee, mimic, minigolf, obstacle_course,
         pong_royale, racing, register_all, shooter3d, shootout, skiing, sumo, two_player_pong,
     };
     use crate::session::SessionPhase;
@@ -280,6 +284,7 @@ mod tests {
         assert_eq!(Minigame::Minigolf.info(), minigolf::INFO);
         assert_eq!(Minigame::ObstacleCourse.info(), obstacle_course::INFO);
         assert_eq!(Minigame::BlendIn.info(), blend_in::INFO);
+        assert_eq!(Minigame::IcefallKeep.info(), icefall::INFO);
     }
 
     #[test]
@@ -310,6 +315,7 @@ mod tests {
             SessionPhase::Playing(Minigame::ObstacleCourse)
         );
         assert_eq!(blend_in::PHASE, SessionPhase::Playing(Minigame::BlendIn));
+        assert_eq!(icefall::PHASE, SessionPhase::Playing(Minigame::IcefallKeep));
     }
 
     #[test]

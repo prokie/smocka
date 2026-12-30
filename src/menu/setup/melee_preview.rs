@@ -1,19 +1,17 @@
 //! Live 3D rotating knight preview and stat breakdown on Medieval Melee's setup screen, so players
 //! immediately see the armor, weapon, and shield of the loadout they select.
 
-use bevy::camera::RenderTarget;
-use bevy::camera::visibility::RenderLayers;
-use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::ecs::system::SystemParam;
 use bevy::picking::Pickable;
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
-use bevy::world_serialization::WorldInstanceReady;
 use lightyear::prelude::{Client, Connected, LocalId};
 
-use super::paddles::SHAPE_CARD_WIDTH;
+use super::preview::{
+    PreviewStage, portrait_node, preview_layer, showcase_panel, spawn_portrait_camera, stat_row,
+    title_row,
+};
 use super::teams::melee_teams_enabled;
-use crate::menu::widgets::{HINT_COLOR, label};
+use crate::menu::widgets::label;
 use crate::minigames::Minigame;
 use crate::minigames::gltf_models::{
     MaterialFinish, TeamColorTint, attach_glb_or_mesh, clear_model,
@@ -30,28 +28,10 @@ use crate::minigames::settings::PublishedSettings;
 use crate::players::{Player, local_peer_id, player_color};
 use crate::session::SessionPhase;
 
-/// Dedicated render layer for the offscreen 3D loadout preview (isolated from gameplay layer `0`
-/// and the menu backdrop diorama on `MENU_SCENE_LAYER = 1`).
-const MELEE_PREVIEW_LAYER: usize = 2;
-
-const PREVIEW_TEXTURE_SIZE: u32 = 360;
-const PREVIEW_DISPLAY_SIZE: f32 = 152.0;
-const SHOWCASE_WIDTH: f32 = SHAPE_CARD_WIDTH * 2.0 + 12.0;
-
-const STAGE_BG: Color = Color::srgba(0.08, 0.09, 0.14, 1.0);
-const PANEL_BG: Color = Color::srgba(0.10, 0.11, 0.16, 0.92);
-const PANEL_BORDER: Color = Color::srgba(1.0, 0.84, 0.36, 0.55);
-const EQUIPPED_BADGE_BG: Color = Color::srgb(0.88, 0.68, 0.22);
-const EQUIPPED_BADGE_TEXT: Color = Color::srgb(0.08, 0.07, 0.06);
-
 const DAMAGE_BAR_COLOR: Color = Color::srgb(0.92, 0.36, 0.30);
 const REACH_BAR_COLOR: Color = Color::srgb(0.38, 0.78, 1.0);
 const SPEED_BAR_COLOR: Color = Color::srgb(0.42, 0.88, 0.50);
 const GUARD_BAR_COLOR: Color = Color::srgb(0.96, 0.78, 0.28);
-
-/// Root entity of the offscreen 3D preview stage (despawned on exit from Melee setup).
-#[derive(Component)]
-pub(super) struct MeleePreviewStage;
 
 /// Rotating preview knight rig synced to the local player's selected [`Loadout`] and tint color.
 #[derive(Component)]
@@ -131,48 +111,11 @@ pub(super) fn loadout_gear_line(loadout: Loadout) -> String {
     }
 }
 
-fn preview_layer() -> RenderLayers {
-    RenderLayers::layer(MELEE_PREVIEW_LAYER)
-}
-
 /// Spawn the selected-loadout showcase panel (3D knight preview viewport + gear & stat bars) into
 /// the Medieval Melee setup screen's right column.
 pub(super) fn spawn_melee_preview_panel(parent: Entity, commands: &mut Commands) {
-    let panel = commands
-        .spawn((
-            Node {
-                width: px(SHOWCASE_WIDTH),
-                padding: UiRect::all(px(12)),
-                column_gap: px(16),
-                align_items: AlignItems::Center,
-                border: px(2).all(),
-                border_radius: BorderRadius::all(px(10)),
-                ..default()
-            },
-            BackgroundColor(PANEL_BG),
-            BorderColor::all(PANEL_BORDER),
-            Pickable::IGNORE,
-        ))
-        .id();
-
-    let viewport = commands
-        .spawn((
-            MeleePreviewViewport,
-            ImageNode::default(),
-            Node {
-                width: px(PREVIEW_DISPLAY_SIZE),
-                height: px(PREVIEW_DISPLAY_SIZE),
-                border: px(1).all(),
-                border_radius: BorderRadius::all(px(8)),
-                flex_shrink: 0.0,
-                overflow: Overflow::clip(),
-                ..default()
-            },
-            BackgroundColor(STAGE_BG),
-            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.14)),
-            Pickable::IGNORE,
-        ))
-        .id();
+    let panel = commands.spawn(showcase_panel()).id();
+    let viewport = commands.spawn((MeleePreviewViewport, portrait_node())).id();
 
     let info = commands
         .spawn((
@@ -186,37 +129,11 @@ pub(super) fn spawn_melee_preview_panel(parent: Entity, commands: &mut Commands)
         ))
         .id();
 
-    // Header row: Loadout name + bright EQUIPPED pill.
     let header = commands
-        .spawn((
-            Node {
-                width: percent(100),
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::Center,
-                column_gap: px(8),
-                ..default()
-            },
-            Pickable::IGNORE,
-            children![
-                (
-                    MeleePreviewTitle,
-                    label(Loadout::default().name(), 24.0, Color::WHITE),
-                    Pickable::IGNORE,
-                ),
-                (
-                    Node {
-                        padding: UiRect::axes(px(8), px(3)),
-                        border_radius: BorderRadius::all(px(4)),
-                        ..default()
-                    },
-                    BackgroundColor(EQUIPPED_BADGE_BG),
-                    Pickable::IGNORE,
-                    children![(
-                        label("EQUIPPED", 11.0, EQUIPPED_BADGE_TEXT),
-                        Pickable::IGNORE,
-                    )],
-                ),
-            ],
+        .spawn(title_row(
+            MeleePreviewTitle,
+            Loadout::default().name(),
+            "EQUIPPED",
         ))
         .id();
 
@@ -257,50 +174,7 @@ pub(super) fn spawn_melee_preview_panel(parent: Entity, commands: &mut Commands)
         ("Speed", MeleeStatBar::Speed, SPEED_BAR_COLOR, initial.speed),
         ("Guard", MeleeStatBar::Guard, GUARD_BAR_COLOR, initial.guard),
     ] {
-        let row = commands
-            .spawn((
-                Node {
-                    width: percent(100),
-                    align_items: AlignItems::Center,
-                    column_gap: px(10),
-                    ..default()
-                },
-                Pickable::IGNORE,
-                children![
-                    (
-                        Node {
-                            width: px(58),
-                            flex_shrink: 0.0,
-                            ..default()
-                        },
-                        Pickable::IGNORE,
-                        children![(label(title, 13.0, HINT_COLOR), Pickable::IGNORE)],
-                    ),
-                    (
-                        Node {
-                            flex_grow: 1.0,
-                            height: px(8),
-                            border_radius: BorderRadius::all(px(4)),
-                            overflow: Overflow::clip(),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.12)),
-                        Pickable::IGNORE,
-                        children![(
-                            bar_kind,
-                            Node {
-                                width: percent(value * 100.0),
-                                height: percent(100),
-                                border_radius: BorderRadius::all(px(4)),
-                                ..default()
-                            },
-                            BackgroundColor(color),
-                            Pickable::IGNORE,
-                        )],
-                    ),
-                ],
-            ))
-            .id();
+        let row = commands.spawn(stat_row(title, bar_kind, color, value)).id();
         commands.entity(stats_col).add_child(row);
     }
 
@@ -329,49 +203,16 @@ pub(super) fn spawn_melee_preview_stage(
         return;
     };
 
-    let target_image = Image::new_target_texture(
-        PREVIEW_TEXTURE_SIZE,
-        PREVIEW_TEXTURE_SIZE,
-        TextureFormat::Rgba8UnormSrgb,
-        None,
-    );
-    let image_handle = images.add(target_image);
-    for mut node in &mut viewports {
-        node.image = image_handle.clone();
-    }
-
     let layer = preview_layer();
     let phase = SessionPhase::Setup(Minigame::Melee);
-
-    // Offscreen portrait camera looking slightly down at the standing knight.
-    commands.spawn((
-        MeleePreviewStage,
-        DespawnOnExit(phase),
-        Camera3d::default(),
-        Msaa::Off,
-        Camera {
-            order: -2,
-            clear_color: ClearColorConfig::Custom(STAGE_BG),
-            ..default()
-        },
-        RenderTarget::Image(image_handle.into()),
-        Tonemapping::AgX,
-        layer.clone(),
-        AmbientLight {
-            color: Color::srgb(0.75, 0.80, 0.92),
-            brightness: 560.0,
-            ..default()
-        },
-        Projection::Perspective(PerspectiveProjection {
-            fov: 34.0_f32.to_radians(),
-            ..default()
-        }),
-        Transform::from_xyz(0.0, 1.30, 3.65).looking_at(Vec3::new(0.0, 0.88, 0.0), Vec3::Y),
-    ));
+    let portrait = spawn_portrait_camera(phase, 1.30, 0.88, images, &mut commands);
+    for mut node in &mut viewports {
+        node.image = portrait.clone();
+    }
 
     let root = commands
         .spawn((
-            MeleePreviewStage,
+            PreviewStage,
             DespawnOnExit(phase),
             Transform::default(),
             Visibility::default(),
@@ -398,7 +239,7 @@ pub(super) fn spawn_melee_preview_stage(
     });
 
     commands.entity(root).with_children(|stage| {
-        // Warm key light + cool rim light scoped strictly to MELEE_PREVIEW_LAYER.
+        // Warm key light + cool rim light scoped strictly to the preview layer.
         stage.spawn((
             DirectionalLight {
                 color: Color::srgb(1.0, 0.92, 0.80),
@@ -505,35 +346,6 @@ pub(super) fn spawn_melee_preview_stage(
         spin_boost: 0.0,
         fallback_mat,
     });
-}
-
-fn assign_preview_layer(root: Entity, children: &Query<&Children>, commands: &mut Commands) {
-    let target = preview_layer();
-    let mut stack = vec![root];
-    while let Some(entity) = stack.pop() {
-        commands.entity(entity).insert(target.clone());
-        if let Ok(kids) = children.get(entity) {
-            stack.extend(kids.iter());
-        }
-    }
-}
-
-/// Tag every descendant spawned by a `.glb` under [`MeleePreviewStage`] with
-/// [`MELEE_PREVIEW_LAYER`] once when the GLB finishes loading.
-pub(super) fn propagate_preview_layer_on_ready(
-    trigger: On<WorldInstanceReady>,
-    parents: Query<&ChildOf>,
-    stages: Query<(), With<MeleePreviewStage>>,
-    children: Query<&Children>,
-    mut commands: Commands,
-) {
-    let in_preview = stages.contains(trigger.entity)
-        || parents
-            .iter_ancestors(trigger.entity)
-            .any(|ancestor| stages.contains(ancestor));
-    if in_preview {
-        assign_preview_layer(trigger.entity, &children, &mut commands);
-    }
 }
 
 fn fallback_torso_model(color: Color) -> Model {

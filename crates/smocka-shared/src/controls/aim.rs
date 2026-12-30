@@ -63,7 +63,12 @@ impl Default for AimSettings {
 
 impl AimSettings {
     /// The minigames with a camera the player aims, which all use these settings.
-    pub const GAMES: [Minigame; 3] = [Minigame::Shooter3d, Minigame::Melee, Minigame::Minigolf];
+    pub const GAMES: [Minigame; 4] = [
+        Minigame::Shooter3d,
+        Minigame::Melee,
+        Minigame::Minigolf,
+        Minigame::IcefallKeep,
+    ];
 
     /// Current percentage value of `control`.
     pub fn get(self, control: AimControl) -> u16 {

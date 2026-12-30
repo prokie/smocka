@@ -50,6 +50,8 @@ pub enum Minigame {
     /// Secret errands in a crowd of lookalikes: catch the other players, but never one of the
     /// townsfolk. First to enough points wins.
     BlendIn,
+    /// Everyone holds a fortress against waves of monsters until dawn: who does the most for it wins.
+    IcefallKeep,
 }
 
 /// What the session and the menus need to know about a minigame. Each minigame's crate has one,
@@ -87,7 +89,7 @@ pub struct MinigameInfo {
 
 impl Minigame {
     /// Every minigame, in the order the lobby offers them.
-    pub const ALL: [Minigame; 14] = [
+    pub const ALL: [Minigame; 15] = [
         Minigame::TwoPlayerPong,
         Minigame::Racing,
         Minigame::Shootout,
@@ -102,6 +104,7 @@ impl Minigame {
         Minigame::Minigolf,
         Minigame::ObstacleCourse,
         Minigame::BlendIn,
+        Minigame::IcefallKeep,
     ];
 
     /// Fills in what [`info`](Self::info) and [`thumbnail`](Self::thumbnail) return for this

@@ -3,11 +3,14 @@
 //!
 //! Every minigame gets this screen: the host can tweak its settings here (with joiners seeing the
 //! live values), everyone sees who is in the session, for Pong and Pong Royale every player picks
-//! their [`PaddleShape`] and [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin), and for
-//! Shootout or 3D Shooter in team mode every player picks their [`TeamPick`].
+//! their [`PaddleShape`] and [`PaddleSkin`](crate::minigames::paddle_skin::PaddleSkin), for
+//! Shootout or 3D Shooter in team mode every player picks their [`TeamPick`], and for Icefall Keep
+//! their hero.
 
+mod heroes;
 mod melee_preview;
 mod paddles;
+mod preview;
 mod teams;
 
 use bevy::input_focus::AutoFocus;
@@ -15,11 +18,12 @@ use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 use lightyear::prelude::*;
 
-use melee_preview::{
-    propagate_preview_layer_on_ready, spawn_melee_preview_stage, update_melee_preview,
-};
+pub use heroes::has_hero_pick;
+use heroes::{hero_slot_width, spawn_hero_picker, spawn_hero_stage, turn_hero, update_hero_cards};
+use melee_preview::{spawn_melee_preview_stage, update_melee_preview};
 pub use paddles::has_paddle_pick;
 use paddles::{paddle_shape_slot_width, spawn_paddle_picker, update_paddle_cards};
+use preview::propagate_preview_layer_on_ready;
 pub use teams::{has_melee_loadout_pick, has_team_pick};
 use teams::{
     melee_teams_enabled, spawn_melee_pickers, spawn_team_picker, team_pick_slot_width,
@@ -43,6 +47,7 @@ use super::widgets::{
     text_slot_width,
 };
 use crate::minigames::Minigame;
+use crate::minigames::icefall::heroes::PlayerHero;
 use crate::minigames::melee::loadout::{Loadout, PlayerMeleeLoadout, PlayerMeleeTeam};
 use crate::minigames::pong_paddle::{PaddleShape, PlayerPaddleShape};
 use crate::minigames::settings::{PublishedSettings, SettingId};
@@ -65,6 +70,10 @@ impl Plugin for SetupMenuPlugin {
             OnEnter(SessionPhase::Setup(Minigame::Melee)),
             spawn_melee_preview_stage.after(spawn_setup_screen),
         );
+        app.add_systems(
+            OnEnter(SessionPhase::Setup(Minigame::IcefallKeep)),
+            spawn_hero_stage.after(spawn_setup_screen),
+        );
         app.add_observer(propagate_preview_layer_on_ready);
         app.add_systems(
             Update,
@@ -75,6 +84,8 @@ impl Plugin for SetupMenuPlugin {
                 update_team_cards,
                 update_melee_setup_cards,
                 update_melee_preview,
+                update_hero_cards,
+                turn_hero,
                 update_setup_hint,
                 super::lobby::update_thumbnails,
             )
@@ -127,6 +138,7 @@ enum SetupRowEnding {
         loadout: &'static str,
         team: Option<TeamPick>,
     },
+    Hero(&'static str),
 }
 
 /// One entry rendered in [`SetupPlayerList`].
@@ -265,6 +277,8 @@ fn spawn_setup_screen_for(
         spawn_team_picker(right, game, info.thumbnail, image, commands);
     } else if has_melee_loadout_pick(game) {
         spawn_melee_pickers(right, commands);
+    } else if has_hero_pick(game) {
+        spawn_hero_picker(right, commands);
     } else {
         commands.entity(right).with_child((
             Thumbnail {
@@ -342,6 +356,7 @@ type SetupPlayerRow<'w> = (
     Option<&'w PlayerShooter3dTeam>,
     Option<&'w PlayerMeleeLoadout>,
     Option<&'w PlayerMeleeTeam>,
+    Option<&'w PlayerHero>,
 );
 
 pub(super) fn update_setup_players(
@@ -366,7 +381,7 @@ pub(super) fn update_setup_players(
     let rows: Vec<SetupRow> = players
         .into_iter()
         .map(
-            |(player, shape, shootout_team, shooter3d_team, melee_loadout, melee_team)| {
+            |(player, shape, shootout_team, shooter3d_team, melee_loadout, melee_team, hero)| {
                 let (base, shape) = setup_player_row(game, player, you, shape.map(|s| s.0));
                 let ending = if let Some(shape) = shape {
                     Some(SetupRowEnding::PaddleShape(shape))
@@ -381,6 +396,9 @@ pub(super) fn update_setup_players(
                         loadout: melee_loadout.map_or(Loadout::Knight, |l| l.0).name(),
                         team: show_melee_teams.then(|| melee_team.map_or(TeamPick::Auto, |t| t.0)),
                     })
+                } else if has_hero_pick(game) {
+                    let hero = hero.copied().unwrap_or_default().0;
+                    Some(SetupRowEnding::Hero(hero.name()))
                 } else {
                     None
                 };
@@ -437,6 +455,10 @@ pub(super) fn update_setup_players(
                     color,
                     loadout_width,
                 ));
+            }
+            Some(SetupRowEnding::Hero(hero)) => {
+                let width = hero_slot_width();
+                list.with_child(player_row_ending(&row.base, row.color, hero, width));
             }
             None => {
                 list.with_child(player_row(&row.base, row.color));

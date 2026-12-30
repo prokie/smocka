@@ -21,6 +21,8 @@ const ON_SCREEN_INSET: f32 = 20.0;
 const WAYPOINT_Z: i32 = 120;
 /// Fallback pill size before the first UI layout pass computes exact dimensions.
 const DEFAULT_BADGE_SIZE: Vec2 = Vec2::new(72.0, 26.0);
+/// How far outside its pill a chevron reaches, in UI pixels.
+const CHEVRON_REACH: f32 = 16.0;
 
 /// When [`WaypointsPlugin`] projects [`OffscreenWaypoint`]s onto the viewport in `PostUpdate`.
 /// Mode-specific sync systems that update [`OffscreenWaypoint::world_pos`] in `PostUpdate` should
@@ -107,6 +109,13 @@ pub fn clamp_to_viewport_edge(viewport_size: Vec2, margin: f32, dir: Vec2) -> (V
     };
     let t = tx.min(ty);
     (center + unit * t, unit.y.atan2(unit.x))
+}
+
+/// Move a waypoint pill's center in from the viewport edges for as much as a long label needs to be
+/// readable, along with the chevron next to it.
+pub fn keep_badge_inside(position: Vec2, badge_size: Vec2, viewport_size: Vec2) -> Vec2 {
+    let room = (badge_size * 0.5 + Vec2::splat(CHEVRON_REACH)).min(viewport_size * 0.5);
+    position.clamp(room, viewport_size - room)
 }
 
 /// Offset from a waypoint pill's center to place its directional chevron snugly outside its border.
@@ -331,8 +340,6 @@ fn project_offscreen_waypoints(
             continue;
         };
 
-        node.left = px(proj.position.x);
-        node.top = px(proj.position.y);
         visibility.set_if_neq(Visibility::Inherited);
 
         let mut badge_size = DEFAULT_BADGE_SIZE;
@@ -343,6 +350,11 @@ fn project_offscreen_waypoints(
                 badge_size = size;
             }
         }
+        let position = ui_viewport_size(camera, &ui_scale).map_or(proj.position, |viewport| {
+            keep_badge_inside(proj.position, badge_size, viewport)
+        });
+        node.left = px(position.x);
+        node.top = px(position.y);
         if let Ok((mut text, mut color)) = labels.get_mut(parts.label_text) {
             let formatted =
                 format_waypoint_text(&waypoint.label, proj.distance, waypoint.show_distance);
@@ -368,8 +380,8 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        WAYPOINT_EDGE_MARGIN, chevron_offset, clamp_to_viewport_edge, format_waypoint_text,
-        project_offscreen_waypoint,
+        DEFAULT_BADGE_SIZE, WAYPOINT_EDGE_MARGIN, chevron_offset, clamp_to_viewport_edge,
+        format_waypoint_text, keep_badge_inside, project_offscreen_waypoint,
     };
 
     fn test_camera(width: u32, height: u32) -> (Camera, GlobalTransform) {
@@ -422,6 +434,21 @@ mod tests {
         let up = chevron_offset(badge, Vec2::NEG_Y);
         assert!(up.y < -badge.y * 0.5);
         assert!(up.x.abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_long_label_is_kept_inside_the_viewport_and_a_short_one_stays_put() {
+        let size = Vec2::new(1280.0, 720.0);
+        let edge = Vec2::new(size.x - WAYPOINT_EDGE_MARGIN, 300.0);
+        assert_eq!(keep_badge_inside(edge, DEFAULT_BADGE_SIZE, size), edge);
+
+        let long = Vec2::new(180.0, 26.0);
+        let kept = keep_badge_inside(edge, long, size);
+        assert!(kept.x + long.x * 0.5 < size.x);
+        assert!((kept.y - edge.y).abs() < 1e-4);
+        // Wider than the window: there's nowhere better than the middle.
+        let kept = keep_badge_inside(edge, Vec2::new(2000.0, 26.0), size);
+        assert!((kept.x - size.x * 0.5).abs() < 1e-4);
     }
 
     #[test]

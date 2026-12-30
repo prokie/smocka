@@ -150,7 +150,8 @@ def render_report(outcomes: list[RoundOutcome]) -> str:
                 loadout_wins[loadout] += 1
         if loadout_played:
             kind = valid[0].loadout_kind or "loadout"
-            label = "Paddle shapes" if kind == "paddle" else "Starting loadouts"
+            labels = {"paddle": "Paddle shapes", "hero": "Heroes"}
+            label = labels.get(kind, "Starting loadouts")
             ranked = sorted(
                 loadout_played,
                 key=lambda k: (-loadout_wins[k] / loadout_played[k], k),

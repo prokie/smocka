@@ -398,7 +398,7 @@ fn spawn_bindings(list: &mut ChildSpawner, game: Minigame) {
         rows += 1;
     }
     if AimSettings::GAMES.contains(&game) {
-        list.spawn(aim_header());
+        list.spawn(aim_header(game));
         spawn_aim_rows(list, rows);
     }
 }
@@ -740,10 +740,14 @@ pub(super) fn update_control_labels(
     }
 }
 
-/// The line and header between the bindings and the aiming settings. It names the minigames that
-/// share them, as each has them on its own page.
-fn aim_header() -> impl Bundle {
-    let names = AimSettings::GAMES.map(|game| game.info().name);
+/// The line and header between `game`'s bindings and the aiming settings. It names the other
+/// minigames that share them, as each has them on its own page.
+fn aim_header(game: Minigame) -> impl Bundle {
+    let names: Vec<&str> = AimSettings::GAMES
+        .into_iter()
+        .filter(|other| *other != game)
+        .map(|other| other.info().name)
+        .collect();
     let games = match names.as_slice() {
         [] => String::new(),
         [only] => (*only).to_string(),
@@ -762,7 +766,7 @@ fn aim_header() -> impl Bundle {
         BorderColor::all(HINT_COLOR.with_alpha(0.4)),
         children![
             label("Camera / Aim", 20.0, HINT_COLOR),
-            label(format!("Shared by {games}"), 16.0, HINT_COLOR),
+            label(format!("Shared with {games}"), 15.0, HINT_COLOR),
         ],
     )
 }

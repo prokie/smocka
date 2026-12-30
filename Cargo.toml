@@ -37,6 +37,7 @@ smocka-shared = { path = "crates/smocka-shared", default-features = false }
 smocka-blend-in = { path = "crates/minigames/blend_in", default-features = false }
 smocka-curvefever = { path = "crates/minigames/curvefever", default-features = false }
 smocka-dodge = { path = "crates/minigames/dodge", default-features = false }
+smocka-icefall = { path = "crates/minigames/icefall", default-features = false }
 smocka-melee = { path = "crates/minigames/melee", default-features = false }
 smocka-mimic = { path = "crates/minigames/mimic", default-features = false }
 smocka-minigolf = { path = "crates/minigames/minigolf", default-features = false }
@@ -106,6 +107,7 @@ smocka-shared = { workspace = true }
 smocka-blend-in = { workspace = true }
 smocka-curvefever = { workspace = true }
 smocka-dodge = { workspace = true }
+smocka-icefall = { workspace = true }
 smocka-melee = { workspace = true }
 smocka-mimic = { workspace = true }
 smocka-minigolf = { workspace = true }

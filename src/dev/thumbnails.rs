@@ -10,10 +10,12 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use avian3d::prelude::Position;
 use bevy::camera::CameraUpdateSystems;
 use bevy::input::InputSystems;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use lightyear::prelude::LocalTimeline;
 
 use super::harness::{
     BOTS, CALM_FRAMES, ClockHeld, CustomStepOutcome, ScriptStep, WaitingShaders, advance_steps,
@@ -21,6 +23,10 @@ use super::harness::{
 };
 use crate::camera::{GameplayCamera, UiCamera};
 use crate::minigames::blend_in::errands::Errand;
+use crate::minigames::icefall::body::{Deeds, Hero, HeroState, Vitals};
+use crate::minigames::icefall::config::PLAYER_HEIGHT;
+use crate::minigames::icefall::fortress::WALL_TOP;
+use crate::minigames::icefall::heroes::{HeroKind, PlayerHero};
 use crate::minigames::impact::ShakeCameras;
 use crate::minigames::melee::arena::ArenaId as MeleeArena;
 use crate::minigames::melee::loadout::{Loadout, PlayerMeleeLoadout};
@@ -118,6 +124,12 @@ impl CameraShot {
         }
     }
 }
+
+/// Where everyone picks something before the round starts, so that `on_start` comes before it.
+const PICKED_BEFORE: [Minigame; 2] = [Minigame::Melee, Minigame::IcefallKeep];
+
+/// How long after they start one the heroes on the wall are in the middle of an attack.
+const MID_ATTACK: Duration = Duration::from_millis(170);
 
 type CameraPicker = fn(&mut World) -> Option<CameraShot>;
 type SceneSetup = fn(&mut World);
@@ -346,6 +358,23 @@ fn all_targets() -> Vec<Target> {
     });
 
     targets.push(Target {
+        asset: Minigame::IcefallKeep.info().thumbnail,
+        game: Minigame::IcefallKeep,
+        setting: None,
+        play: Duration::from_secs(34),
+        on_start: Some(assign_every_hero),
+        camera: |_| {
+            // From in front of the wall, with the hall under the falls behind the heroes on it.
+            Some(CameraShot::looking(
+                Vec3::new(-1.6, 7.3, -7.4),
+                Vec3::new(1.3, 6.65, 0.0),
+                47.0,
+            ))
+        },
+        hide_camera_children: false,
+    });
+
+    targets.push(Target {
         asset: Minigame::BlendIn.info().thumbnail,
         game: Minigame::BlendIn,
         setting: None,
@@ -476,6 +505,50 @@ fn assign_varied_melee_loadouts(world: &mut World) {
     }
 }
 
+/// Have every one of the keep's heroes on its wall.
+fn assign_every_hero(world: &mut World) {
+    let mut players: Vec<(u32, Entity)> = world
+        .query::<(Entity, &Player)>()
+        .iter(world)
+        .map(|(entity, player)| (player.number, entity))
+        .collect();
+    players.sort_by_key(|(number, _)| *number);
+    for ((_, entity), hero) in players.into_iter().zip(HeroKind::ALL) {
+        if let Some(mut pick) = world.get_mut::<PlayerHero>(entity) {
+            pick.0 = hero;
+        }
+    }
+}
+
+/// Line the heroes up on the wall over the gate, each in the middle of an attack.
+fn man_the_wall(world: &mut World) {
+    let now = world.resource::<LocalTimeline>().tick();
+    for (hero, mut position, mut state, mut deeds, mut vitals) in world
+        .query::<(
+            &Hero,
+            &mut Position,
+            &mut HeroState,
+            &mut Deeds,
+            &mut Vitals,
+        )>()
+        .iter_mut(world)
+    {
+        let (x, yaw) = match hero.kind {
+            HeroKind::Kestrel => (-2.2, -0.2),
+            HeroKind::Warden => (0.0, 0.2),
+            HeroKind::Tempest => (2.2, 0.1),
+            HeroKind::Bellringer => (4.4, 0.4),
+        };
+        position.0 = Vec3::new(x, WALL_TOP + PLAYER_HEIGHT * 0.5, -1.0);
+        *state = HeroState {
+            yaw,
+            ..HeroState::START
+        };
+        deeds.attack = Some(now);
+        vitals.health = vitals.max;
+    }
+}
+
 /// Switch the running Minigolf match to Hole 3 ("Old Windmill") and place all balls on its tee.
 fn switch_to_windmill_hole(world: &mut World) {
     const WINDMILL_HOLE: u8 = 2;
@@ -570,18 +643,22 @@ fn build_script(targets: Vec<Target>) -> Vec<Step> {
         }
         // Apply pre-start setup for loadouts that are read on entering Playing.
         if let Some(setup) = target.on_start
-            && game == Minigame::Melee
+            && PICKED_BEFORE.contains(&game)
         {
             steps.push(Step::run(setup));
         }
         steps.push(Step::run(move |world| StartMinigame(game).apply(world)));
         push_wait_playing(&mut steps, game, BOTS);
         if let Some(setup) = target.on_start
-            && game != Minigame::Melee
+            && !PICKED_BEFORE.contains(&game)
         {
             steps.push(Step::run(setup));
         }
         steps.push(Step::RunVirtual(target.play));
+        if game == Minigame::IcefallKeep {
+            steps.push(Step::run(man_the_wall));
+            steps.push(Step::RunVirtual(MID_ATTACK));
+        }
         steps.push(Step::Custom(Capture {
             file: format!("{index:02}.png"),
             asset: target.asset,

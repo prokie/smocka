@@ -174,11 +174,13 @@ pub(crate) fn advance_steps<C>(
                 reset_patience: false,
             },
             ScriptStep::RunVirtual(left) => {
-                *left = left.saturating_sub(world.resource::<Time<Virtual>>().delta());
+                let passed = world.resource::<Time<Virtual>>().delta();
+                *left = left.saturating_sub(passed);
                 CustomStepOutcome {
                     done: left.is_zero(),
                     waiting_for: "the clock".into(),
-                    reset_patience: false,
+                    // However long the wait is, it's only stuck once the clock stands still.
+                    reset_patience: !passed.is_zero(),
                 }
             }
             ScriptStep::RunReal(left) => {

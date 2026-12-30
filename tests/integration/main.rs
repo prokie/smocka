@@ -8,6 +8,7 @@ mod common;
 mod curvefever;
 mod dodge;
 mod emotes;
+mod icefall;
 mod knockouts;
 mod leaks;
 mod lobby;

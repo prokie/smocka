@@ -20,6 +20,7 @@ use smocka::display::DisplaySettings;
 use smocka::minigames::blend_in::round::BlendInRules;
 use smocka::minigames::curvefever::round::CurveFeverRules;
 use smocka::minigames::dodge::round::DodgeRules;
+use smocka::minigames::icefall::round::SiegeRules;
 use smocka::minigames::melee::round::MeleeRules;
 use smocka::minigames::minigolf::round::MinigolfRules;
 use smocka::minigames::obstacle_course::run::ObstacleRules;
@@ -56,7 +57,8 @@ fn has_3d_visuals(game: Minigame) -> bool {
         | Minigame::Melee
         | Minigame::Minigolf
         | Minigame::ObstacleCourse
-        | Minigame::BlendIn => true,
+        | Minigame::BlendIn
+        | Minigame::IcefallKeep => true,
         // Mimic's visuals open the physical microphone through cpal, so test its simulation only.
         Minigame::Mimic => false,
     }
@@ -182,6 +184,10 @@ fn visual_app() -> TestApp {
         ..default()
     });
     app.insert_resource(BlendInRules {
+        countdown: Duration::ZERO,
+        ..default()
+    });
+    app.insert_resource(SiegeRules {
         countdown: Duration::ZERO,
         ..default()
     });

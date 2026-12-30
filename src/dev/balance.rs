@@ -30,6 +30,7 @@ use crate::SmockaPlugin;
 use crate::bots::MinigameBrainsPlugin;
 use crate::config::network::TICK_RATE;
 use crate::minigames::countdown::has_started;
+use crate::minigames::icefall::heroes::{HeroKind, PlayerHero};
 use crate::minigames::melee::arena::ArenaId as MeleeArena;
 use crate::minigames::melee::body::{Fighter, Gear};
 use crate::minigames::melee::loadout::{Loadout, PlayerMeleeLoadout};
@@ -180,19 +181,20 @@ struct WorkChunk {
 fn schedule_priority(game: Minigame) -> u8 {
     match game {
         Minigame::Shooter3d => 0,
-        Minigame::Melee => 1,
-        Minigame::Minigolf => 2,
-        Minigame::Dodge => 3,
-        Minigame::BlendIn => 4,
-        Minigame::ObstacleCourse => 5,
-        Minigame::Racing => 6,
-        Minigame::Skiing => 7,
-        Minigame::Shootout => 8,
-        Minigame::Mimic => 9,
-        Minigame::CurveFever => 10,
-        Minigame::PongRoyale => 11,
-        Minigame::Sumo => 12,
-        Minigame::TwoPlayerPong => 13,
+        Minigame::IcefallKeep => 1,
+        Minigame::Melee => 2,
+        Minigame::Minigolf => 3,
+        Minigame::Dodge => 4,
+        Minigame::BlendIn => 5,
+        Minigame::ObstacleCourse => 6,
+        Minigame::Racing => 7,
+        Minigame::Skiing => 8,
+        Minigame::Shootout => 9,
+        Minigame::Mimic => 10,
+        Minigame::CurveFever => 11,
+        Minigame::PongRoyale => 12,
+        Minigame::Sumo => 13,
+        Minigame::TwoPlayerPong => 14,
     }
 }
 
@@ -428,6 +430,8 @@ fn observe_minigame_ended(
             let tick = timeline.tick();
             let hit_time_limit = match game {
                 Minigame::Dodge | Minigame::BlendIn => result.summary.starts_with("Time's up"),
+                // How often the keep holds.
+                Minigame::IcefallKeep => result.summary.starts_with("Dawn"),
                 Minigame::Shooter3d => match (clocks.iter().next(), boards.iter().next()) {
                     (Some(clock), Some(board)) => {
                         let target_reached = match board.mode {
@@ -784,6 +788,17 @@ fn assign_round_loadouts(
                 assigned.insert(peer_id, loadout_label(loadout));
             }
             (Some("loadout".into()), assigned)
+        }
+        Minigame::IcefallKeep => {
+            let shift = (round_index / 4) % HeroKind::ALL.len();
+            for (slot, (_, entity, peer_id)) in ordered.into_iter().enumerate() {
+                let hero = HeroKind::ALL[(slot + shift) % HeroKind::ALL.len()];
+                if let Some(mut pick) = world.get_mut::<PlayerHero>(entity) {
+                    pick.0 = hero;
+                }
+                assigned.insert(peer_id, hero.name().to_string());
+            }
+            (Some("hero".into()), assigned)
         }
         Minigame::PongRoyale => {
             let shift = (round_index / 4) % PaddleShape::ALL.len();

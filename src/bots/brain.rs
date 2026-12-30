@@ -11,8 +11,8 @@ use smocka_shared::bots::Playing;
 
 use super::board;
 use crate::minigames::{
-    blend_in, curvefever, dodge, melee, mimic, minigolf, obstacle_course, pong_royale, racing,
-    shooter3d, shootout, skiing, sumo, two_player_pong,
+    blend_in, curvefever, dodge, icefall, melee, mimic, minigolf, obstacle_course, pong_royale,
+    racing, shooter3d, shootout, skiing, sumo, two_player_pong,
 };
 use crate::network::is_host;
 use crate::party::{Party, StartParty, VoteMinigame};
@@ -41,6 +41,7 @@ impl Plugin for MinigameBrainsPlugin {
             blend_in::bot::plugin,
             curvefever::bot::plugin,
             dodge::bot::plugin,
+            icefall::bot::plugin,
             melee::bot::plugin,
             mimic::bot::plugin,
             minigolf::bot::plugin,

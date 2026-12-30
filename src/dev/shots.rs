@@ -48,6 +48,8 @@ const SETTLE: Duration = Duration::from_millis(1500);
 const PLAY: Duration = Duration::from_millis(2500);
 /// How long after a knockout its picture is: once the player lies still, and before they're back.
 const KNOCKED_OUT: Duration = Duration::from_millis(1100);
+/// How long Icefall Keep is played before each of its other pictures, of how the siege goes.
+const SIEGE: Duration = Duration::from_secs(20);
 
 type Step = ScriptStep<Picture>;
 
@@ -236,8 +238,8 @@ fn minigame(game: Minigame) -> Vec<Step> {
         Step::press(MenuButton::OpenSetup(game)),
         Step::until_phase(SessionPhase::Setup(game)),
         Step::RunVirtual(SETTLE),
-        if game == Minigame::Melee {
-            // Bots pick their weapons.
+        if matches!(game, Minigame::Melee | Minigame::IcefallKeep) {
+            // Bots pick their weapons and heroes.
             random(format!("setup-{name}"))
         } else {
             still(format!("setup-{name}"))
@@ -263,6 +265,14 @@ fn minigame(game: Minigame) -> Vec<Step> {
         ));
     }
     steps.extend([Step::RunVirtual(PLAY), random(format!("play-{name}"))]);
+    if game == Minigame::IcefallKeep {
+        for part in 1..=3 {
+            steps.extend([
+                Step::RunVirtual(SIEGE),
+                random(format!("siege-{part}-{name}")),
+            ]);
+        }
+    }
     if game == Minigame::Shooter3d {
         steps.extend([
             Step::run(|world| world.run_system_cached(knock_yourself_out).unwrap_or(())),

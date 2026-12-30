@@ -13,6 +13,7 @@ use lightyear::prelude::*;
 use super::SETUP_THUMBNAIL_WIDTH;
 use super::melee_preview::spawn_melee_preview_panel;
 use super::paddles::SHAPE_CARD_WIDTH;
+use super::preview::{badge_visibility, card_grid, choice_border, choice_card};
 use crate::menu::MenuButton;
 use crate::menu::lobby::Thumbnail;
 use crate::menu::widgets::{BUTTON_COLOR, HINT_COLOR, ROW_FONT_SIZE, label, text_slot_width};
@@ -50,11 +51,6 @@ pub(super) struct MeleeLoadoutCard(pub Loadout);
 /// Active pill badge inside a [`MeleeLoadoutCard`], shown only on the currently picked loadout.
 #[derive(Component, Debug, Clone, Copy)]
 pub(super) struct MeleeLoadoutBadge(pub Loadout);
-
-const LOADOUT_SELECTED_BORDER: Color = Color::srgb(1.0, 0.84, 0.36);
-const LOADOUT_IDLE_BORDER: Color = Color::srgba(1.0, 1.0, 1.0, 0.14);
-const LOADOUT_BADGE_BG: Color = Color::srgb(0.88, 0.68, 0.22);
-const LOADOUT_BADGE_TEXT: Color = Color::srgb(0.08, 0.07, 0.06);
 
 /// Wrapper holding Medieval Melee's team picker (shown when `Mode == Teams`).
 #[derive(Component, Debug)]
@@ -168,62 +164,17 @@ pub(super) fn spawn_melee_pickers(right: Entity, commands: &mut Commands) {
     commands
         .entity(right)
         .with_child(label("Choose loadout", 18.0, HINT_COLOR));
-    let grid = commands
-        .spawn(Node {
-            display: Display::Grid,
-            grid_template_columns: RepeatedGridTrack::px(2, SHAPE_CARD_WIDTH),
-            column_gap: px(12),
-            row_gap: px(12),
-            ..default()
-        })
-        .id();
+    let grid = commands.spawn(card_grid()).id();
     for loadout in Loadout::ALL {
         let card = commands
             .spawn((
                 MeleeLoadoutCard(loadout),
-                MenuButton::PickMeleeLoadout(loadout),
-                Button,
-                Hovered::default(),
-                TabIndex(0),
-                Node {
-                    width: px(SHAPE_CARD_WIDTH),
-                    height: px(68),
-                    padding: UiRect::horizontal(px(14)),
-                    flex_direction: FlexDirection::Column,
-                    justify_content: JustifyContent::Center,
-                    row_gap: px(4),
-                    border: px(2).all(),
-                    border_radius: BorderRadius::all(px(8)),
-                    ..default()
-                },
-                BackgroundColor(BUTTON_COLOR),
-                BorderColor::all(LOADOUT_IDLE_BORDER),
-                children![
-                    (
-                        Node {
-                            width: percent(100),
-                            justify_content: JustifyContent::SpaceBetween,
-                            align_items: AlignItems::Center,
-                            column_gap: px(6),
-                            ..default()
-                        },
-                        children![
-                            label(loadout.name(), 20.0, Color::WHITE),
-                            (
-                                MeleeLoadoutBadge(loadout),
-                                Visibility::Hidden,
-                                Node {
-                                    padding: UiRect::axes(px(6), px(2)),
-                                    border_radius: BorderRadius::all(px(4)),
-                                    ..default()
-                                },
-                                BackgroundColor(LOADOUT_BADGE_BG),
-                                children![label("ACTIVE", 10.0, LOADOUT_BADGE_TEXT)],
-                            ),
-                        ],
-                    ),
-                    label(loadout.summary(), 13.0, HINT_COLOR),
-                ],
+                choice_card(
+                    MenuButton::PickMeleeLoadout(loadout),
+                    MeleeLoadoutBadge(loadout),
+                    loadout.name(),
+                    loadout.summary(),
+                ),
             ))
             .id();
         commands.entity(grid).add_child(card);
@@ -579,22 +530,10 @@ pub(super) fn update_melee_setup_cards(
     let picked_team = me.and_then(|(_, _, t)| t.map(|t| t.0)).unwrap_or_default();
 
     for (MeleeLoadoutCard(choice), mut border) in &mut loadout_cards {
-        let outline = if *choice == picked_loadout {
-            LOADOUT_SELECTED_BORDER
-        } else {
-            LOADOUT_IDLE_BORDER
-        };
-        border.set_if_neq(BorderColor::all(outline));
+        border.set_if_neq(choice_border(*choice == picked_loadout));
     }
     for (MeleeLoadoutBadge(choice), mut vis) in &mut loadout_badges {
-        let target = if *choice == picked_loadout {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        if *vis != target {
-            *vis = target;
-        }
+        vis.set_if_neq(badge_visibility(*choice == picked_loadout));
     }
     for (entity, MeleeTeamPickCard(choice), mut border, has_tab, disabled) in &mut team_cards {
         set_card_enabled(

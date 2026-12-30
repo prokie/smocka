@@ -4,8 +4,8 @@
 //! They're read with [`bevy_enhanced_input`] on this machine only. Each minigame turns its actions
 //! into its own small input (`PongInput`, `RacingInput`, `ShootoutInput`, `RoyaleInput`,
 //! `SumoInput`, `CurveInput`, `DodgeInput`, `SkiInput`, `MeleeInput`, `MinigolfInput`,
-//! `CourseInput`, `BlendInput`) and sends that to the host, so the network never sees which controls
-//! anyone uses.
+//! `CourseInput`, `BlendInput`, `KeepInput`) and sends that to the host, so the network never sees
+//! which controls anyone uses.
 //!
 //! Players change them on the main menu's Controls screen, and they're remembered between launches
 //! (see `Controls::load`).
