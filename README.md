@@ -107,14 +107,14 @@ Melee, Minigolf and Icefall Keep also share mouse/gamepad look sensitivity and *
   lose one, seeing stars where everyone can see you. The host picks the points to win and how large
   the crowd is.
 - **Icefall Keep:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
-  `Space` / gamepad `A` jump, left click / right trigger attack, right click / left trigger your
-  hero's second attack, hold `E` / gamepad `X` to mend the gate, get a friend up or ring the Great
-  Bell. Hold a keep under a frozen waterfall together against eight waves of frostborn until dawn
-  breaks. Everyone picks a hero on the setup screen: Kestrel (bow), Tempest (storm staff), Warden
-  (sword and shield, heals friends) or Bellringer (a heavy bell that stuns). The keep falls if the
-  Heartfire goes out or every hero is down at once. The horde's losses charge the Great Bell, which
-  brings an avalanche down on the lake. Won or lost together, the most points come first. The host
-  picks how long the night is and how large the horde.
+  scroll wheel zoom, `Space` / gamepad `A` jump, left click / right trigger attack, right click /
+  left trigger your hero's second attack, hold `E` / gamepad `X` to mend the gate, get a friend up
+  or ring the Great Bell. Hold a keep under a frozen waterfall together against eight waves of
+  frostborn until dawn breaks. Everyone picks a hero on the setup screen: Kestrel (bow), Tempest
+  (storm staff), Warden (sword and shield, heals friends) or Bellringer (a heavy bell that stuns).
+  The keep falls if the Heartfire goes out or every hero is down at once. The horde's losses charge
+  the Great Bell, which brings an avalanche down on the lake. Won or lost together, the most points
+  come first. The host picks how long the night is and how large the horde.
 
 ### Session controls
 

@@ -17,6 +17,7 @@ pub use figures::{AttackSeen, Stomped, StrikeSeen, hero_model};
 
 use avian3d::physics_transform::PhysicsTransformSystems;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
+use bevy::input::mouse::{AccumulatedMouseScroll, MouseScrollPixelsPerLine};
 use bevy::prelude::*;
 use bevy::window::{CursorOptions, PrimaryWindow};
 use lightyear::prelude::LocalTimeline;
@@ -38,8 +39,15 @@ use smocka_shared::minigames::impact::{ShakeCameras, ShakyCamera};
 use smocka_shared::ui::MenuOverlay;
 
 const SHAKE_ANGLE: f32 = 2.6_f32.to_radians();
-/// How far behind the shoulder the camera is, and how near it gets with something in the way.
+/// How far behind the shoulder the camera is until the player zooms, and how near and far they can.
 const CAMERA_DISTANCE: f32 = 4.0;
+const NEAREST_ZOOM: f32 = 1.8;
+const FARTHEST_ZOOM: f32 = 9.0;
+/// How many times the distance it is after one notch of the scroll wheel towards the hero.
+const ZOOM_NOTCH: f32 = 0.86;
+/// How fast it glides to where it was zoomed, as an exponential rate (per second).
+const ZOOM_RATE: f32 = 12.0;
+/// How near the camera gets with something in the way.
 const CAMERA_MIN_DISTANCE: f32 = 0.6;
 const CAMERA_WALL_MARGIN: f32 = 0.3;
 /// Where the camera is before there's a hero to follow, and what it looks at: the whole keep, from
@@ -72,11 +80,12 @@ impl Plugin for IcefallVisualsPlugin {
             avalanche::AvalanchePlugin,
             hud::HudPlugin,
         ));
+        app.init_resource::<Zoom>();
         app.add_systems(OnEnter(PHASE), spawn_camera);
         app.add_systems(OnExit(PHASE), release_cursor);
         app.add_systems(
             Update,
-            (grab_cursor, warn_at_the_edges).run_if(in_state(PHASE)),
+            (grab_cursor, zoom, warn_at_the_edges).run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
@@ -86,6 +95,23 @@ impl Plugin for IcefallVisualsPlugin {
                 .before(ShakeCameras)
                 .run_if(in_state(PHASE)),
         );
+    }
+}
+
+/// Local only: how far behind the shoulder this player likes the camera. It stays that way from one
+/// night to the next.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+struct Zoom {
+    wanted: f32,
+    now: f32,
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self {
+            wanted: CAMERA_DISTANCE,
+            now: CAMERA_DISTANCE,
+        }
     }
 }
 
@@ -120,6 +146,29 @@ fn grab_cursor(
     };
     let grab = window.focused && overlays.is_empty() && !own.is_empty();
     apply_cursor_grab(cursor, grab);
+}
+
+/// How far away the camera is after scrolling `lines` from `distance`: up is closer.
+fn zoomed(distance: f32, lines: f32) -> f32 {
+    (distance * ZOOM_NOTCH.powf(lines)).clamp(NEAREST_ZOOM, FARTHEST_ZOOM)
+}
+
+/// The scroll wheel moves the camera closer and further away. In a menu it scrolls that instead.
+fn zoom(
+    time: Res<Time>,
+    scroll: Res<AccumulatedMouseScroll>,
+    pixels_per_line: Res<MouseScrollPixelsPerLine>,
+    overlays: Query<(), MenuOverlay>,
+    mut zoom: ResMut<Zoom>,
+) {
+    let lines = scroll.to_lines(&pixels_per_line).delta.y;
+    let mut next = *zoom;
+    if lines != 0.0 && overlays.is_empty() {
+        next.wanted = zoomed(next.wanted, lines);
+    }
+    next.now
+        .smooth_nudge(&next.wanted, ZOOM_RATE, time.delta_secs());
+    zoom.set_if_neq(next);
 }
 
 /// What the edges of the screen look like for a hero with these [`Vitals`].
@@ -176,6 +225,7 @@ fn follow_hero(
     fixed: Res<Time<Fixed>>,
     timeline: Res<LocalTimeline>,
     look: Res<LookAngles>,
+    zoom: Res<Zoom>,
     watched: Res<Watched>,
     space: SpatialQuery,
     start: Option<Single<&StartTick>>,
@@ -200,9 +250,9 @@ fn follow_hero(
     let filter = SpatialQueryFilter::from_mask(KeepLayer::Keep);
     let room = Dir3::new(back)
         .ok()
-        .and_then(|way| space.cast_ray(from, way, CAMERA_DISTANCE, true, &filter))
-        .map_or(CAMERA_DISTANCE, |hit| {
-            (hit.distance - CAMERA_WALL_MARGIN).clamp(CAMERA_MIN_DISTANCE, CAMERA_DISTANCE)
+        .and_then(|way| space.cast_ray(from, way, zoom.now, true, &filter))
+        .map_or(zoom.now, |hit| {
+            (hit.distance - CAMERA_WALL_MARGIN).clamp(CAMERA_MIN_DISTANCE, zoom.now)
         });
     let behind = Transform::from_translation(from + back * room).with_rotation(rotation);
 
@@ -231,8 +281,51 @@ fn follow_hero(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::input::mouse::MouseScrollUnit;
+    use smocka_shared::ui::OverlayMenu;
+
     use super::*;
     use crate::body::look_direction;
+
+    #[test]
+    fn the_wheel_zooms_within_limits_and_leaves_menus_alone() {
+        let mut world = World::new();
+        world.init_resource::<Zoom>();
+        world.init_resource::<MouseScrollPixelsPerLine>();
+        let mut time = Time::<()>::default();
+        time.advance_by(Duration::from_secs(1));
+        world.insert_resource(time);
+        let scroll = |world: &mut World, unit, y| {
+            world.insert_resource(AccumulatedMouseScroll {
+                unit,
+                delta: Vec2::new(0.0, y),
+            });
+            world.run_system_once(zoom).unwrap();
+            *world.resource::<Zoom>()
+        };
+
+        let closer = scroll(&mut world, MouseScrollUnit::Line, 1.0);
+        assert!(closer.wanted < CAMERA_DISTANCE);
+        assert!((closer.now - closer.wanted).abs() < 1e-3, "it glides there");
+        // A touchpad scrolls by pixels.
+        let back = scroll(&mut world, MouseScrollUnit::Pixel, -100.0);
+        assert!((back.wanted - CAMERA_DISTANCE).abs() < 1e-3);
+        assert_eq!(
+            scroll(&mut world, MouseScrollUnit::Line, 50.0).wanted,
+            NEAREST_ZOOM
+        );
+        let far = scroll(&mut world, MouseScrollUnit::Line, -50.0);
+        assert_eq!(far.wanted, FARTHEST_ZOOM);
+
+        world.spawn(OverlayMenu);
+        assert_eq!(
+            scroll(&mut world, MouseScrollUnit::Line, 5.0).wanted,
+            FARTHEST_ZOOM
+        );
+    }
 
     #[test]
     fn the_crosshair_points_along_the_way_shots_go() {
