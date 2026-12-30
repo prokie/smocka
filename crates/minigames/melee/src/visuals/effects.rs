@@ -258,6 +258,7 @@ fn spawn_burst(
 fn on_combat_feedback(
     trigger: On<MeleeCombatFeedback>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
+    fighters: Query<(&Fighter, &Transform)>,
     mut impact: ResMut<Impact>,
     mut vfx_state: ResMut<SwingVfxState>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -266,17 +267,35 @@ fn on_combat_feedback(
     mut commands: Commands,
 ) {
     let event = trigger.event().0;
-    let involved = local_peer_id(&local_client)
-        .is_some_and(|you| you == event.attacker || you == event.defender);
+    let you = local_peer_id(&local_client);
+    let is_attacker = you == Some(event.attacker);
+    let is_defender = you == Some(event.defender);
+    let involved = is_attacker || is_defender;
+    let heavy = event.weapon.is_two_handed() || event.weapon == WeaponKind::Mace;
+    let pos_of = |peer| {
+        fighters
+            .iter()
+            .find(|(f, _)| f.owner == peer)
+            .map(|(_, tf)| tf.translation)
+    };
+    let strike_dir = pos_of(event.attacker)
+        .zip(pos_of(event.defender))
+        .and_then(|(a, d)| (d - a).with_y(0.0).try_normalize());
     let burst = match event.kind {
         HitKind::Clean => {
             if involved {
-                let freeze = if event.weapon.is_two_handed() || event.weapon == WeaponKind::Mace {
-                    0.035
-                } else {
-                    0.020
-                };
+                let freeze = if heavy { 0.035 } else { 0.020 };
                 impact.hitstop(freeze, 0.35);
+                if let Some(dir) = strike_dir {
+                    let strength = if is_defender {
+                        if heavy { 0.85 } else { 0.65 }
+                    } else if heavy {
+                        0.45
+                    } else {
+                        0.30
+                    };
+                    impact.kick(dir, strength);
+                }
             }
             Burst {
                 center: event.position,
@@ -290,6 +309,11 @@ fn on_combat_feedback(
         HitKind::Blocked => {
             if involved {
                 impact.shake(0.22);
+                if let Some(dir) = strike_dir {
+                    // Defender absorbs a push along the blow; attacker feels weapon recoil back.
+                    let kick_dir = if is_defender { dir } else { -dir };
+                    impact.kick(kick_dir, 0.45);
+                }
             }
             spawn_flash_light(
                 &mut commands,
@@ -312,6 +336,11 @@ fn on_combat_feedback(
         HitKind::Parried => {
             if involved {
                 impact.hitstop(0.045, 0.50);
+                if let Some(dir) = strike_dir {
+                    // Both feel the blade snapped back toward the attacker.
+                    let strength = if is_attacker { 0.85 } else { 0.55 };
+                    impact.kick(-dir, strength);
+                }
             }
             spawn_flash_light(
                 &mut commands,
@@ -334,6 +363,9 @@ fn on_combat_feedback(
         HitKind::ShieldBroken => {
             if involved {
                 impact.hitstop(0.045, 0.65);
+                if let Some(dir) = strike_dir {
+                    impact.kick(dir, if is_defender { 1.0 } else { 0.50 });
+                }
             }
             spawn_flash_light(
                 &mut commands,
@@ -356,6 +388,9 @@ fn on_combat_feedback(
         HitKind::KnockedOut => {
             if involved {
                 impact.knockout(0.80);
+                if let Some(dir) = strike_dir {
+                    impact.kick(dir, if is_defender { 1.0 } else { 0.50 });
+                }
             } else {
                 impact.shake(0.30);
             }

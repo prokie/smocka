@@ -24,6 +24,10 @@ use crate::session::{SessionPhase, WinningMoment};
 const FREEZE_SECONDS: f32 = 0.05;
 /// How much a shake dies down per second.
 const SHAKE_DECAY: f32 = 3.0;
+/// How quickly a directional camera kick settles back to neutral (per second).
+const KICK_DECAY: f32 = 5.5;
+/// Multiplier from [`ShakyCamera::turn`] to peak directional kick rotation.
+const KICK_TURN_SCALE: f32 = 1.4;
 /// Peak RGB-split chromatic aberration intensity on a knockout, and how fast it decays per second.
 const KNOCKOUT_CHROMATIC: f32 = 0.018;
 const CHROMATIC_DECAY: f32 = 4.5;
@@ -93,6 +97,9 @@ struct RumblePulse {
 pub struct Impact {
     /// How much the camera shakes, from 0 to 1. It moves by the square, so small ones stay small.
     shake: f32,
+    /// Directional world-space camera kick impulse (length in `0.0..=1.0`), decaying smoothly back
+    /// to zero so incoming and landed hits read cleanly by direction.
+    kick: Vec3,
     /// How long the picture still stands still, in seconds.
     freeze: f32,
     /// Current chromatic aberration pulse intensity on 3D gameplay cameras.
@@ -123,6 +130,22 @@ impl Impact {
                 },
             });
         }
+    }
+
+    /// Apply a directional world-space camera kick along `world_direction` with intensity `amount`
+    /// (`0.0..=1.0`). Turns 3D cameras away from incoming blows (pitching back on frontal hits and
+    /// banking away from side hits) and nudges 2D cameras along the impact.
+    pub fn kick(&mut self, world_direction: Vec3, amount: f32) {
+        let clamped = amount.clamp(0.0, 1.0);
+        if clamped <= 0.0 {
+            return;
+        }
+        let Some(dir) = world_direction.try_normalize() else {
+            return;
+        };
+        let impulse = dir * clamped;
+        let combined = self.kick + impulse;
+        self.kick = combined.clamp_length_max(self.kick.length().max(clamped).min(1.0));
     }
 
     /// Brief hitstop freeze for weighty melee hits/parries, then shake without full knockout flash.
@@ -162,13 +185,23 @@ impl Impact {
         }
     }
 
-    /// `dt` seconds later. A shake and chromatic pulse wait for a freeze to end.
+    /// `dt` seconds later. A shake, directional kick, and chromatic pulse wait for a freeze to end.
     fn fade(&mut self, dt: f32) {
         if self.is_frozen() {
             self.freeze = (self.freeze - dt).max(0.0);
         } else {
             self.shake = (self.shake - SHAKE_DECAY * dt).max(0.0);
+            self.kick = self.kick.move_towards(Vec3::ZERO, KICK_DECAY * dt);
             self.chromatic = (self.chromatic - CHROMATIC_DECAY * dt * KNOCKOUT_CHROMATIC).max(0.0);
+        }
+    }
+
+    /// Current eased world-space directional kick impulse (silent while frozen).
+    fn kick_impulse(self) -> Vec3 {
+        if self.is_frozen() {
+            Vec3::ZERO
+        } else {
+            self.kick * self.kick.length()
         }
     }
 
@@ -390,18 +423,27 @@ fn shake_cameras(
     mut cameras: Query<(&mut Transform, &mut ShakyCamera, Option<&mut Projection>)>,
 ) {
     let sway = impact.sway(time.elapsed_secs());
+    let kick = impact.kick_impulse();
     let punch = if visual.active {
         victory_punch_in(visual.elapsed)
     } else {
         0.0
     };
     for (mut transform, mut camera, projection) in &mut cameras {
-        let offset = transform.rotation * (sway * camera.reach).with_z(0.0);
-        if sway != Vec3::ZERO {
+        let local_kick = transform.rotation.inverse() * kick;
+        let offset = transform.rotation
+            * ((sway + Vec3::new(local_kick.x, local_kick.y, 0.0)) * camera.reach).with_z(0.0);
+        if sway != Vec3::ZERO || kick != Vec3::ZERO {
             camera.place = Some(*transform);
             transform.translation += offset;
             let turn = sway * camera.turn;
-            transform.rotation *= Quat::from_euler(EulerRot::YXZ, turn.x, turn.y, turn.z);
+            let kick_turn = camera.turn * KICK_TURN_SCALE;
+            // +local_kick.z = pushed backward (frontal hit) -> pitch up; +local_kick.x = pushed
+            // right (hit from left) -> roll clockwise and nudge yaw right.
+            let yaw = turn.x - local_kick.x * kick_turn * 0.45;
+            let pitch = turn.y + local_kick.z * kick_turn;
+            let roll = turn.z - local_kick.x * kick_turn * 1.4;
+            transform.rotation *= Quat::from_euler(EulerRot::YXZ, yaw, pitch, roll);
         }
         if offset != camera.offset {
             camera.offset = offset;
@@ -819,6 +861,44 @@ mod tests {
                 .unwrap()
                 .intensity
                 < 1e-6
+        );
+    }
+
+    #[test]
+    fn directional_kick_turns_camera_predictably_and_restores_cleanly() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, TransformPlugin, ImpactPlugin));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(FRAME));
+        let camera = app
+            .world_mut()
+            .spawn((Transform::IDENTITY, ShakyCamera::turning(0.1)))
+            .id();
+        app.update();
+
+        // Hit pushing backward (+Z, i.e. hit from the front) pitches the camera upward (+Y).
+        app.world_mut().resource_mut::<Impact>().kick(Vec3::Z, 0.8);
+        app.update();
+        let forward = app.world().get::<Transform>(camera).unwrap().rotation * Vec3::NEG_Z;
+        assert!(forward.y > 0.01, "frontal hit should pitch up: {forward}");
+
+        // Hit pushing right (+X, i.e. hit from the left) rolls the camera's up vector rightward (+X).
+        app.world_mut().resource_mut::<Impact>().kick = Vec3::ZERO;
+        app.world_mut().resource_mut::<Impact>().kick(Vec3::X, 0.8);
+        app.update();
+        let up = app.world().get::<Transform>(camera).unwrap().rotation * Vec3::Y;
+        assert!(
+            up.x > 0.01,
+            "left-side hit should roll camera rightward: {up}"
+        );
+
+        // Once faded, camera returns exactly to identity.
+        for _ in 0..30 {
+            app.update();
+        }
+        assert_eq!(*app.world().resource::<Impact>(), Impact::default());
+        assert_eq!(
+            *app.world().get::<Transform>(camera).unwrap(),
+            Transform::IDENTITY
         );
     }
 

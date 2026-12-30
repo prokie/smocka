@@ -91,7 +91,10 @@ pub struct PaintBallWallHit {
 /// Local only: triggered when a paint ball hits a player.
 #[derive(Event, Debug, Clone, Copy, PartialEq)]
 pub struct PaintBallPlayerHit {
+    pub victim: PeerId,
     pub position: Vec3,
+    /// Horizontal direction the paint ball was travelling on impact (points away from the shooter).
+    pub direction: Vec3,
     pub color: u8,
 }
 
@@ -584,7 +587,9 @@ fn step_paint_balls(
                     )) = shooters.get_mut(hit.entity)
                     {
                         commands.trigger(PaintBallPlayerHit {
+                            victim: target_shooter.owner,
                             position: hit.position,
+                            direction: ball.velocity.with_y(0.0).normalize_or_zero(),
                             color: ball.color,
                         });
                         if shield.active(tick) || !undecided {
@@ -636,24 +641,28 @@ fn step_paint_balls(
                 .filter(|(_, shooter, _, health, _, _)| {
                     can_hit(&ball, shooter) && health.is_alive()
                 })
-                .filter_map(|(_, _, pos, ..)| {
+                .filter_map(|(_, shooter, pos, ..)| {
                     segment_hits_vertical_capsule(start, end, pos.0)
-                        .map(|t| (t, start.lerp(end, t)))
+                        .map(|t| (t, start.lerp(end, t), shooter.owner))
                 })
-                .min_by(|(a, _), (b, _)| a.total_cmp(b));
+                .min_by(|(a, ..), (b, ..)| a.total_cmp(b));
 
             match (player_hit, wall) {
-                (Some((t_player, hit_pos)), Some(wall_hit)) if t_player <= wall_hit.t => {
+                (Some((t_player, hit_pos, victim)), Some(wall_hit)) if t_player <= wall_hit.t => {
                     commands.entity(ball_entity).despawn();
                     commands.trigger(PaintBallPlayerHit {
+                        victim,
                         position: hit_pos,
+                        direction: ball.velocity.with_y(0.0).normalize_or_zero(),
                         color: ball.color,
                     });
                 }
-                (Some((_, hit_pos)), None) => {
+                (Some((_, hit_pos, victim)), None) => {
                     commands.entity(ball_entity).despawn();
                     commands.trigger(PaintBallPlayerHit {
+                        victim,
                         position: hit_pos,
+                        direction: ball.velocity.with_y(0.0).normalize_or_zero(),
                         color: ball.color,
                     });
                 }

@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use super::knockout::Down;
 use crate::PHASE;
 use crate::body::{ShooterHurt, ShooterKnockedOut, ShooterRespawned};
-use crate::shots::PaintBall;
+use crate::shots::{PaintBall, PaintBallPlayerHit};
 use crate::spectate::Viewpoint;
 use smocka_shared::minigames::impact::{Impact, unfrozen};
 
@@ -21,6 +21,8 @@ use smocka_shared::minigames::impact::{Impact, unfrozen};
 const KICK_TIME: f32 = 0.14;
 /// How far up a shot kicks the camera (radians).
 const KICK_PITCH: f32 = 0.5_f32.to_radians();
+/// Directional camera kick strength when hit by a paint ball.
+const HURT_KICK: f32 = 0.65;
 
 /// How hard the camera shakes for a player who's knocked out, and for whoever did it.
 const KNOCKED_OUT_SHAKE: f32 = 1.0;
@@ -75,6 +77,7 @@ impl Plugin for FeelPlugin {
         app.init_resource::<Feel>();
         app.add_systems(OnEnter(PHASE), (settle, spawn_flash));
         app.add_observer(kick_when_firing);
+        app.add_observer(kick_when_hit);
         app.add_observer(flash_when_hurt);
         app.add_observer(shake_on_knockout);
         app.add_observer(settle_on_respawn);
@@ -138,6 +141,12 @@ fn kick_when_firing(
     }
 }
 
+fn kick_when_hit(hit: On<PaintBallPlayerHit>, viewpoint: Viewpoint, mut impact: ResMut<Impact>) {
+    if viewpoint.player() == Some(hit.victim) {
+        impact.kick(hit.direction, HURT_KICK);
+    }
+}
+
 fn flash_when_hurt(hurt: On<ShooterHurt>, viewpoint: Viewpoint, mut feel: ResMut<Feel>) {
     if viewpoint.player() == Some(hurt.0) {
         feel.flash = feel.flash.max(HURT_FLASH);
@@ -194,10 +203,11 @@ mod tests {
     use lightyear::prelude::PeerId;
 
     use super::{
-        FLASH_TIME, Feel, KICK_PITCH, KNOCKED_OUT_SHAKE, SCORED_SHAKE, flash_when_hurt,
-        shake_on_knockout,
+        FLASH_TIME, Feel, HURT_KICK, KICK_PITCH, KNOCKED_OUT_SHAKE, SCORED_SHAKE, flash_when_hurt,
+        kick_when_hit, shake_on_knockout,
     };
     use crate::body::{ShooterHurt, ShooterKnockedOut};
+    use crate::shots::PaintBallPlayerHit;
     use crate::spectate::Watched;
     use smocka_shared::minigames::impact::Impact;
 
@@ -250,5 +260,32 @@ mod tests {
         expected.knockout(KNOCKED_OUT_SHAKE);
         assert_eq!(*world.resource::<Impact>(), expected);
         assert!(expected.is_frozen());
+    }
+
+    #[test]
+    fn taking_a_paint_ball_kicks_only_the_viewed_players_camera_directionally() {
+        let [ada, bo] = [1, 2].map(PeerId::Netcode);
+        let mut world = World::new();
+        world.init_resource::<Impact>();
+        world.insert_resource(Watched(Some(ada)));
+        world.add_observer(kick_when_hit);
+
+        world.trigger(PaintBallPlayerHit {
+            victim: bo,
+            position: Vec3::ZERO,
+            direction: Vec3::X,
+            color: 0,
+        });
+        assert_eq!(*world.resource::<Impact>(), Impact::default());
+
+        world.trigger(PaintBallPlayerHit {
+            victim: ada,
+            position: Vec3::ZERO,
+            direction: Vec3::X,
+            color: 0,
+        });
+        let mut expected = Impact::default();
+        expected.kick(Vec3::X, HURT_KICK);
+        assert_eq!(*world.resource::<Impact>(), expected);
     }
 }
