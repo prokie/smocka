@@ -639,7 +639,7 @@ fn update_hud(
             if cd <= 0.0 {
                 spell.name().to_string()
             } else {
-                format!("{} {:.1}s", spell.name(), cd * spell.cooldown_secs())
+                format!("{} {:.1} s", spell.name(), cd * spell.cooldown_secs())
             }
         };
         let gear_str = format!(

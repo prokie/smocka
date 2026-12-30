@@ -14,6 +14,7 @@ use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::outcome::ordinal;
 use smocka_shared::players::player_color;
 use smocka_shared::ui::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, hud_text};
+use smocka_shared::ui::scale::world_to_ui;
 
 const MARGIN: f32 = HUD_EDGE_MARGIN;
 const PLACE_TEXT_SIZE: f32 = 40.0;
@@ -386,7 +387,7 @@ fn show_last_call(
 /// How long the run goes on for until tick `ends`, in whole seconds, rounded up.
 fn last_call_label(ends: Tick, now: Tick, timestep: f32) -> String {
     let seconds = ((ends - now).max(0) as f32 * timestep).ceil();
-    format!("Run ends in {seconds}")
+    format!("Run ends in {seconds} s")
 }
 
 /// Say how close the avalanche is once it's close, pulsing faster the closer it gets.
@@ -452,6 +453,7 @@ fn update_map(
 /// Keep every name over its skier, and take it away with them. Buried skiers have none.
 fn follow_with_names(
     camera: Single<(&Camera, &GlobalTransform), With<GameplayCamera>>,
+    ui_scale: Res<UiScale>,
     skiers: Query<(&Drawn, &RunStatus)>,
     mut tags: Query<(Entity, &NameTag, &mut Node, &mut Visibility, &mut ZIndex)>,
     mut commands: Commands,
@@ -464,9 +466,7 @@ fn follow_with_names(
         };
         let head = drawn.0.position + Vec3::Y * TAG_HEIGHT;
         let away = camera_transform.translation().distance(head);
-        let shown = camera
-            .world_to_viewport(camera_transform, head)
-            .ok()
+        let shown = world_to_ui(camera, camera_transform, &ui_scale, head)
             .filter(|_| away < TAG_REACH && *status != RunStatus::Buried);
         let Some(at) = shown else {
             visibility.set_if_neq(Visibility::Hidden);
@@ -505,10 +505,10 @@ mod tests {
     fn counts_down_the_last_call_in_whole_seconds() {
         let timestep = 1.0 / 128.0;
         let label = |now: u32| last_call_label(Tick(1280), Tick(now), timestep);
-        assert_eq!(label(0), "Run ends in 10");
-        assert_eq!(label(1), "Run ends in 10");
-        assert_eq!(label(1279), "Run ends in 1");
-        assert_eq!(label(1290), "Run ends in 0");
+        assert_eq!(label(0), "Run ends in 10 s");
+        assert_eq!(label(1), "Run ends in 10 s");
+        assert_eq!(label(1279), "Run ends in 1 s");
+        assert_eq!(label(1290), "Run ends in 0 s");
     }
 
     #[test]

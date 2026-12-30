@@ -363,7 +363,7 @@ fn update_invert_warning(
     let alpha = 0.45 + 0.35 * pulse;
     *border.1 = BorderColor::all(Color::srgba(1.0, 0.22, 0.48, alpha));
 
-    let label = format!("↔ CONTROLS FLIPPED! {secs:.1}s");
+    let label = format!("↔ CONTROLS FLIPPED! {secs:.1} s");
     if text.0 != label {
         text.0 = label;
     }

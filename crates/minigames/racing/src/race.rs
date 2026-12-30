@@ -302,7 +302,7 @@ fn end_race(
 pub fn status_label(status: RaceStatus) -> String {
     match status {
         RaceStatus::Countdown(_) | RaceStatus::Racing => String::new(),
-        RaceStatus::Finishing(seconds) => format!("Race ends in {seconds}"),
+        RaceStatus::Finishing(seconds) => format!("Race ends in {seconds} s"),
     }
 }
 
@@ -503,6 +503,6 @@ mod tests {
         // The shared countdown shows the start.
         assert_eq!(status_label(RaceStatus::Countdown(3)), "");
         assert_eq!(status_label(RaceStatus::Racing), "");
-        assert_eq!(status_label(RaceStatus::Finishing(7)), "Race ends in 7");
+        assert_eq!(status_label(RaceStatus::Finishing(7)), "Race ends in 7 s");
     }
 }

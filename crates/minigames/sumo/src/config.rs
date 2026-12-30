@@ -84,7 +84,7 @@ pub const ROUND_COUNTDOWN: Duration = Duration::from_secs(2);
 
 /// Choices for the host's `Shrink delay` setting: how long after play starts the ring waits
 /// before it begins shrinking.
-pub const SHRINK_DELAY_LABELS: &[&str] = &["5s", "10s", "15s", "20s", "30s"];
+pub const SHRINK_DELAY_LABELS: &[&str] = &["5 s", "10 s", "15 s", "20 s", "30 s"];
 /// Default choice index (`15s`).
 pub const SHRINK_DELAY_DEFAULT: u32 = 2;
 /// The grace period for each `Shrink delay` choice, matching [`SHRINK_DELAY_LABELS`].
@@ -131,7 +131,7 @@ mod tests {
     fn every_shrink_delay_label_has_a_matching_delay() {
         assert_eq!(SHRINK_DELAY_LABELS.len(), SHRINK_DELAYS.len());
         for (label, delay) in SHRINK_DELAY_LABELS.iter().zip(SHRINK_DELAYS) {
-            assert_eq!(*label, format!("{}s", delay.as_secs()));
+            assert_eq!(*label, format!("{} s", delay.as_secs()));
         }
     }
 }

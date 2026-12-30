@@ -646,7 +646,7 @@ fn update_weapon_hud(
     panel.set_if_neq(Visibility::Inherited);
     let (mut text, mut color) = text.into_inner();
     let left = (until - timeline.tick()).max(0) as f32 * fixed.timestep().as_secs_f32();
-    text.set_if_neq(Text(format!("{} {:.0}s", weapon.name(), left.ceil())));
+    text.set_if_neq(Text(format!("{} {:.0} s", weapon.name(), left.ceil())));
     color.set_if_neq(TextColor(weapon_color(weapon)));
 }
 
