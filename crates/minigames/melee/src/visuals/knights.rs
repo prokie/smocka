@@ -21,6 +21,7 @@ use crate::loadout::{ShieldKind, Team, WeaponKind};
 use crate::spectate::Watched;
 use crate::wizard::WizardState;
 use crate::{LookAngles, MeleeInput, PHASE};
+use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::gltf_models::{
     MaterialFinish, TeamColorTint, attach_glb_or_mesh, clear_model,
 };
@@ -1147,7 +1148,7 @@ fn sync_name_tags(
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<NameTagFighter>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &GlobalTransform), With<GameplayCamera>>,
     ui_scale: Res<UiScale>,
     mut tags: Query<(&KnightNameTag, &mut Text, &mut Node, &mut Visibility)>,
 ) {
