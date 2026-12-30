@@ -7,9 +7,11 @@
 //! `MenuPlugin`, so they never contact GitHub.
 
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -194,6 +196,81 @@ pub struct UpdateInstallThread {
     release: ReleaseInfo,
     /// `None` once its result has been taken.
     thread: Option<JoinHandle<Result<PathBuf, String>>>,
+    /// How far the thread's download has got.
+    progress: Arc<DownloadProgress>,
+}
+
+impl UpdateInstallThread {
+    /// How much of the release has been downloaded so far.
+    pub fn downloaded(&self) -> Downloaded {
+        self.progress.get()
+    }
+}
+
+/// How much of a release download has arrived.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Downloaded {
+    /// Bytes received so far.
+    pub bytes: u64,
+    /// The download's size, once the server has said (it may never).
+    pub total: Option<u64>,
+}
+
+impl Downloaded {
+    /// How much of the download has arrived, from 0 to 1, or `None` while its size is unknown.
+    pub fn fraction(self) -> Option<f32> {
+        let total = self.total.filter(|&total| total > 0)?;
+        Some((self.bytes as f64 / total as f64).min(1.0) as f32)
+    }
+
+    /// How many percent of the download have arrived, rounded down, or `None` while its size is
+    /// unknown.
+    pub fn percent(self) -> Option<u64> {
+        let total = self.total.filter(|&total| total > 0)?;
+        Some(self.bytes.min(total) * 100 / total)
+    }
+}
+
+/// How far a release download has got: the install thread updates it and the main menu shows it.
+#[derive(Debug, Default)]
+struct DownloadProgress {
+    bytes: AtomicU64,
+    /// The download's size, or 0 while it's unknown.
+    total: AtomicU64,
+}
+
+impl DownloadProgress {
+    fn get(&self) -> Downloaded {
+        // Acquiring the count first means that once any bytes show, so does the size, which was
+        // stored before them.
+        let bytes = self.bytes.load(Ordering::Acquire);
+        Downloaded {
+            bytes,
+            total: Some(self.total.load(Ordering::Relaxed)).filter(|&total| total > 0),
+        }
+    }
+
+    /// Start counting a new download of `total` bytes, if known.
+    fn start(&self, total: Option<u64>) {
+        self.bytes.store(0, Ordering::Relaxed);
+        self.total.store(total.unwrap_or(0), Ordering::Relaxed);
+    }
+}
+
+/// Reads through `inner`, counting what it reads into `progress`.
+struct CountingReader<'a, R> {
+    inner: R,
+    progress: &'a DownloadProgress,
+}
+
+impl<R: Read> Read for CountingReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        self.progress
+            .bytes
+            .fetch_add(read as u64, Ordering::Release);
+        Ok(read)
+    }
 }
 
 /// Start a one-time background update check when entering the main menu, if enabled.
@@ -272,14 +349,17 @@ impl Command for StartUpdate {
             release.tag, release.download_url
         );
         let target = release.clone();
+        let progress = Arc::new(DownloadProgress::default());
+        let thread_progress = Arc::clone(&progress);
         let thread = thread::Builder::new()
             .name("update".into())
-            .spawn(move || install_release(&target));
+            .spawn(move || install_release(&target, &thread_progress));
         let state = match thread {
             Ok(thread) => {
                 world.insert_resource(UpdateInstallThread {
                     release: release.clone(),
                     thread: Some(thread),
+                    progress,
                 });
                 UpdateState::Installing(release)
             }
@@ -520,29 +600,43 @@ fn fetch_latest_release(
     parse_latest_release(&body, current_version, platform)
 }
 
-fn download_binary(url: &str) -> Result<Vec<u8>, String> {
+fn download_binary(url: &str, progress: &DownloadProgress) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("refusing non-HTTPS download URL".into());
     }
-    fetch_binary(&download_agent(STALL_TIMEOUT), url)
+    fetch_binary(&download_agent(STALL_TIMEOUT), url, progress)
 }
 
-fn fetch_binary(agent: &ureq::Agent, url: &str) -> Result<Vec<u8>, String> {
-    agent
+/// Download `url`, counting what arrives into `progress`.
+fn fetch_binary(
+    agent: &ureq::Agent,
+    url: &str,
+    progress: &DownloadProgress,
+) -> Result<Vec<u8>, String> {
+    let mut response = agent
         .get(url)
         .header("User-Agent", &user_agent())
         .call()
-        .map_err(|error| format!("download failed: {error}"))?
-        .body_mut()
-        .with_config()
-        .limit(MAX_BINARY_BYTES)
-        .read_to_vec()
-        .map_err(|error| format!("couldn't read update binary: {error}"))
+        .map_err(|error| format!("download failed: {error}"))?;
+    progress.start(response.body().content_length());
+    let mut reader = CountingReader {
+        inner: response
+            .body_mut()
+            .with_config()
+            .limit(MAX_BINARY_BYTES)
+            .reader(),
+        progress,
+    };
+    let mut binary = Vec::new();
+    reader
+        .read_to_end(&mut binary)
+        .map_err(|error| format!("couldn't read update binary: {error}"))?;
+    Ok(binary)
 }
 
-/// Download `release`'s standalone executable, replace the running binary in place, and return the
-/// path to the updated executable to relaunch.
-fn install_release(release: &ReleaseInfo) -> Result<PathBuf, String> {
+/// Download `release`'s standalone executable, counting what arrives into `progress`, replace the
+/// running binary in place, and return the path to the updated executable to relaunch.
+fn install_release(release: &ReleaseInfo, progress: &DownloadProgress) -> Result<PathBuf, String> {
     // Capture the executable path *before* replacing it: on Linux `current_exe()` can append
     // " (deleted)" once the running binary has been unlinked.
     let current_exe = std::env::current_exe()
@@ -550,7 +644,7 @@ fn install_release(release: &ReleaseInfo) -> Result<PathBuf, String> {
     let install_dir = current_exe
         .parent()
         .ok_or_else(|| "executable has no parent directory".to_string())?;
-    let binary_bytes = download_binary(&release.download_url)?;
+    let binary_bytes = download_binary(&release.download_url, progress)?;
     install_release_binary(&binary_bytes, install_dir, |staged_binary| {
         self_replace::self_replace(staged_binary)
             .map_err(|error| format!("couldn't replace executable: {error}"))
@@ -621,9 +715,10 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        Platform, ReleaseInfo, STAGING_FILE_NAME, ToggleUpdateChecks, UpdateInstallThread,
-        UpdateSettings, UpdateState, Version, asset_name, download_agent, fetch_binary, http_agent,
-        install_release_binary, parse_latest_release, poll_update_install,
+        DownloadProgress, Downloaded, Platform, ReleaseInfo, STAGING_FILE_NAME, ToggleUpdateChecks,
+        UpdateInstallThread, UpdateSettings, UpdateState, Version, asset_name, download_agent,
+        fetch_binary, http_agent, install_release_binary, parse_latest_release,
+        poll_update_install,
     };
 
     const LINUX: Platform = Platform {
@@ -809,7 +904,8 @@ mod tests {
         let stall = Duration::from_secs(1);
         let url = slow_server(15, 15, Duration::from_millis(100), Duration::ZERO);
         let started = Instant::now();
-        let binary = fetch_binary(&download_agent(stall), &url).unwrap();
+        let binary =
+            fetch_binary(&download_agent(stall), &url, &DownloadProgress::default()).unwrap();
         assert_eq!(binary, b"x".repeat(15));
         assert!(started.elapsed() > stall);
     }
@@ -818,8 +914,66 @@ mod tests {
     fn a_stalled_download_is_given_up_on() {
         let url = slow_server(15, 3, Duration::ZERO, Duration::from_secs(20));
         let started = Instant::now();
-        assert!(fetch_binary(&download_agent(Duration::from_millis(300)), &url).is_err());
+        let agent = download_agent(Duration::from_millis(300));
+        assert!(fetch_binary(&agent, &url, &DownloadProgress::default()).is_err());
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_download_counts_what_has_arrived_out_of_its_size() {
+        let url = slow_server(15, 15, Duration::from_millis(20), Duration::ZERO);
+        let progress = DownloadProgress::default();
+        let agent = download_agent(Duration::from_secs(5));
+        thread::scope(|scope| {
+            let download = scope.spawn(|| fetch_binary(&agent, &url, &progress));
+            // Partway through, the size is known and only some of it has arrived.
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while progress.get().bytes == 0 {
+                assert!(Instant::now() < deadline, "nothing ever arrived");
+                thread::sleep(Duration::from_millis(1));
+            }
+            let partway = progress.get();
+            assert_eq!(partway.total, Some(15));
+            assert!(partway.bytes < 15, "{partway:?}");
+            download.join().unwrap().unwrap();
+        });
+        assert_eq!(
+            progress.get(),
+            Downloaded {
+                bytes: 15,
+                total: Some(15)
+            }
+        );
+        assert_eq!(progress.get().fraction(), Some(1.0));
+    }
+
+    #[test]
+    fn download_fraction_is_unknown_without_a_size() {
+        let unknown = Downloaded {
+            bytes: 10,
+            total: None,
+        };
+        assert_eq!(unknown.fraction(), None);
+        assert_eq!(unknown.percent(), None);
+        let halfway = Downloaded {
+            bytes: 10,
+            total: Some(20),
+        };
+        assert_eq!(halfway.fraction(), Some(0.5));
+        assert_eq!(halfway.percent(), Some(50));
+        // Rounded down, so it reads 100% only once all of it is in.
+        let almost = Downloaded {
+            bytes: 999,
+            total: Some(1000),
+        };
+        assert_eq!(almost.percent(), Some(99));
+        // A server sending more than it promised never overfills the bar.
+        let over = Downloaded {
+            bytes: 30,
+            total: Some(20),
+        };
+        assert_eq!(over.fraction(), Some(1.0));
+        assert_eq!(over.percent(), Some(100));
     }
 
     #[test]
@@ -836,6 +990,7 @@ mod tests {
         world.insert_resource(UpdateInstallThread {
             release: release.clone(),
             thread: Some(thread::spawn(move || finished.recv().unwrap())),
+            progress: Default::default(),
         });
 
         world.run_system_once(poll_update_install).unwrap();

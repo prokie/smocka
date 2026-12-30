@@ -14,8 +14,9 @@ use bevy::ui_widgets::{Button, ScrollArea};
 
 use super::MenuButton;
 use super::widgets::{
-    BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, corner_button, destructive_button, label, menu_button,
-    primary_button, primary_wide_button, screen, status_line, text_field, update_menu_button,
+    BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, PRIMARY_BUTTON_COLOR, corner_button, destructive_button,
+    label, menu_button, primary_button, primary_wide_button, screen, status_line, text_field,
+    update_menu_button,
 };
 use crate::app_state::{AppState, CONNECT_FAILED_MESSAGE, SessionEndReason};
 use crate::config::network::VERSION;
@@ -23,7 +24,7 @@ use crate::network::{
     DiscoveredLanGame, JoinRoomSession, JoinSession, JoinTarget, LanGames, parse_join_target,
 };
 use crate::profile::{LastAddress, LocalProfile, MAX_NAME_CHARS, clean_name};
-use crate::updater::{self, UpdateSettings, UpdateState};
+use crate::updater::{self, Downloaded, UpdateInstallThread, UpdateSettings, UpdateState};
 
 /// Main menu screen, profile persistence, and GitHub update checks.
 pub(super) struct MainMenuPlugin;
@@ -54,6 +55,7 @@ impl Plugin for MainMenuPlugin {
                     show_session_end_reason,
                     sync_lan_games_ui,
                     sync_update_ui,
+                    sync_update_progress_bar,
                     follow_name_input,
                     updater::poll_update_install,
                 )
@@ -100,6 +102,13 @@ pub struct MenuMessage;
 #[derive(Component)]
 pub struct UpdateButton;
 
+/// A bar behind [`UpdateButton`]'s caption, filling it from the left as the update downloads.
+#[derive(Component)]
+pub struct UpdateProgressBar;
+
+/// Bytes in a megabyte, for showing a download's size.
+const BYTES_PER_MB: u64 = 1024 * 1024;
+
 /// Bottom-right toggle controlling whether the game checks GitHub for updates on launch.
 #[derive(Component)]
 pub struct UpdateCheckToggle;
@@ -133,6 +142,9 @@ pub(super) fn spawn_main_menu(
     let update_button = commands
         .spawn((UpdateButton, update_menu_button(MenuButton::UpdateGame, "")))
         .id();
+    // The button's first child, so it's drawn behind the caption.
+    let progress_bar = commands.spawn(update_progress_bar()).id();
+    commands.entity(update_button).insert_child(0, progress_bar);
     if state.available_release().is_none() {
         commands
             .entity(update_button)
@@ -281,15 +293,60 @@ pub fn update_check_toggle_label(enabled: bool) -> &'static str {
 }
 
 /// Label and disabled state for the `"Update to vX"` button, or `None` when it should stay hidden.
-pub fn update_button_look(state: &UpdateState) -> Option<(String, bool)> {
+/// While installing, the label says how much of the update has `downloaded`.
+pub fn update_button_look(state: &UpdateState, downloaded: Downloaded) -> Option<(String, bool)> {
     match state {
         UpdateState::Idle | UpdateState::Checking | UpdateState::UpToDate => None,
         UpdateState::Available(release) | UpdateState::Failed { release, .. } => {
             Some((format!("Update to {}", release.tag), false))
         }
-        UpdateState::Installing(_) => Some(("Updating...".into(), true)),
+        UpdateState::Installing(_) => Some((updating_caption(downloaded), true)),
         UpdateState::Restarting(_) => Some(("Restarting...".into(), true)),
     }
+}
+
+/// `"Updating... 42%"`, or the megabytes so far while the download's size is unknown.
+fn updating_caption(downloaded: Downloaded) -> String {
+    match downloaded.percent() {
+        Some(percent) => format!("Updating... {percent}%"),
+        None if downloaded.bytes > 0 => {
+            format!("Updating... {} MB", downloaded.bytes / BYTES_PER_MB)
+        }
+        None => "Updating...".into(),
+    }
+}
+
+/// How much of the update button its [`UpdateProgressBar`] fills, from 0 to 1.
+pub fn update_progress(state: &UpdateState, downloaded: Downloaded) -> f32 {
+    match state {
+        UpdateState::Installing(_) => downloaded.fraction().unwrap_or(0.0),
+        UpdateState::Restarting(_) => 1.0,
+        UpdateState::Idle
+        | UpdateState::Checking
+        | UpdateState::UpToDate
+        | UpdateState::Available(_)
+        | UpdateState::Failed { .. } => 0.0,
+    }
+}
+
+/// An empty [`UpdateProgressBar`], to put in the update button.
+fn update_progress_bar() -> impl Bundle {
+    (
+        UpdateProgressBar,
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            left: px(0),
+            top: px(0),
+            bottom: px(0),
+            width: percent(0),
+            // The button's rounded corners, just inside its border.
+            border_radius: BorderRadius::all(px(4)),
+            ..default()
+        },
+        // Over the disabled button's dark blue, the colour it has when it can be clicked.
+        BackgroundColor(PRIMARY_BUTTON_COLOR),
+    )
 }
 
 /// Error/status text for [`MenuMessage`]: surfaces update failures and, when a join fails while a
@@ -379,10 +436,33 @@ pub(super) fn sync_lan_games_ui(
     });
 }
 
-/// Keep the main menu's update button and corner toggle in sync with [`UpdateState`] and
-/// [`UpdateSettings`].
+/// How much of the update has downloaded, if one is installing.
+fn downloaded(install: Option<Res<UpdateInstallThread>>) -> Downloaded {
+    install.map_or_else(Downloaded::default, |install| install.downloaded())
+}
+
+/// Fill the update button's [`UpdateProgressBar`] as the update downloads.
+fn sync_update_progress_bar(
+    update_state: Option<Res<UpdateState>>,
+    install: Option<Res<UpdateInstallThread>>,
+    mut bars: Query<&mut Node, With<UpdateProgressBar>>,
+) {
+    let Some(state) = update_state else {
+        return;
+    };
+    let filled = percent(update_progress(&state, downloaded(install)) * 100.0);
+    for mut bar in &mut bars {
+        if bar.width != filled {
+            bar.width = filled;
+        }
+    }
+}
+
+/// Keep the main menu's update button and corner toggle in sync with [`UpdateState`], the update's
+/// download, and [`UpdateSettings`].
 pub(super) fn sync_update_ui(
     update_state: Option<Res<UpdateState>>,
+    install: Option<Res<UpdateInstallThread>>,
     update_settings: Option<Res<UpdateSettings>>,
     mut update_buttons: Query<
         (Entity, &mut Node, &Children, Has<InteractionDisabled>),
@@ -393,7 +473,7 @@ pub(super) fn sync_update_ui(
     mut commands: Commands,
 ) {
     if let Some(state) = update_state {
-        let look = update_button_look(&state);
+        let look = update_button_look(&state, downloaded(install));
         for (entity, mut node, children, disabled) in &mut update_buttons {
             let expected_display = if look.is_some() {
                 Display::Flex
@@ -608,7 +688,7 @@ mod tests {
     };
     use crate::app_state::CONNECT_FAILED_MESSAGE;
     use crate::profile::LastAddress;
-    use crate::updater::{ReleaseInfo, UpdateState, Version};
+    use crate::updater::{Downloaded, ReleaseInfo, UpdateState, Version};
     use bevy::input_focus::InputFocus;
     use bevy::prelude::*;
 
@@ -742,23 +822,121 @@ mod tests {
         );
         assert_eq!(failed, "Update failed: disk full");
 
-        assert_eq!(update_button_look(&UpdateState::Idle), None);
+        let none = Downloaded::default();
+        assert_eq!(update_button_look(&UpdateState::Idle, none), None);
         assert_eq!(
-            update_button_look(&UpdateState::Available(release.clone())),
+            update_button_look(&UpdateState::Available(release.clone()), none),
             Some(("Update to v0.2.0".into(), false))
         );
         assert_eq!(
-            update_button_look(&UpdateState::Installing(release.clone())),
+            update_button_look(&UpdateState::Installing(release.clone()), none),
             Some(("Updating...".into(), true))
         );
         assert_eq!(
-            update_button_look(&UpdateState::Restarting(release)),
+            update_button_look(&UpdateState::Restarting(release), none),
             Some(("Restarting...".into(), true))
         );
         assert_eq!(update_check_toggle_label(true), "Update check: On");
         assert_eq!(update_check_toggle_label(false), "Update check: Off");
         assert!(!super::is_error_message("The host ended the session."));
         assert!(super::is_error_message(CONNECT_FAILED_MESSAGE));
+    }
+
+    #[test]
+    fn the_update_button_fills_and_counts_up_as_the_update_downloads() {
+        use super::update_progress;
+
+        let release = ReleaseInfo {
+            tag: "v0.2.0".into(),
+            version: Version::parse("0.2.0").unwrap(),
+            download_url: "https://example.com/smocka".into(),
+        };
+        let installing = UpdateState::Installing(release.clone());
+        let mb = 1024 * 1024;
+        let partway = Downloaded {
+            bytes: 42 * mb,
+            total: Some(100 * mb),
+        };
+        assert_eq!(
+            update_button_look(&installing, partway),
+            Some(("Updating... 42%".into(), true))
+        );
+        assert_eq!(update_progress(&installing, partway), 0.42);
+        let done = Downloaded {
+            bytes: 100 * mb,
+            total: Some(100 * mb),
+        };
+        assert_eq!(
+            update_button_look(&installing, done),
+            Some(("Updating... 100%".into(), true))
+        );
+        assert_eq!(update_progress(&installing, done), 1.0);
+
+        // A server that never says how big the update is gets megabytes, and an empty bar.
+        let size_unknown = Downloaded {
+            bytes: 12 * mb + 5,
+            total: None,
+        };
+        assert_eq!(
+            update_button_look(&installing, size_unknown),
+            Some(("Updating... 12 MB".into(), true))
+        );
+        assert_eq!(update_progress(&installing, size_unknown), 0.0);
+
+        assert_eq!(
+            update_progress(
+                &UpdateState::Restarting(release.clone()),
+                Downloaded::default()
+            ),
+            1.0
+        );
+        // A failed update can be retried: its bar empties.
+        let failed = UpdateState::Failed {
+            release,
+            error: "download failed".into(),
+        };
+        assert_eq!(update_progress(&failed, done), 0.0);
+    }
+
+    #[test]
+    fn a_full_progress_bar_fills_the_update_button_inside_its_border() {
+        use super::update_progress_bar;
+        use crate::menu::MenuButton;
+        use crate::menu::widgets::tests::text_layout_app;
+        use crate::menu::widgets::update_menu_button;
+        use bevy::ui::UiGlobalTransform;
+
+        let mut app = text_layout_app(1280, 720);
+        let world = app.world_mut();
+        let button = world
+            .spawn(update_menu_button(
+                MenuButton::UpdateGame,
+                "Updating... 100%",
+            ))
+            .id();
+        let bar = world.spawn(update_progress_bar()).id();
+        world.entity_mut(button).insert_child(0, bar);
+        world.get_mut::<Node>(bar).unwrap().width = percent(100);
+        app.update();
+
+        let world = app.world_mut();
+        let mut nodes = world.query::<(&ComputedNode, &UiGlobalTransform)>();
+        let [(button, button_at), (bar, bar_at)] = nodes.get_many(world, [button, bar]).unwrap();
+        let border = button.border();
+        let inside = button.size() - border.min_inset - border.max_inset;
+        assert!(
+            (bar.size() - inside).abs().max_element() < 0.5,
+            "a bar {} in a button {} inside",
+            bar.size(),
+            inside
+        );
+        assert!(
+            (bar_at.translation - button_at.translation)
+                .abs()
+                .max_element()
+                < 0.5,
+            "the bar's centre is off the button's"
+        );
     }
 
     #[test]

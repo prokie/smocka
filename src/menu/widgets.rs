@@ -24,6 +24,8 @@ pub const BUTTON_COLOR: Color = Color::srgb(0.15, 0.15, 0.18);
 pub const BUTTON_HOVERED_COLOR: Color = Color::srgb(0.25, 0.25, 0.3);
 pub const BUTTON_PRESSED_COLOR: Color = Color::srgb(0.35, 0.55, 0.85);
 pub const BUTTON_DISABLED_COLOR: Color = Color::srgb(0.1, 0.1, 0.1);
+/// An enabled [`ButtonStyle::Primary`] button that's neither hovered nor pressed.
+pub const PRIMARY_BUTTON_COLOR: Color = Color::srgb(0.18, 0.45, 0.78);
 pub const ERROR_COLOR: Color = Color::srgb(1.0, 0.45, 0.45);
 pub const HINT_COLOR: Color = Color::srgb(0.7, 0.7, 0.75);
 
@@ -43,7 +45,7 @@ impl ButtonStyle {
     fn colors(self) -> (Color, Color, Color, Color) {
         match self {
             ButtonStyle::Primary => (
-                Color::srgb(0.18, 0.45, 0.78),
+                PRIMARY_BUTTON_COLOR,
                 Color::srgb(0.24, 0.56, 0.92),
                 Color::srgb(0.34, 0.68, 1.0),
                 Color::srgb(0.13, 0.20, 0.30),
@@ -205,7 +207,8 @@ pub fn primary_wide_button(action: MenuButton, text: &str) -> impl Bundle {
     styled_button(action, text, 240.0, BUTTON_FONT_SIZE, ButtonStyle::Primary)
 }
 
-/// A button sized for labels like `"Update to v0.2.0"` and `"Restarting..."`.
+/// A button sized for labels like `"Update to v0.2.0"`, `"Updating... 100%"` and
+/// `"Restarting..."`.
 pub fn update_menu_button(action: MenuButton, text: &str) -> impl Bundle {
     styled_button(action, text, 280.0, 22.0, ButtonStyle::Primary)
 }
