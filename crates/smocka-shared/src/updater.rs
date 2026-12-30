@@ -13,7 +13,7 @@ use std::process::Command as ProcessCommand;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use bevy::prelude::*;
 use bevy::tasks::{IoTaskPool, Task, block_on, futures_lite::future::poll_once};
@@ -40,7 +40,8 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_BINARY_BYTES: u64 = 1024 * 1024 * 1024;
 /// Maximum JSON response size accepted from GitHub's releases API (2 MiB).
 const MAX_METADATA_BYTES: u64 = 2 * 1024 * 1024;
-/// Temporary filename next to the executable where the downloaded binary is staged before swap.
+/// Start of the temporary filenames next to the executable where a downloaded binary is staged
+/// before swap (see [`staging_file_path`]).
 const STAGING_FILE_NAME: &str = ".smocka-update-tmp";
 
 /// A release target matching `.github/workflows/release.yml`.
@@ -270,6 +271,56 @@ impl<R: Read> Read for CountingReader<'_, R> {
             .bytes
             .fetch_add(read as u64, Ordering::Release);
         Ok(read)
+    }
+}
+
+/// Startup system: delete update downloads that an earlier run left next to the executable, by
+/// quitting or crashing before they finished. Every run stages under a name of its own, so nothing
+/// else ever replaces them.
+pub fn remove_abandoned_downloads() {
+    let Ok(current_exe) = std::env::current_exe() else {
+        return;
+    };
+    IoTaskPool::get()
+        .spawn(async move {
+            if let Some(install_dir) = current_exe.parent() {
+                remove_stale_staging_files(install_dir, SystemTime::now());
+            }
+        })
+        .detach();
+}
+
+/// Delete the staging files in `install_dir` last written over [`DOWNLOAD_TIMEOUT`] before `now`.
+/// Newer ones may belong to another copy of the game that is still downloading.
+fn remove_stale_staging_files(install_dir: &Path, now: SystemTime) {
+    let Ok(entries) = fs::read_dir(install_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_staging_file = entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(STAGING_FILE_NAME);
+        let is_stale = || {
+            entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .is_ok_and(|modified| {
+                    now.duration_since(modified)
+                        .is_ok_and(|age| age > DOWNLOAD_TIMEOUT)
+                })
+        };
+        if !is_staging_file || !is_stale() {
+            continue;
+        }
+        let path = entry.path();
+        match fs::remove_file(&path) {
+            Ok(()) => info!("Removed abandoned update download {}", path.display()),
+            Err(error) => warn!(
+                "Couldn't remove abandoned update download {}: {error}",
+                path.display()
+            ),
+        }
     }
 }
 
@@ -719,12 +770,20 @@ pub fn install_release_binary(
     )
 }
 
+/// A staging file of this install's own, so two copies of the game updating at once never write to
+/// the same one. [`remove_abandoned_downloads`] deletes any that are left behind.
+fn staging_file_path(install_dir: &Path) -> PathBuf {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    install_dir.join(format!("{STAGING_FILE_NAME}.{}.{seq}", std::process::id()))
+}
+
 fn with_staged_binary(
     install_dir: &Path,
     write_staged: impl FnOnce(&Path) -> Result<(), String>,
     replace_binary: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    let staged_binary = install_dir.join(STAGING_FILE_NAME);
+    let staged_binary = staging_file_path(install_dir);
     let result = (|| {
         write_staged(&staged_binary)?;
         ensure_executable(&staged_binary)?;
@@ -766,16 +825,16 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::mpsc;
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
 
     use bevy::ecs::system::RunSystemOnce;
     use bevy::prelude::*;
 
     use super::{
-        DownloadProgress, Downloaded, Platform, ReleaseInfo, STAGING_FILE_NAME, ToggleUpdateChecks,
-        UpdateInstallThread, UpdateSettings, UpdateState, Version, asset_name, download_agent,
-        fetch_binary, http_agent, install_release_binary, parse_latest_release,
-        poll_update_install,
+        DOWNLOAD_TIMEOUT, DownloadProgress, Downloaded, Platform, ReleaseInfo, STAGING_FILE_NAME,
+        ToggleUpdateChecks, UpdateInstallThread, UpdateSettings, UpdateState, Version, asset_name,
+        download_agent, fetch_binary, http_agent, install_release_binary, parse_latest_release,
+        poll_update_install, remove_stale_staging_files, staging_file_path,
     };
 
     const LINUX: Platform = Platform {
@@ -888,6 +947,16 @@ mod tests {
         assert!(parse_latest_release(insecure_url, "0.2.2", LINUX).is_err());
     }
 
+    fn has_staging_files(dir: &std::path::Path) -> bool {
+        fs::read_dir(dir).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(STAGING_FILE_NAME)
+        })
+    }
+
     #[test]
     fn installs_new_single_file_binary_and_cleans_up_staging() {
         let dir = temp_dir("install");
@@ -902,7 +971,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(fs::read(&installed_bin).unwrap(), b"new-binary");
-        assert!(!dir.join(STAGING_FILE_NAME).exists());
+        assert!(!has_staging_files(&dir));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -916,7 +985,7 @@ mod tests {
             install_release_binary(b"new-binary", &dir, |_| Err("permission denied".into()));
         assert!(result.is_err());
         assert_eq!(fs::read(&installed_bin).unwrap(), b"old-binary");
-        assert!(!dir.join(STAGING_FILE_NAME).exists());
+        assert!(!has_staging_files(&dir));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -925,7 +994,49 @@ mod tests {
         let dir = temp_dir("empty");
         let result = install_release_binary(b"", &dir, |_| Ok(()));
         assert!(result.is_err());
-        assert!(!dir.join(STAGING_FILE_NAME).exists());
+        assert!(!has_staging_files(&dir));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_abandoned_downloads_are_removed() {
+        let dir = temp_dir("abandoned");
+        let now = SystemTime::now();
+        let file = |path: PathBuf, age: Duration| {
+            let file = fs::File::create(&path).unwrap();
+            file.set_modified(now - age).unwrap();
+            path
+        };
+        let old = DOWNLOAD_TIMEOUT + Duration::from_secs(60);
+        let abandoned = file(staging_file_path(&dir), old);
+        // Versions up to 0.3.7 staged every update under this name.
+        let from_older_version = file(dir.join(STAGING_FILE_NAME), old);
+        let downloading = file(staging_file_path(&dir), Duration::from_secs(60));
+        let game = file(dir.join("smocka"), old);
+
+        remove_stale_staging_files(&dir, now);
+
+        assert!(!abandoned.exists());
+        assert!(!from_older_version.exists());
+        assert!(downloading.exists(), "another copy may still be writing it");
+        assert!(game.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_staged_updates_use_distinct_staging_files() {
+        let dir = temp_dir("concurrent");
+        let mut seen = Vec::new();
+        for payload in [b"first-copy".as_slice(), b"second-copy".as_slice()] {
+            install_release_binary(payload, &dir, |staged| {
+                assert_eq!(fs::read(staged).unwrap(), payload);
+                seen.push(staged.to_path_buf());
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_ne!(seen[0], seen[1]);
+        assert!(!has_staging_files(&dir));
         fs::remove_dir_all(&dir).unwrap();
     }
 

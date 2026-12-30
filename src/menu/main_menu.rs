@@ -32,6 +32,7 @@ pub(super) struct MainMenuPlugin;
 impl Plugin for MainMenuPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<NameEdited>();
+        app.add_systems(Startup, updater::remove_abandoned_downloads);
         app.add_systems(
             OnEnter(AppState::MainMenu),
             (spawn_main_menu, updater::check_on_main_menu),
