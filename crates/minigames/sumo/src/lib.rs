@@ -154,7 +154,7 @@ mod tests {
 
         let delay = SHRINK_DELAY_SETTING.setting();
         assert_eq!(delay.name, "Shrink delay");
-        assert_eq!(delay.label(delay.default), "15s");
+        assert_eq!(delay.label(delay.default), "15 s");
 
         let rounds = ROUNDS_SETTING.setting();
         assert_eq!(rounds.name, "Rounds");

@@ -471,9 +471,9 @@ fn the_host_picks_how_many_rounds_curve_fever_plays_and_joiners_see_it() {
         assert_eq!(result.summary, "2 rounds");
         assert_eq!(result.placements[0].place, 1);
         assert!(hosts(result.placements[0].player));
-        assert_eq!(result.placements[0].note, "2 pts");
+        assert_eq!(result.placements[0].note, "2 points");
         assert_eq!(result.placements[1].place, 2);
-        assert_eq!(result.placements[1].note, "0 pts");
+        assert_eq!(result.placements[1].note, "0 points");
     }
 }
 
