@@ -555,7 +555,7 @@ fn update_hud(
             .iter()
             .filter(|(f, _, h, ..)| f.team == Some(Team::Red) && h.is_alive())
             .count();
-        format!("Blue {blue}  —  Red {red}")
+        format!("Blue {blue} – {red} Red")
     } else {
         let alive = fighters.iter().filter(|(_, _, h, ..)| h.is_alive()).count();
         let wizards = fighters
@@ -564,11 +564,11 @@ fn update_hud(
             .count();
         if wizards > 0 {
             format!(
-                "{alive} standing  ·  {wizards} wizard{}",
+                "{alive} standing · {wizards} wizard{}",
                 if wizards == 1 { "" } else { "s" }
             )
         } else {
-            format!("{alive} fighters standing")
+            format!("{alive} standing")
         }
     };
     for mut text in &mut texts.top_q {

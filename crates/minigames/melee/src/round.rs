@@ -235,7 +235,7 @@ fn end_round(
     }
     let summary = placements
         .first()
-        .map_or_else(|| "Draw".into(), |p| format!("{} wins", p.name));
+        .map_or_else(|| "Tie".into(), |p| format!("{} wins", p.name));
     info!("Medieval Melee over: {summary}");
     director.over = true;
     commands.trigger(MinigameEnded::Won(MinigameResult {

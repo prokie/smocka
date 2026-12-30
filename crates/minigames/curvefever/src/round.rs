@@ -550,9 +550,9 @@ pub fn match_placements(scores: &[CurveScore]) -> Vec<Placement> {
             last_key = Some(key);
         }
         let note = if entry.points == 1 {
-            "1 pt".into()
+            "1 point".into()
         } else {
-            format!("{} pts", entry.points)
+            format!("{} points", entry.points)
         };
         placements.push(Placement {
             player: entry.player,
@@ -671,10 +671,10 @@ mod tests {
                 .map(|p| (p.name.as_str(), p.place, p.note.as_str()))
                 .collect::<Vec<_>>(),
             vec![
-                ("Ada", 1, "5 pts"),
-                ("Bo", 2, "3 pts"),
-                ("Cy", 3, "3 pts"),
-                ("Di", 4, "1 pt"),
+                ("Ada", 1, "5 points"),
+                ("Bo", 2, "3 points"),
+                ("Cy", 3, "3 points"),
+                ("Di", 4, "1 point"),
             ]
         );
     }
