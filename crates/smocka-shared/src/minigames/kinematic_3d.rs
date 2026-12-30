@@ -193,6 +193,10 @@ pub fn arena_to_bot_terrain(
     Terrain::new(half_extents, blocks.chain(ramps).collect())
 }
 
+/// Tight downward landing probe used while airborne so flush floor contact registers without
+/// grounding falling bodies prematurely in mid-air.
+pub const DEFAULT_LANDING_PROBE_DISTANCE: f32 = 0.02;
+
 /// Per-minigame physics constants for [`step_kinematic_body`].
 #[derive(Debug, Clone, Copy)]
 pub struct KinematicConfig {
@@ -200,8 +204,10 @@ pub struct KinematicConfig {
     pub gravity: f32,
     /// Steepest walkable surface angle from horizontal (radians).
     pub max_slope_angle: f32,
-    /// Downward probe reach when standing still or checking landing (metres).
+    /// Downward probe reach when standing still while already grounded (metres).
     pub ground_probe_distance: f32,
+    /// Tight downward probe reach used while airborne to confirm flush landings (metres).
+    pub landing_probe_distance: f32,
     /// Downward probe reach while moving horizontally so walking downhill snaps cleanly to ramps.
     pub ramp_snap_distance: f32,
 }
@@ -341,6 +347,7 @@ pub fn step_kinematic_body(
         }
     } else {
         vertical_speed -= config.gravity * dt;
+        let was_falling = vertical_speed <= 0.0;
         let step_vel = Vec3::new(horiz.x, vertical_speed, horiz.z);
         let mut landed_on_walkable = false;
         let output = move_and_slide.move_and_slide(
@@ -353,7 +360,9 @@ pub fn step_kinematic_body(
             arena_filter,
             |hit| {
                 if is_walkable(**hit.normal, config.max_slope_angle) {
-                    landed_on_walkable = true;
+                    if was_falling {
+                        landed_on_walkable = true;
+                    }
                 } else if let Some(wall) = Vec2::new(hit.normal.x, hit.normal.z).try_normalize() {
                     let into = walk_vel.dot(wall);
                     if into < 0.0 {
@@ -366,13 +375,13 @@ pub fn step_kinematic_body(
         pos = output.position;
         vertical_speed = output.projected_velocity.y;
 
-        if vertical_speed <= 0.0
-            && (landed_on_walkable
-                || probe_ground(
+        if landed_on_walkable
+            || (vertical_speed <= 0.0
+                && probe_ground(
                     &move_and_slide.spatial_query,
                     collider,
                     pos,
-                    config.ground_probe_distance,
+                    config.landing_probe_distance,
                     arena_filter,
                     config.max_slope_angle,
                 )

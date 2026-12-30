@@ -20,7 +20,8 @@ use super::config::{
 use super::melee_input::MeleeInput;
 use super::{MeleeSystems, PHASE};
 use smocka_shared::minigames::kinematic_3d::{
-    KinematicConfig, horizontal_wish_velocity, separate_capsules, step_kinematic_body,
+    DEFAULT_LANDING_PROBE_DISTANCE, KinematicConfig, horizontal_wish_velocity, separate_capsules,
+    step_kinematic_body,
 };
 use smocka_shared::minigames::util::approach_velocity;
 
@@ -28,6 +29,7 @@ const KINEMATIC_CONFIG: KinematicConfig = KinematicConfig {
     gravity: GRAVITY,
     max_slope_angle: MAX_SLOPE_ANGLE,
     ground_probe_distance: GROUND_PROBE_DISTANCE,
+    landing_probe_distance: DEFAULT_LANDING_PROBE_DISTANCE,
     ramp_snap_distance: RAMP_SNAP_DISTANCE,
 };
 
@@ -354,6 +356,15 @@ mod tests {
                 Transform::from_translation(block.center()),
             ));
         }
+        for &ramp in COLOSSEUM.ramps {
+            app.world_mut().spawn((
+                RigidBody::Static,
+                ramp.collider(),
+                layers,
+                Position(ramp.center()),
+                Transform::from_translation(ramp.center()),
+            ));
+        }
         app.update();
         app.world_mut().run_schedule(FixedPostUpdate);
         app
@@ -454,5 +465,65 @@ mod tests {
         );
         assert_eq!(after.walk_velocity, Vec2::ZERO);
         assert!(after.knockback.length() < 0.05);
+    }
+
+    #[test]
+    fn falling_fighter_does_not_ground_in_mid_air_and_lands_on_uphill_ramp() {
+        let mut app = arena_app();
+        // 18 cm above flat floor: inside old 25 cm GROUND_PROBE_DISTANCE, outside 2 cm landing probe.
+        let airborne_start = body_center_from_feet(Vec3::new(0.0, 0.18, 6.0));
+        let airborne = FighterState {
+            yaw: 0.0,
+            grounded: false,
+            ..FighterState::facing_center(Vec3::new(0.0, 0.18, 6.0))
+        };
+        let (pos, vel, state) = simulate(
+            &mut app,
+            airborne_start,
+            Vec3::new(0.0, -1.0, 0.0),
+            airborne,
+            MeleeInput::default(),
+            1,
+        );
+        assert!(
+            !state.grounded,
+            "fighter 18 cm above floor must stay airborne, got y={}",
+            pos.y
+        );
+        assert!(vel.y < 0.0);
+
+        // Colosseum ramp at x in [-15.5, -12.5], z in [-8.0, -5.0], rising from y=0 to y=1.2 along +Z.
+        // Drop onto the middle of the ramp (z=-6.5 -> slope y=0.6) while moving uphill (+Z, yaw=PI).
+        let ramp_drop_feet = Vec3::new(-14.0, 0.68, -6.5);
+        let uphill_state = FighterState {
+            yaw: std::f32::consts::PI,
+            grounded: false,
+            walk_velocity: Vec2::new(0.0, WALK_SPEED),
+            ..FighterState::facing_center(ramp_drop_feet)
+        };
+        let forward = MeleeInput {
+            move_z: AnalogAxis::FULL,
+            ..default()
+        };
+        let (mut p, mut v, mut s) = (
+            body_center_from_feet(ramp_drop_feet),
+            Vec3::new(0.0, -3.5, WALK_SPEED),
+            uphill_state,
+        );
+        let mut landed = false;
+        for _ in 0..8 {
+            let (np, nv, ns) = simulate(&mut app, p, v, s, forward, 1);
+            p = np;
+            v = nv;
+            s = ns;
+            if s.grounded {
+                landed = true;
+                break;
+            }
+        }
+        assert!(
+            landed,
+            "falling fighter moving uphill onto a ramp must land cleanly on contact"
+        );
     }
 }

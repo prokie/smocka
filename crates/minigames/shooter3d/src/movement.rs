@@ -17,7 +17,8 @@ use super::config::{
 use super::shooter_input::ShooterInput;
 use super::{PHASE, Shooter3dSystems};
 use smocka_shared::minigames::kinematic_3d::{
-    KinematicConfig, horizontal_wish_velocity, separate_capsules, step_kinematic_body,
+    DEFAULT_LANDING_PROBE_DISTANCE, KinematicConfig, horizontal_wish_velocity, separate_capsules,
+    step_kinematic_body,
 };
 use smocka_shared::minigames::util::approach_velocity;
 
@@ -25,6 +26,7 @@ const KINEMATIC_CONFIG: KinematicConfig = KinematicConfig {
     gravity: GRAVITY,
     max_slope_angle: MAX_SLOPE_ANGLE,
     ground_probe_distance: GROUND_PROBE_DISTANCE,
+    landing_probe_distance: DEFAULT_LANDING_PROBE_DISTANCE,
     ramp_snap_distance: RAMP_SNAP_DISTANCE,
 };
 
