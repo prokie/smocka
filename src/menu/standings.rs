@@ -6,10 +6,6 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 
-use super::controls::ControlsScreen;
-use super::display::DisplayScreen;
-use super::session_menu::SessionMenuScreen;
-use super::sound::SoundScreen;
 use super::widgets::{HINT_COLOR, ShownRows, label, ranked_player_row, show_rows_with};
 use crate::app_state::AppState;
 use crate::minigames::Minigame;
@@ -18,6 +14,7 @@ use crate::party::{BoardStanding, BoardState, Party, board_standings};
 use crate::players::{Player, local_peer_id};
 use crate::session::SessionPhase;
 use crate::standings::{Points, Standing, standings};
+use crate::ui::MenuOverlay;
 
 /// Translucent card behind the hold-`Tab` standings overlay, so it reads over any minigame.
 const OVERLAY_BACKGROUND: Color = Color::srgba(0.08, 0.08, 0.11, 0.9);
@@ -249,20 +246,13 @@ pub(super) fn spawn_standings_overlay(mut commands: Commands) {
     ));
 }
 
-type ModalFilter = Or<(
-    With<SessionMenuScreen>,
-    With<ControlsScreen>,
-    With<DisplayScreen>,
-    With<SoundScreen>,
-)>;
-
 /// UI queries used by [`update_standings_overlay`].
 #[derive(SystemParam)]
 pub(super) struct OverlayUi<'w, 's> {
     overlay: Single<'w, 's, &'static mut Visibility, With<StandingsOverlay>>,
     caption: Single<'w, 's, (&'static mut Text, &'static mut Node), With<StandingsOverlayCaption>>,
     list: Single<'w, 's, Entity, With<StandingsOverlayList>>,
-    modals: Query<'w, 's, (), ModalFilter>,
+    modals: Query<'w, 's, (), MenuOverlay>,
 }
 
 /// Show [`StandingsOverlay`] while `Tab` (or gamepad Back) is held during a minigame or tournament
@@ -530,6 +520,12 @@ mod tests {
             .single(&world)
             .unwrap();
         assert_eq!(world.get::<Children>(list).map_or(0, Children::len), 1);
+
+        // Any open menu overlay hides the standings overlay even while Tab is held.
+        let modal = world.spawn(crate::ui::OverlayMenu).id();
+        world.run_system_once(update_standings_overlay).unwrap();
+        assert_eq!(visibility(&mut world), Visibility::Hidden);
+        world.despawn(modal);
 
         // In the lobby, Tab stays keyboard navigation and doesn't open the overlay.
         world.insert_resource(State::new(SessionPhase::Lobby));

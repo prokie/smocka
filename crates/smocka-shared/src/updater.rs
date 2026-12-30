@@ -6,8 +6,8 @@
 //! and that pool may have only one thread, which loading assets needs too. Headless tests never add
 //! `MenuPlugin`, so they never contact GitHub.
 
-use std::fs;
-use std::io::{self, Read};
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 use std::sync::Arc;
@@ -600,25 +600,32 @@ fn fetch_latest_release(
     parse_latest_release(&body, current_version, platform)
 }
 
-fn download_binary(url: &str, progress: &DownloadProgress) -> Result<Vec<u8>, String> {
+fn download_binary_to_writer(
+    url: &str,
+    progress: &DownloadProgress,
+    writer: &mut impl Write,
+) -> Result<u64, String> {
     if !url.starts_with("https://") {
         return Err("refusing non-HTTPS download URL".into());
     }
-    fetch_binary(&download_agent(STALL_TIMEOUT), url, progress)
+    fetch_binary_to_writer(&download_agent(STALL_TIMEOUT), url, progress, writer)
 }
 
-/// Download `url`, counting what arrives into `progress`.
-fn fetch_binary(
+/// Stream `url` directly into `writer`, counting what arrives into `progress` and verifying that
+/// the response is non-empty and matches `Content-Length` when the server sent one.
+fn fetch_binary_to_writer(
     agent: &ureq::Agent,
     url: &str,
     progress: &DownloadProgress,
-) -> Result<Vec<u8>, String> {
+    writer: &mut impl Write,
+) -> Result<u64, String> {
     let mut response = agent
         .get(url)
         .header("User-Agent", &user_agent())
         .call()
         .map_err(|error| format!("download failed: {error}"))?;
-    progress.start(response.body().content_length());
+    let expected = response.body().content_length();
+    progress.start(expected);
     let mut reader = CountingReader {
         inner: response
             .body_mut()
@@ -627,15 +634,38 @@ fn fetch_binary(
             .reader(),
         progress,
     };
-    let mut binary = Vec::new();
-    reader
-        .read_to_end(&mut binary)
+    let written = io::copy(&mut reader, writer)
         .map_err(|error| format!("couldn't read update binary: {error}"))?;
+    writer
+        .flush()
+        .map_err(|error| format!("couldn't finish writing update binary: {error}"))?;
+    if written == 0 {
+        return Err("downloaded update binary is empty".into());
+    }
+    if let Some(expected) = expected
+        && written != expected
+    {
+        return Err(format!(
+            "download ended early ({written} of {expected} bytes)"
+        ));
+    }
+    Ok(written)
+}
+
+#[cfg(test)]
+fn fetch_binary(
+    agent: &ureq::Agent,
+    url: &str,
+    progress: &DownloadProgress,
+) -> Result<Vec<u8>, String> {
+    let mut binary = Vec::new();
+    fetch_binary_to_writer(agent, url, progress, &mut binary)?;
     Ok(binary)
 }
 
-/// Download `release`'s standalone executable, counting what arrives into `progress`, replace the
-/// running binary in place, and return the path to the updated executable to relaunch.
+/// Download `release`'s standalone executable directly to a staging file next to the running
+/// binary, counting what arrives into `progress`, replace the running binary in place, and return
+/// the path to the updated executable to relaunch.
 fn install_release(release: &ReleaseInfo, progress: &DownloadProgress) -> Result<PathBuf, String> {
     // Capture the executable path *before* replacing it: on Linux `current_exe()` can append
     // " (deleted)" once the running binary has been unlinked.
@@ -644,11 +674,24 @@ fn install_release(release: &ReleaseInfo, progress: &DownloadProgress) -> Result
     let install_dir = current_exe
         .parent()
         .ok_or_else(|| "executable has no parent directory".to_string())?;
-    let binary_bytes = download_binary(&release.download_url, progress)?;
-    install_release_binary(&binary_bytes, install_dir, |staged_binary| {
-        self_replace::self_replace(staged_binary)
-            .map_err(|error| format!("couldn't replace executable: {error}"))
-    })?;
+    with_staged_binary(
+        install_dir,
+        |staged_binary| {
+            let file = File::create(staged_binary).map_err(|error| {
+                format!(
+                    "couldn't create staged update {}: {error}",
+                    staged_binary.display()
+                )
+            })?;
+            let mut writer = BufWriter::new(file);
+            download_binary_to_writer(&release.download_url, progress, &mut writer)?;
+            Ok(())
+        },
+        |staged_binary| {
+            self_replace::self_replace(staged_binary)
+                .map_err(|error| format!("couldn't replace executable: {error}"))
+        },
+    )?;
     Ok(current_exe)
 }
 
@@ -662,14 +705,28 @@ pub fn install_release_binary(
     if binary_bytes.is_empty() {
         return Err("downloaded update binary is empty".into());
     }
+    with_staged_binary(
+        install_dir,
+        |staged_binary| {
+            fs::write(staged_binary, binary_bytes).map_err(|error| {
+                format!(
+                    "couldn't write staged update {}: {error}",
+                    staged_binary.display()
+                )
+            })
+        },
+        replace_binary,
+    )
+}
+
+fn with_staged_binary(
+    install_dir: &Path,
+    write_staged: impl FnOnce(&Path) -> Result<(), String>,
+    replace_binary: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
     let staged_binary = install_dir.join(STAGING_FILE_NAME);
     let result = (|| {
-        fs::write(&staged_binary, binary_bytes).map_err(|error| {
-            format!(
-                "couldn't write staged update {}: {error}",
-                staged_binary.display()
-            )
-        })?;
+        write_staged(&staged_binary)?;
         ensure_executable(&staged_binary)?;
         replace_binary(&staged_binary)?;
         Ok(())
@@ -917,6 +974,13 @@ mod tests {
         let agent = download_agent(Duration::from_millis(300));
         assert!(fetch_binary(&agent, &url, &DownloadProgress::default()).is_err());
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_truncated_download_is_rejected() {
+        let url = slow_server(15, 5, Duration::ZERO, Duration::ZERO);
+        let agent = download_agent(Duration::from_secs(5));
+        assert!(fetch_binary(&agent, &url, &DownloadProgress::default()).is_err());
     }
 
     #[test]

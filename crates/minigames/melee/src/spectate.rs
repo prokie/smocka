@@ -82,11 +82,12 @@ fn choose_watched(
         watched.0 = None;
         return;
     }
-    let alive: Vec<PeerId> = fighters
+    let mut alive: Vec<PeerId> = fighters
         .iter()
         .filter(|(_, h)| h.is_alive())
         .map(|(f, _)| f.owner)
         .collect();
+    alive.sort();
     if alive.is_empty() {
         watched.0 = None;
         return;

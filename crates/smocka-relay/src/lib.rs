@@ -43,6 +43,10 @@ pub const DEFAULT_CREATES_PER_MINUTE: usize = 12;
 /// to find a room by trying codes.
 pub const DEFAULT_WRONG_CODES_PER_MINUTE: usize = 20;
 
+/// How many IPs' room creations a relay remembers at once, so spoofed create packets cannot grow
+/// `create_history` without bound.
+const MAX_TRACKED_CREATORS: usize = 10_000;
+
 /// How many IPs' wrong codes a relay keeps count of at once. Senders can make up their address, so
 /// without a cap they could fill the relay's memory. IPs past it aren't limited, rather than kept
 /// from joining.
@@ -938,6 +942,17 @@ impl RelayServer {
         if limit == 0 {
             return true;
         }
+        if !self.create_history.contains_key(&ip)
+            && self.create_history.len() >= MAX_TRACKED_CREATORS
+        {
+            self.create_history.retain(|_, times| {
+                times.retain(|&t| now.saturating_duration_since(t) < RATE_WINDOW);
+                !times.is_empty()
+            });
+            if self.create_history.len() >= MAX_TRACKED_CREATORS {
+                return false;
+            }
+        }
         let history = self.create_history.entry(ip).or_default();
         history.retain(|&t| now.saturating_duration_since(t) < RATE_WINDOW);
         if history.len() >= limit {
@@ -1480,5 +1495,23 @@ mod tests {
         ));
         assert_eq!(server.room_count(), 1);
         assert!(!server.rooms.contains_key(&code_a));
+    }
+
+    #[test]
+    fn create_history_is_bounded_under_spoofed_ip_flood() {
+        let mut server = RelayServer::new(RelayServerConfig {
+            max_creates_per_minute_per_ip: 5,
+            ..RelayServerConfig::default()
+        });
+        let now = Instant::now();
+        for i in 0..MAX_TRACKED_CREATORS as u32 {
+            assert!(server.allow_create(IpAddr::V4(std::net::Ipv4Addr::from(i)), now));
+        }
+        assert_eq!(server.create_history.len(), MAX_TRACKED_CREATORS);
+        assert!(!server.allow_create(
+            IpAddr::V4(std::net::Ipv4Addr::from(MAX_TRACKED_CREATORS as u32)),
+            now
+        ));
+        assert_eq!(server.create_history.len(), MAX_TRACKED_CREATORS);
     }
 }

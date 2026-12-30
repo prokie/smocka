@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::io::ErrorKind;
-use std::net::{Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -45,6 +45,9 @@ enum RelayTarget {
     #[default]
     Disabled,
     Resolved(SocketAddr),
+    Pending {
+        spec: String,
+    },
     Resolving {
         spec: String,
         slot: Arc<Mutex<Option<Result<SocketAddr, String>>>>,
@@ -75,9 +78,10 @@ impl RelayConfig {
         }
     }
 
-    /// Parse a relay endpoint string (`"off"`, `"ip:port"`, `"host:port"`, or `"host"`, which
-    /// defaults to [`DEFAULT_RELAY_PORT`]). Hostnames are resolved asynchronously on `IoTaskPool`
-    /// so DNS never blocks startup or UI.
+    /// Parse a relay endpoint string (`"off"`, `"ip:port"`, `"host:port"`, or `"ip"`/`"host"`,
+    /// which defaults to [`DEFAULT_RELAY_PORT`]). Hostnames are resolved asynchronously on
+    /// `IoTaskPool` when [`poll_addr`](Self::poll_addr) is first called, so parsing never blocks or
+    /// requires a running task pool.
     pub fn from_endpoint(spec: &str) -> Self {
         let trimmed = spec.trim();
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("off") {
@@ -85,6 +89,9 @@ impl RelayConfig {
         }
         if let Ok(addr) = trimmed.parse::<SocketAddr>() {
             return Self::with_addr(addr);
+        }
+        if let Ok(ip) = trimmed.parse::<IpAddr>() {
+            return Self::with_addr(SocketAddr::new(ip, DEFAULT_RELAY_PORT));
         }
         let with_port = if trimmed.contains(':') {
             trimmed.to_string()
@@ -94,22 +101,8 @@ impl RelayConfig {
         if let Ok(addr) = with_port.parse::<SocketAddr>() {
             return Self::with_addr(addr);
         }
-        let slot = Arc::new(Mutex::new(None));
-        let bg_slot = Arc::clone(&slot);
-        let lookup = with_port.clone();
-        IoTaskPool::get()
-            .spawn(async move {
-                let result = resolve_host(&lookup);
-                if let Ok(mut guard) = bg_slot.lock() {
-                    *guard = Some(result);
-                }
-            })
-            .detach();
         Self {
-            target: RelayTarget::Resolving {
-                spec: with_port,
-                slot,
-            },
+            target: RelayTarget::Pending { spec: with_port },
         }
     }
 
@@ -123,15 +116,32 @@ impl RelayConfig {
         match &self.target {
             RelayTarget::Disabled => "off".into(),
             RelayTarget::Resolved(addr) => addr.to_string(),
-            RelayTarget::Resolving { spec, .. } => spec.clone(),
+            RelayTarget::Pending { spec } | RelayTarget::Resolving { spec, .. } => spec.clone(),
         }
     }
 
     /// Check the current resolved address without blocking.
     pub fn poll_addr(&mut self) -> RelayResolution {
+        if let RelayTarget::Pending { spec } = &self.target {
+            let spec = spec.clone();
+            let slot = Arc::new(Mutex::new(None));
+            let bg_slot = Arc::clone(&slot);
+            let lookup = spec.clone();
+            IoTaskPool::get()
+                .spawn(async move {
+                    let result = resolve_host(&lookup);
+                    if let Ok(mut guard) = bg_slot.lock() {
+                        *guard = Some(result);
+                    }
+                })
+                .detach();
+            self.target = RelayTarget::Resolving { spec, slot };
+            return RelayResolution::Pending;
+        }
         match &self.target {
             RelayTarget::Disabled => RelayResolution::Disabled,
             RelayTarget::Resolved(addr) => RelayResolution::Ready(*addr),
+            RelayTarget::Pending { .. } => RelayResolution::Pending,
             RelayTarget::Resolving { spec, slot } => {
                 let finished = slot.lock().ok().and_then(|guard| guard.clone());
                 match finished {
@@ -539,11 +549,13 @@ fn relay_server_receive(
             }
         }
 
-        for entry in relay.peers.values_mut() {
-            if let PeerLinkStatus::Spawning(entity) = *entry {
+        relay.peers.retain(|_, entry| match *entry {
+            PeerLinkStatus::Spawning(entity) => {
                 *entry = PeerLinkStatus::Spawned(entity);
+                true
             }
-        }
+            PeerLinkStatus::Spawned(entity) => links.get(entity).is_ok(),
+        });
     }
 }
 
@@ -862,5 +874,60 @@ fn relay_client_send(mut query: Query<(&mut Link, &mut RelayClientIo), With<Link
         {
             *last_sent = now;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{Ipv6Addr, SocketAddr, SocketAddrV6};
+
+    use super::{DEFAULT_RELAY_PORT, RelayConfig, RelayResolution};
+
+    #[test]
+    fn from_endpoint_handles_off_ipv4_ipv6_and_hostnames_without_task_pool() {
+        assert!(!RelayConfig::from_endpoint("").is_enabled());
+        assert!(!RelayConfig::from_endpoint("off").is_enabled());
+        assert!(!RelayConfig::from_endpoint(" OFF ").is_enabled());
+
+        let mut ipv4_bare = RelayConfig::from_endpoint("127.0.0.1");
+        assert_eq!(
+            ipv4_bare.poll_addr(),
+            RelayResolution::Ready(SocketAddr::from(([127, 0, 0, 1], DEFAULT_RELAY_PORT)))
+        );
+
+        let mut ipv4_port = RelayConfig::from_endpoint("127.0.0.1:41234");
+        assert_eq!(
+            ipv4_port.poll_addr(),
+            RelayResolution::Ready(SocketAddr::from(([127, 0, 0, 1], 41234)))
+        );
+
+        let mut ipv6_bare = RelayConfig::from_endpoint("::1");
+        assert_eq!(
+            ipv6_bare.poll_addr(),
+            RelayResolution::Ready(SocketAddr::V6(SocketAddrV6::new(
+                Ipv6Addr::LOCALHOST,
+                DEFAULT_RELAY_PORT,
+                0,
+                0
+            )))
+        );
+
+        let mut ipv6_port = RelayConfig::from_endpoint("[::1]:41234");
+        assert_eq!(
+            ipv6_port.poll_addr(),
+            RelayResolution::Ready(SocketAddr::V6(SocketAddrV6::new(
+                Ipv6Addr::LOCALHOST,
+                41234,
+                0,
+                0
+            )))
+        );
+
+        let hostname = RelayConfig::from_endpoint("relay.example.com");
+        assert!(hostname.is_enabled());
+        assert_eq!(
+            hostname.describe(),
+            format!("relay.example.com:{DEFAULT_RELAY_PORT}")
+        );
     }
 }

@@ -6,7 +6,7 @@ use bevy::prelude::GamepadButton;
 use smocka::controls::{AimSettings, BindingColumn, Control, ControlAction, Controls, Verb};
 use smocka::display::{DisplaySettings, FpsCap};
 use smocka::minigames::{Minigame, register_all};
-use smocka::profile::{LEGACY_NAME_FILE, SETTINGS_FILE, SavedSettings};
+use smocka::profile::{LEGACY_NAME_FILE, LoadedSettings, SETTINGS_FILE, SavedSettings};
 use smocka::sound::VolumeSettings;
 
 /// An empty folder of its own for one test, under the system's temp folder.
@@ -55,7 +55,13 @@ fn settings_survive_a_save() {
         check_for_updates: false,
     };
     saved.write(&dir).unwrap();
-    assert_eq!(SavedSettings::read(&dir), saved);
+    assert!(!dir.join(format!("{SETTINGS_FILE}.tmp")).exists());
+    let read_back = SavedSettings::read(&dir);
+    assert_eq!(read_back, saved);
+    let loaded = LoadedSettings::from_saved(read_back);
+    assert_eq!(loaded.profile.name, "Åsa \"Ö\"");
+    assert_eq!(loaded.last_address.0, "192.168.1.42");
+    assert!(!loaded.updates.check_for_updates);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

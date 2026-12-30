@@ -50,12 +50,9 @@ use crate::app_state::{AppState, ConnectingTarget};
 use crate::bots::ChangeBots;
 use crate::config::network::HOST_ADDR;
 use crate::controls::{
-    AimControl, AimSettings, BindingColumn, ChangeAimSensitivity, ControlAction, Controls,
-    ToggleInvertY,
+    AimControl, BindingColumn, ChangeAimSensitivity, ControlAction, ToggleInvertY,
 };
-use crate::display::{
-    ChangeFov, ChangeFpsCap, DisplaySettings, DisplayToggle, ResetDisplaySettings, ToggleDisplay,
-};
+use crate::display::{ChangeFov, ChangeFpsCap, DisplayToggle, ResetDisplaySettings, ToggleDisplay};
 use crate::emotes::{Emote, SendEmote};
 use crate::minigames::Minigame;
 use crate::minigames::countdown::CountdownText;
@@ -67,15 +64,15 @@ use crate::minigames::shooter3d::team::PickShooter3dTeam;
 use crate::minigames::shootout::team::{PickShootoutTeam, TeamPick};
 use crate::network::{HostSession, HostSoloSession, JoinSession, LeaveSession, close_session};
 use crate::party::{ChangeRounds, SetAllPartyGames, StartParty, TogglePartyGame, VoteMinigame};
-use crate::profile::{LastAddress, LocalProfile};
+use crate::profile::{LastAddress, LoadedSettings};
 use crate::session::{OpenMinigameSetup, ReturnToLobby, SessionPhase, StartMinigame};
-use crate::sound::{ChangeVolume, MusicDuck, ResetVolumeSettings, VolumeControl, VolumeSettings};
+use crate::sound::{ChangeVolume, MusicDuck, ResetVolumeSettings, VolumeControl};
 use crate::tournament::PlaceBet;
 use crate::ui::MenuOverlay;
 use crate::ui::callouts::CalloutsPlugin;
 use crate::ui::scale::UiScalePlugin;
 use crate::ui::waypoints::WaypointsPlugin;
-use crate::updater::{self, UpdateSettings, UpdateState};
+use crate::updater::{self, UpdateState};
 use widgets::{HINT_COLOR, HiddenUnderSettings, label, menu_button, screen};
 
 /// The font for all text.
@@ -199,13 +196,14 @@ impl Plugin for MenuPlugin {
         }
         // Only the real game remembers the player's name, last address, controls and volumes;
         // headless tests leave `MenuPlugin` out so they never touch disk.
-        app.insert_resource(LocalProfile::load());
-        app.insert_resource(LastAddress::load());
-        app.insert_resource(Controls::load());
-        app.insert_resource(AimSettings::load());
-        app.insert_resource(DisplaySettings::load());
-        app.insert_resource(VolumeSettings::load());
-        app.insert_resource(UpdateSettings::load());
+        let loaded = LoadedSettings::load();
+        app.insert_resource(loaded.profile);
+        app.insert_resource(loaded.last_address);
+        app.insert_resource(loaded.controls);
+        app.insert_resource(loaded.aim);
+        app.insert_resource(loaded.display);
+        app.insert_resource(loaded.volume);
+        app.insert_resource(loaded.updates);
         app.init_resource::<UpdateState>();
 
         app.add_plugins((

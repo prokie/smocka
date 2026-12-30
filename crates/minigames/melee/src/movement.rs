@@ -340,43 +340,154 @@ fn move_fighters(
     }
 }
 
-fn separate_fighters(mut fighters: Query<(&mut Position, &Health), With<Fighter>>) {
-    let min_dist = 2.0 * PLAYER_RADIUS;
-    let min_dist_sq = min_dist * min_dist;
-    let mut positions: Vec<Vec3> = fighters
-        .iter()
-        .filter(|(_, health)| health.is_alive())
-        .map(|(pos, _)| pos.0)
-        .collect();
-    if positions.len() < 2 {
-        return;
-    }
-    for _ in 0..SEPARATION_PASSES {
-        for i in 0..positions.len() {
-            for j in (i + 1)..positions.len() {
-                if (positions[i].y - positions[j].y).abs() >= PLAYER_HEIGHT {
-                    continue;
+type ReadSimulatedForSep<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Fighter,
+        &'static Position,
+        &'static Health,
+        &'static Collider,
+    ),
+    Without<Interpolated>,
+>;
+
+type ReadInterpolatedForSep<'w, 's> =
+    Query<'w, 's, (&'static Position, &'static Health), (With<Fighter>, With<Interpolated>)>;
+
+type WritePositions<'w, 's> =
+    Query<'w, 's, &'static mut Position, (With<Fighter>, Without<Interpolated>)>;
+type SeparationRead<'w, 's> = (
+    MoveAndSlide<'w, 's>,
+    ReadSimulatedForSep<'w, 's>,
+    ReadInterpolatedForSep<'w, 's>,
+);
+
+/// Push overlapping alive fighters apart horizontally (when their heights overlap), depenetrating
+/// against arena geometry so no fighter is pushed into a wall or pillar. Simulated pairs push
+/// apart equally in deterministic owner order; joiners only push their predicted body out of
+/// interpolated opponents.
+fn separate_fighters(mut params: ParamSet<(SeparationRead, WritePositions)>) {
+    let arena_filter = SpatialQueryFilter::from_mask(MeleeLayer::Arena);
+    let depen_config = (&MoveAndSlideConfig::default()).into();
+
+    let resolved: Vec<(Entity, Vec3)> = {
+        let (move_and_slide, simulated, interpolated) = params.p0();
+        let mut players: Vec<(PeerId, Entity, Vec3, Collider)> = simulated
+            .iter()
+            .filter(|(_, _, _, health, _)| health.is_alive())
+            .map(|(entity, fighter, pos, _, collider)| {
+                (fighter.owner, entity, pos.0, collider.clone())
+            })
+            .collect();
+        players.sort_by_key(|(owner, _, _, _)| *owner);
+        let others: Vec<Vec3> = interpolated
+            .iter()
+            .filter(|(_, health)| health.is_alive())
+            .map(|(pos, _)| pos.0)
+            .collect();
+
+        if players.len() < 2 && others.is_empty() {
+            return;
+        }
+
+        let mut changed = false;
+        for _ in 0..SEPARATION_PASSES {
+            for i in 0..players.len() {
+                for j in (i + 1)..players.len() {
+                    let (a_pos, b_pos) = (players[i].2, players[j].2);
+                    if let Some((next_a, next_b)) = separate_horizontal_pair(a_pos, b_pos) {
+                        let corr_a = move_and_slide.depenetrate(
+                            &players[i].3,
+                            next_a,
+                            Quat::IDENTITY,
+                            &depen_config,
+                            &arena_filter,
+                        );
+                        let corr_b = move_and_slide.depenetrate(
+                            &players[j].3,
+                            next_b,
+                            Quat::IDENTITY,
+                            &depen_config,
+                            &arena_filter,
+                        );
+                        players[i].2 = next_a + corr_a;
+                        players[j].2 = next_b + corr_b;
+                        changed = true;
+                    }
                 }
-                let diff = (positions[j] - positions[i]).with_y(0.0);
-                let dist_sq = diff.length_squared();
-                if dist_sq >= min_dist_sq {
-                    continue;
+            }
+            if !others.is_empty() {
+                for (_, _, pos, collider) in &mut players {
+                    for &other in &others {
+                        if let Some(pushed) = push_out_horizontal(*pos, other) {
+                            let corr = move_and_slide.depenetrate(
+                                collider,
+                                pushed,
+                                Quat::IDENTITY,
+                                &depen_config,
+                                &arena_filter,
+                            );
+                            *pos = pushed + corr;
+                            changed = true;
+                        }
+                    }
                 }
-                let dist = dist_sq.sqrt();
-                let dir = if dist > 1e-4 { diff / dist } else { Vec3::X };
-                let push = dir * ((min_dist - dist) * 0.5);
-                positions[i] -= push;
-                positions[j] += push;
             }
         }
-    }
-    let mut idx = 0;
-    for (mut pos, health) in &mut fighters {
-        if health.is_alive() {
-            pos.0 = positions[idx];
-            idx += 1;
+        if !changed {
+            return;
+        }
+        players
+            .into_iter()
+            .map(|(_, entity, pos, _)| (entity, pos))
+            .collect()
+    };
+
+    let mut positions = params.p1();
+    for (entity, next_pos) in resolved {
+        if let Ok(mut pos) = positions.get_mut(entity) {
+            pos.set_if_neq(Position(next_pos));
         }
     }
+}
+
+fn heights_overlap(a: Vec3, b: Vec3) -> bool {
+    (a.y - b.y).abs() < PLAYER_HEIGHT
+}
+
+fn separate_horizontal_pair(a: Vec3, b: Vec3) -> Option<(Vec3, Vec3)> {
+    if !heights_overlap(a, b) {
+        return None;
+    }
+    let gap = Vec2::new(b.x - a.x, b.z - a.z);
+    let min_dist = 2.0 * PLAYER_RADIUS;
+    let dist = gap.length();
+    if dist >= min_dist {
+        return None;
+    }
+    let dir = gap.try_normalize().unwrap_or(Vec2::X);
+    let half = dir * ((min_dist - dist) * 0.5);
+    Some((
+        Vec3::new(a.x - half.x, a.y, a.z - half.y),
+        Vec3::new(b.x + half.x, b.y, b.z + half.y),
+    ))
+}
+
+fn push_out_horizontal(position: Vec3, other: Vec3) -> Option<Vec3> {
+    if !heights_overlap(position, other) {
+        return None;
+    }
+    let gap = Vec2::new(position.x - other.x, position.z - other.z);
+    let min_dist = 2.0 * PLAYER_RADIUS;
+    let dist = gap.length();
+    if dist >= min_dist {
+        return None;
+    }
+    let dir = gap.try_normalize().unwrap_or(Vec2::X);
+    let pushed = Vec2::new(other.x, other.z) + dir * min_dist;
+    Some(Vec3::new(pushed.x, position.y, pushed.y))
 }
 
 #[cfg(test)]

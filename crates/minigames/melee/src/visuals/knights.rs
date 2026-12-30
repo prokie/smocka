@@ -1150,7 +1150,14 @@ fn sync_name_tags(
     fighters: Query<NameTagFighter>,
     cameras: Query<(&Camera, &GlobalTransform), With<GameplayCamera>>,
     ui_scale: Res<UiScale>,
-    mut tags: Query<(&KnightNameTag, &mut Text, &mut Node, &mut Visibility)>,
+    mut tags: Query<(
+        Entity,
+        &KnightNameTag,
+        &mut Text,
+        &mut Node,
+        &mut Visibility,
+    )>,
+    mut commands: Commands,
 ) {
     let you = local_peer_id(&local_client);
     let own_alive = you.is_some_and(|you| {
@@ -1165,12 +1172,12 @@ fn sync_name_tags(
     });
     let cam = cameras.iter().next();
 
-    for (tag, mut text, mut node, mut vis) in &mut tags {
-        let Some((cam, cam_tf)) = cam else {
-            *vis = Visibility::Hidden;
+    for (tag_entity, tag, mut text, mut node, mut vis) in &mut tags {
+        let Ok((fighter, health, wizard, f_tf, own)) = fighters.get(tag.0) else {
+            commands.entity(tag_entity).despawn();
             continue;
         };
-        let Ok((fighter, health, wizard, f_tf, own)) = fighters.get(tag.0) else {
+        let Some((cam, cam_tf)) = cam else {
             *vis = Visibility::Hidden;
             continue;
         };

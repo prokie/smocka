@@ -153,6 +153,45 @@ const fn default_true() -> bool {
     true
 }
 
+/// All saved preferences loaded in a single read of `settings.toml`.
+pub struct LoadedSettings {
+    pub profile: LocalProfile,
+    pub last_address: LastAddress,
+    pub controls: Controls,
+    pub aim: AimSettings,
+    pub display: DisplaySettings,
+    pub volume: VolumeSettings,
+    pub updates: UpdateSettings,
+}
+
+impl LoadedSettings {
+    /// Load every saved preference from disk once, falling back to sanitized defaults.
+    pub fn load() -> Self {
+        Self::from_saved(SavedSettings::load())
+    }
+
+    #[doc(hidden)]
+    pub fn from_saved(saved: SavedSettings) -> Self {
+        Self {
+            profile: LocalProfile {
+                name: clean_name(&saved.name),
+            },
+            last_address: saved
+                .last_address
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty())
+                .map_or_else(LastAddress::default, LastAddress),
+            controls: saved.controls.sanitized(),
+            aim: saved.aim.sanitized(),
+            display: saved.display.sanitized(),
+            volume: saved.volume.sanitized(),
+            updates: UpdateSettings {
+                check_for_updates: saved.check_for_updates,
+            },
+        }
+    }
+}
+
 /// The file everything is saved to, in [`settings_dir`].
 #[doc(hidden)]
 pub const SETTINGS_FILE: &str = "settings.toml";
@@ -239,12 +278,18 @@ impl SavedSettings {
         }
     }
 
-    /// Write to `dir`, creating it if needed, and return the file's path.
+    /// Write atomically to `dir` (via a sibling temp file + rename), creating `dir` if needed,
+    /// and return the final file's path.
     pub fn write(&self, dir: &Path) -> std::io::Result<PathBuf> {
         let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
         let path = dir.join(SETTINGS_FILE);
+        let temp = dir.join(format!("{SETTINGS_FILE}.tmp"));
         std::fs::create_dir_all(dir)?;
-        std::fs::write(&path, text)?;
+        if let Err(error) = std::fs::write(&temp, text).and_then(|()| std::fs::rename(&temp, &path))
+        {
+            std::fs::remove_file(&temp).ok();
+            return Err(error);
+        }
         Ok(path)
     }
 }

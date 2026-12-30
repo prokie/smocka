@@ -231,6 +231,10 @@ pub enum BoardEvent {
     },
 }
 
+/// Maximum number of recent [`BoardEvent`] entries kept in [`BoardState::recent_events`] so
+/// simultaneous multi-player steps and tile resolutions don't overwrite each other's feedback.
+pub const MAX_RECENT_EVENTS: usize = 16;
+
 /// Replicated board state for the current party. Spawned by the host when a party starts and
 /// despawned when returning to the lobby or main menu.
 #[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -250,9 +254,12 @@ pub struct BoardState {
     pub hazard_tiles: Vec<u8>,
     /// Short player-facing status banner replicated to every peer.
     pub announcement: String,
-    /// Monotonic counter incremented whenever [`last_event`](Self::last_event) updates.
+    /// Monotonic counter incremented whenever a new [`BoardEvent`] is appended to
+    /// [`recent_events`](Self::recent_events).
     pub event_seq: u32,
-    pub last_event: BoardEvent,
+    /// Recent `(event_seq, BoardEvent)` entries in chronological order, bounded by
+    /// [`MAX_RECENT_EVENTS`].
+    pub recent_events: Vec<(u32, BoardEvent)>,
 }
 
 impl BoardState {
@@ -297,7 +304,7 @@ impl BoardState {
             hazard_tiles: Vec::new(),
             announcement: "Use an item or time your roll!".into(),
             event_seq: 1,
-            last_event: BoardEvent::RoundStarted,
+            recent_events: vec![(1, BoardEvent::RoundStarted)],
         }
     }
 
@@ -333,9 +340,37 @@ impl BoardState {
             .collect()
     }
 
+    /// The most recently recorded [`BoardEvent`], or [`BoardEvent::None`] if empty.
+    pub fn last_event(&self) -> BoardEvent {
+        self.recent_events
+            .last()
+            .map_or(BoardEvent::None, |&(_, event)| event)
+    }
+
+    /// All buffered `(event_seq, BoardEvent)` entries recorded after `seen_seq`, in order.
+    ///
+    /// If `seen_seq` is no longer in the buffer (e.g. a brand-new board or a peer that lagged
+    /// behind by more than [`MAX_RECENT_EVENTS`]), returns the entire buffer.
+    pub fn events_since(&self, seen_seq: u32) -> &[(u32, BoardEvent)] {
+        if self.event_seq == seen_seq {
+            return &[];
+        }
+        if let Some(pos) = self
+            .recent_events
+            .iter()
+            .position(|&(seq, _)| seq == seen_seq)
+        {
+            return &self.recent_events[pos + 1..];
+        }
+        &self.recent_events
+    }
+
     fn record_event(&mut self, event: BoardEvent) {
         self.event_seq = self.event_seq.wrapping_add(1);
-        self.last_event = event;
+        if self.recent_events.len() >= MAX_RECENT_EVENTS {
+            self.recent_events.remove(0);
+        }
+        self.recent_events.push((self.event_seq, event));
     }
 
     /// Reset per-round state for a new simultaneous board round with the `present` players.
@@ -847,7 +882,12 @@ fn apply_board_requests(
 }
 
 fn apply_roll_in_world(world: &mut World, actor_id: PeerId, phase_seq: u32, timing: u8) {
-    let rules = world.resource::<BoardRules>().clone();
+    let Some(rules) = world.get_resource::<BoardRules>().cloned() else {
+        return;
+    };
+    if !world.contains_resource::<BoardTimer>() {
+        return;
+    }
     let mut stats = world.remove_resource::<PartyStats>();
     world.resource_scope(|world, mut timer: Mut<BoardTimer>| {
         if let Ok(mut board) = world.query::<&mut BoardState>().single_mut(world) {
@@ -868,6 +908,9 @@ fn apply_roll_in_world(world: &mut World, actor_id: PeerId, phase_seq: u32, timi
 }
 
 fn apply_branch_in_world(world: &mut World, actor_id: PeerId, phase_seq: u32, choice: u8) {
+    if !world.contains_resource::<BoardTimer>() {
+        return;
+    }
     world.resource_scope(|world, mut timer: Mut<BoardTimer>| {
         if let Ok(mut board) = world.query::<&mut BoardState>().single_mut(world) {
             try_pick_branch(&mut board, actor_id, phase_seq, choice, &mut timer);
@@ -1034,7 +1077,16 @@ fn try_use_item(
         return;
     };
 
-    let resolved_target = if item.needs_target() {
+    enum ResolvedItem {
+        OverclockDice,
+        ShockGlove(PeerId),
+        BoltMagnet(PeerId),
+        WarpLink(PeerId),
+        EmpMine,
+        StationWarp,
+    }
+
+    let resolve_rival = || {
         let rivals: Vec<PeerId> = board
             .players
             .iter()
@@ -1044,10 +1096,39 @@ fn try_use_item(
         match target {
             Some(id) if rivals.contains(&id) => Some(id),
             None if rivals.len() == 1 => Some(rivals[0]),
-            _ => return,
+            _ => None,
         }
-    } else {
-        None
+    };
+
+    let resolved = match item {
+        BoardItem::OverclockDice => ResolvedItem::OverclockDice,
+        BoardItem::ShockGlove => {
+            let Some(rival_id) = resolve_rival() else {
+                return;
+            };
+            ResolvedItem::ShockGlove(rival_id)
+        }
+        BoardItem::BoltMagnet => {
+            let Some(rival_id) = resolve_rival() else {
+                return;
+            };
+            ResolvedItem::BoltMagnet(rival_id)
+        }
+        BoardItem::WarpLink => {
+            let Some(rival_id) = resolve_rival() else {
+                return;
+            };
+            ResolvedItem::WarpLink(rival_id)
+        }
+        BoardItem::EmpMine => ResolvedItem::EmpMine,
+        BoardItem::StationWarp => ResolvedItem::StationWarp,
+    };
+
+    let resolved_target = match resolved {
+        ResolvedItem::ShockGlove(id)
+        | ResolvedItem::BoltMagnet(id)
+        | ResolvedItem::WarpLink(id) => Some(id),
+        ResolvedItem::OverclockDice | ResolvedItem::EmpMine | ResolvedItem::StationWarp => None,
     };
 
     if let Some(player) = board.player_mut(actor_id) {
@@ -1058,8 +1139,8 @@ fn try_use_item(
         stats.record_item_used(actor_id);
     }
 
-    match item {
-        BoardItem::OverclockDice => {
+    match resolved {
+        ResolvedItem::OverclockDice => {
             if let Some(player) = board.player_mut(actor_id) {
                 player.overclocked = true;
             }
@@ -1070,8 +1151,7 @@ fn try_use_item(
                 tile: actor_tile,
             });
         }
-        BoardItem::ShockGlove => {
-            let rival_id = resolved_target.unwrap();
+        ResolvedItem::ShockGlove(rival_id) => {
             let (rival_name, rival_tile) = board
                 .player(rival_id)
                 .map_or_else(|| (String::new(), 0), |p| (p.name.clone(), p.tile));
@@ -1089,8 +1169,7 @@ fn try_use_item(
                 format!("{actor_name} shocked {rival_name} for {SHOCK_PUNCH_DAMAGE} HP!")
             };
         }
-        BoardItem::BoltMagnet => {
-            let rival_id = resolved_target.unwrap();
+        ResolvedItem::BoltMagnet(rival_id) => {
             let (rival_name, rival_tile, stolen) = board.player_mut(rival_id).map_or_else(
                 || (String::new(), 0, 0),
                 |rival| {
@@ -1114,8 +1193,7 @@ fn try_use_item(
                 tile: rival_tile,
             });
         }
-        BoardItem::WarpLink => {
-            let rival_id = resolved_target.unwrap();
+        ResolvedItem::WarpLink(rival_id) => {
             let (rival_name, rival_tile) = board
                 .player(rival_id)
                 .map_or_else(|| (String::new(), 0), |p| (p.name.clone(), p.tile));
@@ -1134,7 +1212,7 @@ fn try_use_item(
                 tile: rival_tile,
             });
         }
-        BoardItem::EmpMine => {
+        ResolvedItem::EmpMine => {
             board.mines.retain(|mine| mine.tile != actor_tile);
             board.mines.push(BoardMine {
                 tile: actor_tile,
@@ -1147,7 +1225,7 @@ fn try_use_item(
                 tile: actor_tile,
             });
         }
-        BoardItem::StationWarp => {
+        ResolvedItem::StationWarp => {
             let dest = tile_before(board.battery_tile);
             if let Some(player) = board.player_mut(actor_id) {
                 player.prev_tile = actor_tile;
@@ -1919,5 +1997,46 @@ mod tests {
         assert!(board.hazard_tiles.is_empty());
         assert_eq!(board.player(bo.id).unwrap().tile, 0);
         assert_eq!(board.player(bo.id).unwrap().hp, MAX_HP);
+    }
+
+    #[test]
+    fn simultaneous_board_events_are_preserved_in_order() {
+        use super::BoardEvent;
+        use rand::SeedableRng;
+        use rand::rngs::StdRng;
+
+        let mut rng = StdRng::seed_from_u64(42);
+        let ada = player(1, "Ada");
+        let bo = player(2, "Bo");
+        let mut board = BoardState::new(&[ada.clone(), bo.clone()], &mut rng);
+        let seen = board.event_seq;
+
+        board.record_event(BoardEvent::BoltsChanged {
+            player: ada.id,
+            tile: 1,
+            delta: 3,
+        });
+        board.record_event(BoardEvent::Damaged {
+            victim: bo.id,
+            tile: 4,
+            amount: 2,
+        });
+
+        let pending = board.events_since(seen);
+        assert_eq!(pending.len(), 2);
+        assert!(matches!(pending[0].1, BoardEvent::BoltsChanged { .. }));
+        assert!(matches!(pending[1].1, BoardEvent::Damaged { .. }));
+        assert!(board.events_since(board.event_seq).is_empty());
+
+        // A stale sequence from an earlier party still replays a fresh board's events.
+        let fresh = BoardState::new(&[ada, bo], &mut rng);
+        assert_eq!(fresh.events_since(99), &[(1, BoardEvent::RoundStarted)]);
+    }
+
+    #[test]
+    fn host_board_commands_do_not_panic_when_board_resources_are_absent() {
+        let mut world = bevy::prelude::World::new();
+        super::apply_roll_in_world(&mut world, PeerId::Netcode(1), 1, 128);
+        super::apply_branch_in_world(&mut world, PeerId::Netcode(1), 1, 0);
     }
 }

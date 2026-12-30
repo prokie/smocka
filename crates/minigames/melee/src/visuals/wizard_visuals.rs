@@ -244,12 +244,63 @@ struct VisualVortex {
 #[derive(Component)]
 struct SlowAura(Entity);
 
+/// Cached primitive meshes for wizard spells and auras so casts and meteor trails reuse handles
+/// instead of allocating new GPU mesh assets every frame or cast.
+#[derive(Resource)]
+struct WizardVfxMeshes {
+    meteor_outer: Handle<Mesh>,
+    meteor_core: Handle<Mesh>,
+    vortex_core: Handle<Mesh>,
+    vortex_rings: [Handle<Mesh>; 5],
+    slab: Handle<Mesh>,
+    frost_spire: Handle<Mesh>,
+    wave_ring: Handle<Mesh>,
+    wave_dome: Handle<Mesh>,
+    sky_beam: Handle<Mesh>,
+    debris_cube: Handle<Mesh>,
+    slow_aura: Handle<Mesh>,
+}
+
+fn init_wizard_vfx_meshes(mut meshes: ResMut<Assets<Mesh>>, mut commands: Commands) {
+    let vortex_rings = std::array::from_fn(|i| {
+        let frac = i as f32 / 4.0;
+        let radius = 1.4 + frac * (VORTEX_RADIUS * 0.78);
+        meshes.add(
+            Torus::new(0.08 + frac * 0.04, radius)
+                .mesh()
+                .minor_resolution(8)
+                .major_resolution(32),
+        )
+    });
+    commands.insert_resource(WizardVfxMeshes {
+        meteor_outer: meshes.add(Sphere::new(0.90).mesh().ico(1).expect("valid icosphere")),
+        meteor_core: meshes.add(Sphere::new(0.55).mesh().ico(1).expect("valid icosphere")),
+        vortex_core: meshes.add(Cylinder::new(0.65, 9.5).mesh().resolution(16)),
+        vortex_rings,
+        slab: meshes.add(Cuboid::new(1.55, 0.42, 1.55)),
+        frost_spire: meshes.add(Cone::new(0.55, 2.8)),
+        wave_ring: meshes.add(
+            Torus::new(0.08, 1.0)
+                .mesh()
+                .minor_resolution(8)
+                .major_resolution(32),
+        ),
+        wave_dome: meshes.add(Sphere::new(1.0).mesh().ico(2).expect("valid icosphere")),
+        sky_beam: meshes.add(Cylinder::new(1.0, 28.0).mesh().resolution(12)),
+        debris_cube: meshes.add(Cuboid::from_size(Vec3::ONE)),
+        slow_aura: meshes.add(Torus::new(0.05, 0.72)),
+    });
+}
+
 pub(super) struct WizardVisualsPlugin;
 
 impl Plugin for WizardVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_wizard_spell_vfx);
-        app.add_systems(OnEnter(PHASE), spawn_reticle);
+        app.add_systems(OnEnter(PHASE), (init_wizard_vfx_meshes, spawn_reticle));
+        app.add_systems(OnExit(PHASE), |mut commands: Commands| {
+            commands.remove_resource::<WizardVfxMeshes>();
+        });
         app.add_systems(
             Update,
             (
@@ -554,7 +605,7 @@ fn sync_wizard_avatars(
     mut avatars: Query<(&mut WizardAvatar, &mut Transform, &mut Visibility)>,
     mut parts: Query<&mut Transform, Without<WizardAvatar>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    vfx_meshes: Option<Res<WizardVfxMeshes>>,
     mut effect_mats: ResMut<EffectMaterials>,
     mut commands: Commands,
 ) {
@@ -576,18 +627,20 @@ fn sync_wizard_avatars(
         // First frame of ascension: spawn a dramatic purple-gold arcane ascension ring!
         if !avatar.ascended {
             avatar.ascended = true;
-            spawn_wave(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
-                wizard.position,
-                Vec3::splat(0.4),
-                Vec3::new(3.2, 0.6, 3.2),
-                VORTEX_COLOR,
-                0.65,
-                4.0,
-                true,
-            );
+            if let Some(vfx_meshes) = vfx_meshes.as_deref() {
+                spawn_wave(
+                    &mut commands,
+                    vfx_meshes,
+                    &mut materials,
+                    wizard.position,
+                    Vec3::splat(0.4),
+                    Vec3::new(3.2, 0.6, 3.2),
+                    VORTEX_COLOR,
+                    0.65,
+                    4.0,
+                    true,
+                );
+            }
             spawn_flash_light(
                 &mut commands,
                 PHASE,
@@ -604,20 +657,22 @@ fn sync_wizard_avatars(
             avatar.cast_flash = CAST_ANIM_SECS;
             avatar.cast_color = spell_color(wizard.last_cast_spell);
             // Burst of arcane sparks right off the wizard's staff!
-            spawn_debris_burst(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
-                &mut effect_mats,
-                wizard.position + Vec3::Y * 0.4,
-                10,
-                5.5,
-                0.10,
-                avatar.cast_color,
-                true,
-                0.45,
-                4.0,
-            );
+            if let Some(vfx_meshes) = vfx_meshes.as_deref() {
+                spawn_debris_burst(
+                    &mut commands,
+                    vfx_meshes,
+                    &mut materials,
+                    &mut effect_mats,
+                    wizard.position + Vec3::Y * 0.4,
+                    10,
+                    5.5,
+                    0.10,
+                    avatar.cast_color,
+                    true,
+                    0.45,
+                    4.0,
+                );
+            }
         }
         avatar.cast_flash = (avatar.cast_flash - dt).max(0.0);
 
@@ -717,10 +772,13 @@ fn sync_slow_auras(
     timeline: Res<LocalTimeline>,
     fighters: Query<(Entity, &Health, &CombatState, &Transform), With<Fighter>>,
     mut auras: Query<(Entity, &SlowAura, &mut Transform, &mut Visibility), Without<Fighter>>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    vfx_meshes: Option<Res<WizardVfxMeshes>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
+    let Some(vfx_meshes) = vfx_meshes else {
+        return;
+    };
     let tick = timeline.tick();
     let elapsed = time.elapsed_secs();
 
@@ -742,7 +800,7 @@ fn sync_slow_auras(
                 });
                 commands.spawn((
                     SlowAura(entity),
-                    Mesh3d(meshes.add(Torus::new(0.05, 0.72))),
+                    Mesh3d(vfx_meshes.slow_aura.clone()),
                     MeshMaterial3d(mat),
                     NotShadowCaster,
                     Transform::from_translation(tf.translation - Vec3::Y * 0.78),
@@ -770,11 +828,14 @@ fn on_wizard_spell_vfx(
     camera: Query<&Transform, With<GameplayCamera>>,
     mut props: Query<(&Transform, &mut ArenaProp), Without<GameplayCamera>>,
     mut impact: ResMut<Impact>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    vfx_meshes: Option<Res<WizardVfxMeshes>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut effect_mats: ResMut<EffectMaterials>,
     mut commands: Commands,
 ) {
+    let Some(vfx_meshes) = vfx_meshes else {
+        return;
+    };
     let event = trigger.event().0;
     let cam_pos = camera.iter().next().map_or(Vec3::ZERO, |tf| tf.translation);
     let dist_to_cam = cam_pos.distance(event.target);
@@ -809,7 +870,7 @@ fn on_wizard_spell_vfx(
                         duration: METEOR_IMPACT_DELAY_SECS,
                         ember_timer: 0.0,
                     },
-                    Mesh3d(meshes.add(Sphere::new(0.90).mesh().ico(1).unwrap())),
+                    Mesh3d(vfx_meshes.meteor_outer.clone()),
                     MeshMaterial3d(meteor_mat),
                     NotShadowCaster,
                     Transform::from_translation(start),
@@ -817,7 +878,7 @@ fn on_wizard_spell_vfx(
                 ))
                 .id();
             commands.spawn((
-                Mesh3d(meshes.add(Sphere::new(0.55).mesh().ico(1).unwrap())),
+                Mesh3d(vfx_meshes.meteor_core.clone()),
                 MeshMaterial3d(core_mat),
                 NotShadowCaster,
                 Transform::default(),
@@ -827,7 +888,7 @@ fn on_wizard_spell_vfx(
             // Glowing expanding telegraph ring + sky beacon on the landing zone.
             spawn_wave(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target + Vec3::Y * 0.08,
                 Vec3::new(0.8, 0.4, 0.8),
@@ -839,7 +900,7 @@ fn on_wizard_spell_vfx(
             );
             spawn_sky_beam(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target,
                 0.35,
@@ -865,7 +926,7 @@ fn on_wizard_spell_vfx(
             // Expanding fiery shockwave dome + 3 concentric ground shock rings!
             spawn_wave(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target + Vec3::Y * 0.2,
                 Vec3::splat(0.6),
@@ -885,7 +946,7 @@ fn on_wizard_spell_vfx(
             {
                 spawn_wave(
                     &mut commands,
-                    &mut meshes,
+                    &vfx_meshes,
                     &mut materials,
                     event.target + Vec3::Y * (0.12 + i as f32 * 0.08),
                     Vec3::new(0.8, 0.5, 0.8),
@@ -900,7 +961,7 @@ fn on_wizard_spell_vfx(
             // World-movement heaving stone floor slabs erupting in two staggered rings!
             spawn_heaving_slabs(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target,
                 slab_color,
@@ -910,7 +971,7 @@ fn on_wizard_spell_vfx(
             // Fiery rubble & molten boulder shower bouncing across the courtyard!
             spawn_debris_burst(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 &mut effect_mats,
                 event.target + Vec3::Y * 0.4,
@@ -924,7 +985,7 @@ fn on_wizard_spell_vfx(
             );
             spawn_debris_burst(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 &mut effect_mats,
                 event.target + Vec3::Y * 0.6,
@@ -974,7 +1035,7 @@ fn on_wizard_spell_vfx(
 
             let core = commands
                 .spawn((
-                    Mesh3d(meshes.add(Cylinder::new(0.65, 9.5).mesh().resolution(16))),
+                    Mesh3d(vfx_meshes.vortex_core.clone()),
                     MeshMaterial3d(core_mat),
                     NotShadowCaster,
                     Transform::from_translation(event.target + Vec3::Y * 4.75),
@@ -983,20 +1044,12 @@ fn on_wizard_spell_vfx(
                 .id();
 
             let mut rings = Vec::new();
-            for i in 0..5 {
+            for (i, ring_mesh) in vfx_meshes.vortex_rings.iter().enumerate() {
                 let frac = i as f32 / 4.0;
-                let radius = 1.4 + frac * (VORTEX_RADIUS * 0.78);
                 let y = 0.25 + frac * 6.2;
                 let ring = commands
                     .spawn((
-                        Mesh3d(
-                            meshes.add(
-                                Torus::new(0.08 + frac * 0.04, radius)
-                                    .mesh()
-                                    .minor_resolution(8)
-                                    .major_resolution(32),
-                            ),
-                        ),
+                        Mesh3d(ring_mesh.clone()),
                         MeshMaterial3d(if i % 2 == 0 {
                             ring_mat.clone()
                         } else {
@@ -1025,7 +1078,7 @@ fn on_wizard_spell_vfx(
             // Rip loose boulders immediately into the air!
             spawn_debris_burst(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 &mut effect_mats,
                 event.target + Vec3::Y * 0.5,
@@ -1053,7 +1106,7 @@ fn on_wizard_spell_vfx(
             );
             spawn_wave(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target + Vec3::Y * 0.5,
                 Vec3::splat(1.0),
@@ -1065,7 +1118,7 @@ fn on_wizard_spell_vfx(
             );
             spawn_debris_burst(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 &mut effect_mats,
                 event.target + Vec3::Y * 1.5,
@@ -1084,7 +1137,7 @@ fn on_wizard_spell_vfx(
             // Blinding sky-to-ground glacial lightning strike!
             spawn_sky_beam(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target,
                 0.65,
@@ -1093,7 +1146,7 @@ fn on_wizard_spell_vfx(
             );
             spawn_wave(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target + Vec3::Y * 0.1,
                 Vec3::new(0.6, 0.3, 0.6),
@@ -1118,10 +1171,10 @@ fn on_wizard_spell_vfx(
                 26.0,
                 0.45,
             );
-            spawn_frost_spires(&mut commands, &mut meshes, &mut materials, event.target);
+            spawn_frost_spires(&mut commands, &vfx_meshes, &mut materials, event.target);
             spawn_wave(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target + Vec3::Y * 0.15,
                 Vec3::splat(0.5),
@@ -1133,7 +1186,7 @@ fn on_wizard_spell_vfx(
             );
             spawn_wave(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 event.target + Vec3::Y * 0.12,
                 Vec3::new(1.0, 0.3, 1.0),
@@ -1145,7 +1198,7 @@ fn on_wizard_spell_vfx(
             );
             spawn_debris_burst(
                 &mut commands,
-                &mut meshes,
+                &vfx_meshes,
                 &mut materials,
                 &mut effect_mats,
                 event.target + Vec3::Y * 0.5,
@@ -1198,13 +1251,13 @@ fn blast_arena_props(
 
 fn spawn_heaving_slabs(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    vfx_meshes: &WizardVfxMeshes,
     materials: &mut Assets<StandardMaterial>,
     center: Vec3,
     stone_color: Color,
     glow_color: Color,
 ) {
-    let slab_mesh = meshes.add(Cuboid::new(1.55, 0.42, 1.55));
+    let slab_mesh = vfx_meshes.slab.clone();
     let slab_mat = materials.add(StandardMaterial {
         base_color: stone_color,
         emissive: LinearRgba::from(glow_color) * 0.55,
@@ -1250,11 +1303,11 @@ fn spawn_heaving_slabs(
 
 fn spawn_frost_spires(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    vfx_meshes: &WizardVfxMeshes,
     materials: &mut Assets<StandardMaterial>,
     center: Vec3,
 ) {
-    let spire_mesh = meshes.add(Cone::new(0.55, 2.8));
+    let spire_mesh = vfx_meshes.frost_spire.clone();
     let spire_mat = materials.add(StandardMaterial {
         base_color: brighter(FROST_COLOR, 2.4),
         emissive: LinearRgba::from(FROST_CORE_COLOR) * 1.4,
@@ -1302,7 +1355,7 @@ fn spawn_frost_spires(
 #[allow(clippy::too_many_arguments)]
 fn spawn_wave(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    vfx_meshes: &WizardVfxMeshes,
     materials: &mut Assets<StandardMaterial>,
     position: Vec3,
     start_scale: Vec3,
@@ -1313,14 +1366,9 @@ fn spawn_wave(
     is_ring: bool,
 ) {
     let mesh = if is_ring {
-        meshes.add(
-            Torus::new(0.08, 1.0)
-                .mesh()
-                .minor_resolution(8)
-                .major_resolution(32),
-        )
+        vfx_meshes.wave_ring.clone()
     } else {
-        meshes.add(Sphere::new(1.0).mesh().ico(2).unwrap())
+        vfx_meshes.wave_dome.clone()
     };
     let mat = materials.add(StandardMaterial {
         base_color: brighter(color.with_alpha(0.65), 4.2),
@@ -1348,7 +1396,7 @@ fn spawn_wave(
 
 fn spawn_sky_beam(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    vfx_meshes: &WizardVfxMeshes,
     materials: &mut Assets<StandardMaterial>,
     target: Vec3,
     radius: f32,
@@ -1369,7 +1417,7 @@ fn spawn_sky_beam(
             base_radius: radius,
             base_color: color,
         },
-        Mesh3d(meshes.add(Cylinder::new(1.0, beam_h).mesh().resolution(12))),
+        Mesh3d(vfx_meshes.sky_beam.clone()),
         MeshMaterial3d(mat),
         NotShadowCaster,
         Transform::from_translation(target + Vec3::Y * (beam_h * 0.5))
@@ -1381,7 +1429,7 @@ fn spawn_sky_beam(
 #[allow(clippy::too_many_arguments)]
 fn spawn_debris_burst(
     commands: &mut Commands,
-    meshes: &mut Assets<Mesh>,
+    vfx_meshes: &WizardVfxMeshes,
     materials: &mut Assets<StandardMaterial>,
     effect_mats: &mut EffectMaterials,
     center: Vec3,
@@ -1394,7 +1442,7 @@ fn spawn_debris_burst(
     gravity: f32,
 ) {
     let mut rng = rand::rng();
-    let mesh = meshes.add(Cuboid::from_size(Vec3::splat(size)));
+    let mesh = vfx_meshes.debris_cube.clone();
     let mat = if glowing {
         effect_mats.glowing(materials, brighter(color, 5.5))
     } else {
@@ -1411,7 +1459,7 @@ fn spawn_debris_burst(
             rng.random_range(0.6..1.5),
             rng.random_range(0.6..1.5),
             rng.random_range(0.6..1.5),
-        );
+        ) * size;
         commands.spawn((
             SpellDebris {
                 velocity: dir * speed * rng.random_range(0.55..1.30),
@@ -1606,7 +1654,7 @@ fn step_frost_spires(
 fn step_falling_meteors(
     time: Res<Time>,
     mut meteors: Query<(Entity, &mut FallingMeteor, &mut Transform)>,
-    mut meshes: ResMut<Assets<Mesh>>,
+    vfx_meshes: Option<Res<WizardVfxMeshes>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut effect_mats: ResMut<EffectMaterials>,
     mut commands: Commands,
@@ -1627,20 +1675,22 @@ fn step_falling_meteors(
         meteor.ember_timer -= dt;
         if meteor.ember_timer <= 0.0 {
             meteor.ember_timer = 0.04;
-            spawn_debris_burst(
-                &mut commands,
-                &mut meshes,
-                &mut materials,
-                &mut effect_mats,
-                tf.translation,
-                3,
-                4.0,
-                0.16,
-                METEOR_CORE_COLOR,
-                true,
-                0.32,
-                2.0,
-            );
+            if let Some(vfx_meshes) = vfx_meshes.as_deref() {
+                spawn_debris_burst(
+                    &mut commands,
+                    vfx_meshes,
+                    &mut materials,
+                    &mut effect_mats,
+                    tf.translation,
+                    3,
+                    4.0,
+                    0.16,
+                    METEOR_CORE_COLOR,
+                    true,
+                    0.32,
+                    2.0,
+                );
+            }
         }
     }
 }

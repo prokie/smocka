@@ -204,83 +204,7 @@ impl Command for JoinSession {
     type Out = Result;
 
     fn apply(self, world: &mut World) -> Result {
-        let addr = self.addr;
-        let client_id = new_client_id();
-
-        // The player's name travels in the token's user data, so the host knows it on connect.
-        let name = world
-            .get_resource::<LocalProfile>()
-            .map(|profile| profile.name.clone())
-            .unwrap_or_default();
-        let config = client::NetcodeConfig::default();
-        let token = ConnectToken::build(addr, PROTOCOL_ID, client_id, Key::from(PRIVATE_KEY))
-            .timeout_seconds(config.client_timeout_secs)
-            .expire_seconds(config.token_expire_secs)
-            .user_data(name_to_user_data(&name))
-            .generate();
-        let netcode = match token
-            .map_err(BevyError::from)
-            .and_then(|token| Ok(NetcodeClient::new(Authentication::Token(token), config)?))
-        {
-            Ok(netcode) => netcode,
-            Err(error) => {
-                if let Some(mut reason) = world.get_resource_mut::<SessionEndReason>() {
-                    reason.0 = Some(format!("Couldn't set up a connection to {addr}."));
-                }
-                return Err(error);
-            }
-        };
-
-        if let Some(mut target) = world.get_resource_mut::<ConnectingTarget>() {
-            target.0 = Some(format!("Connecting to {addr}..."));
-        }
-        start_new_session(world);
-
-        // Reuse the client from an earlier join, if there is one (see `start_new_session`).
-        let earlier = world
-            .query_filtered::<Entity, (With<Client>, With<NetcodeClient>)>()
-            .iter(world)
-            .next();
-        let client = match earlier {
-            Some(client) => {
-                // Close the old socket, so `Connect` binds a new one on a new port. Lightyear's
-                // UDP server remembers the address of every client it has seen, so coming back
-                // from the same one makes it drop the first packet and log an error.
-                world.trigger(Unlink {
-                    entity: client,
-                    reason: UnlinkReason::UserRequested(None),
-                });
-                world.entity_mut(client).remove::<RelayClientIo>().insert((
-                    LocalAddr(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))),
-                    UdpIo::default(),
-                    PeerAddr(addr),
-                    netcode,
-                ));
-                let conditioner = receive_conditioner(world);
-                if let Some(mut link) = world.get_mut::<Link>(client) {
-                    link.recv.conditioner = conditioner;
-                }
-                client
-            }
-            None => world
-                .spawn((
-                    Name::from("Client"),
-                    Client,
-                    Link::default().with_conditioner(receive_conditioner(world)),
-                    LocalAddr(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))),
-                    PeerAddr(addr),
-                    ReplicationReceiver,
-                    prediction_manager(),
-                    netcode,
-                    UdpIo::default(),
-                ))
-                .id(),
-        };
-        world.trigger(Connect { entity: client });
-
-        info!("Joining {addr} as client {client_id}");
-        log_simulated_lag(world);
-        Ok(())
+        join_with_transport(world, JoinTransport::Direct(self.addr))
     }
 }
 
@@ -296,78 +220,133 @@ impl Command for JoinRoomSession {
     type Out = Result;
 
     fn apply(self, world: &mut World) -> Result {
-        let code = self.code;
-        let client_id = new_client_id();
-
-        let name = world
-            .get_resource::<LocalProfile>()
-            .map(|profile| profile.name.clone())
-            .unwrap_or_default();
-        let config = client::NetcodeConfig::default();
-        // `NetcodeServer` runs with `server_addr_check: false`, so the token address is a dummy
-        // placeholder; actual UDP delivery goes through `RelayClientIo` to the relay server.
-        let token =
-            ConnectToken::build(SERVER_ADDR, PROTOCOL_ID, client_id, Key::from(PRIVATE_KEY))
-                .timeout_seconds(config.client_timeout_secs)
-                .expire_seconds(config.token_expire_secs)
-                .user_data(name_to_user_data(&name))
-                .generate();
-        let netcode = match token
-            .map_err(BevyError::from)
-            .and_then(|token| Ok(NetcodeClient::new(Authentication::Token(token), config)?))
-        {
-            Ok(netcode) => netcode,
-            Err(error) => {
-                if let Some(mut reason) = world.get_resource_mut::<SessionEndReason>() {
-                    reason.0 = Some(format!("Couldn't join room {code}."));
-                }
-                return Err(error);
-            }
-        };
-
-        if let Some(mut target) = world.get_resource_mut::<ConnectingTarget>() {
-            target.0 = Some(format!("Joining room {code}..."));
-        }
-        start_new_session(world);
-
-        let earlier = world
-            .query_filtered::<Entity, (With<Client>, With<NetcodeClient>)>()
-            .iter(world)
-            .next();
-        let client = match earlier {
-            Some(client) => {
-                world.trigger(Unlink {
-                    entity: client,
-                    reason: UnlinkReason::UserRequested(None),
-                });
-                world
-                    .entity_mut(client)
-                    .remove::<UdpIo>()
-                    .insert((RelayClientIo::new(code), netcode));
-                let conditioner = receive_conditioner(world);
-                if let Some(mut link) = world.get_mut::<Link>(client) {
-                    link.recv.conditioner = conditioner;
-                }
-                client
-            }
-            None => world
-                .spawn((
-                    Name::from("Client"),
-                    Client,
-                    Link::default().with_conditioner(receive_conditioner(world)),
-                    ReplicationReceiver,
-                    prediction_manager(),
-                    netcode,
-                    RelayClientIo::new(code),
-                ))
-                .id(),
-        };
-        world.trigger(Connect { entity: client });
-
-        info!("Joining relay room {code} as client {client_id}");
-        log_simulated_lag(world);
-        Ok(())
+        join_with_transport(world, JoinTransport::Relay(self.code))
     }
+}
+
+enum JoinTransport {
+    Direct(SocketAddr),
+    Relay(RoomCode),
+}
+
+fn join_with_transport(world: &mut World, transport: JoinTransport) -> Result {
+    let client_id = new_client_id();
+    let name = world
+        .get_resource::<LocalProfile>()
+        .map(|profile| profile.name.clone())
+        .unwrap_or_default();
+    let config = client::NetcodeConfig::default();
+    // For relay joins, `NetcodeServer` runs with `server_addr_check: false`, so the token address
+    // is a dummy placeholder; actual UDP delivery goes through `RelayClientIo` to the relay server.
+    let token_addr = match transport {
+        JoinTransport::Direct(addr) => addr,
+        JoinTransport::Relay(_) => SERVER_ADDR,
+    };
+    let token = ConnectToken::build(token_addr, PROTOCOL_ID, client_id, Key::from(PRIVATE_KEY))
+        .timeout_seconds(config.client_timeout_secs)
+        .expire_seconds(config.token_expire_secs)
+        .user_data(name_to_user_data(&name))
+        .generate();
+    let netcode = match token
+        .map_err(BevyError::from)
+        .and_then(|token| Ok(NetcodeClient::new(Authentication::Token(token), config)?))
+    {
+        Ok(netcode) => netcode,
+        Err(error) => {
+            if let Some(mut reason) = world.get_resource_mut::<SessionEndReason>() {
+                reason.0 = Some(match transport {
+                    JoinTransport::Direct(addr) => {
+                        format!("Couldn't set up a connection to {addr}.")
+                    }
+                    JoinTransport::Relay(code) => format!("Couldn't join room {code}."),
+                });
+            }
+            return Err(error);
+        }
+    };
+
+    if let Some(mut target) = world.get_resource_mut::<ConnectingTarget>() {
+        target.0 = Some(match transport {
+            JoinTransport::Direct(addr) => format!("Connecting to {addr}..."),
+            JoinTransport::Relay(code) => format!("Joining room {code}..."),
+        });
+    }
+    start_new_session(world);
+
+    // Reuse the client from an earlier join, if there is one (see `start_new_session`).
+    let earlier = world
+        .query_filtered::<Entity, (With<Client>, With<NetcodeClient>)>()
+        .iter(world)
+        .next();
+    let client = match earlier {
+        Some(client) => {
+            // Close the old socket, so `Connect` binds a new one on a new port. Lightyear's UDP
+            // server remembers the address of every client it has seen, so coming back from the
+            // same one makes it drop the first packet and log an error.
+            world.trigger(Unlink {
+                entity: client,
+                reason: UnlinkReason::UserRequested(None),
+            });
+            match transport {
+                JoinTransport::Direct(addr) => {
+                    world.entity_mut(client).remove::<RelayClientIo>().insert((
+                        LocalAddr(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))),
+                        UdpIo::default(),
+                        PeerAddr(addr),
+                        netcode,
+                    ));
+                }
+                JoinTransport::Relay(code) => {
+                    world
+                        .entity_mut(client)
+                        .remove::<(UdpIo, LocalAddr, PeerAddr)>()
+                        .insert((RelayClientIo::new(code), netcode));
+                }
+            }
+            let conditioner = receive_conditioner(world);
+            if let Some(mut link) = world.get_mut::<Link>(client) {
+                link.recv.conditioner = conditioner;
+            }
+            client
+        }
+        None => {
+            let conditioner = receive_conditioner(world);
+            match transport {
+                JoinTransport::Direct(addr) => world
+                    .spawn((
+                        Name::from("Client"),
+                        Client,
+                        Link::default().with_conditioner(conditioner),
+                        LocalAddr(SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 0))),
+                        PeerAddr(addr),
+                        ReplicationReceiver,
+                        prediction_manager(),
+                        netcode,
+                        UdpIo::default(),
+                    ))
+                    .id(),
+                JoinTransport::Relay(code) => world
+                    .spawn((
+                        Name::from("Client"),
+                        Client,
+                        Link::default().with_conditioner(conditioner),
+                        ReplicationReceiver,
+                        prediction_manager(),
+                        netcode,
+                        RelayClientIo::new(code),
+                    ))
+                    .id(),
+            }
+        }
+    };
+    world.trigger(Connect { entity: client });
+
+    match transport {
+        JoinTransport::Direct(addr) => info!("Joining {addr} as client {client_id}"),
+        JoinTransport::Relay(code) => info!("Joining relay room {code} as client {client_id}"),
+    }
+    log_simulated_lag(world);
+    Ok(())
 }
 
 /// Say in the log when `--lag` is making this session's connection worse than it is.
