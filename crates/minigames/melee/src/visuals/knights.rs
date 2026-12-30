@@ -2,6 +2,8 @@
 //! coloured surcoat, pauldrons, animated legs, articulated weapon & shield arms, and floating
 //! name tags for other players. In `knockouts`, what becomes of them when they're knocked out.
 
+mod pose;
+
 use std::f32::consts::{FRAC_PI_2, PI};
 
 use avian3d::physics_transform::PhysicsTransformSystems;
@@ -14,13 +16,14 @@ use super::weapons::{
     KNIGHT_GLB_PATH, KNIGHT_LEG_GLB_PATH, shield_glb_path, shield_model, weapon_glb_path,
     weapon_model,
 };
-use crate::body::{CombatState, Fighter, Gear, Health, SwingPhase};
-use crate::combat::{HitKind, MeleeCombatFeedback, active_sweep_curve};
+use crate::body::{CombatState, Fighter, Gear, Health};
+use crate::combat::{HitKind, MeleeCombatFeedback};
 use crate::config::{BLADE_PARRY_WINDOW_SECS, PLAYER_HEIGHT, WALK_SPEED};
 use crate::loadout::{ShieldKind, Team, WeaponKind};
 use crate::spectate::Watched;
 use crate::wizard::WizardState;
 use crate::{LookAngles, MeleeInput, PHASE};
+use pose::{KnightPoseInput, compute_knight_pose};
 use smocka_shared::camera::GameplayCamera;
 use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::gltf_models::{
@@ -722,17 +725,10 @@ fn sync_knight_bodies(
         } else {
             body.pace = 0.0;
         }
-        let stride_dir = if forward_share < -0.15 { -1.0 } else { 1.0 };
-        let stride = body.pace.sin() * 0.55 * move_share * stride_dir;
-        let strafe_leg = body.pace.sin() * 0.22 * strafe_share.abs();
-        let bob = (body.pace * 2.0).sin().abs() * 0.045 * move_share;
-
-        // Smooth block transition & local hit-flinch / blocked-recoil decay.
         let target_block = if combat.blocking { 1.0 } else { 0.0 };
         body.block_blend += (target_block - body.block_blend) * (dt * 14.0).min(1.0);
         body.flinch_timer = (body.flinch_timer - dt).max(0.0);
         body.recoil_timer = (body.recoil_timer - dt).max(0.0);
-
         let flinch_curve = if body.flinch_timer > 0.0 && body.flinch_duration > 1e-4 {
             ((body.flinch_timer / body.flinch_duration) * PI).sin() * body.flinch_strength
         } else {
@@ -749,41 +745,11 @@ fn sync_knight_bodies(
             let elapsed = ((tick - start).max(0) as f32 + fixed.overstep_fraction()) * fixed_dt;
             combat.swing_phase_at(elapsed)
         });
-        let lunge_stance = match swing_phase {
-            Some(SwingPhase::Active(t)) => (t * PI).sin() * 0.34,
-            _ => 0.0,
-        };
-        if let Ok(mut leg_tf) = parts.get_mut(body.left_leg) {
-            leg_tf.rotation = Quat::from_euler(
-                EulerRot::XYZ,
-                stride + lunge_stance,
-                0.0,
-                strafe_leg * strafe_share.signum(),
-            );
-        }
-        if let Ok(mut leg_tf) = parts.get_mut(body.right_leg) {
-            leg_tf.rotation = Quat::from_euler(
-                EulerRot::XYZ,
-                -stride - lunge_stance,
-                0.0,
-                -strafe_leg * strafe_share.signum(),
-            );
-        }
-
-        let side = if combat.swing_side >= 0 { 1.0 } else { -1.0 };
         let active_weapon = if swing_phase.is_some() {
             combat.swing_weapon
         } else {
             gear.weapon
         };
-        let two_handed = gear.weapon.is_two_handed();
-        // Scale slash sweep width directly from `WeaponStats::cone_half_angle_deg` (baseline:
-        // Longsword) so visual arc width matches the real swept hitbox.
-        const BASELINE_SLASH_HALF_DEG: f32 = WeaponKind::Longsword.stats().cone_half_angle_deg;
-        let arc_scale = active_weapon.stats().cone_half_angle_deg / BASELINE_SLASH_HALF_DEG;
-        let is_mace = active_weapon == WeaponKind::Mace;
-        let is_spear = active_weapon == WeaponKind::Spear;
-
         let parry_active = combat.blocking
             && combat.block_start.is_some_and(|start| {
                 let age = (tick - start).max(0) as f32 * fixed_dt;
@@ -793,250 +759,42 @@ fn sync_knight_bodies(
                 age <= window
             });
 
-        // Anatomically tuned 3-phase keyframes (within two-bone arm reach from live shoulders).
-        let slash_cock_pos = if is_mace {
-            WEAPON_REST_POS + Vec3::new(0.10 * side, 0.30, 0.20)
-        } else {
-            WEAPON_REST_POS + Vec3::new(0.14 * side, 0.22, 0.26)
-        };
-        let slash_cock_rot = if is_mace {
-            Quat::from_euler(EulerRot::YXZ, -0.80 * side * arc_scale, 0.15, -0.45 * side)
-        } else {
-            Quat::from_euler(EulerRot::YXZ, -1.10 * side * arc_scale, -0.25, -0.55 * side)
-        };
-        let slash_follow_pos = WEAPON_REST_POS + Vec3::new(-0.42 * side, -0.06, -0.10);
-        let slash_follow_rot =
-            Quat::from_euler(EulerRot::YXZ, 1.30 * side * arc_scale, -1.35, 0.85 * side);
+        let pose = compute_knight_pose(&KnightPoseInput {
+            pace: body.pace,
+            forward_share,
+            strafe_share,
+            move_share,
+            block_blend: body.block_blend,
+            flinch_curve,
+            flinch_side: body.flinch_side,
+            flinch_kind: body.flinch_kind,
+            recoil_curve,
+            staggered,
+            swing_phase,
+            swing_side: combat.swing_side,
+            active_weapon,
+            equipped_weapon: gear.weapon,
+            has_shield: gear.shield.is_some(),
+            parry_active,
+        });
 
-        let spear_cock_pos = WEAPON_REST_POS + Vec3::new(0.04, 0.06, 0.34);
-        let spear_cock_rot = Quat::from_rotation_x(-1.30);
-        let spear_extend_pos = WEAPON_REST_POS + Vec3::new(-0.10, 0.04, -0.36);
-        let spear_extend_rot = Quat::from_rotation_x(-1.52);
-
-        // Upper-body coil, forward commit, stagger recoil, strafe bank, and distinct hit-flinch.
-        let mut torso_pose = Transform::IDENTITY;
+        if let Ok(mut leg_tf) = parts.get_mut(body.left_leg) {
+            leg_tf.rotation = pose.left_leg_rot;
+        }
+        if let Ok(mut leg_tf) = parts.get_mut(body.right_leg) {
+            leg_tf.rotation = pose.right_leg_rot;
+        }
         if let Ok(mut torso_tf) = parts.get_mut(body.torso) {
-            if staggered {
-                torso_tf.translation = Vec3::new(0.0, bob * 0.5, 0.08);
-                torso_tf.rotation = Quat::from_euler(EulerRot::YXZ, 0.15 * recoil_curve, 0.28, 0.0);
-            } else {
-                let torso_arc = arc_scale.clamp(0.75, 1.25);
-                let (mut twist, mut lean) = match (swing_phase, is_spear) {
-                    (Some(SwingPhase::Windup(t)), true) => {
-                        let w = 1.0 - (1.0 - t).powi(2);
-                        (-0.28 * w, 0.06 * w)
-                    }
-                    (Some(SwingPhase::Active(t)), true) => {
-                        let s = active_sweep_curve(t);
-                        let arc = (s * PI).sin();
-                        (-0.28 + 0.44 * s, -0.18 * arc)
-                    }
-                    (Some(SwingPhase::Recovery(t)), true) => {
-                        let r = t * t * (3.0 - 2.0 * t);
-                        (0.16 * (1.0 - r), 0.0)
-                    }
-                    (Some(SwingPhase::Windup(t)), false) => {
-                        let w = 1.0 - (1.0 - t).powi(2);
-                        (-0.32 * side * torso_arc * w, 0.08 * w)
-                    }
-                    (Some(SwingPhase::Active(t)), false) => {
-                        let s = active_sweep_curve(t);
-                        let arc = (s * PI).sin();
-                        ((-0.32 + 0.70 * s) * side * torso_arc, -0.16 * arc)
-                    }
-                    (Some(SwingPhase::Recovery(t)), false) => {
-                        let r = t * t * (3.0 - 2.0 * t);
-                        (0.38 * side * torso_arc * (1.0 - r), 0.0)
-                    }
-                    (None, _) => (0.0, 0.0),
-                };
-                let z_push = if body.flinch_kind == HitKind::Blocked {
-                    lean -= 0.06 * flinch_curve;
-                    0.02 * flinch_curve
-                } else {
-                    lean += 0.24 * flinch_curve;
-                    twist += 0.16 * body.flinch_side * flinch_curve;
-                    0.06 * flinch_curve
-                };
-                let bank = -strafe_share * 0.07;
-                torso_tf.translation = Vec3::new(0.0, bob, z_push);
-                torso_tf.rotation = Quat::from_euler(EulerRot::YXZ, twist, lean, bank);
-            }
-            torso_pose = *torso_tf;
+            *torso_tf = pose.torso;
         }
-
-        // Weapon arm: 3-phase anticipation/snap/follow-through, blocked/parry recoil, guard or stagger.
-        let mut weapon_pose =
-            Transform::from_translation(WEAPON_REST_POS).with_rotation(WEAPON_REST_ROT);
         if let Ok(mut arm_tf) = parts.get_mut(body.weapon_arm) {
-            if staggered {
-                arm_tf.translation = WEAPON_REST_POS
-                    + Vec3::new(0.16 + 0.10 * recoil_curve, 0.12 + 0.10 * recoil_curve, 0.10);
-                arm_tf.rotation = Quat::from_euler(
-                    EulerRot::YXZ,
-                    -0.55 - 0.30 * recoil_curve,
-                    -0.15 + 0.35 * recoil_curve,
-                    -0.65,
-                );
-            } else if let Some(phase) = swing_phase {
-                let (mut pos, mut rot) = if is_spear {
-                    match phase {
-                        SwingPhase::Windup(t) => {
-                            let w = 1.0 - (1.0 - t).powi(2);
-                            (
-                                WEAPON_REST_POS.lerp(spear_cock_pos, w),
-                                WEAPON_REST_ROT.slerp(spear_cock_rot, w),
-                            )
-                        }
-                        SwingPhase::Active(t) => {
-                            let s = active_sweep_curve(t);
-                            (
-                                spear_cock_pos.lerp(spear_extend_pos, s),
-                                spear_cock_rot.slerp(spear_extend_rot, s),
-                            )
-                        }
-                        SwingPhase::Recovery(t) => {
-                            let r = t * t * (3.0 - 2.0 * t);
-                            (
-                                spear_extend_pos.lerp(WEAPON_REST_POS, r),
-                                spear_extend_rot.slerp(WEAPON_REST_ROT, r),
-                            )
-                        }
-                    }
-                } else {
-                    match phase {
-                        SwingPhase::Windup(t) => {
-                            let w = 1.0 - (1.0 - t).powi(2);
-                            (
-                                WEAPON_REST_POS.lerp(slash_cock_pos, w),
-                                WEAPON_REST_ROT.slerp(slash_cock_rot, w),
-                            )
-                        }
-                        SwingPhase::Active(t) => {
-                            let s = active_sweep_curve(t);
-                            let arc = (s * PI).sin();
-                            let p = slash_cock_pos.lerp(slash_follow_pos, s)
-                                + Vec3::new(0.0, 0.06 * arc, -0.20 * arc);
-                            (p, slash_cock_rot.slerp(slash_follow_rot, s))
-                        }
-                        SwingPhase::Recovery(t) => {
-                            let r = t * t * (3.0 - 2.0 * t);
-                            (
-                                slash_follow_pos.lerp(WEAPON_REST_POS, r),
-                                slash_follow_rot.slerp(WEAPON_REST_ROT, r),
-                            )
-                        }
-                    }
-                };
-                if recoil_curve > 0.0 {
-                    pos += Vec3::new(
-                        0.12 * side * recoil_curve,
-                        0.08 * recoil_curve,
-                        0.18 * recoil_curve,
-                    );
-                    rot *= Quat::from_euler(
-                        EulerRot::YXZ,
-                        -0.36 * side * recoil_curve,
-                        0.26 * recoil_curve,
-                        0.0,
-                    );
-                }
-                arm_tf.translation = pos;
-                arm_tf.rotation = rot;
-            } else if body.block_blend > 0.01 && gear.shield.is_none() {
-                let b = body.block_blend;
-                let parry_push = if parry_active { -0.06 } else { 0.0 };
-                let guard_kick = if body.flinch_kind == HitKind::Blocked {
-                    0.10 * flinch_curve
-                } else {
-                    0.06 * flinch_curve
-                };
-                let guard_pos = Vec3::new(0.10, 0.22, -0.36 + parry_push + guard_kick);
-                let guard_rot = Quat::from_euler(EulerRot::YXZ, 0.35, -0.55, 0.95);
-                arm_tf.translation = WEAPON_REST_POS.lerp(guard_pos, b);
-                arm_tf.rotation = WEAPON_REST_ROT.slerp(guard_rot, b);
-            } else {
-                let flinch_out = if body.flinch_kind == HitKind::Blocked {
-                    0.0
-                } else {
-                    0.06 * flinch_curve
-                };
-                arm_tf.translation =
-                    WEAPON_REST_POS + Vec3::new(flinch_out, bob * 0.6, 0.06 * flinch_curve);
-                arm_tf.rotation = WEAPON_REST_ROT * Quat::from_rotation_x(0.15 * flinch_curve);
-            }
-            weapon_pose = *arm_tf;
+            *arm_tf = pose.weapon;
         }
-
-        // Shield arm: raise smoothly across chest when blocking, absorb kick-back on block, sprawl on stagger.
-        let mut shield_pose = Transform::from_translation(SHIELD_REST_POS);
         if let Ok(mut shield_tf) = parts.get_mut(body.shield_arm) {
-            if staggered {
-                shield_tf.translation = SHIELD_REST_POS + Vec3::new(-0.16, -0.04, 0.12);
-                shield_tf.rotation = Quat::from_euler(EulerRot::YXZ, 0.55, 0.15, 0.45);
-            } else {
-                let b = body.block_blend;
-                let parry_push = if parry_active {
-                    Vec3::new(0.04, 0.02, -0.06)
-                } else {
-                    Vec3::ZERO
-                };
-                let block_kick = if body.flinch_kind == HitKind::Blocked {
-                    0.13 * flinch_curve
-                } else {
-                    0.06 * flinch_curve
-                };
-                shield_tf.translation = SHIELD_REST_POS.lerp(SHIELD_BLOCK_POS + parry_push, b)
-                    + Vec3::new(0.0, bob * 0.4, block_kick);
-                let target_rot = if parry_active {
-                    Quat::from_euler(EulerRot::YXZ, 0.34, -0.08, 0.0)
-                } else {
-                    Quat::from_rotation_y(0.22)
-                };
-                shield_tf.rotation = Quat::IDENTITY.slerp(target_rot, b);
-            }
-            shield_pose = *shield_tf;
+            *shield_tf = pose.shield;
         }
-
-        // Solve 2-bone analytic IK for both armoured arms from live torso shoulder sockets.
-        let r_shoulder = torso_pose.transform_point(RIGHT_SHOULDER);
-        let l_shoulder = torso_pose.transform_point(LEFT_SHOULDER);
-        let r_hand_target = weapon_pose.transform_point(Vec3::new(0.0, 0.04, 0.0));
-        let l_hand_target = if gear.shield.is_some() {
-            shield_pose.transform_point(Vec3::new(0.0, 0.0, 0.06))
-        } else if two_handed && !staggered {
-            let grip_y = if gear.weapon == WeaponKind::Greatsword {
-                -0.10
-            } else {
-                -0.06
-            };
-            weapon_pose.transform_point(Vec3::new(0.0, grip_y, 0.0))
-        } else if staggered {
-            l_shoulder + Vec3::new(-0.24, -0.10, -0.14)
-        } else {
-            let flinch_out = if body.flinch_kind == HitKind::Blocked {
-                0.0
-            } else {
-                -0.08 * flinch_curve
-            };
-            Vec3::new(-0.36 + flinch_out, 0.02 + bob * 0.4, -0.14 + stride * 0.16)
-        };
-
-        let (r_elbow, r_hand) = solve_two_bone_ik(
-            r_shoulder,
-            r_hand_target,
-            Vec3::new(0.85, -0.45, 0.35),
-            UPPER_ARM_LEN,
-            FOREARM_LEN,
-        );
-        let (l_elbow, l_hand) = solve_two_bone_ik(
-            l_shoulder,
-            l_hand_target,
-            Vec3::new(-0.85, -0.45, 0.35),
-            UPPER_ARM_LEN,
-            FOREARM_LEN,
-        );
-
+        let (r_shoulder, r_elbow, r_hand) = pose.right_arm;
+        let (l_shoulder, l_elbow, l_hand) = pose.left_arm;
         if let Ok(mut tf_part) = parts.get_mut(body.right_upper_arm) {
             place_limb(&mut tf_part, r_shoulder, r_elbow, Vec3::Y);
         }

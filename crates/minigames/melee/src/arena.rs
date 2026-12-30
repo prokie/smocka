@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::PHASE;
 use super::config::{ARENA_HALF_X, ARENA_HALF_Z, WALL_HEIGHT, WALL_THICKNESS};
 use super::loadout::{ShieldKind, WeaponKind};
+pub use smocka_shared::minigames::kinematic_3d::{Block, BlockKind, Ramp, RampDirection};
 use smocka_shared::physics::{pause_physics, unpause_physics};
 
 /// Item offered on an arena weapon rack.
@@ -64,109 +65,6 @@ impl ArenaId {
             ArenaId::CastleYard => &CASTLE_YARD,
             ArenaId::Colosseum => &COLOSSEUM,
         }
-    }
-}
-
-/// What kind of surface a [`Block`] represents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockKind {
-    Floor,
-    Wall,
-    Cover,
-    Platform,
-}
-
-/// An axis-aligned solid box in metres.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Block {
-    pub min: Vec3,
-    pub max: Vec3,
-    pub kind: BlockKind,
-}
-
-impl Block {
-    pub const fn new(min: Vec3, max: Vec3, kind: BlockKind) -> Self {
-        Self { min, max, kind }
-    }
-
-    pub fn center(self) -> Vec3 {
-        (self.min + self.max) * 0.5
-    }
-
-    pub fn size(self) -> Vec3 {
-        self.max - self.min
-    }
-}
-
-/// Which horizontal axis a [`Ramp`] ascends along.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RampDirection {
-    PosX,
-    NegX,
-    PosZ,
-    NegZ,
-}
-
-/// A walkable wedge sloping from `min.y` to `max.y` along `rise`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Ramp {
-    pub min: Vec3,
-    pub max: Vec3,
-    pub rise: RampDirection,
-}
-
-impl Ramp {
-    pub const fn new(min: Vec3, max: Vec3, rise: RampDirection) -> Self {
-        Self { min, max, rise }
-    }
-
-    /// Build a convex wedge collider matching this ramp's exact bounds.
-    pub fn collider(self) -> Collider {
-        let Vec3 {
-            x: x0,
-            y: y0,
-            z: z0,
-        } = self.min;
-        let Vec3 {
-            x: x1,
-            y: y1,
-            z: z1,
-        } = self.max;
-        let points = match self.rise {
-            RampDirection::PosX => vec![
-                Vec3::new(x0, y0, z0),
-                Vec3::new(x1, y0, z0),
-                Vec3::new(x1, y0, z1),
-                Vec3::new(x0, y0, z1),
-                Vec3::new(x1, y1, z0),
-                Vec3::new(x1, y1, z1),
-            ],
-            RampDirection::NegX => vec![
-                Vec3::new(x0, y0, z0),
-                Vec3::new(x1, y0, z0),
-                Vec3::new(x1, y0, z1),
-                Vec3::new(x0, y0, z1),
-                Vec3::new(x0, y1, z0),
-                Vec3::new(x0, y1, z1),
-            ],
-            RampDirection::PosZ => vec![
-                Vec3::new(x0, y0, z0),
-                Vec3::new(x1, y0, z0),
-                Vec3::new(x1, y0, z1),
-                Vec3::new(x0, y0, z1),
-                Vec3::new(x0, y1, z1),
-                Vec3::new(x1, y1, z1),
-            ],
-            RampDirection::NegZ => vec![
-                Vec3::new(x0, y0, z0),
-                Vec3::new(x1, y0, z0),
-                Vec3::new(x1, y0, z1),
-                Vec3::new(x0, y0, z1),
-                Vec3::new(x0, y1, z0),
-                Vec3::new(x1, y1, z0),
-            ],
-        };
-        Collider::convex_hull(&points).expect("ramp convex hull is valid")
     }
 }
 
@@ -448,8 +346,8 @@ fn spawn_arena_colliders(
             RigidBody::Static,
             ramp.collider(),
             layers,
-            Position(Vec3::ZERO),
-            Transform::IDENTITY,
+            Position(ramp.center()),
+            Transform::from_translation(ramp.center()),
         ));
     }
 }

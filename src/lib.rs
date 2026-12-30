@@ -1,16 +1,10 @@
-#[cfg(feature = "dev")]
-pub mod balance;
 pub mod bots;
+#[cfg(feature = "dev")]
+pub mod dev;
 pub mod logging;
 pub mod menu;
 pub mod minigames;
 pub mod music;
-#[cfg(feature = "dev")]
-pub mod shots;
-#[cfg(feature = "dev")]
-pub mod speed;
-#[cfg(feature = "dev")]
-pub mod thumbnails;
 pub mod window_icon;
 
 #[cfg(not(feature = "dev"))]

@@ -8,26 +8,19 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bevy::app::RunFixedMainLoopSystems;
-use bevy::audio::Volume;
 use bevy::camera::CameraUpdateSystems;
 use bevy::input::InputSystems;
-use bevy::picking::PickingSystems;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::time::TimeSystems;
-use bevy::window::PrimaryWindow;
 
-use crate::app_state::AppState;
-use crate::bots::{BotNamesInOrder, ChangeBots, MinigameBrainsPlugin};
+use super::harness::{
+    BOTS, CALM_FRAMES, ClockHeld, CustomStepOutcome, ScriptStep, WaitingShaders, advance_steps,
+    configure_capture_app, host_and_join_bots, push_wait_playing, set_clock_held,
+};
 use crate::camera::{GameplayCamera, UiCamera};
-use crate::config::network::HOST_ADDR;
 use crate::minigames::blend_in::errands::Errand;
-use crate::minigames::countdown::has_started;
 use crate::minigames::impact::ShakeCameras;
 use crate::minigames::melee::arena::ArenaId as MeleeArena;
 use crate::minigames::melee::loadout::{Loadout, PlayerMeleeLoadout};
@@ -44,28 +37,15 @@ use crate::minigames::skiing::slope::Course as SkiCourse;
 use crate::minigames::tabletop::FitViews;
 use crate::minigames::world_bar::WorldBar;
 use crate::minigames::{Minigame, melee, racing, shooter3d};
-use crate::network::{HostSession, LanDiscoveryConfig, RelayConfig};
 use crate::players::Player;
-use crate::profile::LocalProfile;
-use crate::session::{ReturnToLobby, SessionPhase, StartMinigame, VoteSkip};
-use crate::shots::{
-    ClockHeld, WaitingShaders, count_shaders, hold_clock, hold_water_and_wind, ignore_input,
-    keep_window_out_of_the_way, set_clock_held,
-};
-use crate::updater::UpdateSettings;
+use crate::session::{ReturnToLobby, SessionPhase, StartMinigame};
 
 /// Captured at 2× the final 480×270 lobby thumbnail size, then shrunk with Lanczos in Python.
 const SIZE: UVec2 = UVec2::new(960, 540);
-/// What the host player is called.
-const NAME: &str = "Ada";
-/// How many bots join (four players in all).
-const BOTS: usize = 3;
 /// How long the game warms up before starting captures.
 const WARM_UP: Duration = Duration::from_secs(3);
-/// How many shader-free frames in a row before snapping.
-const CALM_FRAMES: u32 = 10;
-/// Maximum real time to wait for any single step before giving up.
-const PATIENCE: Duration = Duration::from_secs(30);
+
+type Step = ScriptStep<Capture>;
 
 /// See the [module docs](self). Must be added after everything else, as it overrides settings.
 pub struct ThumbnailsPlugin {
@@ -98,7 +78,7 @@ impl Plugin for ThumbnailsPlugin {
         let steps = build_script(targets);
         let total = steps
             .iter()
-            .filter(|step| matches!(step, Step::Capture(_)))
+            .filter(|step| matches!(step, Step::Custom(_)))
             .count();
 
         app.insert_resource(Script {
@@ -109,60 +89,17 @@ impl Plugin for ThumbnailsPlugin {
             taken: 0,
         });
         app.init_resource::<ThumbnailStage>();
-        app.init_resource::<ClockHeld>();
 
-        app.insert_resource(LocalProfile { name: NAME.into() });
-        app.insert_resource(BotNamesInOrder);
-        app.insert_resource(RelayConfig::disabled());
-        app.insert_resource(LanDiscoveryConfig::disabled());
-        app.insert_resource(UpdateSettings {
-            check_for_updates: false,
-        });
-        app.insert_resource(GlobalVolume::new(Volume::SILENT));
-
-        // Let the host player play alongside the bots so all four players are in action.
-        app.add_plugins(MinigameBrainsPlugin);
-
-        let mut windows = app
-            .world_mut()
-            .query_filtered::<&mut Window, With<PrimaryWindow>>();
-        for mut window in windows.iter_mut(app.world_mut()) {
-            window.resizable = false;
-            window.resolution.set_scale_factor_override(Some(1.0));
-            window.resolution.set_physical_resolution(SIZE.x, SIZE.y);
-        }
-
-        app.add_systems(
-            First,
-            (
-                hold_clock.after(TimeSystems),
-                ignore_input.before(PickingSystems::Input),
-            ),
-        );
-        app.add_systems(
-            RunFixedMainLoop,
-            hold_clock.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
-        );
+        configure_capture_app(app, SIZE, true, true);
         app.add_systems(PreUpdate, run_script.after(InputSystems));
         app.add_systems(
             PostUpdate,
-            (
-                keep_window_out_of_the_way,
-                hold_water_and_wind,
-                apply_thumbnail_stage
-                    .after(ShakeCameras)
-                    .after(FitViews)
-                    .before(TransformSystems::Propagate)
-                    .before(CameraUpdateSystems),
-            ),
+            apply_thumbnail_stage
+                .after(ShakeCameras)
+                .after(FitViews)
+                .before(TransformSystems::Propagate)
+                .before(CameraUpdateSystems),
         );
-
-        let waiting = WaitingShaders::default();
-        app.insert_resource(waiting.clone());
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.insert_resource(waiting);
-            render_app.add_systems(Render, count_shaders.in_set(RenderSystems::Cleanup));
-        }
     }
 }
 
@@ -610,16 +547,6 @@ fn apply_thumbnail_stage(
     }
 }
 
-type Action = Box<dyn FnMut(&mut World) + Send + Sync>;
-type Check = Box<dyn FnMut(&mut World) -> bool + Send + Sync>;
-
-enum Step {
-    Do(Action),
-    Until(String, Check),
-    Run(Duration),
-    Capture(Capture),
-}
-
 struct Capture {
     file: String,
     asset: &'static str,
@@ -629,45 +556,8 @@ struct Capture {
     shot: Option<Entity>,
 }
 
-impl Step {
-    fn run(action: impl FnMut(&mut World) + Send + Sync + 'static) -> Self {
-        Self::Do(Box::new(action))
-    }
-
-    fn until_phase(phase: SessionPhase) -> Self {
-        Self::Until(
-            format!("{phase:?}"),
-            Box::new(move |world| {
-                world
-                    .get_resource::<State<SessionPhase>>()
-                    .is_some_and(|state| *state.get() == phase)
-            }),
-        )
-    }
-}
-
 fn build_script(targets: Vec<Target>) -> Vec<Step> {
-    let mut steps = vec![
-        Step::Run(WARM_UP),
-        Step::run(|world| {
-            if let Err(error) = (HostSession { addr: HOST_ADDR }).apply(world) {
-                error!("Can't host for thumbnails: {error}");
-            }
-        }),
-        Step::Until(
-            "hosting (is another game on this computer hosting already?)".into(),
-            Box::new(|world| *world.resource::<State<AppState>>().get() == AppState::InSession),
-        ),
-        Step::until_phase(SessionPhase::Lobby),
-    ];
-
-    for bot in 1..=BOTS {
-        steps.push(Step::run(|world| ChangeBots(1).apply(world)));
-        steps.push(Step::Until(
-            format!("bot {bot} to join"),
-            Box::new(move |world| world.query::<&Player>().iter(world).len() == bot + 1),
-        ));
-    }
+    let mut steps = host_and_join_bots(WARM_UP, BOTS, "thumbnails");
 
     for (index, target) in targets.into_iter().enumerate() {
         let game = target.game;
@@ -685,22 +575,14 @@ fn build_script(targets: Vec<Target>) -> Vec<Step> {
             steps.push(Step::run(setup));
         }
         steps.push(Step::run(move |world| StartMinigame(game).apply(world)));
-        if game.info().max_players <= BOTS {
-            steps.push(Step::until_phase(SessionPhase::NextMatch));
-            steps.push(Step::run(|world| VoteSkip.apply(world)));
-        }
-        steps.push(Step::until_phase(SessionPhase::Playing(game)));
-        steps.push(Step::Until(
-            format!("{game:?}'s countdown to end"),
-            Box::new(|world| world.run_system_cached(has_started).unwrap_or(false)),
-        ));
+        push_wait_playing(&mut steps, game, BOTS);
         if let Some(setup) = target.on_start
             && game != Minigame::Melee
         {
             steps.push(Step::run(setup));
         }
-        steps.push(Step::Run(target.play));
-        steps.push(Step::Capture(Capture {
+        steps.push(Step::RunVirtual(target.play));
+        steps.push(Step::Custom(Capture {
             file: format!("{index:02}.png"),
             asset: target.asset,
             camera: target.camera,
@@ -733,50 +615,34 @@ struct Script {
 fn run_script(world: &mut World) {
     world.resource_scope(|world, mut script: Mut<Script>| {
         let script = &mut *script;
-        script.waited += world.resource::<Time<Real>>().delta();
-        while let Some(step) = script.steps.front_mut() {
-            let (done, waiting_for) = match step {
-                Step::Do(action) => {
-                    action(world);
-                    (true, String::new())
+        let folder = &script.folder;
+        let total = script.total;
+        let taken = &mut script.taken;
+        let finished = advance_steps(
+            world,
+            &mut script.steps,
+            &mut script.waited,
+            "taking thumbnails",
+            |world, capture| {
+                let path = folder.join(&capture.file);
+                let done = capture_thumbnail(world, capture, path);
+                if done {
+                    *taken += 1;
+                    println!("Thumbnail {} of {total}: {}", *taken, capture.asset);
                 }
-                Step::Until(what, check) => (check(world), what.clone()),
-                Step::Run(left) => {
-                    *left = left.saturating_sub(world.resource::<Time<Virtual>>().delta());
-                    (left.is_zero(), "the clock".into())
+                let waiting_for = if capture.shot.is_none() {
+                    format!("shaders for {}", capture.asset)
+                } else {
+                    format!("{} to be saved", capture.asset)
+                };
+                CustomStepOutcome {
+                    done,
+                    waiting_for,
+                    reset_patience: false,
                 }
-                Step::Capture(capture) => {
-                    let path = script.folder.join(&capture.file);
-                    let done = capture_thumbnail(world, capture, path);
-                    if done {
-                        script.taken += 1;
-                        println!(
-                            "Thumbnail {} of {}: {}",
-                            script.taken, script.total, capture.asset
-                        );
-                    }
-                    let waiting_for = if capture.shot.is_none() {
-                        format!("shaders for {}", capture.asset)
-                    } else {
-                        format!("{} to be saved", capture.asset)
-                    };
-                    (done, waiting_for)
-                }
-            };
-            world.flush();
-            if done {
-                script.steps.pop_front();
-                script.waited = Duration::ZERO;
-            } else {
-                if script.waited > PATIENCE {
-                    error!("Gave up taking thumbnails: waited too long for {waiting_for}");
-                    script.steps.clear();
-                    world.write_message(AppExit::error());
-                }
-                return;
-            }
-        }
-        if script.taken == script.total {
+            },
+        );
+        if finished && script.taken == script.total {
             world.write_message(AppExit::Success);
         }
     });
@@ -801,7 +667,7 @@ fn capture_thumbnail(world: &mut World, capture: &mut Capture, path: PathBuf) ->
         set_clock_held(world, true);
     }
 
-    if world.resource::<WaitingShaders>().0.load(Ordering::Relaxed) == 0 {
+    if world.resource::<WaitingShaders>().is_idle() {
         capture.calm += 1;
     } else {
         capture.calm = 0;

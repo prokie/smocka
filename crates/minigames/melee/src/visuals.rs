@@ -8,7 +8,7 @@ mod hud;
 mod knights;
 mod knockouts;
 pub mod weapons;
-mod wizard_visuals;
+mod wizard;
 
 use avian3d::physics_transform::PhysicsTransformSystems;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
@@ -44,7 +44,7 @@ use smocka_shared::minigames::sky::{HorizonLayer, SkyClouds, SkyDome};
 use smocka_shared::minigames::surroundings::{Surroundings, SurroundingsSystems};
 use smocka_shared::players::local_peer_id;
 use smocka_shared::ui::MenuOverlay;
-use wizard_visuals::WizardVisualsPlugin;
+use wizard::WizardVisualsPlugin;
 
 const SKY_COLOR: Color = Color::srgb(0.32, 0.48, 0.76);
 const HAZE_COLOR: Color = Color::srgb(0.55, 0.45, 0.38);

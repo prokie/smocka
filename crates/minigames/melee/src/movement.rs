@@ -19,14 +19,17 @@ use super::config::{
 };
 use super::melee_input::MeleeInput;
 use super::{MeleeSystems, PHASE};
+use smocka_shared::minigames::kinematic_3d::{
+    KinematicConfig, horizontal_wish_velocity, separate_capsules, step_kinematic_body,
+};
 use smocka_shared::minigames::util::approach_velocity;
 
-const SEPARATION_PASSES: usize = 3;
-const GROUND_PROBE_LIFT: f32 = 0.04;
-
-fn is_walkable(normal: Vec3) -> bool {
-    normal.y >= MAX_SLOPE_ANGLE.cos()
-}
+const KINEMATIC_CONFIG: KinematicConfig = KinematicConfig {
+    gravity: GRAVITY,
+    max_slope_angle: MAX_SLOPE_ANGLE,
+    ground_probe_distance: GROUND_PROBE_DISTANCE,
+    ramp_snap_distance: RAMP_SNAP_DISTANCE,
+};
 
 /// Walks, jumps, applies knockback and separates alive fighters each fixed tick.
 pub struct MovementPlugin;
@@ -45,10 +48,7 @@ impl Plugin for MovementPlugin {
 
 /// Horizontal wish velocity on XZ for `input` relative to `yaw` and movement `speed_scale`.
 pub fn wish_velocity(input: MeleeInput, yaw: f32, speed_scale: f32) -> Vec3 {
-    let forward = Vec3::new(-yaw.sin(), 0.0, -yaw.cos());
-    let right = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
-    let wish = smocka_shared::controls::analog_vec2(input.move_x, input.move_z);
-    (right * wish.x + forward * wish.y) * (WALK_SPEED * speed_scale)
+    horizontal_wish_velocity(input.move_x, input.move_z, yaw, WALK_SPEED * speed_scale)
 }
 
 fn speed_multiplier(gear: Gear, combat: CombatState, tick: Tick, dt: f32) -> f32 {
@@ -86,7 +86,6 @@ fn step_fighter(
     let rotation = Quat::from_rotation_y(yaw);
 
     let arena_filter = SpatialQueryFilter::from_mask(MeleeLayer::Arena);
-    let config = MoveAndSlideConfig::default();
 
     let launched_up = state.knockback.y > 0.5;
     let jumping = !launched_up && state.grounded && input.jump && can_jump;
@@ -105,11 +104,9 @@ fn step_fighter(
     } else {
         (AIR_ACCELERATION, AIR_ACCELERATION)
     };
-    let mut walk_vel = approach_velocity(state.walk_velocity, wish, accel, brake, dt);
-    let horiz = Vec3::new(walk_vel.x, 0.0, walk_vel.y) + lunge + state.knockback.with_y(0.0);
-
-    let mut pos = position;
-    let mut vertical_speed = if launched_up {
+    let walk_vel = approach_velocity(state.walk_velocity, wish, accel, brake, dt);
+    let extra_horiz = lunge.xz() + state.knockback.xz();
+    let vertical_speed = if launched_up {
         velocity.y.max(state.knockback.y)
     } else if jumping {
         JUMP_SPEED
@@ -118,101 +115,26 @@ fn step_fighter(
     } else {
         velocity.y
     };
-    let mut grounded = state.grounded && !jumping && !launched_up;
 
-    if grounded {
-        let mut climbed_slope = false;
-        if horiz != Vec3::ZERO {
-            let output = move_and_slide.move_and_slide(
-                collider,
-                pos,
-                Quat::IDENTITY,
-                horiz,
-                delta,
-                &config,
-                &arena_filter,
-                |hit| {
-                    if is_walkable(**hit.normal) {
-                        climbed_slope = true;
-                    } else if let Some(wall) = Vec2::new(hit.normal.x, hit.normal.z).try_normalize()
-                    {
-                        let into = walk_vel.dot(wall);
-                        if into < 0.0 {
-                            walk_vel -= wall * into;
-                        }
-                    }
-                    MoveAndSlideHitResponse::Accept
-                },
-            );
-            pos = output.position;
-        }
-        if climbed_slope && pos.y > position.y + 1e-4 {
-            vertical_speed = 0.0;
-            grounded = true;
-        } else {
-            let snap_dist = if horiz != Vec3::ZERO {
-                RAMP_SNAP_DISTANCE
-            } else {
-                GROUND_PROBE_DISTANCE
-            };
-            if let Some(hit) = probe_ground(
-                &move_and_slide.spatial_query,
-                collider,
-                pos,
-                snap_dist,
-                &arena_filter,
-            ) {
-                let drop = (hit.distance - GROUND_PROBE_LIFT - config.skin_width).max(0.0);
-                pos.y -= drop;
-                vertical_speed = 0.0;
-                grounded = true;
-            } else {
-                grounded = false;
-            }
-        }
-    } else {
-        vertical_speed -= GRAVITY * dt;
-        let vel = Vec3::new(horiz.x, vertical_speed, horiz.z);
-        let mut landed = false;
-        let output = move_and_slide.move_and_slide(
-            collider,
-            pos,
-            Quat::IDENTITY,
-            vel,
-            delta,
-            &config,
-            &arena_filter,
-            |hit| {
-                if is_walkable(**hit.normal) && vertical_speed <= 0.0 {
-                    landed = true;
-                } else if !is_walkable(**hit.normal)
-                    && let Some(wall) = Vec2::new(hit.normal.x, hit.normal.z).try_normalize()
-                {
-                    let into = walk_vel.dot(wall);
-                    if into < 0.0 {
-                        walk_vel -= wall * into;
-                    }
-                }
-                MoveAndSlideHitResponse::Accept
-            },
-        );
-        pos = output.position;
-        vertical_speed = output.projected_velocity.y;
-        if landed {
-            vertical_speed = 0.0;
-            grounded = true;
-        }
-    }
+    let stepped = step_kinematic_body(
+        move_and_slide,
+        collider,
+        &arena_filter,
+        KINEMATIC_CONFIG,
+        position,
+        walk_vel,
+        extra_horiz,
+        vertical_speed,
+        state.grounded && !jumping && !launched_up,
+        delta,
+    );
 
-    if walk_vel.length_squared() < 1e-8 {
-        walk_vel = Vec2::ZERO;
-    }
-    let final_horiz = Vec3::new(walk_vel.x, 0.0, walk_vel.y) + lunge + state.knockback.with_y(0.0);
+    let final_horiz = stepped.walk_vel + extra_horiz;
     let next_state = FighterState {
         yaw,
         pitch,
-        grounded,
-        walk_velocity: walk_vel,
+        grounded: stepped.grounded,
+        walk_velocity: stepped.walk_vel,
         knockback: if knockback.length_squared() < 1e-4 {
             Vec3::ZERO
         } else {
@@ -221,31 +143,12 @@ fn step_fighter(
         life: state.life,
     };
     (
-        pos,
+        stepped.position,
         rotation,
-        Vec3::new(final_horiz.x, vertical_speed, final_horiz.z),
+        Vec3::new(final_horiz.x, stepped.vertical_speed, final_horiz.y),
         next_state,
         jumping,
     )
-}
-
-fn probe_ground(
-    spatial_query: &SpatialQuery,
-    collider: &Collider,
-    pos: Vec3,
-    distance: f32,
-    filter: &SpatialQueryFilter,
-) -> Option<ShapeHitData> {
-    spatial_query
-        .cast_shape(
-            collider,
-            pos + Vec3::Y * GROUND_PROBE_LIFT,
-            Quat::IDENTITY,
-            Dir3::NEG_Y,
-            &ShapeCastConfig::from_max_distance(distance + GROUND_PROBE_LIFT),
-            filter,
-        )
-        .filter(|hit| is_walkable(hit.normal1))
 }
 
 type ReadFighter<'w, 's> = Query<
@@ -370,7 +273,6 @@ type SeparationRead<'w, 's> = (
 /// interpolated opponents.
 fn separate_fighters(mut params: ParamSet<(SeparationRead, WritePositions)>) {
     let arena_filter = SpatialQueryFilter::from_mask(MeleeLayer::Arena);
-    let depen_config = (&MoveAndSlideConfig::default()).into();
 
     let resolved: Vec<(Entity, Vec3)> = {
         let (move_and_slide, simulated, interpolated) = params.p0();
@@ -381,62 +283,20 @@ fn separate_fighters(mut params: ParamSet<(SeparationRead, WritePositions)>) {
                 (fighter.owner, entity, pos.0, collider.clone())
             })
             .collect();
-        players.sort_by_key(|(owner, _, _, _)| *owner);
         let others: Vec<Vec3> = interpolated
             .iter()
             .filter(|(_, health)| health.is_alive())
             .map(|(pos, _)| pos.0)
             .collect();
 
-        if players.len() < 2 && others.is_empty() {
-            return;
-        }
-
-        let mut changed = false;
-        for _ in 0..SEPARATION_PASSES {
-            for i in 0..players.len() {
-                for j in (i + 1)..players.len() {
-                    let (a_pos, b_pos) = (players[i].2, players[j].2);
-                    if let Some((next_a, next_b)) = separate_horizontal_pair(a_pos, b_pos) {
-                        let corr_a = move_and_slide.depenetrate(
-                            &players[i].3,
-                            next_a,
-                            Quat::IDENTITY,
-                            &depen_config,
-                            &arena_filter,
-                        );
-                        let corr_b = move_and_slide.depenetrate(
-                            &players[j].3,
-                            next_b,
-                            Quat::IDENTITY,
-                            &depen_config,
-                            &arena_filter,
-                        );
-                        players[i].2 = next_a + corr_a;
-                        players[j].2 = next_b + corr_b;
-                        changed = true;
-                    }
-                }
-            }
-            if !others.is_empty() {
-                for (_, _, pos, collider) in &mut players {
-                    for &other in &others {
-                        if let Some(pushed) = push_out_horizontal(*pos, other) {
-                            let corr = move_and_slide.depenetrate(
-                                collider,
-                                pushed,
-                                Quat::IDENTITY,
-                                &depen_config,
-                                &arena_filter,
-                            );
-                            *pos = pushed + corr;
-                            changed = true;
-                        }
-                    }
-                }
-            }
-        }
-        if !changed {
+        if !separate_capsules(
+            &move_and_slide,
+            &mut players,
+            &others,
+            PLAYER_RADIUS,
+            PLAYER_HEIGHT,
+            &arena_filter,
+        ) {
             return;
         }
         players
@@ -451,43 +311,6 @@ fn separate_fighters(mut params: ParamSet<(SeparationRead, WritePositions)>) {
             pos.set_if_neq(Position(next_pos));
         }
     }
-}
-
-fn heights_overlap(a: Vec3, b: Vec3) -> bool {
-    (a.y - b.y).abs() < PLAYER_HEIGHT
-}
-
-fn separate_horizontal_pair(a: Vec3, b: Vec3) -> Option<(Vec3, Vec3)> {
-    if !heights_overlap(a, b) {
-        return None;
-    }
-    let gap = Vec2::new(b.x - a.x, b.z - a.z);
-    let min_dist = 2.0 * PLAYER_RADIUS;
-    let dist = gap.length();
-    if dist >= min_dist {
-        return None;
-    }
-    let dir = gap.try_normalize().unwrap_or(Vec2::X);
-    let half = dir * ((min_dist - dist) * 0.5);
-    Some((
-        Vec3::new(a.x - half.x, a.y, a.z - half.y),
-        Vec3::new(b.x + half.x, b.y, b.z + half.y),
-    ))
-}
-
-fn push_out_horizontal(position: Vec3, other: Vec3) -> Option<Vec3> {
-    if !heights_overlap(position, other) {
-        return None;
-    }
-    let gap = Vec2::new(position.x - other.x, position.z - other.z);
-    let min_dist = 2.0 * PLAYER_RADIUS;
-    let dist = gap.length();
-    if dist >= min_dist {
-        return None;
-    }
-    let dir = gap.try_normalize().unwrap_or(Vec2::X);
-    let pushed = Vec2::new(other.x, other.z) + dir * min_dist;
-    Some(Vec3::new(pushed.x, position.y, pushed.y))
 }
 
 #[cfg(test)]

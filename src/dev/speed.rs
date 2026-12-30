@@ -9,47 +9,33 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use bevy::audio::Volume;
 use bevy::input::InputSystems;
-use bevy::picking::PickingSystems;
 use bevy::prelude::*;
-use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::window::{PresentMode, PrimaryWindow};
 
-use crate::app_state::AppState;
-use crate::balance::{json_str, selected_games};
-use crate::bots::{BotNamesInOrder, ChangeBots, MinigameBrainsPlugin};
-use crate::config::network::HOST_ADDR;
+use super::harness::{
+    BOTS, CALM_FRAMES, CustomStepOutcome, ScriptStep, WaitingShaders, advance_steps,
+    configure_capture_app, file_name, host_and_join_bots, json_str, push_wait_playing,
+    selected_games,
+};
 use crate::display::{DisplaySettings, FpsCap};
 use crate::minigames::Minigame;
 use crate::minigames::countdown::has_started;
-use crate::network::{HostSession, LanDiscoveryConfig, RelayConfig};
-use crate::players::Player;
-use crate::profile::LocalProfile;
 use crate::session::{ReturnToLobby, SessionPhase, StartMinigame, VoteSkip};
-use crate::shots::{
-    WaitingShaders, count_shaders, file_name, ignore_input, keep_window_out_of_the_way,
-};
-use crate::updater::UpdateSettings;
 
 /// Default seconds of live gameplay recorded per minigame.
 pub const DEFAULT_SECONDS: f64 = 5.0;
 
 /// Window size for consistent GPU workload across machines and runs.
 const SIZE: UVec2 = UVec2::new(1280, 720);
-const NAME: &str = "Ada";
-const BOTS: usize = 3;
 /// Warm up shared resources and shader cache before starting benchmarks.
 const WARM_UP: Duration = Duration::from_secs(3);
 /// Let a minigame run briefly after shaders settle before recording frames.
 const SETTLE: Duration = Duration::from_secs(1);
-/// Shader-free frames required before starting the measurement window.
-const CALM_FRAMES: u32 = 10;
-/// Maximum real time to wait for any non-measurement step before giving up.
-const PATIENCE: Duration = Duration::from_secs(30);
+
+type Step = ScriptStep<MeasureState>;
 
 /// See the [module docs](self). Must be added after everything else, as it overrides settings.
 pub struct SpeedPlugin {
@@ -90,38 +76,17 @@ impl Plugin for SpeedPlugin {
             show_fps: false,
             ..DisplaySettings::default()
         });
-        app.insert_resource(LocalProfile { name: NAME.into() });
-        app.insert_resource(BotNamesInOrder);
-        app.insert_resource(RelayConfig::disabled());
-        app.insert_resource(LanDiscoveryConfig::disabled());
-        app.insert_resource(UpdateSettings {
-            check_for_updates: false,
-        });
-        app.insert_resource(GlobalVolume::new(Volume::SILENT));
-
-        app.add_plugins(MinigameBrainsPlugin);
+        configure_capture_app(app, SIZE, false, true);
 
         let mut windows = app
             .world_mut()
             .query_filtered::<&mut Window, With<PrimaryWindow>>();
         for mut window in windows.iter_mut(app.world_mut()) {
-            window.resizable = false;
             window.present_mode = PresentMode::AutoNoVsync;
-            window.resolution.set_scale_factor_override(Some(1.0));
-            window.resolution.set_physical_resolution(SIZE.x, SIZE.y);
         }
 
-        app.add_systems(First, ignore_input.before(PickingSystems::Input));
         app.add_systems(PreUpdate, run_script.after(InputSystems));
-        app.add_systems(PostUpdate, keep_window_out_of_the_way);
         app.add_systems(Last, record_frame_time);
-
-        let waiting = WaitingShaders::default();
-        app.insert_resource(waiting.clone());
-        if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-            render_app.insert_resource(waiting);
-            render_app.add_systems(Render, count_shaders.in_set(RenderSystems::Cleanup));
-        }
     }
 }
 
@@ -234,16 +199,6 @@ pub fn summarize_samples(samples_ms: &mut [f64]) -> (f64, f64) {
     (median, slowest_1pct)
 }
 
-type Action = Box<dyn FnMut(&mut World) + Send + Sync>;
-type Check = Box<dyn FnMut(&mut World) -> bool + Send + Sync>;
-
-enum Step {
-    Do(Action),
-    Until(String, Check),
-    Run(Duration),
-    Measure(MeasureState),
-}
-
 struct MeasureState {
     game: Minigame,
     target: Duration,
@@ -260,60 +215,13 @@ enum MeasureStage {
     Recording,
 }
 
-impl Step {
-    fn run(action: impl FnMut(&mut World) + Send + Sync + 'static) -> Self {
-        Self::Do(Box::new(action))
-    }
-
-    fn until_phase(phase: SessionPhase) -> Self {
-        Self::Until(
-            format!("{phase:?}"),
-            Box::new(move |world| {
-                world
-                    .get_resource::<State<SessionPhase>>()
-                    .is_some_and(|state| *state.get() == phase)
-            }),
-        )
-    }
-}
-
 fn build_script(games: &[Minigame], measure: Duration) -> Vec<Step> {
-    let mut steps = vec![
-        Step::Run(WARM_UP),
-        Step::run(|world| {
-            if let Err(error) = (HostSession { addr: HOST_ADDR }).apply(world) {
-                error!("Can't host for speed benchmark: {error}");
-            }
-        }),
-        Step::Until(
-            "hosting (is another game on this computer hosting already?)".into(),
-            Box::new(|world| *world.resource::<State<AppState>>().get() == AppState::InSession),
-        ),
-        Step::until_phase(SessionPhase::Lobby),
-    ];
-
-    for bot in 1..=BOTS {
-        steps.push(Step::run(|world| ChangeBots(1).apply(world)));
-        steps.push(Step::Until(
-            format!("bot {bot} to join"),
-            Box::new(move |world| world.query::<&Player>().iter(world).len() == bot + 1),
-        ));
-    }
+    let mut steps = host_and_join_bots(WARM_UP, BOTS, "speed benchmark");
 
     for &game in games {
         steps.push(Step::run(move |world| StartMinigame(game).apply(world)));
-        if game.info().max_players <= BOTS {
-            steps.push(Step::until_phase(SessionPhase::NextMatch));
-            steps.push(Step::run(|world| VoteSkip.apply(world)));
-        }
-        steps.push(Step::until_phase(SessionPhase::Playing(game)));
-        if game != Minigame::Mimic {
-            steps.push(Step::Until(
-                format!("{game:?}'s countdown to end"),
-                Box::new(|world| world.run_system_cached(has_started).unwrap_or(false)),
-            ));
-        }
-        steps.push(Step::Measure(MeasureState {
+        push_wait_playing(&mut steps, game, BOTS);
+        steps.push(Step::Custom(MeasureState {
             game,
             target: measure,
             stage: MeasureStage::WaitShaders,
@@ -321,8 +229,7 @@ fn build_script(games: &[Minigame], measure: Duration) -> Vec<Step> {
             settle_left: SETTLE,
             restarting: false,
         }));
-        steps.push(Step::run(|world| ReturnToLobby.apply(world)));
-        steps.push(Step::until_phase(SessionPhase::Lobby));
+        steps.extend(Step::return_to_lobby());
     }
 
     steps
@@ -342,59 +249,44 @@ struct Script {
 fn run_script(world: &mut World) {
     world.resource_scope(|world, mut script: Mut<Script>| {
         let script = &mut *script;
-        script.waited += world.resource::<Time<Real>>().delta();
-        while let Some(step) = script.steps.front_mut() {
-            let (done, waiting_for, reset_patience) = match step {
-                Step::Do(action) => {
-                    action(world);
-                    (true, String::new(), false)
+        let total = script.total;
+        let done_count = &mut script.done;
+        let results = &mut script.results;
+        let finished = advance_steps(
+            world,
+            &mut script.steps,
+            &mut script.waited,
+            "benchmarking",
+            |world, state| {
+                let (done, waiting_for, reset_patience) = step_measure(world, state);
+                if done {
+                    let samples = world.resource_mut::<FrameRecorder>().finish();
+                    let summary = MinigameSpeed::from_samples(state.game, samples);
+                    *done_count += 1;
+                    println!(
+                        "Measured {} of {total}: {} — median {:.2} ms, slowest 1% {:.2} ms ({} frames)",
+                        *done_count,
+                        summary.name,
+                        summary.median_ms,
+                        summary.slowest_1pct_ms,
+                        summary.frames
+                    );
+                    results.push(summary);
                 }
-                Step::Until(what, check) => (check(world), what.clone(), false),
-                Step::Run(left) => {
-                    *left = left.saturating_sub(world.resource::<Time<Real>>().delta());
-                    (left.is_zero(), "warm-up".into(), false)
+                CustomStepOutcome {
+                    done,
+                    waiting_for,
+                    reset_patience,
                 }
-                Step::Measure(state) => {
-                    let (finished, label, alive) = step_measure(world, state);
-                    if finished {
-                        let samples = world.resource_mut::<FrameRecorder>().finish();
-                        let summary = MinigameSpeed::from_samples(state.game, samples);
-                        script.done += 1;
-                        println!(
-                            "Measured {} of {}: {} — median {:.2} ms, slowest 1% {:.2} ms ({} frames)",
-                            script.done,
-                            script.total,
-                            summary.name,
-                            summary.median_ms,
-                            summary.slowest_1pct_ms,
-                            summary.frames
-                        );
-                        script.results.push(summary);
-                    }
-                    (finished, label, alive)
-                }
-            };
-            world.flush();
-            if done {
-                script.steps.pop_front();
-                script.waited = Duration::ZERO;
+            },
+        );
+        if finished {
+            if let Err(err) = write_results(&script.folder, script.seconds, &script.results) {
+                error!("Failed to save speed results: {err}");
+                world.write_message(AppExit::error());
             } else {
-                if reset_patience {
-                    script.waited = Duration::ZERO;
-                } else if script.waited > PATIENCE {
-                    error!("Gave up benchmarking: waited too long for {waiting_for}");
-                    script.steps.clear();
-                    world.write_message(AppExit::error());
-                }
-                return;
+                world.write_message(AppExit::Success);
             }
-        }
-
-        if let Err(err) = write_results(&script.folder, script.seconds, &script.results) {
-            error!("Failed to save speed results: {err}");
-            world.write_message(AppExit::error());
-        } else {
-            world.write_message(AppExit::Success);
         }
     });
 }
@@ -441,7 +333,7 @@ fn step_measure(world: &mut World, state: &mut MeasureState) -> (bool, String, b
 
     match state.stage {
         MeasureStage::WaitShaders => {
-            if world.resource::<WaitingShaders>().0.load(Ordering::Relaxed) == 0 {
+            if world.resource::<WaitingShaders>().is_idle() {
                 state.calm += 1;
             } else {
                 state.calm = 0;

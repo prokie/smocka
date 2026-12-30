@@ -25,6 +25,7 @@ use lightyear::prelude::client::RemoteTimeline;
 use lightyear::prelude::server::ServerUdpIo;
 use lightyear::prelude::*;
 
+use super::harness::{file_name, json_str, json_str_list, selected_games};
 use crate::SmockaPlugin;
 use crate::bots::MinigameBrainsPlugin;
 use crate::config::network::TICK_RATE;
@@ -52,7 +53,6 @@ use crate::network::{HostSession, JoinSession, LanDiscoveryConfig, RelayConfig};
 use crate::players::Player;
 use crate::profile::LocalProfile;
 use crate::session::{ReturnToLobby, SessionPhase, SessionRules, StartMinigame};
-use crate::shots::file_name;
 
 /// Default number of rounds played per minigame when `--rounds` isn't passed.
 pub const DEFAULT_ROUNDS: usize = 20;
@@ -166,24 +166,6 @@ pub fn run(output: PathBuf, only: Vec<String>, rounds: usize) -> AppExit {
         started.elapsed().as_secs_f64()
     );
     AppExit::Success
-}
-
-/// Filter [`Minigame::ALL`] by substring match against either slug (`curve-fever`) or display name.
-pub fn selected_games(only: &[String]) -> Vec<Minigame> {
-    Minigame::ALL
-        .into_iter()
-        .filter(|&game| {
-            if only.is_empty() {
-                return true;
-            }
-            let slug = file_name(game);
-            let display = game.info().name.to_lowercase();
-            only.iter().any(|needle| {
-                let needle = needle.trim().to_lowercase();
-                !needle.is_empty() && (slug.contains(&needle) || display.contains(&needle))
-            })
-        })
-        .collect()
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -382,33 +364,6 @@ impl RoundRecord {
             json_str_list(&self.winner_weapons),
         )
     }
-}
-
-pub(crate) fn json_str(value: &str) -> String {
-    let mut out = String::with_capacity(value.len() + 2);
-    out.push('"');
-    for ch in value.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn json_str_list(values: &[String]) -> String {
-    let inner = values
-        .iter()
-        .map(|v| json_str(v))
-        .collect::<Vec<_>>()
-        .join(",");
-    format!("[{inner}]")
 }
 
 #[derive(Resource, Clone, Copy)]
@@ -862,7 +817,8 @@ fn assign_round_loadouts(
 
 #[cfg(test)]
 mod tests {
-    use super::{arena_choices, json_str, plan_chunks, selected_games};
+    use super::super::harness::{json_str, selected_games};
+    use super::{arena_choices, plan_chunks};
     use crate::minigames::{Minigame, register_all};
 
     #[test]

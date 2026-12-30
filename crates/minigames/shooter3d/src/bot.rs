@@ -11,7 +11,7 @@ use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use rand::RngExt;
 
-use crate::arena::{ArenaId, ArenaLayout, RampDirection};
+use crate::arena::{ArenaId, ArenaLayout};
 use crate::body::{Health, Shooter, ShooterState, SpawnShield, eye_position};
 use crate::config::{
     ARENA_HALF_X, ARENA_HALF_Z, PAINT_BALL_GRAVITY, PAINT_BALL_SPEED, PLAYER_HEIGHT,
@@ -20,9 +20,10 @@ use crate::pickups::{HeldWeapon, Stock, WeaponPad};
 use crate::shooter_input::ShooterInput;
 use smocka_shared::bots::look::Look;
 use smocka_shared::bots::senses::Speeds;
-use smocka_shared::bots::terrain::{Solid, Terrain, Walker};
+use smocka_shared::bots::terrain::{Terrain, Walker};
 use smocka_shared::bots::{crowd_avoidance, play};
 use smocka_shared::minigames::Minigame;
+use smocka_shared::minigames::kinematic_3d::arena_to_bot_terrain;
 
 /// How fast a bot turns at most, in radians a second.
 const TURN_SPEED: f32 = 6.0;
@@ -273,21 +274,10 @@ fn terrain(arena: ArenaId) -> &'static Terrain {
 }
 
 fn map(layout: &ArenaLayout) -> Terrain {
-    let blocks = layout
-        .blocks()
-        .map(|block| Solid::block(block.min, block.max));
-    let ramps = layout.ramps.iter().map(|ramp| {
-        let climbs = match ramp.rise {
-            RampDirection::PosX => Vec2::X,
-            RampDirection::NegX => Vec2::NEG_X,
-            RampDirection::PosZ => Vec2::Y,
-            RampDirection::NegZ => Vec2::NEG_Y,
-        };
-        Solid::ramp(ramp.min, ramp.max, climbs)
-    });
-    Terrain::new(
+    arena_to_bot_terrain(
         Vec2::new(ARENA_HALF_X, ARENA_HALF_Z),
-        blocks.chain(ramps).collect(),
+        layout.blocks(),
+        layout.ramps,
     )
 }
 

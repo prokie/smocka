@@ -7,6 +7,7 @@ pub mod countdown;
 pub mod effect_materials;
 pub mod gltf_models;
 pub mod impact;
+pub mod kinematic_3d;
 pub mod lighting;
 pub mod mipmaps;
 pub mod model;
