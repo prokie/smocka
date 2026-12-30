@@ -40,6 +40,7 @@ use smocka_shared::minigames::impact::{ShakeCameras, ShakyCamera};
 use smocka_shared::minigames::lighting::{
     Glow, OpenSky, arena_shadows, color_grading, fill_light, sunlight,
 };
+use smocka_shared::minigames::scroll_zoom::{ScrollZoom, scroll_zoom};
 use smocka_shared::minigames::sky::{HorizonLayer, SkyClouds, SkyDome};
 use smocka_shared::minigames::surroundings::{Surroundings, SurroundingsSystems};
 use smocka_shared::players::local_peer_id;
@@ -122,10 +123,14 @@ const GLOW: Glow = Glow {
 };
 const SHAKE_ANGLE: f32 = 3.0_f32.to_radians();
 const CAMERA_PIVOT_Y: f32 = 0.72;
+/// How far behind a knight the camera is until the player zooms, and how near and far they can.
 const CAMERA_DISTANCE: f32 = 4.6;
+const NEAREST_ZOOM: f32 = 2.0;
+const FARTHEST_ZOOM: f32 = 9.0;
 const CAMERA_SHOULDER_X: f32 = 0.35;
 const CAMERA_WALL_MARGIN: f32 = 0.35;
 const CAMERA_MIN_DISTANCE: f32 = 0.85;
+/// How far behind a wizard it is until then. Zooming moves it as many times closer or further away.
 const WIZARD_CAMERA_DISTANCE: f32 = 4.3;
 const WIZARD_VIGNETTE_COLOR: Color = Color::srgb(0.08, 0.02, 0.16);
 const WAITING_VIEW: Vec3 = Vec3::new(-ARENA_HALF_X + 2.0, 8.5, -ARENA_HALF_Z + 2.0);
@@ -134,6 +139,10 @@ const LOW_HEALTH_VIGNETTE_SHARE: f32 = 0.35;
 /// Deep sRGB tint values for danger vignettes (converted directly into linear HDR space).
 const LOW_HEALTH_VIGNETTE_COLOR: (f32, f32, f32) = (0.18, 0.01, 0.01);
 const FIRE_RING_VIGNETTE_COLOR: Color = Color::srgb(0.28, 0.05, 0.005);
+
+/// How far behind their knight this player likes the camera.
+#[derive(Resource, Deref, DerefMut)]
+struct Zoom(ScrollZoom);
 
 /// Local-only visuals, sound and HUD for Medieval Melee.
 pub struct MeleeVisualsPlugin;
@@ -149,12 +158,18 @@ impl Plugin for MeleeVisualsPlugin {
             HudPlugin,
             WizardVisualsPlugin,
         ));
+        app.insert_resource(Zoom(ScrollZoom::new(
+            CAMERA_DISTANCE,
+            NEAREST_ZOOM,
+            FARTHEST_ZOOM,
+        )));
         app.add_systems(OnEnter(PHASE), spawn_camera);
         app.add_systems(OnExit(PHASE), release_cursor);
         app.add_systems(
             Update,
             (
                 update_cursor_grab,
+                scroll_zoom::<Zoom>,
                 update_danger_vignette,
                 surround_camera.before(SurroundingsSystems),
             )
@@ -317,22 +332,52 @@ type CameraFighterRow<'w> = (
     Has<InputMarker<MeleeInput>>,
 );
 
-fn wizard_camera_pose(wizard_pos: Vec3, yaw: f32, pitch: f32) -> (Vec3, Quat) {
+/// How far back along `way` from `from` the camera goes to be `wanted` away. Zooming out further
+/// than `usual` doesn't take it over the arena's walls, where what's around them is in the way.
+fn room_inside(from: Vec3, way: Vec3, usual: f32, wanted: f32) -> f32 {
+    let to_edge = |from: f32, way: f32, half: f32| {
+        if way.abs() < 1e-4 {
+            f32::INFINITY
+        } else {
+            (half.copysign(way) - from) / way
+        }
+    };
+    let room = to_edge(from.x, way.x, ARENA_HALF_X - CAMERA_WALL_MARGIN).min(to_edge(
+        from.z,
+        way.z,
+        ARENA_HALF_Z - CAMERA_WALL_MARGIN,
+    ));
+    wanted.min(room.max(usual))
+}
+
+/// `zoom` is how far the camera would be behind a knight.
+fn wizard_camera_pose(wizard_pos: Vec3, yaw: f32, pitch: f32, zoom: f32) -> (Vec3, Quat) {
     let rot = look_rotation(yaw, pitch);
-    let mut pos = wizard_aim_origin(wizard_pos, yaw) + rot * Vec3::Z * WIZARD_CAMERA_DISTANCE;
+    let from = wizard_aim_origin(wizard_pos, yaw);
+    let back = rot * Vec3::Z;
+    let wanted = WIZARD_CAMERA_DISTANCE * zoom / CAMERA_DISTANCE;
+    let mut pos = from + back * room_inside(from, back, WIZARD_CAMERA_DISTANCE, wanted);
     pos.y = pos.y.max(1.4);
     (pos, rot)
+}
+
+/// Where the camera behind a knight turns around them, and how far it is from there with nothing in
+/// the way.
+fn third_person_offset(fighter_pos: Vec3, rot: Quat, zoom: f32) -> (Vec3, Vec3) {
+    let pivot = fighter_pos + Vec3::Y * CAMERA_PIVOT_Y;
+    let distance = room_inside(pivot, rot * Vec3::Z, CAMERA_DISTANCE, zoom);
+    (pivot, rot * Vec3::new(CAMERA_SHOULDER_X, 0.0, distance))
 }
 
 fn third_person_camera_pose(
     fighter_pos: Vec3,
     yaw: f32,
     pitch: f32,
+    zoom: f32,
     hit_distance: Option<f32>,
 ) -> (Vec3, Quat) {
     let rot = look_rotation(yaw, pitch);
-    let pivot = fighter_pos + Vec3::Y * CAMERA_PIVOT_Y;
-    let offset = rot * Vec3::new(CAMERA_SHOULDER_X, 0.0, CAMERA_DISTANCE);
+    let (pivot, offset) = third_person_offset(fighter_pos, rot, zoom);
     let desired_len = offset.length();
     let len = hit_distance.map_or(desired_len, |d| {
         (d - CAMERA_WALL_MARGIN).clamp(CAMERA_MIN_DISTANCE, desired_len)
@@ -341,8 +386,10 @@ fn third_person_camera_pose(
     (pos, rot)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_camera(
     mut look: ResMut<LookAngles>,
+    zoom: Res<Zoom>,
     watched: Res<Watched>,
     spatial_query: SpatialQuery,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
@@ -374,7 +421,7 @@ fn sync_camera(
         } else {
             (state.yaw, state.pitch)
         };
-        let (pos, rot) = wizard_camera_pose(wizard.position, yaw, pitch);
+        let (pos, rot) = wizard_camera_pose(wizard.position, yaw, pitch, zoom.distance());
         camera.translation = pos;
         camera.rotation = rot;
         return;
@@ -397,8 +444,8 @@ fn sync_camera(
             (state.yaw, state.pitch)
         };
         let rot = look_rotation(yaw, pitch);
-        let pivot = tf.translation + Vec3::Y * CAMERA_PIVOT_Y;
-        let offset = rot * Vec3::new(CAMERA_SHOULDER_X, 0.0, CAMERA_DISTANCE);
+        let zoom = zoom.distance();
+        let (pivot, offset) = third_person_offset(tf.translation, rot, zoom);
         let max_dist = offset.length();
         let hit_distance = Dir3::new(offset / max_dist).ok().and_then(|dir| {
             let filter = SpatialQueryFilter::from_mask(MeleeLayer::Arena);
@@ -406,7 +453,7 @@ fn sync_camera(
                 .cast_ray(pivot, dir, max_dist, true, &filter)
                 .map(|hit| hit.distance)
         });
-        let (pos, rot) = third_person_camera_pose(tf.translation, yaw, pitch, hit_distance);
+        let (pos, rot) = third_person_camera_pose(tf.translation, yaw, pitch, zoom, hit_distance);
         camera.translation = pos;
         camera.rotation = rot;
     }
@@ -421,7 +468,7 @@ mod tests {
     fn third_person_camera_orbits_and_clamps_to_walls() {
         let fighter = Vec3::new(0.0, 0.9, 0.0);
         let pitch = -16.0_f32.to_radians();
-        let (pos, _) = third_person_camera_pose(fighter, 0.0, pitch, None);
+        let (pos, _) = third_person_camera_pose(fighter, 0.0, pitch, CAMERA_DISTANCE, None);
         let pivot = fighter + Vec3::Y * CAMERA_PIVOT_Y;
 
         assert!(pos.z > fighter.z + 3.5, "expected camera behind fighter");
@@ -429,12 +476,14 @@ mod tests {
         assert!(pos.y > pivot.y, "negative pitch should elevate camera");
 
         // Wall hit pulls the camera forward by CAMERA_WALL_MARGIN.
-        let (clamped, _) = third_person_camera_pose(fighter, 0.0, pitch, Some(2.0));
+        let (clamped, _) =
+            third_person_camera_pose(fighter, 0.0, pitch, CAMERA_DISTANCE, Some(2.0));
         let clamped_dist = (clamped - pivot).length();
         assert!((clamped_dist - (2.0 - CAMERA_WALL_MARGIN)).abs() < 1e-4);
 
         // Very close wall still respects CAMERA_MIN_DISTANCE.
-        let (min_clamped, _) = third_person_camera_pose(fighter, 0.0, pitch, Some(0.2));
+        let (min_clamped, _) =
+            third_person_camera_pose(fighter, 0.0, pitch, CAMERA_DISTANCE, Some(0.2));
         let min_dist = (min_clamped - pivot).length();
         assert!((min_dist - CAMERA_MIN_DISTANCE).abs() < 1e-4);
     }
@@ -448,14 +497,34 @@ mod tests {
             Vec3::new(5.0, 0.0, -3.0),
         ] {
             let (yaw, pitch) = wizard_aim_at(wizard, target);
-            let (camera, rot) = wizard_camera_pose(wizard, yaw, pitch);
-            let sight = rot * Vec3::NEG_Z;
-            let missed_by = (target - camera).reject_from(sight).length();
-            assert!(missed_by < 0.01, "not in the crosshair: {missed_by}");
-            // The staff reaches about 0.65 m to the right.
-            let to_side = (rot.inverse() * (wizard - camera)).x;
-            assert!(to_side < -0.9, "in the way: {to_side}");
+            for zoom in [NEAREST_ZOOM, CAMERA_DISTANCE, FARTHEST_ZOOM] {
+                let (camera, rot) = wizard_camera_pose(wizard, yaw, pitch, zoom);
+                let sight = rot * Vec3::NEG_Z;
+                let missed_by = (target - camera).reject_from(sight).length();
+                assert!(missed_by < 0.01, "not in the crosshair: {missed_by}");
+                // The staff reaches about 0.65 m to the right.
+                let to_side = (rot.inverse() * (wizard - camera)).x;
+                assert!(to_side < -0.9, "in the way: {to_side}");
+            }
         }
+    }
+
+    #[test]
+    fn zooming_out_doesnt_take_the_camera_over_the_walls() {
+        let pitch = -40.0_f32.to_radians();
+        let behind = |z: f32, zoom: f32| {
+            let fighter = Vec3::new(0.0, 0.9, z);
+            let (pos, _) = third_person_camera_pose(fighter, 0.0, pitch, zoom, None);
+            pos.z
+        };
+        // In the middle there's room.
+        assert!(behind(0.0, FARTHEST_ZOOM) > behind(0.0, CAMERA_DISTANCE) + 3.0);
+        assert!(behind(0.0, NEAREST_ZOOM) < behind(0.0, CAMERA_DISTANCE) - 1.0);
+        // Halfway to the wall it goes as far as that, and right in front of it no further than ever.
+        assert!(behind(10.0, FARTHEST_ZOOM) < ARENA_HALF_Z);
+        assert!(behind(10.0, FARTHEST_ZOOM) > behind(10.0, CAMERA_DISTANCE));
+        let usual = behind(ARENA_HALF_Z - 1.0, CAMERA_DISTANCE);
+        assert!((behind(ARENA_HALF_Z - 1.0, FARTHEST_ZOOM) - usual).abs() < 1e-4);
     }
 
     #[test]

@@ -17,6 +17,7 @@ pub mod paddle_model;
 pub mod paddle_skin;
 pub mod pong_paddle;
 pub mod runner_figure;
+pub mod scroll_zoom;
 pub mod settings;
 pub mod shader_preload;
 pub mod sky;

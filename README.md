@@ -84,10 +84,10 @@ Melee, Minigolf and Icefall Keep also share mouse/gamepad look sensitivity and *
   you, deep snow slows you down, logs can be jumped, and an optional avalanche chases you down a
   new slope each run.
 - **Medieval Melee:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
-  `Space` / gamepad `A` jump, left click / right trigger strike, right click / left trigger block
-  and timed parry, `E` / gamepad `X` pick up weapons or shields from arena racks. Third-person
-  Free-for-All or Teams melee across two arenas (Castle Yard and Colosseum), with starting loadouts
-  on the setup screen and a shrinking sudden-death fire ring.
+  scroll wheel zoom, `Space` / gamepad `A` jump, left click / right trigger strike, right click /
+  left trigger block and timed parry, `E` / gamepad `X` pick up weapons or shields from arena racks.
+  Third-person Free-for-All or Teams melee across two arenas (Castle Yard and Colosseum), with
+  starting loadouts on the setup screen and a shrinking sudden-death fire ring.
 - **Minigolf:** mouse or right stick (or `A` / `D` / `←` / `→` / left stick) aim, `W` /
   `S` / `↑` / `↓` tilt camera, hold and release left click / right trigger to charge and putt,
   right click / left trigger to cancel a shot, `Space` / gamepad `A` for Course Overview.
