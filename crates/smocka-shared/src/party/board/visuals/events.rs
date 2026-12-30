@@ -29,23 +29,36 @@ pub(crate) fn board_ko_popup_label(killer: Option<PeerId>, bolts_lost: u32) -> S
     }
 }
 
+/// Tracks the last [`BoardState::event_seq`] already reacted to in the current board phase so
+/// mid-party joiners skip historical buffered events instead of replaying them all at once.
+/// `None` until the board is first seen, which is after its round has started.
+#[derive(Resource, Default)]
+pub(super) struct SeenBoardEvents {
+    last_seq: Option<u32>,
+}
+
 pub(super) fn react_to_board_events(
     board: Option<Single<&BoardState>>,
     clients: Query<&LocalId, (With<Client>, With<Connected>)>,
     sounds: Option<Res<BoardSounds>>,
     mut impact: Option<ResMut<Impact>>,
     mut bursts: Bursts,
-    mut seen_seq: Local<u32>,
+    mut seen: ResMut<SeenBoardEvents>,
     mut commands: Commands,
 ) {
     let Some(board) = board else {
         return;
     };
-    let pending = board.events_since(*seen_seq);
+    let seen_seq = seen.last_seq.unwrap_or_else(|| match board.last_event() {
+        // Nothing else has happened yet, so the round is only just starting for this player too.
+        BoardEvent::RoundStarted => board.event_seq.wrapping_sub(1),
+        _ => board.event_seq,
+    });
+    seen.last_seq = Some(board.event_seq);
+    let pending = board.events_since(seen_seq);
     if pending.is_empty() {
         return;
     }
-    *seen_seq = board.event_seq;
     let you = local_peer_id(&clients);
     let sounds = sounds.as_deref();
     for &(_, event) in pending {
@@ -347,9 +360,15 @@ pub(super) fn react_to_board_events(
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::*;
     use lightyear::prelude::PeerId;
 
-    use super::board_ko_popup_label;
+    use super::super::super::{BoardEvent, BoardState};
+    use super::super::scene::load_board_sounds;
+    use super::{SeenBoardEvents, board_ko_popup_label, react_to_board_events};
+    use crate::minigames::EffectMaterials;
+    use crate::players::Player;
+    use crate::ui::callouts::WorldPopup;
 
     #[test]
     fn board_ko_popup_label_highlights_donated_or_dropped_bolts() {
@@ -358,5 +377,113 @@ mod tests {
         assert_eq!(board_ko_popup_label(Some(ada), 1), "DONATED 1 BOLT!");
         assert_eq!(board_ko_popup_label(None, 4), "DROPPED 4 BOLTS!");
         assert_eq!(board_ko_popup_label(Some(ada), 0), "KO!");
+    }
+
+    #[test]
+    fn every_round_start_plays_its_sound_once() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<AudioSource>();
+        app.init_resource::<EffectMaterials>();
+        app.init_resource::<SeenBoardEvents>();
+        app.add_systems(Startup, load_board_sounds);
+        app.add_systems(Update, react_to_board_events);
+        app.update();
+
+        let ada = Player {
+            id: PeerId::Netcode(1),
+            number: 1,
+            name: "Ada".into(),
+            color: 0,
+        };
+        let board = BoardState::new(std::slice::from_ref(&ada), &mut rand::rng());
+        let board_entity = app.world_mut().spawn(board).id();
+
+        for round in 1..=3 {
+            // The host starts the round on entering the board, before anything reacts to it.
+            app.world_mut()
+                .get_mut::<BoardState>(board_entity)
+                .unwrap()
+                .begin_round(&[ada.id]);
+            app.update();
+            app.update();
+            assert_eq!(
+                app.world_mut()
+                    .query::<&AudioPlayer>()
+                    .iter(app.world())
+                    .count(),
+                round,
+                "round {round} should add exactly one sound"
+            );
+            // Leaving the board forgets what was seen, as `BoardVisualsPlugin` does.
+            app.insert_resource(SeenBoardEvents::default());
+        }
+    }
+
+    #[test]
+    fn mid_party_joiner_skips_buffered_events_and_reacts_to_new_ones() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_resource::<EffectMaterials>();
+        app.init_resource::<SeenBoardEvents>();
+        app.add_systems(Update, react_to_board_events);
+
+        let ada = Player {
+            id: PeerId::Netcode(1),
+            number: 1,
+            name: "Ada".into(),
+            color: 0,
+        };
+        let mut board = BoardState::new(&[ada], &mut rand::rng());
+        board.event_seq = 10;
+        board.recent_events = (1..=10)
+            .map(|seq| {
+                (
+                    seq,
+                    BoardEvent::BoltsChanged {
+                        player: PeerId::Netcode(1),
+                        delta: 4,
+                        tile: 0,
+                    },
+                )
+            })
+            .collect();
+        let board_entity = app.world_mut().spawn(board).id();
+
+        // First observation adopts board.event_seq without replaying historical events.
+        app.update();
+        assert_eq!(app.world().resource::<SeenBoardEvents>().last_seq, Some(10));
+        assert_eq!(
+            app.world_mut()
+                .query::<&WorldPopup>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+
+        // Subsequent new events play normally.
+        let mut board = app.world_mut().get_mut::<BoardState>(board_entity).unwrap();
+        board.event_seq = 11;
+        board.recent_events.push((
+            11,
+            BoardEvent::BoltsChanged {
+                player: PeerId::Netcode(1),
+                delta: 4,
+                tile: 0,
+            },
+        ));
+        app.update();
+        assert_eq!(app.world().resource::<SeenBoardEvents>().last_seq, Some(11));
+        assert_eq!(
+            app.world_mut()
+                .query::<&WorldPopup>()
+                .iter(app.world())
+                .count(),
+            1
+        );
     }
 }

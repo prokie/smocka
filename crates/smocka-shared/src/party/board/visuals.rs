@@ -346,6 +346,7 @@ impl Plugin for BoardVisualsPlugin {
         app.init_resource::<PendingItemTarget>();
         app.init_resource::<RollMeter>();
         app.init_resource::<hud::ShownBoardHud>();
+        app.init_resource::<events::SeenBoardEvents>();
         app.add_systems(Startup, scene::load_board_sounds);
         app.add_systems(OnEnter(SessionPhase::Board), scene::spawn_board_scene);
         app.add_systems(OnExit(SessionPhase::Board), |mut commands: Commands| {
@@ -353,6 +354,7 @@ impl Plugin for BoardVisualsPlugin {
             commands.insert_resource(PendingItemTarget::default());
             commands.insert_resource(RollMeter::default());
             commands.insert_resource(hud::ShownBoardHud::default());
+            commands.insert_resource(events::SeenBoardEvents::default());
         });
         app.add_observer(input::on_board_button);
         app.add_systems(
