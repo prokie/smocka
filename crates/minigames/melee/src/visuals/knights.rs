@@ -891,6 +891,7 @@ fn sync_rival_waypoints(
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<NameTagFighter>,
+    all_fighters: Query<(), With<Fighter>>,
     mut waypoints: Query<(Entity, &KnightRivalWaypoint, &mut OffscreenWaypoint)>,
     mut commands: Commands,
 ) {
@@ -909,7 +910,11 @@ fn sync_rival_waypoints(
 
     for (entity, KnightRivalWaypoint(target), mut wp) in &mut waypoints {
         let Ok((fighter, health, _, f_tf, own)) = fighters.get(*target) else {
-            commands.entity(entity).despawn();
+            if all_fighters.contains(*target) {
+                wp.enabled = false;
+            } else {
+                commands.entity(entity).despawn();
+            }
             continue;
         };
         let is_teammate = own_alive && own_team.is_some() && fighter.team == own_team;
@@ -928,10 +933,12 @@ fn sync_rival_waypoints(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sync_name_tags(
     watched: Res<Watched>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<NameTagFighter>,
+    all_fighters: Query<(), With<Fighter>>,
     cameras: Query<(&Camera, &GlobalTransform), With<GameplayCamera>>,
     ui_scale: Res<UiScale>,
     mut tags: Query<(
@@ -958,7 +965,11 @@ fn sync_name_tags(
 
     for (tag_entity, tag, mut text, mut node, mut vis) in &mut tags {
         let Ok((fighter, health, wizard, f_tf, own)) = fighters.get(tag.0) else {
-            commands.entity(tag_entity).despawn();
+            if all_fighters.contains(tag.0) {
+                *vis = Visibility::Hidden;
+            } else {
+                commands.entity(tag_entity).despawn();
+            }
             continue;
         };
         let Some((cam, cam_tf)) = cam else {
@@ -1004,9 +1015,114 @@ fn sync_name_tags(
 
 #[cfg(test)]
 mod tests {
-    use bevy::math::Vec3;
+    use bevy::prelude::*;
+    use lightyear::prelude::PeerId;
 
-    use super::{FOREARM_LEN, UPPER_ARM_LEN, solve_two_bone_ik};
+    use super::{
+        FOREARM_LEN, KnightBody, KnightNameTag, KnightRivalWaypoint, UPPER_ARM_LEN,
+        solve_two_bone_ik, spawn_missing_knights, sync_name_tags, sync_rival_waypoints,
+    };
+    use crate::body::{Fighter, Gear, Health};
+    use crate::loadout::Loadout;
+    use crate::spectate::Watched;
+    use crate::wizard::WizardState;
+    use smocka_shared::ui::waypoints::OffscreenWaypoint;
+
+    #[test]
+    fn joiner_fighter_missing_transform_and_wizard_state_does_not_duplicate_knights_or_drop_waypoint()
+     {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()));
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>();
+        app.init_resource::<Watched>();
+        app.init_resource::<UiScale>();
+        app.add_systems(
+            Update,
+            (spawn_missing_knights, sync_rival_waypoints, sync_name_tags).chain(),
+        );
+
+        // Simulate a joiner frame where Fighter + Gear arrived before Transform/WizardState/Health.
+        let rival = app
+            .world_mut()
+            .spawn((
+                Fighter {
+                    owner: PeerId::Netcode(2),
+                    name: "Bo".into(),
+                    color: 1,
+                    team: None,
+                },
+                Gear::from_loadout(Loadout::Knight),
+            ))
+            .id();
+
+        for _ in 0..5 {
+            app.update();
+        }
+        assert_eq!(
+            app.world_mut()
+                .query::<&KnightBody>()
+                .iter(app.world())
+                .count(),
+            1,
+            "missing Transform/WizardState must never trigger duplicate knight spawns"
+        );
+        assert_eq!(
+            app.world_mut()
+                .query::<&KnightNameTag>()
+                .iter(app.world())
+                .count(),
+            1
+        );
+        assert_eq!(
+            app.world_mut()
+                .query::<&KnightRivalWaypoint>()
+                .iter(app.world())
+                .count(),
+            1,
+            "rival waypoint must stay alive until the fighter entity is actually despawned"
+        );
+
+        // Once the remaining replicated components arrive, the existing knight/waypoint activate.
+        app.world_mut().entity_mut(rival).insert((
+            Health::full(100),
+            WizardState::default(),
+            Transform::from_xyz(3.0, 0.9, 0.0),
+        ));
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .query::<&KnightBody>()
+                .iter(app.world())
+                .count(),
+            1
+        );
+        let wp = app
+            .world_mut()
+            .query_filtered::<&OffscreenWaypoint, With<KnightRivalWaypoint>>()
+            .single(app.world())
+            .unwrap();
+        assert!(wp.enabled);
+
+        // Once the fighter entity itself despawns, both tag and waypoint are cleaned up.
+        app.world_mut().despawn(rival);
+        app.update();
+        assert_eq!(
+            app.world_mut()
+                .query::<&KnightNameTag>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+        assert_eq!(
+            app.world_mut()
+                .query::<&KnightRivalWaypoint>()
+                .iter(app.world())
+                .count(),
+            0
+        );
+    }
 
     #[test]
     fn two_bone_ik_preserves_segment_lengths_and_bends_toward_pole() {
