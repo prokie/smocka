@@ -20,6 +20,7 @@ use smocka_shared::players::player_color;
 use smocka_shared::ui::hud::{
     HUD_BOTTOM_SAFE, HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, HUD_SHADOW,
 };
+use smocka_shared::ui::scale::world_to_ui;
 
 const HUD_MARGIN: f32 = HUD_EDGE_MARGIN;
 const ROUND_HUD_FONT_SIZE: f32 = 22.0;
@@ -306,6 +307,7 @@ type ChargeFillFilter = (With<ChargeFill>, Without<WrestlerTag>);
 
 fn follow_wrestlers(
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
+    ui_scale: Res<UiScale>,
     wrestlers: Query<(&GlobalTransform, Option<&SumoWrestlerState>)>,
     mut tags: Query<WrestlerTagParts>,
     mut fills: Query<ChargeFillParts, ChargeFillFilter>,
@@ -321,13 +323,13 @@ fn follow_wrestlers(
             continue;
         };
         let pos = wrestler_transform.translation();
-        let Ok(viewport) = camera.world_to_viewport(camera_transform, pos + Vec3::Y * TAG_HEIGHT)
-        else {
+        let head = pos + Vec3::Y * TAG_HEIGHT;
+        let Some(at) = world_to_ui(camera, camera_transform, &ui_scale, head) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        node.left = px(viewport.x - TAG_WIDTH * 0.5);
-        node.top = px(viewport.y - 34.0);
+        node.left = px(at.x - TAG_WIDTH * 0.5);
+        node.top = px(at.y - 34.0);
         visibility.set_if_neq(Visibility::Inherited);
         z_index.set_if_neq(ZIndex(-(CAMERA_EYE.distance(pos) * 10.0) as i32));
 
@@ -435,6 +437,7 @@ fn spawn_throw_hint(mut commands: Commands) {
         Visibility::Hidden,
         Pickable::IGNORE,
         Text::default(),
+        TextLayout::no_wrap(),
         TextFont::from_font_size(18.0),
         TextColor(Color::srgb(0.88, 0.90, 1.0)),
         Node {

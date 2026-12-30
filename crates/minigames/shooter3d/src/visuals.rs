@@ -952,6 +952,7 @@ fn attach_name_tags(
         commands.spawn((
             NameTag { target: entity },
             Text::new(shooter.name.clone()),
+            TextLayout::no_wrap(),
             TextFont::from_font_size(14.0),
             TextColor(shooter.team.map_or(Color::WHITE, Team::color)),
             BackgroundColor(Color::srgba(0.08, 0.10, 0.14, 0.65)),

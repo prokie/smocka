@@ -153,6 +153,7 @@ fn spawn_hud(mut commands: Commands) {
                 AvalancheWarning,
                 Visibility::Hidden,
                 label("", WARN_TEXT_SIZE, WARN_COLOR),
+                TextLayout::no_wrap(),
                 Node {
                     padding: UiRect::axes(px(14), px(5)),
                     border_radius: BorderRadius::all(px(8)),
@@ -288,6 +289,7 @@ fn add_to_hud(
             ))
             .with_child((
                 Text::new(skier.name.clone()),
+                TextLayout::no_wrap(),
                 TextFont::from_font_size(TAG_TEXT_SIZE),
                 TextColor(color),
                 Node {

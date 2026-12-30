@@ -1,8 +1,9 @@
-//! UI shared by the menus, the minigames and the party board: HUD styling, animated callouts, and
-//! the marker for overlay menus.
+//! UI shared by the menus, the minigames and the party board: HUD styling, animated callouts, how
+//! big it all is, and the marker for overlay menus.
 
 pub mod callouts;
 pub mod hud;
+pub mod scale;
 pub mod waypoints;
 
 use bevy::prelude::*;

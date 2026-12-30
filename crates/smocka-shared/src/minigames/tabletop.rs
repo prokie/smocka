@@ -19,6 +19,7 @@ use super::model::Model;
 use super::surroundings::Surroundings;
 use crate::camera::{GameplayCamera, gameplay_camera_3d};
 use crate::session::SessionPhase;
+use crate::ui::scale::{ui_viewport_size, world_to_ui};
 
 /// Metres per world unit of the simulation. The virtual screen's 640×360 units are 19.2×10.8 m.
 pub const WORLD_SCALE: f32 = 0.03;
@@ -326,6 +327,7 @@ pub fn pinned(phase: SessionPhase, at: Vec3) -> impl Bundle {
 
 fn place_pinned(
     camera: Option<Single<(&Camera, &Transform), With<GameplayCamera>>>,
+    ui_scale: Res<UiScale>,
     mut labels: Query<(&Pinned, &mut Node, &mut Visibility)>,
 ) {
     let Some(camera) = camera else {
@@ -335,13 +337,13 @@ fn place_pinned(
     // Its `GlobalTransform` is still the last frame's. It has no parent, so it's this.
     let place = GlobalTransform::from(*place);
     for (label, mut node, mut visibility) in &mut labels {
-        let Ok(at) = camera.world_to_viewport(&place, label.at) else {
+        let Some(at) = world_to_ui(camera, &place, &ui_scale, label.at) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
         let margin = 8.0;
         let mut left_px = at.x - PIN_WIDTH * 0.5;
-        if let Some(viewport) = camera.logical_viewport_size() {
+        if let Some(viewport) = ui_viewport_size(camera, &ui_scale) {
             let max_left = (viewport.x - PIN_WIDTH - margin).max(margin);
             left_px = left_px.clamp(margin, max_left);
         }
@@ -441,6 +443,7 @@ mod tests {
         use bevy::ecs::system::RunSystemOnce;
 
         let mut world = World::new();
+        world.init_resource::<UiScale>();
         let size = UVec2::new(1280, 720);
         let view = TableView::new(0.253);
         let cam_transform = Transform::from_translation(Vec3::new(0.0, 19.0, 9.6))

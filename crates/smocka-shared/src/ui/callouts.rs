@@ -12,6 +12,7 @@ use bevy::text::LineBreak;
 use crate::camera::GameplayCamera;
 use crate::session::SessionPhase;
 use crate::ui::hud::HUD_SHADOW;
+use crate::ui::scale::world_to_ui;
 
 const POPUP_BG_ALPHA: f32 = 0.78;
 const POPUP_BORDER_ALPHA: f32 = 0.75;
@@ -414,6 +415,7 @@ pub struct CalloutsPlugin;
 
 impl Plugin for CalloutsPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<UiScale>();
         app.add_systems(
             Update,
             (
@@ -618,6 +620,7 @@ type WorldPopupProjectionQuery<'w, 's> = Query<
 
 fn project_world_popups(
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
+    ui_scale: Res<UiScale>,
     mut popups: WorldPopupProjectionQuery,
 ) {
     let Some(camera) = camera else {
@@ -630,12 +633,12 @@ fn project_world_popups(
     let cam_pos = camera_transform.translation();
 
     for (popup, mut node, mut visibility, mut z_index) in &mut popups {
-        let Ok(viewport) = camera.world_to_viewport(camera_transform, popup.world_pos) else {
+        let Some(at) = world_to_ui(camera, camera_transform, &ui_scale, popup.world_pos) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };
-        node.left = px(viewport.x);
-        node.top = px(viewport.y);
+        node.left = px(at.x);
+        node.top = px(at.y);
         visibility.set_if_neq(Visibility::Inherited);
         let dist = cam_pos.distance(popup.world_pos);
         let depth_z = (200 - (dist * 4.0).clamp(0.0, 180.0) as i32).max(10);

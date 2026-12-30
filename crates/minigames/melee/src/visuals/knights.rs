@@ -31,6 +31,7 @@ use smocka_shared::minigames::world_bar::{
     WorldBar, WorldBarMaterial, WorldBarMesh, health_bar_color, spawn_world_bar,
 };
 use smocka_shared::players::{local_peer_id, player_color};
+use smocka_shared::ui::scale::world_to_ui;
 use smocka_shared::ui::waypoints::{OffscreenWaypoint, ProjectWaypoints, spawn_waypoint};
 
 const STEEL: Color = Color::srgb(0.68, 0.72, 0.78);
@@ -1147,6 +1148,7 @@ fn sync_name_tags(
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     fighters: Query<NameTagFighter>,
     cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    ui_scale: Res<UiScale>,
     mut tags: Query<(&KnightNameTag, &mut Text, &mut Node, &mut Visibility)>,
 ) {
     let you = local_peer_id(&local_client);
@@ -1192,7 +1194,7 @@ fn sync_name_tags(
         if text.0 != label {
             text.0 = label;
         }
-        if let Ok(pos) = cam.world_to_viewport(cam_tf, anchor) {
+        if let Some(pos) = world_to_ui(cam, cam_tf, &ui_scale, anchor) {
             node.left = px(pos.x - 24.0);
             node.top = px(pos.y - 10.0);
             *vis = Visibility::Visible;

@@ -21,6 +21,7 @@ use smocka_shared::players::{local_peer_id, player_color};
 use smocka_shared::ui::hud::{
     HUD_BOTTOM_SAFE, HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, hud_panel_node, hud_text,
 };
+use smocka_shared::ui::scale::world_to_ui;
 
 const TAG_BACKGROUND: Color = Color::srgba(0.06, 0.07, 0.13, 0.66);
 const LATE_COLOR: Color = Color::srgb(1.0, 0.42, 0.36);
@@ -491,6 +492,7 @@ fn attach_tags(figures: Drawn, tags: Query<(Entity, &Tag)>, mut commands: Comman
 /// Keep each tag over whoever it's for, and take it away with them.
 fn move_tags(
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
+    ui_scale: Res<UiScale>,
     tagged: Query<&GlobalTransform, With<Tagged>>,
     mut tags: Query<(Entity, &Tag, &mut Node, &mut Visibility)>,
     mut commands: Commands,
@@ -505,7 +507,7 @@ fn move_tags(
             continue;
         };
         let over = figure.translation() + Vec3::Y * (TAG_HEIGHT + tag.lift);
-        let Ok(at) = camera.world_to_viewport(camera_transform, over) else {
+        let Some(at) = world_to_ui(camera, camera_transform, &ui_scale, over) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };

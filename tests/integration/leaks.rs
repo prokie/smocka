@@ -130,6 +130,7 @@ fn visual_app() -> TestApp {
     app.init_asset::<AudioSource>();
     app.init_asset::<Font>();
     app.init_resource::<DisplaySettings>();
+    app.init_resource::<UiScale>();
     app.add_plugins((SmockaPlugin, MinigameVisualsPlugin, BoardVisualsPlugin));
     app.insert_resource(PongRules {
         countdown: Duration::ZERO,

@@ -21,6 +21,7 @@ use smocka_shared::minigames::Minigame;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::players::{local_peer_id, player_color};
 use smocka_shared::ui::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS};
+use smocka_shared::ui::scale::world_to_ui;
 
 pub(super) const HEART_IMAGE: &str = "minigames/dodge/heart.png";
 
@@ -294,6 +295,7 @@ fn spawn_tag(
 /// Keep each tag over whoever it's for, and take it away with them.
 fn move_tags(
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
+    ui_scale: Res<UiScale>,
     tagged: Query<&GlobalTransform, With<Tagged>>,
     mut tags: Query<(Entity, &Tag, &mut Node, &mut Visibility, &mut ZIndex)>,
     mut commands: Commands,
@@ -308,8 +310,8 @@ fn move_tags(
             continue;
         };
         let feet = player.translation();
-        let shown = camera.world_to_viewport(camera_transform, feet + Vec3::Y * TAG_HEIGHT);
-        let Ok(at) = shown else {
+        let head = feet + Vec3::Y * TAG_HEIGHT;
+        let Some(at) = world_to_ui(camera, camera_transform, &ui_scale, head) else {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
         };

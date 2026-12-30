@@ -76,7 +76,7 @@ fn add_label(
             },
             Text::default(),
             TextFont::from_font_size(LABEL_FONT_SIZE),
-            TextLayout::justify(Justify::Center),
+            TextLayout::justify(Justify::Center).with_no_wrap(),
             TextColor(player_color(paddle.color)),
             Node {
                 padding: UiRect::axes(px(10), px(4)),

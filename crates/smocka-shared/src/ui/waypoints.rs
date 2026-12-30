@@ -11,8 +11,9 @@ use crate::camera::GameplayCamera;
 use crate::session::SessionPhase;
 use crate::ui::MenuOverlay;
 use crate::ui::hud::{HUD_PANEL_BG, HUD_SHADOW};
+use crate::ui::scale::{ui_viewport_size, world_to_ui};
 
-/// Default inset from the logical viewport edges, in pixels.
+/// Default inset from the viewport edges, in UI pixels.
 pub const WAYPOINT_EDGE_MARGIN: f32 = 52.0;
 /// Targets inside this inset of the viewport (and in front of the camera) count as on-screen.
 const ON_SCREEN_INSET: f32 = 20.0;
@@ -62,7 +63,7 @@ impl OffscreenWaypoint {
 /// Result of projecting an off-screen 3D waypoint onto the inset viewport edge.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaypointProjection {
-    /// Clamped logical viewport coordinates (`+X` right, `+Y` down).
+    /// Clamped viewport coordinates, in UI pixels (`+X` right, `+Y` down).
     pub position: Vec2,
     /// Unit UI-space direction from screen center toward the target.
     pub dir: Vec2,
@@ -144,10 +145,11 @@ pub fn format_waypoint_text(label: &str, distance: f32, show_distance: bool) -> 
 pub fn project_offscreen_waypoint(
     camera: &Camera,
     camera_transform: &GlobalTransform,
+    ui_scale: &UiScale,
     world_pos: Vec3,
     margin: f32,
 ) -> Option<WaypointProjection> {
-    let viewport_size = camera.logical_viewport_size()?;
+    let viewport_size = ui_viewport_size(camera, ui_scale)?;
     if viewport_size.x <= 1.0 || viewport_size.y <= 1.0 {
         return None;
     }
@@ -156,20 +158,21 @@ pub fn project_offscreen_waypoint(
         .inverse()
         .transform_point3(world_pos);
     let in_front = local.z < -0.01;
-    let dir = if in_front && let Ok(vp) = camera.world_to_viewport(camera_transform, world_pos) {
-        if vp.x >= ON_SCREEN_INSET
-            && vp.x <= viewport_size.x - ON_SCREEN_INSET
-            && vp.y >= ON_SCREEN_INSET
-            && vp.y <= viewport_size.y - ON_SCREEN_INSET
-        {
-            return None;
-        }
-        (vp - viewport_size * 0.5).normalize_or(Vec2::Y)
-    } else {
-        // Behind the camera: keep horizontal direction (+X right) and clamp vertically downward
-        // so targets directly behind point along the side/bottom edges instead of flipping up.
-        Vec2::new(local.x, (-local.y).max(0.0)).normalize_or(Vec2::Y)
-    };
+    let dir =
+        if in_front && let Some(vp) = world_to_ui(camera, camera_transform, ui_scale, world_pos) {
+            if vp.x >= ON_SCREEN_INSET
+                && vp.x <= viewport_size.x - ON_SCREEN_INSET
+                && vp.y >= ON_SCREEN_INSET
+                && vp.y <= viewport_size.y - ON_SCREEN_INSET
+            {
+                return None;
+            }
+            (vp - viewport_size * 0.5).normalize_or(Vec2::Y)
+        } else {
+            // Behind the camera: keep horizontal direction (+X right) and clamp vertically downward
+            // so targets directly behind point along the side/bottom edges instead of flipping up.
+            Vec2::new(local.x, (-local.y).max(0.0)).normalize_or(Vec2::Y)
+        };
     let (position, angle) = clamp_to_viewport_edge(viewport_size, margin, dir);
     Some(WaypointProjection {
         position,
@@ -290,6 +293,7 @@ type WaypointRootQuery<'w, 's> = Query<
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn project_offscreen_waypoints(
     camera: Option<Single<(&Camera, &GlobalTransform), With<GameplayCamera>>>,
+    ui_scale: Res<UiScale>,
     overlays: Query<(), MenuOverlay>,
     mut waypoints: WaypointRootQuery,
     mut pills: Query<
@@ -319,6 +323,7 @@ fn project_offscreen_waypoints(
         let Some(proj) = project_offscreen_waypoint(
             camera,
             camera_transform,
+            &ui_scale,
             waypoint.world_pos,
             waypoint.margin,
         ) else {
@@ -333,7 +338,7 @@ fn project_offscreen_waypoints(
         let mut badge_size = DEFAULT_BADGE_SIZE;
         if let Ok((mut border, computed)) = pills.get_mut(parts.pill) {
             border.set_if_neq(BorderColor::all(waypoint.color));
-            let size = computed.size();
+            let size = computed.size() * computed.inverse_scale_factor;
             if size.x > 1.0 && size.y > 1.0 {
                 badge_size = size;
             }
@@ -435,6 +440,7 @@ mod tests {
             project_offscreen_waypoint(
                 &camera,
                 &cam_tf,
+                &UiScale(1.0),
                 Vec3::new(0.0, 0.0, -10.0),
                 WAYPOINT_EDGE_MARGIN
             ),
@@ -445,6 +451,7 @@ mod tests {
         let right = project_offscreen_waypoint(
             &camera,
             &cam_tf,
+            &UiScale(1.0),
             Vec3::new(30.0, 0.0, -5.0),
             WAYPOINT_EDGE_MARGIN,
         )
@@ -452,10 +459,23 @@ mod tests {
         assert!((right.position.x - (1280.0 - WAYPOINT_EDGE_MARGIN)).abs() < 1e-3);
         assert!(right.angle.abs() < 0.2);
 
+        // With UI twice as big, the window is half as many UI pixels wide.
+        let bigger = project_offscreen_waypoint(
+            &camera,
+            &cam_tf,
+            &UiScale(2.0),
+            Vec3::new(30.0, 0.0, -5.0),
+            WAYPOINT_EDGE_MARGIN,
+        )
+        .expect("off-screen right should project");
+        assert!((bigger.position.x - (640.0 - WAYPOINT_EDGE_MARGIN)).abs() < 1e-3);
+        assert!((bigger.angle - right.angle).abs() < 1e-3);
+
         // Directly behind (+Z) -> clamped to bottom center pointing down.
         let behind = project_offscreen_waypoint(
             &camera,
             &cam_tf,
+            &UiScale(1.0),
             Vec3::new(0.0, 0.0, 12.0),
             WAYPOINT_EDGE_MARGIN,
         )

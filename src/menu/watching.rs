@@ -32,6 +32,7 @@ pub(super) fn spawn_watching_text(mut commands: Commands) {
             WatchingText,
             Pickable::IGNORE,
             label("", 20.0, HINT_COLOR),
+            TextLayout::no_wrap(),
             Node {
                 padding: UiRect::axes(px(10), px(4)),
                 border_radius: BorderRadius::all(px(6)),
