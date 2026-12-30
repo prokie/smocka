@@ -24,6 +24,7 @@ enum Look {
     /// See-through, at a step from 1 (nearly gone) to [`FADE_STEPS`].
     Fading([u32; 4], u8),
     Glowing([u32; 4]),
+    Guide([u32; 4]),
     /// With the share of its colour it keeps in the shade.
     Lit([u32; 4], u32),
 }
@@ -65,6 +66,28 @@ impl EffectMaterials {
         self.get(materials, Look::Glowing(bits(color)), || StandardMaterial {
             base_color: color,
             unlit: true,
+            ..default()
+        })
+    }
+
+    /// For marks that aren't really there, like where a shot will go: `color` whatever the light, and
+    /// without any shadow.
+    ///
+    /// [`NotShadowCaster`](bevy::light::NotShadowCaster) only keeps something out of the shadow
+    /// maps. The contact shadows and ambient occlusion of
+    /// [`DisplaySettings::high_quality`](crate::display::DisplaySettings::high_quality) are made from
+    /// the depth of everything solid, so this counts as see-through to stay out of that. What else is
+    /// see-through and lies under it needs a negative [`StandardMaterial::depth_bias`], or it may be
+    /// drawn over it.
+    pub fn guide(
+        &mut self,
+        materials: &mut Assets<StandardMaterial>,
+        color: Color,
+    ) -> Handle<StandardMaterial> {
+        self.get(materials, Look::Guide(bits(color)), || StandardMaterial {
+            base_color: color,
+            unlit: true,
+            alpha_mode: AlphaMode::Blend,
             ..default()
         })
     }
@@ -129,6 +152,19 @@ mod tests {
         assert_ne!(effects.lit(&mut materials, SMOKE, 0.5), bit);
         assert_eq!(effects.lit(&mut materials, SMOKE, 0.0), bit);
         assert_eq!(materials.len(), 5);
+    }
+
+    #[test]
+    fn guides_stay_out_of_the_depth_that_contact_shadows_are_made_from() {
+        let mut materials = Assets::<StandardMaterial>::default();
+        let mut effects = EffectMaterials::default();
+        let guide = effects.guide(&mut materials, Color::WHITE);
+        assert_eq!(effects.guide(&mut materials, Color::WHITE), guide);
+        assert_ne!(effects.glowing(&mut materials, Color::WHITE), guide);
+
+        let guide = materials.get(&guide).unwrap();
+        assert_eq!(guide.alpha_mode, AlphaMode::Blend);
+        assert_eq!(guide.base_color, Color::WHITE, "as bright as a solid one");
     }
 
     #[test]

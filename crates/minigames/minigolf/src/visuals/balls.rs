@@ -26,6 +26,9 @@ use smocka_shared::players::player_color;
 const AIM_DOT_COUNT: usize = 18;
 const AIM_MIN_DIST: f32 = 1.6;
 const AIM_MAX_DIST: f32 = 5.4;
+/// Has the balls' shadows drawn after the water, but before everything else you can see through, as
+/// they're under all of it.
+const SHADOW_DEPTH_BIAS: f32 = -100.0;
 
 /// Cached procedural meshes created once at startup so rounds never leak meshes or materials.
 #[derive(Resource)]
@@ -103,6 +106,7 @@ fn init_shared_assets(
         base_color: Color::srgba(0.02, 0.04, 0.03, 0.42),
         unlit: true,
         alpha_mode: AlphaMode::Blend,
+        depth_bias: SHADOW_DEPTH_BIAS,
         ..default()
     });
     let dot_mesh = meshes.add(Sphere::new(0.042).mesh().ico(1).unwrap());
@@ -123,7 +127,7 @@ fn spawn_aim_dots(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut commands: Commands,
 ) {
-    let mat = effect_mats.glowing(&mut materials, Color::WHITE);
+    let mat = effect_mats.guide(&mut materials, Color::WHITE);
     for i in 0..AIM_DOT_COUNT {
         commands.spawn((
             AimDot(i),
@@ -358,7 +362,7 @@ fn sync_aim_dots(
     } else {
         brighter(Color::srgb(0.95, 0.98, 1.0), 1.9)
     };
-    let mat = effect_mats.glowing(&mut materials, bead_color);
+    let mat = effect_mats.guide(&mut materials, bead_color);
 
     for (AimDot(idx), mut tf, mut vis, mut mat_slot) in &mut dots {
         if let Some(&pt) = points.get(*idx) {

@@ -24,6 +24,10 @@ use smocka_shared::minigames::model::Model;
 use smocka_shared::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use smocka_shared::minigames::water::{StylizedWater, StylizedWaterMaterial};
 
+/// Has the water drawn before everything else you can see through, as it's under all of it: balls'
+/// shadows and the aim dots.
+const WATER_DEPTH_BIAS: f32 = -200.0;
+
 /// Marker on every entity belonging to the currently displayed hole so switching holes cleans up
 /// completely.
 #[derive(Component)]
@@ -195,6 +199,7 @@ fn spawn_hole_geometry(
                 perceptual_roughness: 0.14,
                 reflectance: 0.8,
                 alpha_mode: AlphaMode::Blend,
+                depth_bias: WATER_DEPTH_BIAS,
                 ..default()
             },
             extension: StylizedWater::pond(),
