@@ -345,6 +345,7 @@ impl Plugin for RelayPlugin {
         app.add_observer(relay_client_unlink);
         app.add_observer(relay_server_unlink);
 
+        app.add_systems(Startup, warm_up_relay_lookup);
         app.add_systems(
             PreUpdate,
             (
@@ -356,6 +357,14 @@ impl Plugin for RelayPlugin {
             PostUpdate,
             (relay_server_send, relay_client_send).in_set(LinkSystems::Send),
         );
+    }
+}
+
+/// Kick off background DNS resolution for a hostname relay endpoint at app startup (while the
+/// player is still on the menu) so slow DNS doesn't eat into the host/join handshake timeouts.
+fn warm_up_relay_lookup(mut config: ResMut<RelayConfig>) {
+    if IoTaskPool::try_get().is_some() {
+        config.poll_addr();
     }
 }
 
@@ -928,6 +937,31 @@ mod tests {
         assert_eq!(
             hostname.describe(),
             format!("relay.example.com:{DEFAULT_RELAY_PORT}")
+        );
+    }
+
+    #[test]
+    fn relay_plugin_starts_hostname_resolution_at_startup() {
+        use bevy::prelude::*;
+
+        use super::RelayTarget;
+        use crate::network::NetworkPlugin;
+
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::state::app::StatesPlugin,
+            NetworkPlugin,
+        ));
+        app.insert_resource(RelayConfig::from_endpoint("relay.invalid:443"));
+        app.finish();
+        app.cleanup();
+        app.update();
+
+        let config = app.world().resource::<RelayConfig>();
+        assert!(
+            !matches!(config.target, RelayTarget::Pending { .. }),
+            "hostname lookup should kick off in Startup, not wait for Host/Join"
         );
     }
 }
