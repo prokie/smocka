@@ -14,7 +14,7 @@ use rand::RngExt;
 use rand::seq::IndexedRandom;
 
 use crate::arena::{ArenaId, ArenaLayout, PickupOffer, RampDirection};
-use crate::body::{CombatState, Fighter, FighterState, Gear, Health, eye_position};
+use crate::body::{CombatState, Fighter, FighterState, Gear, Health, SwingPhase, eye_position};
 use crate::config::{
     ARENA_HALF_X, ARENA_HALF_Z, PICKUP_CLOSE_RANGE, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT,
     PLAYER_RADIUS,
@@ -32,6 +32,12 @@ use smocka_shared::session::SessionPhase;
 
 /// How fast a bot turns at most, in radians a second.
 const TURN_SPEED: f32 = 7.0;
+/// Share of a swing's windup after which a bot commits its aim so early sidesteps actually dodge.
+const WINDUP_COMMIT_POINT: f32 = 0.45;
+/// Share of [`TURN_SPEED`] kept during early windup before committing.
+const EARLY_WINDUP_TURN_SHARE: f32 = 0.35;
+/// Share of [`TURN_SPEED`] kept during swing recovery.
+const RECOVERY_TURN_SHARE: f32 = 0.40;
 /// How long a bot waits between two of its blows, on top of what the weapon takes, in seconds.
 const HESITATION: Range<f32> = 0.05..0.7;
 /// How often a bot tries to guard against a blow it sees coming.
@@ -329,7 +335,8 @@ fn fight(
     if !burning && next.xz().length() > safe {
         way = -position.xz().normalize_or_zero();
     }
-    look.turn_towards(goal, TURN_SPEED, dt);
+    let turn_speed = swing_turn_speed(combat.swing_phase(tick, dt));
+    look.turn_towards(goal, turn_speed, dt);
     let (move_x, move_z) = look.steer(way);
     input.0 = MeleeInput {
         move_x,
@@ -340,6 +347,19 @@ fn fight(
         interact,
         ..still(*look)
     };
+}
+
+/// Maximum turn rate for a bot during `phase`: slows during early windup, locks once the swing
+/// commits through the active strike so sidestepping dodges cleanly, and eases back in recovery.
+fn swing_turn_speed(phase: Option<SwingPhase>) -> f32 {
+    match phase {
+        None => TURN_SPEED,
+        Some(SwingPhase::Windup(t)) if t < WINDUP_COMMIT_POINT => {
+            TURN_SPEED * EARLY_WINDUP_TURN_SHARE
+        }
+        Some(SwingPhase::Windup(_) | SwingPhase::Active(_)) => 0.0,
+        Some(SwingPhase::Recovery(_)) => TURN_SPEED * RECOVERY_TURN_SHARE,
+    }
 }
 
 /// Whether `offer` beats what a bot has: a shield if it has none and a hand free, or a weapon
@@ -381,8 +401,9 @@ fn map(layout: &ArenaLayout) -> Terrain {
 mod tests {
     use bevy::prelude::*;
 
-    use super::map;
+    use super::{TURN_SPEED, map, swing_turn_speed};
     use crate::arena::{ArenaLayout, CASTLE_YARD, COLOSSEUM};
+    use crate::body::SwingPhase;
 
     fn hops(layout: &ArenaLayout, from: Vec3, to: Vec3) -> Option<usize> {
         let terrain = map(layout);
@@ -422,5 +443,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn bot_turning_locks_during_committed_windup_and_active_swing() {
+        assert_eq!(swing_turn_speed(None), TURN_SPEED);
+        let early = swing_turn_speed(Some(SwingPhase::Windup(0.2)));
+        assert!(early > 0.0 && early < TURN_SPEED);
+        assert_eq!(swing_turn_speed(Some(SwingPhase::Windup(0.5))), 0.0);
+        assert_eq!(swing_turn_speed(Some(SwingPhase::Active(0.3))), 0.0);
+        let recovery = swing_turn_speed(Some(SwingPhase::Recovery(0.5)));
+        assert!(recovery > 0.0 && recovery < TURN_SPEED);
     }
 }
