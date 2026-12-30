@@ -7796,7 +7796,7 @@ dependencies = [
 
 [[package]]
 name = "smocka"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "avian3d",
  "bevy",
@@ -7826,7 +7826,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-blend-in"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7838,7 +7838,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-curvefever"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7850,7 +7850,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-dodge"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7862,7 +7862,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-melee"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "avian3d",
  "bevy",
@@ -7875,7 +7875,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-mimic"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "cpal",
@@ -7887,7 +7887,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-minigolf"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7899,7 +7899,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-obstacle-course"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7911,7 +7911,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-pong-royale"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7923,7 +7923,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-racing"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7942,7 +7942,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-shared"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "avian3d",
  "bevy",
@@ -7962,7 +7962,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-shooter3d"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "avian3d",
  "bevy",
@@ -7977,7 +7977,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-shootout"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -7989,7 +7989,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-skiing"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -8001,7 +8001,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-sumo"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
@@ -8013,7 +8013,7 @@ dependencies = [
 
 [[package]]
 name = "smocka-two-player-pong"
-version = "0.3.6"
+version = "0.3.7"
 dependencies = [
  "bevy",
  "bevy_enhanced_input",
