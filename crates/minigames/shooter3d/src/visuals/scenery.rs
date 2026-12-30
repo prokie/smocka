@@ -5,11 +5,10 @@
 //! is, so nobody shoots at something that isn't there. Its lines and stripes are cut out of the
 //! blocks' own sides rather than stuck onto them.
 
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::Exposure;
-use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 
@@ -19,6 +18,7 @@ use crate::PHASE;
 use crate::arena::{ArenaId, ArenaLayout, Block, BlockKind, Ramp, face_normal};
 use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::lighting::{fill_light, shadows, sunlight};
+use smocka_shared::minigames::sky::SkyDome;
 use smocka_shared::minigames::surroundings::{Surroundings, SurroundingsSystems};
 
 /// How tall the glowing line along the top of the outer walls is, and of platforms (metres).
@@ -37,14 +37,6 @@ const HAZE_DENSITY: f32 = 0.0075;
 /// How bright the sky and the haze are, as a multiple of their colours: drawing them on the screen
 /// dulls them.
 pub(super) const SKY_BRIGHTNESS: f32 = 1.7;
-/// How far away the sky and the sun are (metres). Anything well past the arena looks the same.
-const SKY_DISTANCE: f32 = 400.0;
-const SUN_DISTANCE: f32 = 380.0;
-/// How many pieces the sky is made of, around and from bottom to top.
-const SKY_SECTORS: u32 = 64;
-const SKY_STACKS: u32 = 48;
-/// How bright the sun's disc is. Past 1 it's white in the middle and glows.
-const SUN_BRIGHTNESS: f32 = 8.0;
 /// Shadows reach right across the arena, and are sharpest this near the camera (metres).
 const SHADOW_DISTANCE: f32 = 68.0;
 const SHARP_SHADOW_DISTANCE: f32 = 12.0;
@@ -68,8 +60,6 @@ pub(super) struct ArenaLook {
     sun: Color,
     /// Which way the sun is.
     sun_toward: Vec3,
-    /// How wide the sun's disc is (metres, at [`SUN_DISTANCE`]).
-    sun_radius: f32,
     /// How brightly it lights the arena (lux).
     sunlight: f32,
     /// The light in the shade, and how bright it is.
@@ -91,7 +81,6 @@ const COURTYARD_LOOK: ArenaLook = ArenaLook {
     horizon: Color::srgb(0.66, 0.85, 0.98),
     sun: Color::srgb(1.0, 0.95, 0.84),
     sun_toward: Vec3::new(14.0, 22.0, 10.0),
-    sun_radius: 11.0,
     sunlight: 8_800.0,
     shade: Color::srgb(0.80, 0.90, 1.0),
     shade_brightness: 890.0,
@@ -110,7 +99,6 @@ const BRIDGE_LOOK: ArenaLook = ArenaLook {
     horizon: Color::srgb(1.0, 0.62, 0.42),
     sun: Color::srgb(1.0, 0.72, 0.46),
     sun_toward: Vec3::new(20.0, 11.0, -13.0),
-    sun_radius: 20.0,
     sunlight: 8_800.0,
     shade: Color::srgb(0.78, 0.72, 1.0),
     shade_brightness: 935.0,
@@ -129,7 +117,6 @@ const PILLARS_LOOK: ArenaLook = ArenaLook {
     horizon: Color::srgb(0.24, 0.24, 0.50),
     sun: Color::srgb(0.80, 0.87, 1.00),
     sun_toward: Vec3::new(-14.0, 20.0, 12.0),
-    sun_radius: 16.0,
     sunlight: 4_300.0,
     shade: Color::srgb(0.74, 0.77, 1.00),
     shade_brightness: 890.0,
@@ -148,7 +135,6 @@ const PYRAMID_LOOK: ArenaLook = ArenaLook {
     horizon: Color::srgb(1.00, 0.84, 0.64),
     sun: Color::srgb(1.0, 0.88, 0.64),
     sun_toward: Vec3::new(-16.0, 20.0, -9.0),
-    sun_radius: 13.0,
     sunlight: 9_200.0,
     shade: Color::srgb(1.0, 0.92, 0.84),
     shade_brightness: 870.0,
@@ -240,7 +226,6 @@ fn build_scenery(
         return;
     };
     let look = look(**arena);
-    let toward_sun = look.sun_toward.normalize();
 
     for (surface, shape) in arena_shapes(arena.layout()) {
         commands.spawn((
@@ -272,86 +257,42 @@ fn build_scenery(
             ..default()
         },
         look.surroundings(),
+        look.sky_dome(),
         haze(look),
     ));
+}
 
-    let mut sky = |mesh: Mesh, color: Color, at: Vec3| {
-        commands.spawn((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(materials.add(StandardMaterial {
-                base_color: color,
-                unlit: true,
-                fog_enabled: false,
-                ..default()
-            })),
-            Transform::from_translation(at),
-            NotShadowCaster,
-            DespawnOnExit(PHASE),
-        ));
-    };
-    let sky_light = LinearRgba::WHITE * SKY_BRIGHTNESS;
-    sky(sky_mesh(look), sky_light.into(), Vec3::ZERO);
-    sky(
-        Sphere::new(look.sun_radius).mesh().uv(32, 16),
-        (look.sun.to_linear() * SUN_BRIGHTNESS).into(),
-        toward_sun * SUN_DISTANCE,
-    );
+impl ArenaLook {
+    fn sky_dome(&self) -> SkyDome {
+        let mid_sky: Color = self
+            .horizon
+            .to_linear()
+            .mix(&self.zenith.to_linear(), 0.5)
+            .into();
+        SkyDome {
+            zenith: self.zenith,
+            mid_sky,
+            horizon: self.horizon,
+            ground: self.horizon,
+            sun_color: self.sun,
+            toward_sun: self.sun_toward,
+            brightness: SKY_BRIGHTNESS,
+            horizon_seed: 0,
+            horizon_layers: &[],
+            clouds: None,
+        }
+    }
 }
 
 /// Haze that turns everything into the horizon in the distance.
 fn haze(look: &ArenaLook) -> DistanceFog {
-    let color = look.horizon.to_linear() * SKY_BRIGHTNESS;
     DistanceFog {
-        // Multiplying a colour also multiplies its alpha, which is how much the haze can hide.
-        color: color.with_alpha(1.0).into(),
+        color: look.sky_dome().horizon_light(),
         falloff: FogFalloff::ExponentialSquared {
             density: HAZE_DENSITY,
         },
         ..default()
     }
-}
-
-/// The colour of `look`'s sky towards `direction` (of length 1).
-fn sky_color(look: &ArenaLook, direction: Vec3) -> LinearRgba {
-    let up = direction.y.max(0.0).powf(0.55);
-    let sky = look.horizon.to_linear().mix(&look.zenith.to_linear(), up);
-    // Brighter around the sun.
-    let near_sun = direction.dot(look.sun_toward.normalize()).max(0.0);
-    let halo = 0.30 * near_sun.powi(8) + 0.45 * near_sun.powi(90);
-    sky.mix(&look.sun.to_linear(), halo)
-}
-
-/// A ball around the arena, seen from the inside. Coloured at its corners rather than by a texture,
-/// so it's perfectly smooth.
-fn sky_mesh(look: &ArenaLook) -> Mesh {
-    let mut positions = Vec::new();
-    let mut colors = Vec::new();
-    for stack in 0..=SKY_STACKS {
-        let (height, across) = (PI * (stack as f32 / SKY_STACKS as f32 - 0.5)).sin_cos();
-        for sector in 0..=SKY_SECTORS {
-            let (z, x) = (TAU * sector as f32 / SKY_SECTORS as f32).sin_cos();
-            let direction = Vec3::new(x * across, height, z * across);
-            positions.push(direction * SKY_DISTANCE);
-            colors.push(sky_color(look, direction).to_f32_array());
-        }
-    }
-    let row = SKY_SECTORS + 1;
-    let indices = (0..SKY_STACKS)
-        .flat_map(|stack| (0..SKY_SECTORS).map(move |sector| stack * row + sector))
-        .flat_map(|corner| {
-            let above = corner + row;
-            [corner, corner + 1, above, corner + 1, above + 1, above]
-        })
-        .collect();
-    let normals: Vec<Vec3> = positions.iter().map(|at| -at.normalize()).collect();
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices))
 }
 
 /// What a part of the arena is covered in. All parts with the same one are drawn as one mesh.
@@ -554,7 +495,7 @@ impl Shape {
 mod tests {
     use bevy::prelude::*;
 
-    use super::{SKY_BRIGHTNESS, Shape, Surface, arena_shapes, haze, look, sky_color};
+    use super::{Shape, Surface, arena_shapes, haze, look};
     use crate::arena::{ArenaId, face_normal};
 
     /// The corners of each triangle of `shape`, as indexes.
@@ -641,9 +582,9 @@ mod tests {
             let look = look(arena);
             // Away from the sun, which lights up the sky around it.
             let away = -look.sun_toward.with_y(0.0).normalize();
-            let sky = sky_color(look, away).to_vec3() * SKY_BRIGHTNESS;
+            let sky = look.sky_dome().color(away);
             let haze = haze(look).color.to_linear();
-            assert!(sky.distance(haze.to_vec3()) < 1e-3);
+            assert!(sky.to_vec3().distance(haze.to_vec3()) < 1e-3);
             assert!((haze.alpha - 1.0).abs() < 1e-6);
         }
     }

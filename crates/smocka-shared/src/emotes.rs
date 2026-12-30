@@ -111,6 +111,62 @@ pub struct EmoteReceived {
     pub emote: Emote,
 }
 
+/// How an [`EmoteAnchor`] displays an emote bubble above its entity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmoteBubbleMode {
+    /// 2D world sprite (for 2D action minigames like Shootout).
+    World2d,
+    /// 3D camera-facing billboard (for 3D minigames).
+    Head3d,
+}
+
+/// Local-only anchor attached to a player's visible entity during a minigame so quick emotes pop
+/// in a speech bubble over them, falling back to the top-right HUD feed when absent or inactive.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct EmoteAnchor {
+    /// Player whose emotes anchor to this entity.
+    pub owner: PeerId,
+    /// Offset from the entity's `Transform::translation` to the bubble's anchor point.
+    pub offset: Vec3,
+    /// Whether to spawn a 2D sprite bubble or a 3D head billboard.
+    pub mode: EmoteBubbleMode,
+    /// Whether new emotes may pop here and an active bubble should keep following this entity
+    /// (set `false` when knocked out, finished, or viewed through in first person).
+    pub active: bool,
+}
+
+impl EmoteAnchor {
+    /// A 3D head-bubble anchor `height` metres above the entity's origin.
+    pub const fn head_3d(owner: PeerId, height: f32) -> Self {
+        Self {
+            owner,
+            offset: Vec3::new(0.0, height, 0.0),
+            mode: EmoteBubbleMode::Head3d,
+            active: true,
+        }
+    }
+
+    /// A 3D head-bubble anchor with an arbitrary `offset` (e.g. leaning inward from table edges).
+    pub const fn head_3d_offset(owner: PeerId, offset: Vec3) -> Self {
+        Self {
+            owner,
+            offset,
+            mode: EmoteBubbleMode::Head3d,
+            active: true,
+        }
+    }
+
+    /// A 2D world-sprite bubble anchor.
+    pub const fn world_2d(owner: PeerId) -> Self {
+        Self {
+            owner,
+            offset: Vec3::ZERO,
+            mode: EmoteBubbleMode::World2d,
+            active: true,
+        }
+    }
+}
+
 /// Tracks the last elapsed time this peer sent an emote, enforcing [`LOCAL_EMOTE_COOLDOWN`].
 #[derive(Resource, Default, Debug)]
 struct LocalEmoteCooldown(Option<Duration>);

@@ -14,6 +14,7 @@ use crate::minigolf_input::{GolfCamera, MinigolfInput};
 use crate::physics::preview_trajectory;
 use crate::round::GolfMatch;
 use crate::spectate::Watched;
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::effect_materials::EffectMaterials;
 use smocka_shared::minigames::lighting::brighter;
 use smocka_shared::minigames::model::Model;
@@ -228,6 +229,7 @@ fn attach_ball_visuals(
                 .shallow()
                 .with_enabled(false),
             Transform::from_translation(state.position),
+            EmoteAnchor::head_3d(ball.owner, 0.75),
         ));
     }
 }
@@ -242,6 +244,7 @@ type SyncBalls<'w, 's> = Query<
         &'static mut Transform,
         &'static mut Visibility,
         &'static mut OcclusionSilhouette,
+        &'static mut EmoteAnchor,
         Has<InputMarker<MinigolfInput>>,
     ),
 >;
@@ -257,7 +260,7 @@ fn sync_ball_visuals(
         own && !matches!(state.phase, BallPhase::Sunk | BallPhase::StrokeLimit)
     });
 
-    for (ball, state, mut visual, mut tf, mut vis, mut silhouette, own) in &mut balls {
+    for (ball, state, mut visual, mut tf, mut vis, mut silhouette, mut anchor, own) in &mut balls {
         let hidden = matches!(state.phase, BallPhase::StrokeLimit);
         let desired_vis = if hidden {
             Visibility::Hidden
@@ -265,6 +268,9 @@ fn sync_ball_visuals(
             Visibility::Inherited
         };
         vis.set_if_neq(desired_vis);
+        if anchor.active != !hidden {
+            anchor.active = !hidden;
+        }
 
         let show_sil = !hidden && watched.follows(ball, own, own_playing);
         if silhouette.enabled != show_sil {

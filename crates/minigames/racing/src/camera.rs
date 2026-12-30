@@ -12,7 +12,7 @@ use super::RacingInput;
 use super::car::{Car, CarState};
 use super::config::{BOOST_MAX_SPEED, MAX_SPEED};
 use super::progress::{RaceProgress, running_order};
-use super::sky::{CLEAR_SKY_COLOR, SUN_COLOR, SUN_FROM, SURROUNDINGS, haze};
+use super::sky::{CLEAR_SKY_COLOR, SKY_DOME, SUN_COLOR, SUN_FROM, SURROUNDINGS, haze};
 use super::track::TrackId;
 use super::visuals::{from_world, sync_car_transform, to_world};
 use smocka_shared::camera::gameplay_camera_3d;
@@ -67,10 +67,6 @@ const SATURATION: f32 = 1.45;
 const SHADOW_DISTANCE: f32 = 75.0;
 const SHARP_SHADOW_DISTANCE: f32 = 18.0;
 
-/// System set for [`follow_car`] so the sky rig can track the chase camera the same frame.
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct FollowRacingCar;
-
 /// Racing's 3D chase camera and its smoothed tracking state.
 #[derive(Component, Default)]
 pub struct RacingCamera {
@@ -96,7 +92,6 @@ impl Plugin for RacingCameraPlugin {
         app.add_systems(
             PostUpdate,
             follow_car
-                .in_set(FollowRacingCar)
                 .after(sync_car_transform)
                 .before(ShakeCameras)
                 .run_if(in_state(PHASE)),
@@ -111,6 +106,7 @@ fn spawn_camera(mut commands: Commands) {
         gameplay_camera_3d(PHASE),
         ShakyCamera::reaching(SHAKE_REACH),
         OpenSky,
+        SKY_DOME,
         SpeedBlur {
             shutter_angle: 0.30,
             samples: 2,

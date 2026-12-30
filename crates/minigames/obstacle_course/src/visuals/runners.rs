@@ -17,6 +17,7 @@ use crate::config::{RUN_SPEED, RUNNER_HEIGHT, RUNNER_RADIUS, STUMBLE_DURATION};
 use crate::course::BuiltCourse;
 use crate::movement::run_elapsed_seconds;
 use crate::runner::{Runner, RunnerState};
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::gltf_models::{MaterialFinish, TeamColorTint, attach_glb_or_mesh};
 use smocka_shared::minigames::impact::unfrozen;
@@ -238,6 +239,7 @@ fn attach_runner_visuals(
                 },
                 Transform::from_translation(state.position),
                 Visibility::Inherited,
+                EmoteAnchor::head_3d(runner.owner, RUNNER_HEIGHT + 0.65),
             ))
             .add_child(body);
     }

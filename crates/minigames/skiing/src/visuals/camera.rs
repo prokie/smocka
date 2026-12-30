@@ -5,7 +5,7 @@
 use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
-use super::scenery::{haze, light_from_all_around};
+use super::scenery::{SKY_DOME, haze, light_from_all_around};
 use super::{Drawn, FollowSkiers, approach};
 use crate::config::{BOOST_SPEED, CRUISE_SPEED, GRADE};
 use crate::run::{RunStatus, running_order};
@@ -101,6 +101,7 @@ pub(super) fn look() -> impl Bundle {
     (
         GLOW,
         OpenSky,
+        SKY_DOME,
         SpeedBlur {
             shutter_angle: 0.35,
             samples: 2,

@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
-use bevy::input_focus::{InputFocus, InputFocusVisible};
+use bevy::input_focus::{FocusCause, InputFocus, InputFocusVisible};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
 use bevy::text::{EditableText, TextCursorStyle};
@@ -19,6 +19,67 @@ use super::MenuButton;
 use crate::controls::InputDevice;
 use crate::players::{Player, local_peer_id, player_color};
 use crate::session::{SkipVotes, VoteSkip};
+use crate::ui::OverlayMenu;
+
+/// Marker required by every full-screen settings overlay (`Controls`, `Display`, `Sound`,
+/// `MinigameSettings`, `PartyGames`) that covers whichever menu opened it.
+#[derive(Component, Debug, Default, Clone, Copy)]
+#[require(OverlayMenu)]
+pub struct SettingsOverlay;
+
+/// Full-screen translucent modal backdrop shared by every [`SettingsOverlay`].
+pub fn overlay_backdrop<S: States>(state: S, row_gap: f32) -> impl Bundle {
+    (
+        DespawnOnExit(state),
+        // `Tab` stays on this screen.
+        TabGroup::modal(),
+        // Above the in-session Escape menu (`GlobalZIndex(10)`).
+        GlobalZIndex(20),
+        Node {
+            position_type: PositionType::Absolute,
+            width: percent(100),
+            height: percent(100),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            row_gap: px(row_gap),
+            ..default()
+        },
+        BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.96)),
+    )
+}
+
+/// Despawn every entity with marker `S` and restore keyboard focus to `restore_button`. Returns
+/// `true` if at least one overlay was open and closed.
+pub fn close_overlay<S: Component>(world: &mut World, restore_button: MenuButton) -> bool {
+    let screens: Vec<Entity> = world
+        .query_filtered::<Entity, With<S>>()
+        .iter(world)
+        .collect();
+    if screens.is_empty() {
+        return false;
+    }
+    for screen in screens {
+        world.despawn(screen);
+    }
+    let button = world
+        .query::<(Entity, &MenuButton)>()
+        .iter(world)
+        .find(|(_, button)| **button == restore_button)
+        .map(|(entity, _)| entity);
+    if let (Some(button), Some(mut focus)) = (button, world.get_resource_mut::<InputFocus>()) {
+        focus.set(button, FocusCause::Navigated);
+    }
+    true
+}
+
+/// Whether `Esc` or gamepad `B` (East) was just pressed this frame.
+pub fn escape_or_east_pressed(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) -> bool {
+    keys.just_pressed(KeyCode::Escape)
+        || gamepads
+            .iter()
+            .any(|gamepad| gamepad.just_pressed(GamepadButton::East))
+}
 
 pub const BUTTON_COLOR: Color = Color::srgb(0.15, 0.15, 0.18);
 pub const BUTTON_HOVERED_COLOR: Color = Color::srgb(0.25, 0.25, 0.3);

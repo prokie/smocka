@@ -10,14 +10,10 @@ use bevy::picking::Pickable;
 use bevy::prelude::*;
 
 use super::MenuButton;
-use super::controls::ControlsScreen;
-use super::display::DisplayScreen;
-use super::minigame_settings::MinigameSettingsScreen;
 use super::notices::NOTICE_BACKGROUND;
-use super::party_games::PartyGamesScreen;
-use super::sound::SoundScreen;
 use super::widgets::{
-    ButtonStyle, ERROR_COLOR, HiddenUnderSettings, label, status_line, styled_button,
+    ButtonStyle, ERROR_COLOR, HiddenUnderSettings, SettingsOverlay, label, status_line,
+    styled_button,
 };
 use crate::app_state::AppState;
 use crate::controls::InputDevice;
@@ -36,11 +32,7 @@ impl Plugin for SessionMenuPlugin {
             (
                 toggle_on_escape.run_if(
                     in_state(AppState::InSession)
-                        .and_then(not(any_with_component::<ControlsScreen>))
-                        .and_then(not(any_with_component::<DisplayScreen>))
-                        .and_then(not(any_with_component::<SoundScreen>))
-                        .and_then(not(any_with_component::<MinigameSettingsScreen>))
-                        .and_then(not(any_with_component::<PartyGamesScreen>)),
+                        .and_then(not(any_with_component::<SettingsOverlay>)),
                 ),
                 update_menu_hint.run_if(in_state(AppState::InSession)),
                 update_back_to_lobby_button.run_if(any_with_component::<SessionMenuScreen>),

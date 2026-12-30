@@ -31,6 +31,7 @@ use effects::EffectsPlugin;
 use hud::HudPlugin;
 use smocka_shared::camera::{GameplayCamera, gameplay_camera_3d};
 use smocka_shared::config::network::TICK_RATE;
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::effect_materials::EffectMaterials;
 use smocka_shared::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use smocka_shared::minigames::impact::{ShakyCamera, unfrozen};
@@ -1029,6 +1030,7 @@ fn attach_wrestler_visuals(
                 Transform::from_translation(to_world(state.position, 0.0))
                     .with_rotation(facing_rotation(state.facing)),
                 Visibility::default(),
+                EmoteAnchor::head_3d(wrestler.owner, 1.65),
             ))
             .add_children(&[rig.pivot, shadow]);
 

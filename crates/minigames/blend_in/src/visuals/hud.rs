@@ -21,7 +21,7 @@ use smocka_shared::players::{local_peer_id, player_color};
 use smocka_shared::ui::hud::{
     HUD_BOTTOM_SAFE, HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, hud_panel_node, hud_text,
 };
-use smocka_shared::ui::scale::world_to_ui;
+use smocka_shared::ui::scale::{WorldLabelPlacement, place_world_label};
 
 const TAG_BACKGROUND: Color = Color::srgba(0.06, 0.07, 0.13, 0.66);
 const LATE_COLOR: Color = Color::srgb(1.0, 0.42, 0.36);
@@ -506,14 +506,19 @@ fn move_tags(
             commands.entity(entity).despawn();
             continue;
         };
-        let over = figure.translation() + Vec3::Y * (TAG_HEIGHT + tag.lift);
-        let Some(at) = world_to_ui(camera, camera_transform, &ui_scale, over) else {
-            visibility.set_if_neq(Visibility::Hidden);
-            continue;
-        };
-        node.left = px(at.x - TAG_WIDTH * 0.5);
-        node.top = px(at.y - TAG_TALL);
-        visibility.set_if_neq(Visibility::Inherited);
+        place_world_label(
+            camera,
+            camera_transform,
+            &ui_scale,
+            WorldLabelPlacement {
+                world_pos: figure.translation() + Vec3::Y * (TAG_HEIGHT + tag.lift),
+                offset: Vec2::new(-TAG_WIDTH * 0.5, -TAG_TALL),
+                max_distance: None,
+            },
+            &mut node,
+            &mut visibility,
+            None,
+        );
     }
 }
 

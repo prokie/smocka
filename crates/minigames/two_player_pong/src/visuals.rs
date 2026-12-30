@@ -19,6 +19,7 @@ use effects::EffectsPlugin;
 use hud::HudPlugin;
 use smocka_shared::config::display::{VIEW_HEIGHT, VIEW_WIDTH};
 use smocka_shared::config::network::TICK_RATE;
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::effect_materials::EffectMaterials;
 use smocka_shared::minigames::impact::unfrozen;
 use smocka_shared::minigames::lighting::brighter;
@@ -92,7 +93,10 @@ impl Plugin for PongVisualsPlugin {
             )
                 .run_if(in_state(PHASE)),
         );
-        app.add_systems(Update, color_goal_lines.run_if(in_state(PHASE)));
+        app.add_systems(
+            Update,
+            (color_goal_lines, sync_paddle_emote_anchors).run_if(in_state(PHASE)),
+        );
         app.add_systems(
             PostUpdate,
             (sync_paddle_transform, sync_ball_transform)
@@ -259,6 +263,23 @@ fn add_paddle_model(trigger: On<Add<Paddle>>, paddles: Query<&Paddle>, mut model
     let place = to_world(Vec2::new(paddle.side.x_pos(), 0.0), 0.0);
     let place = Transform::from_translation(place).with_rotation(facing(angle));
     models.dress(trigger.entity, look, place);
+}
+
+/// Keep a 3D emote anchor on each paddle leaning inward from the table edge so bubbles stay
+/// inside the camera view even in corners.
+fn sync_paddle_emote_anchors(
+    paddles: Query<(Entity, &Paddle), Without<EmoteAnchor>>,
+    mut commands: Commands,
+) {
+    const PADDLE_BUBBLE_HEIGHT: f32 = 2.1;
+    const PONG_BUBBLE_LEAN: f32 = 1.5;
+    for (entity, paddle) in &paddles {
+        let lean = -paddle.side.x_pos().signum() * PONG_BUBBLE_LEAN;
+        commands.entity(entity).insert(EmoteAnchor::head_3d_offset(
+            paddle.owner,
+            Vec3::new(lean, PADDLE_BUBBLE_HEIGHT, 0.0),
+        ));
+    }
 }
 
 /// Draw each paddle between its last two ticks (see

@@ -1,18 +1,18 @@
 //! A minigame's settings screen, shown over the lobby to the host: one row per setting the
 //! minigame lists (see [`settings`](crate::minigames::settings)), each with "-" and "+".
 
-use bevy::input_focus::tab_navigation::TabGroup;
-use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
+use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 
 use super::MenuButton;
 use super::lobby::{picker, setting_name_width, show_pick};
-use super::widgets::{label, menu_button};
+use super::widgets::{
+    SettingsOverlay, close_overlay, escape_or_east_pressed, label, menu_button, overlay_backdrop,
+};
 use crate::minigames::Minigame;
 use crate::minigames::settings::{MinigameSettings, SettingId};
 use crate::session::SessionPhase;
-use crate::ui::OverlayMenu;
 
 /// Host-only minigame settings overlay screen.
 pub(super) struct MinigameSettingsMenuPlugin;
@@ -29,7 +29,7 @@ impl Plugin for MinigameSettingsMenuPlugin {
 
 /// The settings screen of a minigame.
 #[derive(Component, Debug)]
-#[require(OverlayMenu)]
+#[require(SettingsOverlay)]
 pub struct MinigameSettingsScreen(pub Minigame);
 
 /// Shows the value of one setting on the settings screen.
@@ -57,22 +57,7 @@ impl Command for OpenMinigameSettings {
         let screen = world
             .spawn((
                 MinigameSettingsScreen(game),
-                DespawnOnExit(SessionPhase::Lobby),
-                // `Tab` stays on this screen.
-                TabGroup::modal(),
-                // Matches Display, Sound, and Controls overlay backdrops.
-                GlobalZIndex(20),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    row_gap: px(16),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.96)),
+                overlay_backdrop(SessionPhase::Lobby, 16.0),
             ))
             .with_child(label(
                 format!("{} settings", game.info().name),
@@ -144,25 +129,16 @@ impl Command for CloseMinigameSettings {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        let screens: Vec<(Entity, Minigame)> = world
-            .query::<(Entity, &MinigameSettingsScreen)>()
+        let Some(game) = world
+            .query::<&MinigameSettingsScreen>()
             .iter(world)
-            .map(|(entity, screen)| (entity, screen.0))
-            .collect();
-        let Some(&(_, game)) = screens.first() else {
+            .next()
+            .map(|screen| screen.0)
+        else {
             return;
         };
-        for (screen, _) in screens {
-            world.despawn(screen);
-        }
-        debug!("Closed the {} settings screen", game.info().name);
-        let button = world
-            .query::<(Entity, &MenuButton)>()
-            .iter(world)
-            .find(|(_, button)| **button == MenuButton::MinigameSettings(game))
-            .map(|(entity, _)| entity);
-        if let (Some(button), Some(mut focus)) = (button, world.get_resource_mut::<InputFocus>()) {
-            focus.set(button, FocusCause::Navigated);
+        if close_overlay::<MinigameSettingsScreen>(world, MenuButton::MinigameSettings(game)) {
+            debug!("Closed the {} settings screen", game.info().name);
         }
     }
 }
@@ -198,11 +174,7 @@ pub(super) fn close_on_escape(
     gamepads: Query<&Gamepad>,
     mut commands: Commands,
 ) {
-    let close = keys.just_pressed(KeyCode::Escape)
-        || gamepads
-            .iter()
-            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
-    if close {
+    if escape_or_east_pressed(&keys, &gamepads) {
         commands.queue(CloseMinigameSettings);
     }
 }

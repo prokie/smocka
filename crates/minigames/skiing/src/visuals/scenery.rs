@@ -23,11 +23,11 @@ use crate::config::{
 };
 use crate::slope::{Course, Gate, Obstacle, ObstacleKind, Ramp};
 use smocka_shared::camera::GameplayCamera;
-use smocka_shared::display::DisplaySettings;
 use smocka_shared::minigames::effect_materials::EffectMaterials;
 use smocka_shared::minigames::lighting::{brighter, fill_light, shadows, sunlight};
 use smocka_shared::minigames::mipmaps::add_mipmaps;
 use smocka_shared::minigames::model::{Model, Rounded};
+use smocka_shared::minigames::sky::SkyDome;
 use smocka_shared::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use smocka_shared::minigames::surroundings::Surroundings;
 use smocka_shared::minigames::wind_sway::{WindSway, WindSwayMaterial};
@@ -63,11 +63,25 @@ const TEXELS: u32 = 256;
 /// How bright the sky and the haze are, as a multiple of their colours: drawing them on the screen
 /// dulls them.
 const SKY_BRIGHTNESS: f32 = 1.5;
-const SKY_DISTANCE: f32 = 600.0;
 const ZENITH: Color = Color::srgb(0.13, 0.40, 0.80);
+const MID_SKY: Color = Color::srgb(0.40, 0.63, 0.89);
 const HORIZON: Color = Color::srgb(0.76, 0.87, 0.97);
 /// How quickly the haze hides things in the distance.
 const HAZE_DENSITY: f32 = 0.0047;
+
+/// Procedural alpine sky dome attached to Skiing's [`GameplayCamera`].
+pub(super) const SKY_DOME: SkyDome = SkyDome {
+    zenith: ZENITH,
+    mid_sky: MID_SKY,
+    horizon: HORIZON,
+    ground: HORIZON,
+    sun_color: SUN_COLOR,
+    toward_sun: TOWARD_SUN,
+    brightness: SKY_BRIGHTNESS,
+    horizon_seed: 0,
+    horizon_layers: &[],
+    clouds: None,
+};
 
 const TOWARD_SUN: Vec3 = Vec3::new(-0.74, 0.70, 0.20);
 const SUN_COLOR: Color = Color::srgb(1.0, 0.97, 0.91);
@@ -117,13 +131,9 @@ const DARK: Color = Color::srgb(0.10, 0.11, 0.15);
 #[derive(Component)]
 struct Mountain;
 
-/// Marker on the sky and the peaks, which are so far away that they stay put as the camera moves.
+/// Marker on the distant mountain peaks, which stay put around the camera as it descends.
 #[derive(Component)]
 struct Sky;
-
-/// Marker on the procedural sky dome mesh, hidden when high-quality [`Atmosphere`] draws the sky.
-#[derive(Component)]
-struct SkyDome;
 
 /// Draws the mountain, its sun and its sky.
 pub(super) struct SceneryPlugin;
@@ -134,10 +144,8 @@ impl Plugin for SceneryPlugin {
         app.add_systems(OnExit(PHASE), forget_props);
         app.add_systems(
             Update,
-            (
-                build_mountain.run_if(not(any_with_component::<Mountain>)),
-                sync_sky_dome_visibility,
-            )
+            build_mountain
+                .run_if(not(any_with_component::<Mountain>))
                 .run_if(in_state(PHASE)),
         );
         app.add_systems(
@@ -333,41 +341,12 @@ fn build_mountain(
     let sky = materials.add(sky());
     commands.spawn((
         Sky,
-        SkyDome,
-        Mesh3d(meshes.add(sky_mesh())),
-        MeshMaterial3d(sky.clone()),
-        Transform::default(),
-        NotShadowCaster,
-        DespawnOnExit(PHASE),
-    ));
-    commands.spawn((
-        Sky,
         Mesh3d(meshes.add(peaks(&mut rng).build())),
         MeshMaterial3d(sky),
         Transform::default(),
         NotShadowCaster,
         DespawnOnExit(PHASE),
     ));
-}
-
-fn sync_sky_dome_visibility(
-    display: Option<Res<DisplaySettings>>,
-    mut domes: Query<&mut Visibility, With<SkyDome>>,
-) {
-    let wanted = if display
-        .map(|display| *display)
-        .unwrap_or_default()
-        .high_quality
-    {
-        Visibility::Hidden
-    } else {
-        Visibility::Inherited
-    };
-    for mut visibility in &mut domes {
-        if *visibility != wanted {
-            *visibility = wanted;
-        }
-    }
 }
 
 fn keep_sky_around_camera(
@@ -1105,50 +1084,6 @@ fn peaks(rng: &mut StdRng) -> Model {
     model
 }
 
-/// The colour of the sky towards `direction` (of length 1).
-fn sky_color(direction: Vec3) -> LinearRgba {
-    let up = direction.y.max(0.0).powf(0.6);
-    let near_sun = direction.dot(TOWARD_SUN.normalize()).max(0.0);
-    let glow = 0.25 * near_sun.powi(8) + 0.6 * near_sun.powi(200);
-    let sky = HORIZON.to_linear().mix(&ZENITH.to_linear(), up);
-    let light = sky.mix(&SUN_COLOR.to_linear(), glow) * SKY_BRIGHTNESS;
-    light.with_alpha(1.0)
-}
-
-/// A ball around the camera, seen from the inside, coloured at its corners.
-fn sky_mesh() -> Mesh {
-    const SECTORS: u32 = 48;
-    const STACKS: u32 = 32;
-    let mut positions = Vec::new();
-    let mut colors = Vec::new();
-    for stack in 0..=STACKS {
-        let (height, across) = (PI * (stack as f32 / STACKS as f32 - 0.5)).sin_cos();
-        for sector in 0..=SECTORS {
-            let (z, x) = (TAU * sector as f32 / SECTORS as f32).sin_cos();
-            let direction = Vec3::new(x * across, height, z * across);
-            positions.push(direction * SKY_DISTANCE);
-            colors.push(sky_color(direction).to_f32_array());
-        }
-    }
-    let row = SECTORS + 1;
-    let indices = (0..STACKS)
-        .flat_map(|stack| (0..SECTORS).map(move |sector| stack * row + sector))
-        .flat_map(|corner| {
-            let above = corner + row;
-            [corner, corner + 1, above, corner + 1, above + 1, above]
-        })
-        .collect();
-    let normals: Vec<Vec3> = positions.iter().map(|at| -at.normalize()).collect();
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::RENDER_WORLD,
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-    .with_inserted_indices(Indices::U32(indices))
-}
-
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;
@@ -1157,7 +1092,7 @@ mod tests {
 
     use super::super::props::Props;
     use super::super::props::tests::load_real_props;
-    use super::{PIECE, haze, sky_color, things_on};
+    use super::{PIECE, SKY_DOME, haze, things_on};
     use crate::config::{Obstacles, RunLength};
     use crate::slope::{Course, Slope};
 
@@ -1204,7 +1139,7 @@ mod tests {
     #[test]
     fn the_haze_meets_the_sky_at_the_horizon() {
         // Away from the sun, which lights up the sky around it.
-        let sky = sky_color(Vec3::new(1.0, 0.0, -1.0).normalize());
+        let sky = SKY_DOME.color(Vec3::new(1.0, 0.0, -1.0).normalize());
         let haze = haze().color.to_linear();
         assert!(sky.to_vec3().distance(haze.to_vec3()) < 1e-3);
     }

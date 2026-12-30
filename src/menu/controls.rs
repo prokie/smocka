@@ -4,7 +4,6 @@
 //! button or stick push, and binds it there.
 
 use bevy::ecs::system::SystemParam;
-use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
 use bevy::prelude::*;
 use bevy::ui::{InteractionDisabled, UiSystems};
@@ -12,8 +11,9 @@ use bevy::ui::{InteractionDisabled, UiSystems};
 use super::MenuButton;
 use super::gamepad_nav::NavDir;
 use super::widgets::{
-    CONTROL_BUTTON_WIDTH, HINT_COLOR, button, control_button, label, list_button, menu_button,
-    scroll_column, text_slot_width,
+    CONTROL_BUTTON_WIDTH, HINT_COLOR, SettingsOverlay, button, close_overlay, control_button,
+    escape_or_east_pressed, label, list_button, menu_button, overlay_backdrop, scroll_column,
+    text_slot_width,
 };
 use crate::app_state::AppState;
 use crate::controls::{
@@ -23,7 +23,6 @@ use crate::controls::{
 use crate::display::toggle_label;
 use crate::minigames::Minigame;
 use crate::session::SessionPhase;
-use crate::ui::OverlayMenu;
 
 /// The line under the bindings, saying how to change them.
 const HINT: &str = "Click a binding, then press a key, mouse or gamepad button, or push a stick.\n\
@@ -121,7 +120,7 @@ pub struct InvertYButton;
 
 /// The Controls screen.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-#[require(OverlayMenu)]
+#[require(SettingsOverlay)]
 pub struct ControlsScreen {
     /// The minigame picked in the sidebar, whose controls it shows.
     pub game: Minigame,
@@ -203,79 +202,62 @@ impl Command for OpenControls {
         let state = world
             .get_resource::<State<AppState>>()
             .map_or(AppState::MainMenu, |state| *state.get());
-        world
-            .spawn((
-                ControlsScreen { game },
-                DespawnOnExit(state),
-                // `Tab` stays on this screen.
-                TabGroup::modal(),
-                // Above the in-session Escape menu (`GlobalZIndex(10)`).
-                GlobalZIndex(20),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    row_gap: px(8),
-                    padding: UiRect::vertical(px(SCREEN_PADDING)),
+        let mut screen = world.spawn((ControlsScreen { game }, overlay_backdrop(state, 8.0)));
+        if let Some(mut node) = screen.get_mut::<Node>() {
+            node.padding = UiRect::vertical(px(SCREEN_PADDING));
+        }
+        screen.with_children(|screen| {
+            screen.spawn((label("Controls", 48.0, Color::WHITE), keep_height()));
+            // The sidebar and the bindings: each scrolls when the window is too short for it,
+            // leaving the title above and the hint and buttons below in view.
+            screen
+                .spawn(Node {
+                    height: px(BODY_HEIGHT),
+                    min_height: px(0),
                     ..default()
-                },
-                BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.96)),
-            ))
-            .with_children(|screen| {
-                screen.spawn((label("Controls", 48.0, Color::WHITE), keep_height()));
-                // The sidebar and the bindings: each scrolls when the window is too short for it,
-                // leaving the title above and the hint and buttons below in view.
-                screen
-                    .spawn(Node {
-                        height: px(BODY_HEIGHT),
-                        min_height: px(0),
-                        ..default()
-                    })
-                    .with_children(|body| {
-                        body.spawn(scroll_column(4.0, spawn_sidebar));
-                        body.spawn((
-                            BindingsPane,
-                            Node {
-                                flex_direction: FlexDirection::Column,
-                                align_items: AlignItems::Center,
-                                row_gap: px(8),
-                                min_height: px(0),
-                                ..default()
+                })
+                .with_children(|body| {
+                    body.spawn(scroll_column(4.0, spawn_sidebar));
+                    body.spawn((
+                        BindingsPane,
+                        Node {
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            row_gap: px(8),
+                            min_height: px(0),
+                            ..default()
+                        },
+                    ));
+                });
+            screen.spawn((
+                label(HINT, 16.0, HINT_COLOR),
+                TextLayout::justify(Justify::Center),
+                keep_height(),
+            ));
+            screen
+                .spawn(Node {
+                    column_gap: px(12),
+                    ..keep_height()
+                })
+                .with_children(|buttons| {
+                    for (column, (action, text)) in [
+                        (MenuButton::ResetGameControls, "Reset game"),
+                        (MenuButton::ResetAllControls, "Reset all"),
+                        (MenuButton::CloseControls, "Back"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        buttons.spawn((
+                            menu_button(action, text),
+                            Spot::Bindings {
+                                row: BUTTONS_ROW,
+                                column,
                             },
                         ));
-                    });
-                screen.spawn((
-                    label(HINT, 16.0, HINT_COLOR),
-                    TextLayout::justify(Justify::Center),
-                    keep_height(),
-                ));
-                screen
-                    .spawn(Node {
-                        column_gap: px(12),
-                        ..keep_height()
-                    })
-                    .with_children(|buttons| {
-                        for (column, (action, text)) in [
-                            (MenuButton::ResetGameControls, "Reset game"),
-                            (MenuButton::ResetAllControls, "Reset all"),
-                            (MenuButton::CloseControls, "Back"),
-                        ]
-                        .into_iter()
-                        .enumerate()
-                        {
-                            buttons.spawn((
-                                menu_button(action, text),
-                                Spot::Bindings {
-                                    row: BUTTONS_ROW,
-                                    column,
-                                },
-                            ));
-                        }
-                    });
-            });
+                    }
+                });
+        });
         ShowControlsFor(game).apply(world);
     }
 }
@@ -530,24 +512,8 @@ impl Command for CloseControls {
 
     fn apply(self, world: &mut World) {
         world.remove_resource::<Rebinding>();
-        let screens: Vec<Entity> = world
-            .query_filtered::<Entity, With<ControlsScreen>>()
-            .iter(world)
-            .collect();
-        if screens.is_empty() {
-            return;
-        }
-        for screen in screens {
-            world.despawn(screen);
-        }
-        debug!("Closed the controls screen");
-        let button = world
-            .query::<(Entity, &MenuButton)>()
-            .iter(world)
-            .find(|(_, button)| **button == MenuButton::Controls)
-            .map(|(entity, _)| entity);
-        if let (Some(button), Some(mut focus)) = (button, world.get_resource_mut::<InputFocus>()) {
-            focus.set(button, FocusCause::Navigated);
+        if close_overlay::<ControlsScreen>(world, MenuButton::Controls) {
+            debug!("Closed the controls screen");
         }
     }
 }
@@ -912,11 +878,7 @@ pub(super) fn close_controls_on_escape(
     gamepads: Query<&Gamepad>,
     mut commands: Commands,
 ) {
-    let close = keys.just_pressed(RESERVED_KEY)
-        || gamepads
-            .iter()
-            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
-    if close {
+    if escape_or_east_pressed(&keys, &gamepads) {
         commands.queue(CloseControls);
     }
 }

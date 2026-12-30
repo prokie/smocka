@@ -21,6 +21,7 @@ pub mod shader_preload;
 pub mod sky;
 pub mod smoothing;
 pub mod sounds;
+pub mod spectate;
 pub mod surface_grain;
 pub mod surroundings;
 pub mod tabletop;

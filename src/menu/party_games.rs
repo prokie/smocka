@@ -1,8 +1,8 @@
 //! Modal overlay screen where the host chooses which minigames a party picks from (and where
 //! joiners can inspect the host's live selection read-only).
 
-use bevy::input_focus::tab_navigation::{TabGroup, TabIndex};
-use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
+use bevy::input_focus::AutoFocus;
+use bevy::input_focus::tab_navigation::TabIndex;
 use bevy::picking::Pickable;
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -11,14 +11,16 @@ use bevy::ui_widgets::Button;
 
 use super::MenuButton;
 use super::lobby::player_count_badge;
-use super::widgets::{BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, label, menu_button};
+use super::widgets::{
+    BUTTON_COLOR, ERROR_COLOR, HINT_COLOR, SettingsOverlay, close_overlay, escape_or_east_pressed,
+    label, menu_button, overlay_backdrop,
+};
 use crate::bots::MAX_SEATS;
 use crate::config::party::MAX_TOURNAMENT_PLAYERS;
 use crate::minigames::Minigame;
 use crate::network::is_host;
 use crate::party::{PartyGames, PartyRules, too_long_a_tournament};
 use crate::session::SessionPhase;
-use crate::ui::OverlayMenu;
 
 /// Accent border colour for minigames included in the party pool.
 const SELECTED_BORDER_COLOR: Color = Color::srgb(0.28, 0.65, 0.95);
@@ -41,7 +43,7 @@ impl Plugin for PartyGamesMenuPlugin {
 
 /// The Party Games overlay screen.
 #[derive(Component)]
-#[require(OverlayMenu)]
+#[require(SettingsOverlay)]
 pub struct PartyGamesScreen;
 
 /// Live count subtitle under the `"Party games"` heading.
@@ -208,20 +210,7 @@ fn open_party_games(world: &mut World, hosting: bool) {
     world
         .spawn((
             PartyGamesScreen,
-            DespawnOnExit(SessionPhase::Lobby),
-            TabGroup::modal(),
-            GlobalZIndex(20),
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                flex_direction: FlexDirection::Column,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                row_gap: px(12),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.96)),
+            overlay_backdrop(SessionPhase::Lobby, 12.0),
             children![
                 label("Party games", 48.0, Color::WHITE),
                 (PartyGamesSubtitle, label("", 20.0, HINT_COLOR)),
@@ -238,24 +227,8 @@ impl Command for ClosePartyGames {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        let screens: Vec<Entity> = world
-            .query_filtered::<Entity, With<PartyGamesScreen>>()
-            .iter(world)
-            .collect();
-        if screens.is_empty() {
-            return;
-        }
-        for screen in screens {
-            world.despawn(screen);
-        }
-        debug!("Closed the party games screen");
-        let button = world
-            .query::<(Entity, &MenuButton)>()
-            .iter(world)
-            .find(|(_, button)| **button == MenuButton::PartyGames)
-            .map(|(entity, _)| entity);
-        if let (Some(button), Some(mut focus)) = (button, world.get_resource_mut::<InputFocus>()) {
-            focus.set(button, FocusCause::Navigated);
+        if close_overlay::<PartyGamesScreen>(world, MenuButton::PartyGames) {
+            debug!("Closed the party games screen");
         }
     }
 }
@@ -374,11 +347,7 @@ fn close_on_escape(
     gamepads: Query<&Gamepad>,
     mut commands: Commands,
 ) {
-    let close = keys.just_pressed(KeyCode::Escape)
-        || gamepads
-            .iter()
-            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
-    if close {
+    if escape_or_east_pressed(&keys, &gamepads) {
         commands.queue(ClosePartyGames);
     }
 }

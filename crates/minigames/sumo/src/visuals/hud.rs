@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 
 use super::cushion_visuals::Sitter;
-use super::{CAMERA_EYE, WRESTLER_TOP_HEIGHT, WrestlerVisual};
+use super::{WRESTLER_TOP_HEIGHT, WrestlerVisual};
 use crate::PHASE;
 use crate::cushions::CushionThrower;
 use crate::round::SumoPlatform;
@@ -20,7 +20,7 @@ use smocka_shared::players::player_color;
 use smocka_shared::ui::hud::{
     HUD_BOTTOM_SAFE, HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, HUD_SHADOW,
 };
-use smocka_shared::ui::scale::world_to_ui;
+use smocka_shared::ui::scale::{WorldLabelPlacement, place_world_label};
 
 const HUD_MARGIN: f32 = HUD_EDGE_MARGIN;
 const ROUND_HUD_FONT_SIZE: f32 = 22.0;
@@ -322,16 +322,21 @@ fn follow_wrestlers(
             commands.entity(entity).despawn();
             continue;
         };
-        let pos = wrestler_transform.translation();
-        let head = pos + Vec3::Y * TAG_HEIGHT;
-        let Some(at) = world_to_ui(camera, camera_transform, &ui_scale, head) else {
-            visibility.set_if_neq(Visibility::Hidden);
+        if !place_world_label(
+            camera,
+            camera_transform,
+            &ui_scale,
+            WorldLabelPlacement {
+                world_pos: wrestler_transform.translation() + Vec3::Y * TAG_HEIGHT,
+                offset: Vec2::new(-TAG_WIDTH * 0.5, -34.0),
+                max_distance: None,
+            },
+            &mut node,
+            &mut visibility,
+            Some(&mut z_index),
+        ) {
             continue;
-        };
-        node.left = px(at.x - TAG_WIDTH * 0.5);
-        node.top = px(at.y - 34.0);
-        visibility.set_if_neq(Visibility::Inherited);
-        z_index.set_if_neq(ZIndex(-(CAMERA_EYE.distance(pos) * 10.0) as i32));
+        }
 
         if let (Some(state), Some(fill)) = (state, tag.charge_fill)
             && let Ok((mut fill_node, mut fill_color)) = fills.get_mut(fill)

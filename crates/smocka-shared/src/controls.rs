@@ -237,6 +237,55 @@ pub fn sensitivity_label(percent: u16) -> String {
     format!("{percent}%")
 }
 
+/// Apply a mouse motion delta in logical pixels to `(yaw, pitch)` using `sensitivity`, clamping
+/// `pitch` to `pitch_range` and respecting [`AimSettings::mouse_scale`] and
+/// [`AimSettings::invert_y`].
+pub fn apply_mouse_look(
+    yaw: &mut f32,
+    pitch: &mut f32,
+    delta: Vec2,
+    sensitivity: f32,
+    pitch_range: (f32, f32),
+    aim: AimSettings,
+) {
+    let scale = sensitivity * aim.mouse_scale();
+    let y_sign = if aim.invert_y { 1.0 } else { -1.0 };
+    *yaw = crate::minigames::util::normalize_angle(*yaw - delta.x * scale);
+    *pitch = (*pitch + y_sign * delta.y * scale).clamp(pitch_range.0, pitch_range.1);
+}
+
+/// Apply gamepad right-stick deflection (`[-1, 1]` per axis) over `dt` seconds to `(yaw, pitch)`.
+/// Returns `true` if `stick` exceeded `deadzone` and updated the angles.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_stick_look(
+    yaw: &mut f32,
+    pitch: &mut f32,
+    stick: Vec2,
+    dt: f32,
+    speed: f32,
+    deadzone: f32,
+    pitch_range: (f32, f32),
+    aim: AimSettings,
+) -> bool {
+    if stick.length() < deadzone {
+        return false;
+    }
+    let rate = speed * aim.gamepad_scale();
+    let y_sign = if aim.invert_y { -1.0 } else { 1.0 };
+    *yaw = crate::minigames::util::normalize_angle(*yaw - stick.x * rate * dt);
+    *pitch = (*pitch + y_sign * stick.y * rate * dt).clamp(pitch_range.0, pitch_range.1);
+    true
+}
+
+/// The furthest-pushed right stick across `gamepads`, or `Vec2::ZERO` if none are connected.
+pub fn strongest_right_stick<'a>(gamepads: impl IntoIterator<Item = &'a Gamepad>) -> Vec2 {
+    gamepads
+        .into_iter()
+        .map(Gamepad::right_stick)
+        .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
+        .unwrap_or(Vec2::ZERO)
+}
+
 /// Command: step one [`AimControl`] sensitivity by `steps * SENSITIVITY_STEP_PERCENT`, clamped to
 /// `MIN_SENSITIVITY_PERCENT..=MAX_SENSITIVITY_PERCENT`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

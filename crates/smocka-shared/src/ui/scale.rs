@@ -71,6 +71,47 @@ pub fn ui_viewport_size(camera: &Camera, scale: &UiScale) -> Option<Vec2> {
     Some(camera.logical_viewport_size()? / scale.0)
 }
 
+/// Where to project a floating world-anchored UI label in [`place_world_label`].
+#[derive(Debug, Clone, Copy)]
+pub struct WorldLabelPlacement {
+    /// World-space anchor point (typically just above the character's head).
+    pub world_pos: Vec3,
+    /// Pixel offset applied to the projected UI coordinates (e.g. `Vec2::new(-width / 2.0, -height)`).
+    pub offset: Vec2,
+    /// Optional maximum camera distance beyond which the label hides.
+    pub max_distance: Option<f32>,
+}
+
+/// Project `placement` into UI coordinates, update `node`/`visibility` (and optional depth-sorted
+/// `z_index` so nearer labels draw on top), and return whether the label is visible.
+pub fn place_world_label(
+    camera: &Camera,
+    camera_at: &GlobalTransform,
+    scale: &UiScale,
+    placement: WorldLabelPlacement,
+    node: &mut Node,
+    visibility: &mut Mut<'_, Visibility>,
+    z_index: Option<&mut Mut<'_, ZIndex>>,
+) -> bool {
+    let distance = camera_at.translation().distance(placement.world_pos);
+    let shown = placement
+        .max_distance
+        .is_none_or(|limit| distance < limit)
+        .then(|| world_to_ui(camera, camera_at, scale, placement.world_pos))
+        .flatten();
+    let Some(at) = shown else {
+        visibility.set_if_neq(Visibility::Hidden);
+        return false;
+    };
+    node.left = px(at.x + placement.offset.x);
+    node.top = px(at.y + placement.offset.y);
+    visibility.set_if_neq(Visibility::Inherited);
+    if let Some(z_index) = z_index {
+        z_index.set_if_neq(ZIndex(-(distance * 10.0) as i32));
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;

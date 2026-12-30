@@ -22,6 +22,7 @@ use crate::spectate::Watched;
 use crate::wizard::WizardState;
 use crate::{LookAngles, MeleeInput, PHASE};
 use smocka_shared::camera::GameplayCamera;
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::gltf_models::{
     MaterialFinish, TeamColorTint, attach_glb_or_mesh, clear_model,
 };
@@ -32,7 +33,7 @@ use smocka_shared::minigames::world_bar::{
     WorldBar, WorldBarMaterial, WorldBarMesh, health_bar_color, spawn_world_bar,
 };
 use smocka_shared::players::{local_peer_id, player_color};
-use smocka_shared::ui::scale::world_to_ui;
+use smocka_shared::ui::scale::{WorldLabelPlacement, place_world_label};
 use smocka_shared::ui::waypoints::{OffscreenWaypoint, ProjectWaypoints, spawn_waypoint};
 
 const STEEL: Color = Color::srgb(0.68, 0.72, 0.78);
@@ -110,7 +111,10 @@ pub(super) struct KnightsPlugin;
 impl Plugin for KnightsPlugin {
     fn build(&self, app: &mut App) {
         app.add_observer(on_combat_feedback_anim);
-        app.add_systems(Update, spawn_missing_knights.run_if(in_state(PHASE)));
+        app.add_systems(
+            Update,
+            (spawn_missing_knights, sync_fighter_emote_anchors).run_if(in_state(PHASE)),
+        );
         app.add_systems(
             PostUpdate,
             (
@@ -128,6 +132,28 @@ impl Plugin for KnightsPlugin {
             )
                 .run_if(in_state(PHASE)),
         );
+    }
+}
+
+fn sync_fighter_emote_anchors(
+    mut fighters: Query<(Entity, &Fighter, &Health, Option<&mut EmoteAnchor>)>,
+    mut commands: Commands,
+) {
+    let height = PLAYER_HEIGHT + 0.55;
+    for (entity, fighter, health, anchor) in &mut fighters {
+        let alive = health.is_alive();
+        match anchor {
+            Some(mut anchor) => {
+                if anchor.active != alive {
+                    anchor.active = alive;
+                }
+            }
+            None => {
+                let mut anchor = EmoteAnchor::head_3d(fighter.owner, height);
+                anchor.active = alive;
+                commands.entity(entity).insert(anchor);
+            }
+        }
     }
 }
 
@@ -1202,13 +1228,19 @@ fn sync_name_tags(
         if text.0 != label {
             text.0 = label;
         }
-        if let Some(pos) = world_to_ui(cam, cam_tf, &ui_scale, anchor) {
-            node.left = px(pos.x - 24.0);
-            node.top = px(pos.y - 10.0);
-            *vis = Visibility::Visible;
-        } else {
-            *vis = Visibility::Hidden;
-        }
+        place_world_label(
+            cam,
+            cam_tf,
+            &ui_scale,
+            WorldLabelPlacement {
+                world_pos: anchor,
+                offset: Vec2::new(-24.0, -10.0),
+                max_distance: None,
+            },
+            &mut node,
+            &mut vis,
+            None,
+        );
     }
 }
 

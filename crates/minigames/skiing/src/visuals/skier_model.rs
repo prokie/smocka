@@ -13,6 +13,7 @@ use crate::config::{CRUISE_SPEED, TUCK_SPEED, TUMBLE_TIME, TURN_RATE};
 use crate::run::RunStatus;
 use crate::skier::Skier;
 use crate::{PHASE, SkiInput};
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::gltf_models::{MaterialFinish, TeamColorTint, attach_glb_or_mesh};
 use smocka_shared::minigames::impact::unfrozen;
 use smocka_shared::minigames::model::{Model, Rounded};
@@ -133,6 +134,7 @@ fn build_skiers(
                 },
                 Transform::from_translation(drawn.0.position),
                 Visibility::default(),
+                EmoteAnchor::head_3d(skier.owner, 2.6),
                 // The parts are this peer's own: they aren't sent.
                 DisableReplicateHierarchy,
             ))

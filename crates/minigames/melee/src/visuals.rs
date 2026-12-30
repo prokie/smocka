@@ -13,7 +13,7 @@ mod wizard_visuals;
 use avian3d::physics_transform::PhysicsTransformSystems;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy::window::{CursorOptions, PrimaryWindow};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId};
 
@@ -32,7 +32,8 @@ use hud::HudPlugin;
 use knights::KnightsPlugin;
 use knockouts::KnockoutsPlugin;
 use smocka_shared::camera::{
-    BASE_VIGNETTE_INTENSITY, GameplayCamera, VignetteBase, gameplay_camera_3d,
+    BASE_VIGNETTE_INTENSITY, GameplayCamera, PlayerFov, VignetteBase, apply_cursor_grab,
+    gameplay_camera_3d, release_cursor,
 };
 use smocka_shared::display::DisplaySettings;
 use smocka_shared::minigames::impact::{ShakeCameras, ShakyCamera};
@@ -153,7 +154,6 @@ impl Plugin for MeleeVisualsPlugin {
         app.add_systems(
             Update,
             (
-                apply_camera_fov,
                 update_cursor_grab,
                 update_danger_vignette,
                 surround_camera.before(SurroundingsSystems),
@@ -171,18 +171,17 @@ impl Plugin for MeleeVisualsPlugin {
 }
 
 fn spawn_camera(display: Option<Res<DisplaySettings>>, mut commands: Commands) {
-    let fov = display
-        .map_or(DisplaySettings::default().fov_degrees, |d| d.fov_degrees)
-        .clamp(60, 110);
+    let fov = display.map(|d| *d).unwrap_or_default().fov_radians();
     commands.spawn((
         gameplay_camera_3d(PHASE),
+        PlayerFov,
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
         OpenSky,
         SKY_DOME,
         color_grading(0.045, 1.06, 1.06),
         Projection::Perspective(PerspectiveProjection {
-            fov: (fov as f32).to_radians(),
+            fov,
             near: 0.05,
             ..default()
         }),
@@ -296,23 +295,6 @@ fn update_danger_vignette(
     }
 }
 
-fn apply_camera_fov(
-    display: Option<Res<DisplaySettings>>,
-    mut proj: Query<&mut Projection, With<GameplayCamera>>,
-) {
-    let Some(display) = display else {
-        return;
-    };
-    let wanted = (display.fov_degrees.clamp(60, 110) as f32).to_radians();
-    for mut p in &mut proj {
-        if let Projection::Perspective(ref mut persp) = *p
-            && (persp.fov - wanted).abs() > 1e-4
-        {
-            persp.fov = wanted;
-        }
-    }
-}
-
 fn update_cursor_grab(
     mut window: Option<Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>>,
     overlays: Query<(), MenuOverlay>,
@@ -323,25 +305,7 @@ fn update_cursor_grab(
     };
     // Both living knights and eliminated participants (floating wizards) use mouse look.
     let should_grab = window.focused && overlays.is_empty() && !own_player.is_empty();
-    let target_mode = if should_grab {
-        CursorGrabMode::Locked
-    } else {
-        CursorGrabMode::None
-    };
-    let target_visible = !should_grab;
-    if cursor.grab_mode != target_mode {
-        cursor.grab_mode = target_mode;
-    }
-    if cursor.visible != target_visible {
-        cursor.visible = target_visible;
-    }
-}
-
-fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWindow>>>) {
-    if let Some(ref mut cursor) = cursor {
-        cursor.grab_mode = CursorGrabMode::None;
-        cursor.visible = true;
-    }
+    apply_cursor_grab(cursor, should_grab);
 }
 
 type CameraFighterRow<'w> = (
@@ -543,6 +507,8 @@ mod tests {
 
     #[test]
     fn grabs_cursor_for_living_fighters_and_fallen_wizards_only_when_focused() {
+        use bevy::window::CursorGrabMode;
+
         let grabbed = run_grab(true, Some(Health::full(100)));
         assert_eq!(grabbed.grab_mode, CursorGrabMode::Locked);
         assert!(!grabbed.visible);

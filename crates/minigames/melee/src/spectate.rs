@@ -1,14 +1,13 @@
 //! Watching a Medieval Melee round: late joiners and eliminated fighters see through an alive
 //! fighter's eyes and can switch targets with Left, Right, Strike, or gamepad `LB` / `RB`.
 
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_enhanced_input::prelude::{Action, ActionEvents};
 use lightyear::prelude::{Client, Connected, LocalId, PeerId};
 
 use super::PHASE;
 use super::body::{Fighter, Health};
 use smocka_shared::controls::actions;
+use smocka_shared::minigames::spectate::{SpectateSwitch, next_watched};
 use smocka_shared::players::local_peer_id;
 use smocka_shared::ui::MenuOverlay;
 
@@ -40,38 +39,11 @@ impl Plugin for SpectatePlugin {
     }
 }
 
-#[derive(SystemParam)]
-struct SwitchActions<'w, 's> {
-    left: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Left>>>>,
-    right: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Right>>>>,
-    fire: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Fire>>>>,
-    gamepads: Query<'w, 's, &'static Gamepad>,
-}
-
-impl SwitchActions<'_, '_> {
-    fn step(&self) -> isize {
-        let pressed =
-            |events: Option<&ActionEvents>| events.is_some_and(|e| e.contains(ActionEvents::START));
-        let next = pressed(self.right.as_deref().copied())
-            || pressed(self.fire.as_deref().copied())
-            || self
-                .gamepads
-                .iter()
-                .any(|g| g.just_pressed(GamepadButton::RightTrigger));
-        let back = pressed(self.left.as_deref().copied())
-            || self
-                .gamepads
-                .iter()
-                .any(|g| g.just_pressed(GamepadButton::LeftTrigger));
-        isize::from(next) - isize::from(back)
-    }
-}
-
 fn choose_watched(
     fighters: Query<(&Fighter, &Health)>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     overlays: Query<(), MenuOverlay>,
-    switch: SwitchActions,
+    switch: SpectateSwitch<actions::Fire>,
     mut watched: ResMut<Watched>,
 ) {
     let Some(you) = local_peer_id(&local_client) else {
@@ -88,23 +60,12 @@ fn choose_watched(
         .map(|(f, _)| f.owner)
         .collect();
     alive.sort();
-    if alive.is_empty() {
-        watched.0 = None;
-        return;
-    }
     let step = if overlays.is_empty() {
         switch.step()
     } else {
         0
     };
-    let next = match watched.0.and_then(|id| alive.iter().position(|&a| a == id)) {
-        Some(idx) => {
-            let len = alive.len() as isize;
-            let shifted = (idx as isize + step).rem_euclid(len) as usize;
-            Some(alive[shifted])
-        }
-        None => Some(alive[0]),
-    };
+    let next = next_watched(&alive, watched.0, step);
     if watched.0 != next {
         watched.0 = next;
     }

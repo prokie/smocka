@@ -12,6 +12,7 @@ use super::{CaptionText, fade_caption, spawn_caption};
 use crate::PHASE;
 use crate::config::HEAD_RADIUS;
 use crate::curve::{CurveAlive, CurveEffects, CurveHead, CurveState, SNAP_DISTANCE};
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::effect_materials::EffectMaterials;
 use smocka_shared::minigames::impact::unfrozen;
@@ -87,7 +88,12 @@ impl Plugin for HeadsPlugin {
         );
         app.add_systems(
             Update,
-            (color_heads, point_arrows, show_effect_rings)
+            (
+                color_heads,
+                point_arrows,
+                show_effect_rings,
+                sync_emote_anchors,
+            )
                 .run_if(in_state(PHASE))
                 .run_if(unfrozen),
         );
@@ -127,6 +133,7 @@ fn add_head_model(
         MeshMaterial3d(glowing.clone()),
         NotShadowCaster,
         head_place(state),
+        EmoteAnchor::head_3d(head.owner, 0.9),
     ));
     // The curve is replicated: keep its parts on this peer.
     commands.entity(trigger.entity).with_children(|parent| {
@@ -224,6 +231,14 @@ type HeadLook = (
     &'static Children,
     &'static mut MeshMaterial3d<StandardMaterial>,
 );
+
+fn sync_emote_anchors(mut heads: Query<(&CurveAlive, &mut EmoteAnchor), With<CurveHead>>) {
+    for (alive, mut anchor) in &mut heads {
+        if anchor.active != alive.0 {
+            anchor.active = alive.0;
+        }
+    }
+}
 
 /// Show at a glance who crashed, and who leaves no trail right now.
 fn color_heads(

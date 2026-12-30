@@ -14,7 +14,7 @@ use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::outcome::ordinal;
 use smocka_shared::players::player_color;
 use smocka_shared::ui::hud::{HUD_EDGE_MARGIN, HUD_PANEL_BG, HUD_PANEL_RADIUS, hud_text};
-use smocka_shared::ui::scale::world_to_ui;
+use smocka_shared::ui::scale::{WorldLabelPlacement, place_world_label};
 
 const MARGIN: f32 = HUD_EDGE_MARGIN;
 const PLACE_TEXT_SIZE: f32 = 40.0;
@@ -466,19 +466,23 @@ fn follow_with_names(
             commands.entity(entity).despawn();
             continue;
         };
-        let head = drawn.0.position + Vec3::Y * TAG_HEIGHT;
-        let away = camera_transform.translation().distance(head);
-        let shown = world_to_ui(camera, camera_transform, &ui_scale, head)
-            .filter(|_| away < TAG_REACH && *status != RunStatus::Buried);
-        let Some(at) = shown else {
+        if *status == RunStatus::Buried {
             visibility.set_if_neq(Visibility::Hidden);
             continue;
-        };
-        node.left = px(at.x - TAG_WIDTH / 2.0);
-        // Its bottom is on that point: this is about how tall it is.
-        node.top = px(at.y - 22.0);
-        visibility.set_if_neq(Visibility::Inherited);
-        z_index.set_if_neq(ZIndex(-(away * 10.0) as i32));
+        }
+        place_world_label(
+            camera,
+            camera_transform,
+            &ui_scale,
+            WorldLabelPlacement {
+                world_pos: drawn.0.position + Vec3::Y * TAG_HEIGHT,
+                offset: Vec2::new(-TAG_WIDTH / 2.0, -22.0),
+                max_distance: Some(TAG_REACH),
+            },
+            &mut node,
+            &mut visibility,
+            Some(&mut z_index),
+        );
     }
 }
 

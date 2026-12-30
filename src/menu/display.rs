@@ -1,20 +1,21 @@
 //! The Display screen, shown over the main menu or the in-session Escape menu: live FPS counter
 //! toggle, fullscreen, `VSync`, 3D field of view, 3D shadows, and 3D glow.
 
-use bevy::input_focus::tab_navigation::TabGroup;
-use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
+use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 
 use super::MenuButton;
 use super::controls::Rebinding;
-use super::widgets::{HINT_COLOR, label, menu_button, small_button};
+use super::widgets::{
+    HINT_COLOR, SettingsOverlay, close_overlay, escape_or_east_pressed, label, menu_button,
+    overlay_backdrop, small_button,
+};
 use crate::app_state::AppState;
 use crate::display::{
     DisplaySettings, DisplayToggle, MAX_FOV_DEGREES, MIN_FOV_DEGREES, ToggleDisplay, fov_label,
     toggle_label,
 };
-use crate::ui::OverlayMenu;
 
 /// How wide the column of setting names is, in pixels.
 const NAME_COLUMN_WIDTH: f32 = 250.0;
@@ -50,7 +51,7 @@ fn save_display_settings(settings: Res<DisplaySettings>) {
 
 /// The Display screen overlay.
 #[derive(Component)]
-#[require(OverlayMenu)]
+#[require(SettingsOverlay)]
 pub struct DisplayScreen;
 
 /// A toggle button showing `"On"` or `"Off"` for one [`DisplayToggle`].
@@ -87,25 +88,7 @@ impl Command for OpenDisplay {
             .get_resource::<State<AppState>>()
             .map_or(AppState::MainMenu, |state| *state.get());
         world
-            .spawn((
-                DisplayScreen,
-                DespawnOnExit(state),
-                // `Tab` stays on this screen.
-                TabGroup::modal(),
-                // Above the in-session Escape menu (`GlobalZIndex(10)`).
-                GlobalZIndex(20),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    row_gap: px(12),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.96)),
-            ))
+            .spawn((DisplayScreen, overlay_backdrop(state, 12.0)))
             .with_children(|screen| {
                 screen.spawn(label("Display", 48.0, Color::WHITE));
 
@@ -230,24 +213,8 @@ impl Command for CloseDisplay {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        let screens: Vec<Entity> = world
-            .query_filtered::<Entity, With<DisplayScreen>>()
-            .iter(world)
-            .collect();
-        if screens.is_empty() {
-            return;
-        }
-        for screen in screens {
-            world.despawn(screen);
-        }
-        debug!("Closed the display screen");
-        let button = world
-            .query::<(Entity, &MenuButton)>()
-            .iter(world)
-            .find(|(_, button)| **button == MenuButton::Display)
-            .map(|(entity, _)| entity);
-        if let (Some(button), Some(mut focus)) = (button, world.get_resource_mut::<InputFocus>()) {
-            focus.set(button, FocusCause::Navigated);
+        if close_overlay::<DisplayScreen>(world, MenuButton::Display) {
+            debug!("Closed the display screen");
         }
     }
 }
@@ -322,11 +289,7 @@ pub(super) fn close_display_on_escape(
     gamepads: Query<&Gamepad>,
     mut commands: Commands,
 ) {
-    let close = keys.just_pressed(KeyCode::Escape)
-        || gamepads
-            .iter()
-            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
-    if close {
+    if escape_or_east_pressed(&keys, &gamepads) {
         commands.queue(CloseDisplay);
     }
 }

@@ -17,8 +17,14 @@ use super::PHASE;
 use super::body::{
     Fighter, FighterState, Health, clamp_pitch, clamp_wizard_pitch, look_rotation, normalize_angle,
 };
-use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
-use smocka_shared::controls::{AimSettings, AnalogAxis, actions, fired, strength};
+use super::config::{
+    MAX_PITCH, MIN_PITCH, MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED,
+    WIZARD_MAX_PITCH, WIZARD_MIN_PITCH,
+};
+use smocka_shared::controls::{
+    AimSettings, AnalogAxis, actions, apply_mouse_look, apply_stick_look, fired, strength,
+    strongest_right_stick,
+};
 use smocka_shared::minigames::mark_controlled;
 use smocka_shared::ui::MenuOverlay;
 
@@ -74,32 +80,40 @@ impl LookAngles {
     }
 
     pub fn apply_mouse_delta(&mut self, delta: Vec2, aim: AimSettings, wizard: bool) {
-        let scale = MOUSE_SENSITIVITY * aim.mouse_scale();
-        let y_sign = if aim.invert_y { 1.0 } else { -1.0 };
-        self.yaw = normalize_angle(self.yaw - delta.x * scale);
-        let next_pitch = self.pitch + y_sign * delta.y * scale;
-        self.pitch = if wizard {
-            clamp_wizard_pitch(next_pitch)
+        let range = if wizard {
+            (WIZARD_MIN_PITCH, WIZARD_MAX_PITCH)
         } else {
-            clamp_pitch(next_pitch)
+            (MIN_PITCH, MAX_PITCH)
         };
+        apply_mouse_look(
+            &mut self.yaw,
+            &mut self.pitch,
+            delta,
+            MOUSE_SENSITIVITY,
+            range,
+            aim,
+        );
         self.initialized = true;
     }
 
     pub fn apply_stick(&mut self, stick: Vec2, dt: f32, aim: AimSettings, wizard: bool) {
-        if stick.length() < STICK_LOOK_DEADZONE {
-            return;
-        }
-        let speed = STICK_LOOK_SPEED * aim.gamepad_scale();
-        let y_sign = if aim.invert_y { -1.0 } else { 1.0 };
-        self.yaw = normalize_angle(self.yaw - stick.x * speed * dt);
-        let next_pitch = self.pitch + y_sign * stick.y * speed * dt;
-        self.pitch = if wizard {
-            clamp_wizard_pitch(next_pitch)
+        let range = if wizard {
+            (WIZARD_MIN_PITCH, WIZARD_MAX_PITCH)
         } else {
-            clamp_pitch(next_pitch)
+            (MIN_PITCH, MAX_PITCH)
         };
-        self.initialized = true;
+        if apply_stick_look(
+            &mut self.yaw,
+            &mut self.pitch,
+            stick,
+            dt,
+            STICK_LOOK_SPEED,
+            STICK_LOOK_DEADZONE,
+            range,
+            aim,
+        ) {
+            self.initialized = true;
+        }
     }
 
     pub fn rotation(self) -> Quat {
@@ -174,11 +188,8 @@ fn update_look_angles(
     if grabbed && motion.delta != Vec2::ZERO {
         look.apply_mouse_delta(motion.delta, aim, wizard);
     }
-    for gamepad in &gamepads {
-        let stick = Vec2::new(
-            gamepad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
-            gamepad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
-        );
+    let stick = strongest_right_stick(gamepads.iter());
+    if stick != Vec2::ZERO {
         look.apply_stick(stick, time.delta_secs(), aim, wizard);
     }
 }

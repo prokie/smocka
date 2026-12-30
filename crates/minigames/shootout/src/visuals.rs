@@ -24,6 +24,7 @@ use super::config::{ARENA_HEIGHT, ARENA_WIDTH, GUNNER_RADIUS, PAINT_BALL_RADIUS,
 use super::gunner::{Gunner, GunnerKnockedOut, GunnerState, Health};
 use super::shots::{PaintBall, PaintBallPosition};
 use super::sounds::ShootoutSoundsPlugin;
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::impact::{Impact, shake_margin, unfrozen};
 use smocka_shared::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
 use smocka_shared::players::player_color;
@@ -215,6 +216,7 @@ fn add_gunner_sprite(
         },
         Transform::from_xyz(position.x, position.y, GUNNER_Z)
             .with_rotation(Quat::from_rotation_z(aim)),
+        EmoteAnchor::world_2d(gunner.owner),
     ));
 }
 

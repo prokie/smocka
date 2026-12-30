@@ -9,6 +9,9 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::post_process::effect_stack::{ChromaticAberration, Vignette};
 use bevy::prelude::*;
 use bevy::ui::IsDefaultUiCamera;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+
+use crate::display::DisplaySettings;
 
 /// The UI camera draws after every gameplay camera (which keep the default order, 0).
 const UI_CAMERA_ORDER: isize = 1;
@@ -22,6 +25,12 @@ pub struct CameraPlugin;
 impl Plugin for CameraPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, spawn_ui_camera);
+        app.add_systems(
+            Update,
+            sync_player_fov.run_if(
+                resource_exists::<DisplaySettings>.and_then(resource_changed::<DisplaySettings>),
+            ),
+        );
         app.add_systems(
             PostUpdate,
             (
@@ -47,6 +56,50 @@ pub struct UiCamera;
 /// A minigame's camera for its world (sprites, gizmos, `Text2d`). Drawn under the [`UiCamera`].
 #[derive(Component)]
 pub struct GameplayCamera;
+
+/// Marker on a perspective [`GameplayCamera`] whose vertical FOV tracks
+/// [`DisplaySettings::fov_degrees`] live while the minigame is active.
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct PlayerFov;
+
+/// Sync [`Projection::Perspective`] FOV on every [`PlayerFov`] camera with [`DisplaySettings`].
+pub fn sync_player_fov(
+    display: Res<DisplaySettings>,
+    mut cameras: Query<&mut Projection, (With<GameplayCamera>, With<PlayerFov>)>,
+) {
+    let wanted = display.fov_radians();
+    for mut projection in &mut cameras {
+        if let Projection::Perspective(ref mut perspective) = *projection
+            && (perspective.fov - wanted).abs() > 1e-5
+        {
+            perspective.fov = wanted;
+        }
+    }
+}
+
+/// Lock and hide (or unlock and show) the primary window's cursor when `should_grab` changes.
+pub fn apply_cursor_grab(cursor: &mut CursorOptions, should_grab: bool) {
+    let target_mode = if should_grab {
+        CursorGrabMode::Locked
+    } else {
+        CursorGrabMode::None
+    };
+    let target_visible = !should_grab;
+    if cursor.grab_mode != target_mode {
+        cursor.grab_mode = target_mode;
+    }
+    if cursor.visible != target_visible {
+        cursor.visible = target_visible;
+    }
+}
+
+/// Release and show the primary window's cursor, intended for `OnExit(PHASE)` in pointer-locked
+/// minigames.
+pub fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWindow>>>) {
+    if let Some(ref mut cursor) = cursor {
+        apply_cursor_grab(cursor, false);
+    }
+}
 
 /// The 3D camera drawing the live menu diorama behind menus and lobbies when no [`GameplayCamera`]
 /// is active.

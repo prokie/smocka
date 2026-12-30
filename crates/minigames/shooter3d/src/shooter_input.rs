@@ -15,8 +15,11 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::body::{Shooter, ShooterState, clamp_pitch, look_rotation, normalize_angle};
-use super::config::{MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
-use smocka_shared::controls::{AimSettings, AnalogAxis, actions, fired, strength};
+use super::config::{MAX_PITCH, MOUSE_SENSITIVITY, STICK_LOOK_DEADZONE, STICK_LOOK_SPEED};
+use smocka_shared::controls::{
+    AimSettings, AnalogAxis, actions, apply_mouse_look, apply_stick_look, fired, strength,
+    strongest_right_stick,
+};
 use smocka_shared::minigames::mark_controlled;
 use smocka_shared::ui::MenuOverlay;
 
@@ -129,23 +132,31 @@ impl LookAngles {
     /// Apply a mouse motion delta in logical pixels (moving right turns clockwise; moving up looks
     /// up unless `aim.invert_y` is enabled).
     pub fn apply_mouse_delta(&mut self, delta: Vec2, aim: AimSettings) {
-        let scale = MOUSE_SENSITIVITY * aim.mouse_scale();
-        let y_sign = if aim.invert_y { 1.0 } else { -1.0 };
-        self.yaw = normalize_angle(self.yaw - delta.x * scale);
-        self.pitch = clamp_pitch(self.pitch + y_sign * delta.y * scale);
+        apply_mouse_look(
+            &mut self.yaw,
+            &mut self.pitch,
+            delta,
+            MOUSE_SENSITIVITY,
+            (-MAX_PITCH, MAX_PITCH),
+            aim,
+        );
         self.initialized = true;
     }
 
     /// Apply gamepad right-stick deflection (`[-1, 1]` per axis) over `dt` seconds.
     pub fn apply_stick(&mut self, stick: Vec2, dt: f32, aim: AimSettings) {
-        if stick.length() < STICK_LOOK_DEADZONE {
-            return;
+        if apply_stick_look(
+            &mut self.yaw,
+            &mut self.pitch,
+            stick,
+            dt,
+            STICK_LOOK_SPEED,
+            STICK_LOOK_DEADZONE,
+            (-MAX_PITCH, MAX_PITCH),
+            aim,
+        ) {
+            self.initialized = true;
         }
-        let speed = STICK_LOOK_SPEED * aim.gamepad_scale();
-        let y_sign = if aim.invert_y { -1.0 } else { 1.0 };
-        self.yaw = normalize_angle(self.yaw - stick.x * speed * dt);
-        self.pitch = clamp_pitch(self.pitch + y_sign * stick.y * speed * dt);
-        self.initialized = true;
     }
 
     /// Camera orientation quaternion matching `(yaw, pitch)`.
@@ -227,15 +238,6 @@ fn update_look_angles(
     if stick != Vec2::ZERO {
         look.apply_stick(stick, time.delta_secs(), aim);
     }
-}
-
-/// The furthest-pushed right stick across `gamepads`, or `Vec2::ZERO` if none are connected.
-fn strongest_right_stick<'a>(gamepads: impl IntoIterator<Item = &'a Gamepad>) -> Vec2 {
-    gamepads
-        .into_iter()
-        .map(Gamepad::right_stick)
-        .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
-        .unwrap_or(Vec2::ZERO)
 }
 
 #[derive(SystemParam)]

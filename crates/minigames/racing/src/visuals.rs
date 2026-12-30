@@ -26,9 +26,9 @@ use super::minimap::MinimapPlugin;
 use super::progress::{RaceProgress, lap_label, position_label, running_order};
 use super::race::{RaceStatus, status_label};
 use super::skid_marks::SkidMarksPlugin;
-use super::sky::RacingSkyPlugin;
 use super::sounds::RacingSoundsPlugin;
 use super::track::{Track, TrackId};
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_glb_scene};
 use smocka_shared::minigames::lighting::brighter;
 use smocka_shared::minigames::settings::PublishedSettings;
@@ -178,7 +178,6 @@ impl Plugin for RacingVisualsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             RacingCameraPlugin,
-            RacingSkyPlugin,
             MinimapPlugin,
             SkidMarksPlugin,
             RacingSoundsPlugin,
@@ -892,6 +891,7 @@ fn attach_car_visuals(
                 Transform::from_translation(to_world(state.position, 0.0))
                     .with_rotation(car_rotation(state.heading)),
                 Visibility::default(),
+                EmoteAnchor::head_3d(car.owner, 0.95),
             ))
             .add_children(&[pivot, shadow]);
 

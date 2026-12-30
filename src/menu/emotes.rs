@@ -22,42 +22,19 @@ use bevy::ui_widgets::Button;
 use lightyear::prelude::PeerId;
 
 use super::MenuButton;
-use super::controls::ControlsScreen;
-use super::display::DisplayScreen;
-use super::minigame_settings::MinigameSettingsScreen;
 use super::notices::NOTICE_BACKGROUND;
-use super::party_games::PartyGamesScreen;
-use super::session_menu::SessionMenuScreen;
-use super::sound::SoundScreen;
 use super::widgets::{BUTTON_COLOR, HINT_COLOR, HiddenUnderSettings, label};
 use crate::app_state::AppState;
 use crate::camera::GameplayCamera;
 use crate::controls::InputDevice;
-use crate::emotes::{BUBBLE_IMAGE, EMOTE_SOUND, Emote, EmoteReceived, SendEmote};
+use crate::emotes::{
+    BUBBLE_IMAGE, EMOTE_SOUND, Emote, EmoteAnchor, EmoteBubbleMode, EmoteReceived, SendEmote,
+};
 use crate::minigames::Minigame;
-use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
-use crate::minigames::dodge;
-use crate::minigames::dodge::dodger::Dodger;
-use crate::minigames::melee;
-use crate::minigames::melee::body::{Fighter, Health as MeleeHealth};
-use crate::minigames::minigolf;
-use crate::minigames::minigolf::ball::{BallPhase, BallState, GolfBall};
-use crate::minigames::obstacle_course;
-use crate::minigames::obstacle_course::runner::Runner;
-use crate::minigames::pong_royale::ViewerView as RoyaleViewerView;
-use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
-use crate::minigames::racing::car::Car;
-use crate::minigames::shooter3d;
-use crate::minigames::shooter3d::body::{Health, Shooter};
-use crate::minigames::shooter3d::config::PLAYER_HEIGHT;
-use crate::minigames::shooter3d::spectate::Viewpoint;
-use crate::minigames::shootout::gunner::Gunner;
-use crate::minigames::skiing::skier::Skier;
-use crate::minigames::sumo::wrestler::SumoWrestler;
-use crate::minigames::two_player_pong::paddles::Paddle as PongPaddle;
 use crate::players::player_color;
 use crate::session::SessionPhase;
 use crate::sound::play_varied_sound;
+use crate::ui::MenuOverlay;
 
 /// Quick-emote HUD bar, pop sound, world-space speech bubbles, and HUD emote pills.
 pub(super) struct EmotesMenuPlugin;
@@ -113,32 +90,6 @@ const FADE_OUT_SECS: f32 = 0.30;
 const HEAD_BUBBLE_SIZE: f32 = 0.6;
 const HEAD_ICON_SIZE: f32 = 0.375;
 const HEAD_BUBBLE_DISTANCE: f32 = 7.0;
-/// How high above a 3D Shooter player's middle the bottom of the bubble is, clear of the name tag.
-const SHOOTER_BUBBLE_HEIGHT: f32 = PLAYER_HEIGHT * 0.5 + 0.45;
-/// How high above a dodger's feet it is, clear of its name and hearts.
-const DODGER_BUBBLE_HEIGHT: f32 = dodge::config::PLAYER_HEIGHT + 1.3;
-/// How high above a Sumo wrestler's feet the bubble sits, clear of its topknot and name tag.
-const SUMO_BUBBLE_HEIGHT: f32 = 1.65;
-/// How high above a 3D Racing car the bubble sits.
-const RACING_BUBBLE_HEIGHT: f32 = 0.95;
-/// How high above a skier's skis the bubble sits, clear of the name tag.
-const SKIER_BUBBLE_HEIGHT: f32 = 2.6;
-/// How high above a paddle on a table the bubble sits, and above a curve's head. They're seen from
-/// high up, so it's this high to be above them on screen too.
-const PADDLE_BUBBLE_HEIGHT: f32 = 2.1;
-/// How far inward (toward the table centre) the bubble leans for whichever Pong Royale paddle is
-/// visually at the top of the screen, so it isn't clipped above the view or covering the paddle.
-const ROYALE_TOP_BUBBLE_LEAN: f32 = 2.5;
-/// How far towards the middle of the table the bubble leans over Pong's paddles, which are at the
-/// edges of the screen.
-const PONG_BUBBLE_LEAN: f32 = 1.5;
-const CURVE_BUBBLE_HEIGHT: f32 = 0.9;
-/// How high above a Melee fighter's feet the bubble sits, clear of its head and name tag.
-const MELEE_BUBBLE_HEIGHT: f32 = melee::config::PLAYER_HEIGHT + 0.55;
-/// How high above a Minigolf ball the bubble sits, clear of the aiming line.
-const MINIGOLF_BUBBLE_HEIGHT: f32 = 0.75;
-/// How high above an Obstacle Course runner's feet the bubble sits, clear of its head.
-const OBSTACLE_COURSE_BUBBLE_HEIGHT: f32 = obstacle_course::config::RUNNER_HEIGHT + 0.65;
 
 /// Where the emote feed starts from the top, and where it does in 3D Shooter (below the kill feed)
 /// and Minigolf (below the live leaderboard).
@@ -330,8 +281,8 @@ fn sync_emote_feed_position(
     mut feeds: Query<&mut Node, With<EmoteFeedArea>>,
 ) {
     let expected = match phase.as_deref().map(|phase| *phase.get()) {
-        Some(p) if p == shooter3d::PHASE => FEED_TOP_BELOW_KILLS,
-        Some(p) if p == minigolf::PHASE => FEED_TOP_BELOW_LEADERBOARD,
+        Some(SessionPhase::Playing(Minigame::Shooter3d)) => FEED_TOP_BELOW_KILLS,
+        Some(SessionPhase::Playing(Minigame::Minigolf)) => FEED_TOP_BELOW_LEADERBOARD,
         _ => FEED_TOP,
     };
     for mut node in &mut feeds {
@@ -385,24 +336,14 @@ pub fn pressed_emote(keys: &ButtonInput<KeyCode>, gamepads: &Query<&Gamepad>) ->
 #[derive(SystemParam)]
 pub(super) struct EmoteBlockers<'w, 's> {
     phase: Option<Res<'w, State<SessionPhase>>>,
-    session_menu: Query<'w, 's, (), With<SessionMenuScreen>>,
-    controls: Query<'w, 's, (), With<ControlsScreen>>,
-    display: Query<'w, 's, (), With<DisplayScreen>>,
-    sound: Query<'w, 's, (), With<SoundScreen>>,
-    settings: Query<'w, 's, (), With<MinigameSettingsScreen>>,
-    party_games: Query<'w, 's, (), With<PartyGamesScreen>>,
+    overlays: Query<'w, 's, (), MenuOverlay>,
     text_fields: Query<'w, 's, (), With<EditableText>>,
     focus: Option<Res<'w, InputFocus>>,
 }
 
 impl EmoteBlockers<'_, '_> {
     fn blocked(&self) -> bool {
-        !self.session_menu.is_empty()
-            || !self.controls.is_empty()
-            || !self.display.is_empty()
-            || !self.sound.is_empty()
-            || !self.settings.is_empty()
-            || !self.party_games.is_empty()
+        !self.overlays.is_empty()
             || self
                 .focus
                 .as_ref()
@@ -441,210 +382,44 @@ pub(super) fn send_emote_on_input(
     }
 }
 
-/// The gunners of Shootout, the only 2D action minigame, for anchoring speech bubbles, and the
-/// bubbles there are.
+/// Active 2D and 3D emote anchors published by whichever minigame is currently running, plus
+/// existing bubbles and optional 3D assets so the emote feed still works without a 3D renderer.
 #[derive(SystemParam)]
-pub(super) struct MinigameTargets<'w, 's> {
-    bubbles: Query<'w, 's, (Entity, &'static WorldEmoteBubble)>,
-    gunners: Query<'w, 's, (Entity, &'static Gunner, &'static Transform), With<Sprite>>,
-}
-
-impl MinigameTargets<'_, '_> {
-    fn find(&self, player: PeerId) -> Option<(Entity, Vec2)> {
-        self.gunners
-            .iter()
-            .find(|(_, gunner, _)| gunner.owner == player)
-            .map(|(entity, _, at)| (entity, at.translation.truncate()))
-    }
-}
-
-/// What a speech bubble over a head in the 3D minigames needs. The assets are optional, so the emote
-/// feed works without a 3D renderer.
-#[derive(SystemParam)]
-pub(super) struct HeadBubbles<'w, 's> {
-    viewpoint: Viewpoint<'w, 's>,
-    shooters: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Shooter,
-            &'static Health,
-            &'static Transform,
-        ),
-    >,
-    dodgers: Query<'w, 's, (Entity, &'static Dodger, &'static Transform)>,
-    sumo_wrestlers: Query<'w, 's, (Entity, &'static SumoWrestler, &'static Transform)>,
-    racing_cars: Query<'w, 's, (Entity, &'static Car, &'static Transform)>,
-    skiers: Query<'w, 's, (Entity, &'static Skier, &'static Transform)>,
-    pong_paddles: Query<'w, 's, (Entity, &'static PongPaddle, &'static Transform)>,
-    royale_paddles: Query<'w, 's, (Entity, &'static RoyalePaddle, &'static Transform)>,
-    royale_viewer: Option<Res<'w, RoyaleViewerView>>,
-    curve_heads: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static CurveHead,
-            &'static CurveAlive,
-            &'static Transform,
-        ),
-    >,
-    melee_fighters: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static Fighter,
-            &'static MeleeHealth,
-            &'static Transform,
-        ),
-    >,
-    golf_balls: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static GolfBall,
-            &'static BallState,
-            &'static Transform,
-        ),
-    >,
-    obstacle_runners: Query<'w, 's, (Entity, &'static Runner, &'static Transform)>,
-    existing: Query<'w, 's, (Entity, &'static HeadEmoteBubble)>,
+pub(super) struct EmoteTargets<'w, 's> {
+    anchors: Query<'w, 's, (Entity, &'static EmoteAnchor, &'static Transform)>,
+    world_bubbles: Query<'w, 's, (Entity, &'static WorldEmoteBubble)>,
+    head_bubbles: Query<'w, 's, (Entity, &'static HeadEmoteBubble)>,
     meshes: Option<ResMut<'w, Assets<Mesh>>>,
     materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
 }
 
-impl HeadBubbles<'_, '_> {
-    /// `player`'s figure (or paddle, or curve), where it is, and how far from that a bubble goes.
-    /// `None` if there's nothing to see: they're knocked out, or the one this peer sees through in
-    /// 3D Shooter.
-    fn find(&self, player: PeerId) -> Option<(Entity, Vec3, Vec3)> {
-        let seen_through = self.viewpoint.player() == Some(player);
-        let shooter = self
-            .shooters
+impl EmoteTargets<'_, '_> {
+    /// Active [`EmoteAnchor`] for `player`, returning `(entity, position, offset, mode)`.
+    fn find(&self, player: PeerId) -> Option<(Entity, Vec3, Vec3, EmoteBubbleMode)> {
+        self.anchors
             .iter()
-            .filter(|_| !seen_through)
-            .find(|(_, shooter, health, _)| shooter.owner == player && health.is_alive())
-            .map(|(entity, _, _, at)| (entity, at.translation, Vec3::Y * SHOOTER_BUBBLE_HEIGHT));
-        let dodger = || {
-            self.dodgers
-                .iter()
-                .find(|(_, dodger, _)| dodger.owner == player)
-                .map(|(entity, _, at)| (entity, at.translation, Vec3::Y * DODGER_BUBBLE_HEIGHT))
-        };
-        let wrestler = || {
-            self.sumo_wrestlers
-                .iter()
-                .find(|(_, wrestler, _)| wrestler.owner == player)
-                .map(|(entity, _, at)| (entity, at.translation, Vec3::Y * SUMO_BUBBLE_HEIGHT))
-        };
-        let car = || {
-            self.racing_cars
-                .iter()
-                .find(|(_, car, _)| car.owner == player)
-                .map(|(entity, _, at)| (entity, at.translation, Vec3::Y * RACING_BUBBLE_HEIGHT))
-        };
-        let skier = || {
-            self.skiers
-                .iter()
-                .find(|(_, skier, _)| skier.owner == player)
-                .map(|(entity, _, at)| (entity, at.translation, Vec3::Y * SKIER_BUBBLE_HEIGHT))
-        };
-        let pong_paddle = || {
-            self.pong_paddles
-                .iter()
-                .find(|(_, paddle, _)| paddle.owner == player)
-                .map(|(entity, _, at)| {
-                    let at = at.translation;
-                    let lean = -at.x.signum() * PONG_BUBBLE_LEAN;
-                    (entity, at, Vec3::new(lean, PADDLE_BUBBLE_HEIGHT, 0.0))
-                })
-        };
-        let royale_paddle = || {
-            let viewer_yaw = self
-                .royale_viewer
-                .as_deref()
-                .map_or(0.0, |viewer| viewer.yaw);
-            let screen_up = Quat::from_rotation_y(viewer_yaw) * Vec3::NEG_Z;
-            self.royale_paddles
-                .iter()
-                .find(|(_, paddle, _)| paddle.owner == player)
-                .map(|(entity, _, at)| {
-                    let outward =
-                        Vec3::new(at.translation.x, 0.0, at.translation.z).normalize_or_zero();
-                    let offset = if outward.dot(screen_up) > 0.5 {
-                        -outward * ROYALE_TOP_BUBBLE_LEAN
-                    } else {
-                        Vec3::Y * PADDLE_BUBBLE_HEIGHT
-                    };
-                    (entity, at.translation, offset)
-                })
-        };
-        let curve = || {
-            self.curve_heads
-                .iter()
-                .find(|(_, head, alive, _)| head.owner == player && alive.0)
-                .map(|(entity, _, _, at)| (entity, at.translation, Vec3::Y * CURVE_BUBBLE_HEIGHT))
-        };
-        let melee_fighter = || {
-            self.melee_fighters
-                .iter()
-                .find(|(_, fighter, health, _)| fighter.owner == player && health.is_alive())
-                .map(|(entity, _, _, at)| (entity, at.translation, Vec3::Y * MELEE_BUBBLE_HEIGHT))
-        };
-        let golf_ball = || {
-            self.golf_balls
-                .iter()
-                .find(|(_, ball, state, _)| {
-                    ball.owner == player && state.phase != BallPhase::StrokeLimit
-                })
-                .map(|(entity, _, _, at)| {
-                    (entity, at.translation, Vec3::Y * MINIGOLF_BUBBLE_HEIGHT)
-                })
-        };
-        let obstacle_runner = || {
-            self.obstacle_runners
-                .iter()
-                .find(|(_, runner, _)| runner.owner == player)
-                .map(|(entity, _, at)| {
-                    (
-                        entity,
-                        at.translation,
-                        Vec3::Y * OBSTACLE_COURSE_BUBBLE_HEIGHT,
-                    )
-                })
-        };
-        shooter
-            .or_else(dodger)
-            .or_else(wrestler)
-            .or_else(car)
-            .or_else(skier)
-            .or_else(pong_paddle)
-            .or_else(royale_paddle)
-            .or_else(curve)
-            .or_else(melee_fighter)
-            .or_else(golf_ball)
-            .or_else(obstacle_runner)
+            .find(|(_, anchor, _)| anchor.owner == player && anchor.active)
+            .map(|(entity, anchor, at)| (entity, at.translation, anchor.offset, anchor.mode))
     }
 
-    /// Pop `icon` over `player`'s head in the minigame played in `phase`, replacing the last one.
-    /// Returns whether there's a head to see (see [`find`](Self::find)).
-    fn pop(
+    /// Pop a 3D head bubble on `target`, replacing any previous head bubble for `player`.
+    #[allow(clippy::too_many_arguments)]
+    fn pop_head(
         &mut self,
         commands: &mut Commands,
         phase: SessionPhase,
         player: PeerId,
+        target: Entity,
+        at: Vec3,
+        offset: Vec3,
         [bubble, icon]: [Handle<Image>; 2],
     ) -> bool {
-        let Some((target, at, offset)) = self.find(player) else {
+        let (Some(meshes), Some(materials)) =
+            (self.meshes.as_deref_mut(), self.materials.as_deref_mut())
+        else {
             return false;
         };
-        let (Some(meshes), Some(materials)) = (&mut self.meshes, &mut self.materials) else {
-            return false;
-        };
-        for (entity, existing) in &self.existing {
+        for (entity, existing) in &self.head_bubbles {
             if existing.player == player {
                 commands.entity(entity).despawn();
             }
@@ -692,8 +467,7 @@ pub(super) fn on_emote_received(
     trigger: On<EmoteReceived>,
     assets: Option<Res<EmoteAssets>>,
     phase: Option<Res<State<SessionPhase>>>,
-    targets: MinigameTargets,
-    mut heads: HeadBubbles,
+    mut targets: EmoteTargets,
     feed_areas: Query<(Entity, Option<&Children>), With<EmoteFeedArea>>,
     mut commands: Commands,
 ) {
@@ -710,50 +484,56 @@ pub(super) fn on_emote_received(
 
     if let Some(current_phase) = current_phase
         && current_phase.is_minigame()
-        && let Some((target, pos)) = targets.find(event.player)
+        && let Some((target, pos, offset, mode)) = targets.find(event.player)
     {
-        for (entity, bubble) in &targets.bubbles {
-            if bubble.player == event.player {
-                commands.entity(entity).despawn();
+        match mode {
+            EmoteBubbleMode::World2d => {
+                for (entity, bubble) in &targets.world_bubbles {
+                    if bubble.player == event.player {
+                        commands.entity(entity).despawn();
+                    }
+                }
+                let pos2 = pos.truncate();
+                commands.spawn((
+                    WorldEmoteBubble {
+                        player: event.player,
+                        target,
+                        last_pos: pos2,
+                        elapsed: 0.0,
+                        duration: WORLD_BUBBLE_DURATION.as_secs_f32(),
+                    },
+                    DespawnOnExit(current_phase),
+                    Sprite {
+                        custom_size: Some(Vec2::splat(WORLD_BUBBLE_SIZE)),
+                        ..Sprite::from_image(assets.bubble.clone())
+                    },
+                    Transform::from_xyz(pos2.x, pos2.y + WORLD_BUBBLE_OFFSET_Y, WORLD_BUBBLE_Z)
+                        .with_scale(Vec3::splat(0.2)),
+                    children![(
+                        WorldEmoteIcon,
+                        Sprite {
+                            custom_size: Some(Vec2::splat(WORLD_ICON_SIZE)),
+                            ..Sprite::from_image(assets.icon(event.emote))
+                        },
+                        Transform::from_xyz(0.0, 1.8, 0.1),
+                    )],
+                ));
+                return;
+            }
+            EmoteBubbleMode::Head3d => {
+                if targets.pop_head(
+                    &mut commands,
+                    current_phase,
+                    event.player,
+                    target,
+                    pos,
+                    offset,
+                    [assets.bubble.clone(), assets.icon(event.emote)],
+                ) {
+                    return;
+                }
             }
         }
-        commands.spawn((
-            WorldEmoteBubble {
-                player: event.player,
-                target,
-                last_pos: pos,
-                elapsed: 0.0,
-                duration: WORLD_BUBBLE_DURATION.as_secs_f32(),
-            },
-            DespawnOnExit(current_phase),
-            Sprite {
-                custom_size: Some(Vec2::splat(WORLD_BUBBLE_SIZE)),
-                ..Sprite::from_image(assets.bubble.clone())
-            },
-            Transform::from_xyz(pos.x, pos.y + WORLD_BUBBLE_OFFSET_Y, WORLD_BUBBLE_Z)
-                .with_scale(Vec3::splat(0.2)),
-            children![(
-                WorldEmoteIcon,
-                Sprite {
-                    custom_size: Some(Vec2::splat(WORLD_ICON_SIZE)),
-                    ..Sprite::from_image(assets.icon(event.emote))
-                },
-                Transform::from_xyz(0.0, 1.8, 0.1),
-            )],
-        ));
-        return;
-    }
-
-    if let Some(phase) = current_phase
-        && phase.is_minigame()
-        && heads.pop(
-            &mut commands,
-            phase,
-            event.player,
-            [assets.bubble.clone(), assets.icon(event.emote)],
-        )
-    {
-        return;
     }
 
     for (area, children) in &feed_areas {
@@ -879,16 +659,8 @@ pub(super) fn animate_world_bubbles(
     }
 }
 
-type HeadBubbleTargets<'w, 's> = Query<
-    'w,
-    's,
-    (
-        &'static Transform,
-        Option<&'static Health>,
-        Option<&'static MeleeHealth>,
-    ),
-    Without<HeadEmoteBubble>,
->;
+type HeadBubbleTargets<'w, 's> =
+    Query<'w, 's, (&'static Transform, Option<&'static EmoteAnchor>), Without<HeadEmoteBubble>>;
 
 /// [`animate_world_bubbles`] for the 3D minigames: follows heads, turns to the camera, and animates the
 /// same way.
@@ -910,11 +682,13 @@ fn animate_head_bubbles(
             commands.entity(entity).despawn();
             continue;
         }
-        if let Ok((target, health, melee_health)) = targets.get(bubble.target)
-            && health.is_none_or(|health| health.is_alive())
-            && melee_health.is_none_or(|health| health.is_alive())
+        if let Ok((target, anchor)) = targets.get(bubble.target)
+            && anchor.is_none_or(|anchor| anchor.active)
         {
             bubble.last_pos = target.translation;
+            if let Some(anchor) = anchor {
+                bubble.offset = anchor.offset;
+            }
         }
         let (scale, alpha, bob) = bubble_animation(bubble.elapsed, duration);
         let distance = camera.translation.distance(bubble.last_pos);
@@ -952,19 +726,12 @@ mod tests {
 
     use super::{
         EmoteAssets, EmoteFeedArea, FADE_OUT_SECS, HEAD_BUBBLE_SIZE, HeadEmoteBubble, HudEmotePill,
-        POP_IN_SECS, RoyaleViewerView, animate_head_bubbles, bubble_animation, on_emote_received,
+        POP_IN_SECS, WorldEmoteBubble, animate_head_bubbles, bubble_animation, on_emote_received,
         pressed_emote,
     };
     use crate::camera::GameplayCamera;
-    use crate::emotes::{Emote, EmoteReceived};
-    use crate::minigames::curvefever::curve::{CurveAlive, CurveHead};
-    use crate::minigames::dodge::dodger::Dodger;
-    use crate::minigames::pong_paddle::PaddleShape;
-    use crate::minigames::pong_royale::paddles::Paddle as RoyalePaddle;
-    use crate::minigames::shooter3d::body::{Health, Shooter};
-    use crate::minigames::shooter3d::spectate::Watched;
-    use crate::minigames::two_player_pong::paddles::{Paddle as PongPaddle, Side as PongSide};
-    use crate::minigames::{curvefever, dodge, pong_royale, shooter3d, two_player_pong};
+    use crate::emotes::{Emote, EmoteAnchor, EmoteReceived};
+    use crate::minigames::{dodge, pong_royale, shooter3d, shootout, two_player_pong};
     use crate::session::SessionPhase;
 
     /// An app's world in the minigame played in `phase` that shows emotes.
@@ -978,28 +745,19 @@ mod tests {
         world.insert_resource(State::new(phase));
         world.init_resource::<Assets<Mesh>>();
         world.init_resource::<Assets<StandardMaterial>>();
-        world.init_resource::<Watched>();
         world.spawn((EmoteFeedArea, Node::default()));
         world.add_observer(on_emote_received);
         world
     }
 
     #[test]
-    fn shooter3d_emotes_pop_over_heads_you_can_see_and_in_the_feed_otherwise() {
+    fn active_head_anchors_pop_over_heads_and_inactive_or_missing_fall_back_to_feed() {
         let [ada, bo, cy, dee] = [1, 2, 3, 4].map(PeerId::Netcode);
         let mut world = world_with_emotes(shooter3d::PHASE);
-        world.insert_resource(Watched(Some(ada)));
-        for (owner, remaining) in [(ada, 4), (bo, 4), (cy, 0)] {
-            world.spawn((
-                Shooter {
-                    owner,
-                    name: String::new(),
-                    color: 0,
-                    team: None,
-                },
-                Health { remaining, max: 4 },
-                Transform::default(),
-            ));
+        for (owner, active) in [(ada, false), (bo, true), (cy, false)] {
+            let mut anchor = EmoteAnchor::head_3d(owner, 1.45);
+            anchor.active = active;
+            world.spawn((anchor, Transform::default()));
         }
         let mut emote = |player| {
             world.trigger(EmoteReceived {
@@ -1015,117 +773,33 @@ mod tests {
             )
         };
 
-        // Bo is up and in view. A second emote replaces the first.
+        // Bo is active. A second emote replaces the first.
         assert_eq!(emote(bo), (1, 0));
         assert_eq!(emote(bo), (1, 0));
-        // This peer sees through Ada's eyes, Cy is knocked out, and Dee only watches.
+        // Inactive anchors (viewed-through Ada, knocked-out Cy) and unanchored Dee fall back to HUD.
         assert_eq!(emote(ada), (1, 1));
         assert_eq!(emote(cy), (1, 2));
         assert_eq!(emote(dee), (1, 3));
     }
 
     #[test]
-    fn dodge_emotes_pop_over_heads_and_in_the_feed_once_out() {
-        let [ada, bo] = [1, 2].map(PeerId::Netcode);
-        let mut world = world_with_emotes(dodge::PHASE);
-        // Ada's own peer: nobody sees through anyone's eyes here, so their own head shows too.
-        world.insert_resource(Watched(Some(ada)));
+    fn world_2d_anchors_spawn_world_sprite_bubbles_and_replace_prior_ones() {
+        let ada = PeerId::Netcode(1);
+        let mut world = world_with_emotes(shootout::PHASE);
         world.spawn((
-            Dodger {
-                owner: ada,
-                name: String::new(),
-                color: 0,
-            },
-            Transform::default(),
+            EmoteAnchor::world_2d(ada),
+            Transform::from_xyz(10.0, 20.0, 0.0),
         ));
-        for (player, expected) in [(ada, (1, 0)), (bo, (1, 1))] {
+        for _ in 0..2 {
             world.trigger(EmoteReceived {
-                player,
+                player: ada,
                 name: String::new(),
                 color: 0,
-                emote: Emote::Haha,
+                emote: Emote::Nice,
             });
             world.flush();
-            let shown = (
-                world.query::<&HeadEmoteBubble>().iter(&world).count(),
-                world.query::<&HudEmotePill>().iter(&world).count(),
-            );
-            assert_eq!(shown, expected, "{player:?}");
-        }
-    }
-
-    #[test]
-    fn emotes_pop_over_paddles_and_curves_that_are_still_in() {
-        let [ada, bo, cy] = [1, 2, 3].map(PeerId::Netcode);
-        let pong = |world: &mut World| {
-            for (side, owner) in [(PongSide::Left, ada), (PongSide::Right, bo)] {
-                world.spawn((
-                    PongPaddle {
-                        side,
-                        owner,
-                        name: String::new(),
-                        color: 0,
-                        shape: PaddleShape::default(),
-                    },
-                    Transform::default(),
-                ));
-            }
-        };
-        let royale = |world: &mut World| {
-            for (seat, owner) in [(0, ada), (1, bo)] {
-                world.spawn((
-                    RoyalePaddle {
-                        seat,
-                        owner,
-                        name: String::new(),
-                        color: 0,
-                        shape: PaddleShape::default(),
-                    },
-                    Transform::default(),
-                ));
-            }
-        };
-        let curves = |world: &mut World| {
-            for (owner, alive) in [(ada, true), (bo, true), (cy, false)] {
-                world.spawn((
-                    CurveHead {
-                        owner,
-                        name: String::new(),
-                        color: 0,
-                    },
-                    CurveAlive(alive),
-                    Transform::default(),
-                ));
-            }
-        };
-        for phase in [
-            two_player_pong::PHASE,
-            pong_royale::PHASE,
-            curvefever::PHASE,
-        ] {
-            let mut world = world_with_emotes(phase);
-            if phase == two_player_pong::PHASE {
-                pong(&mut world);
-            } else if phase == pong_royale::PHASE {
-                royale(&mut world);
-            } else {
-                curves(&mut world);
-            }
-            // Cy is out, or only watches.
-            for (player, expected) in [(ada, (1, 0)), (bo, (2, 0)), (cy, (2, 1))] {
-                world.trigger(EmoteReceived {
-                    player,
-                    name: String::new(),
-                    color: 0,
-                    emote: Emote::Haha,
-                });
-                world.flush();
-                let shown = (
-                    world.query::<&HeadEmoteBubble>().iter(&world).count(),
-                    world.query::<&HudEmotePill>().iter(&world).count(),
-                );
-                assert_eq!(shown, expected, "{player:?} in {phase:?}");
-            }
+            assert_eq!(world.query::<&WorldEmoteBubble>().iter(&world).count(), 1);
+            assert_eq!(world.query::<&HudEmotePill>().iter(&world).count(), 0);
         }
     }
 
@@ -1146,13 +820,6 @@ mod tests {
                 time.advance_by(Duration::from_millis(500));
                 world.insert_resource(time);
                 let yaw = layout.viewer_yaw(viewer_seat);
-                world.insert_resource(RoyaleViewerView {
-                    yaw,
-                    target_yaw: yaw,
-                    zoom: layout.camera_zoom(),
-                    target_zoom: layout.camera_zoom(),
-                    latched: true,
-                });
 
                 let turn = Quat::from_rotation_y(yaw);
                 let camera = Transform::from_translation(turn * Vec3::new(0.0, 19.0, 9.6))
@@ -1162,14 +829,9 @@ mod tests {
                 let top_seat = (viewer_seat + players / 2) % players;
                 let paddle_2d = layout.paddle_centre(top_seat, 0.0);
                 let paddle_world = Vec3::new(paddle_2d.x * 0.03, 0.0, -paddle_2d.y * 0.03);
+                let offset = pong_royale::paddle_emote_offset(paddle_world, yaw);
                 world.spawn((
-                    RoyalePaddle {
-                        seat: top_seat,
-                        owner: player,
-                        name: String::new(),
-                        color: 0,
-                        shape: PaddleShape::default(),
-                    },
+                    EmoteAnchor::head_3d_offset(player, offset),
                     Transform::from_translation(paddle_world),
                 ));
 
@@ -1228,13 +890,7 @@ mod tests {
         world.spawn((GameplayCamera, camera));
 
         world.spawn((
-            PongPaddle {
-                side: PongSide::Left,
-                owner: player,
-                name: String::new(),
-                color: 0,
-                shape: PaddleShape::default(),
-            },
+            EmoteAnchor::head_3d_offset(player, Vec3::new(1.5, 2.1, 0.0)),
             Transform::from_xyz(-PADDLE_X_OFFSET * 0.03, 0.0, PADDLE_MAX_Y * 0.03),
         ));
 
@@ -1321,120 +977,11 @@ mod tests {
                 .run_system_once(|b: super::EmoteBlockers| b.dpad_navigates_menu())
                 .unwrap()
         );
-        world.insert_resource(State::new(two_player_pong::PHASE));
+        world.insert_resource(State::new(dodge::PHASE));
         assert!(
             !world
                 .run_system_once(|b: super::EmoteBlockers| b.dpad_navigates_menu())
                 .unwrap()
-        );
-    }
-
-    #[test]
-    fn head_bubbles_anchor_to_melee_minigolf_and_obstacle_course_entities() {
-        use super::{
-            BallPhase, BallState, Fighter, GolfBall, HeadBubbles, MELEE_BUBBLE_HEIGHT,
-            MINIGOLF_BUBBLE_HEIGHT, MeleeHealth, OBSTACLE_COURSE_BUBBLE_HEIGHT, Runner,
-        };
-        use bevy::ecs::system::RunSystemOnce;
-
-        let p1 = PeerId::Netcode(1);
-        let p2 = PeerId::Netcode(2);
-        let p3 = PeerId::Netcode(3);
-        let p4 = PeerId::Netcode(4);
-        let p5 = PeerId::Netcode(5);
-
-        let mut world = World::new();
-        world.init_resource::<crate::minigames::shooter3d::spectate::Watched>();
-        let alive_fighter = world
-            .spawn((
-                Fighter {
-                    owner: p1,
-                    name: "Ada".into(),
-                    color: 0,
-                    team: None,
-                },
-                MeleeHealth::full(100),
-                Transform::from_xyz(1.0, 0.0, 2.0),
-            ))
-            .id();
-        world.spawn((
-            Fighter {
-                owner: p2,
-                name: "Bo".into(),
-                color: 1,
-                team: None,
-            },
-            MeleeHealth {
-                remaining: 0,
-                max: 100,
-            },
-            Transform::from_xyz(3.0, 0.0, 4.0),
-        ));
-        let active_ball = world
-            .spawn((
-                GolfBall {
-                    owner: p3,
-                    name: "Cy".into(),
-                    color: 2,
-                },
-                BallState::at_tee(0, Vec3::new(5.0, 0.0, 6.0), 0.0),
-                Transform::from_xyz(5.0, 0.05, 6.0),
-            ))
-            .id();
-        let mut limited = BallState::at_tee(0, Vec3::ZERO, 0.0);
-        limited.phase = BallPhase::StrokeLimit;
-        world.spawn((
-            GolfBall {
-                owner: p4,
-                name: "Dan".into(),
-                color: 3,
-            },
-            limited,
-            Transform::from_xyz(7.0, 0.05, 8.0),
-        ));
-        let runner = world
-            .spawn((
-                Runner {
-                    owner: p5,
-                    name: "Eve".into(),
-                    color: 4,
-                    slot: 0,
-                    total: 1,
-                },
-                Transform::from_xyz(9.0, 1.0, 10.0),
-            ))
-            .id();
-
-        let find = |world: &mut World, player: PeerId| {
-            world
-                .run_system_once(move |heads: HeadBubbles| heads.find(player))
-                .unwrap()
-        };
-        assert_eq!(
-            find(&mut world, p1),
-            Some((
-                alive_fighter,
-                Vec3::new(1.0, 0.0, 2.0),
-                Vec3::Y * MELEE_BUBBLE_HEIGHT
-            ))
-        );
-        assert_eq!(find(&mut world, p2), None);
-        assert_eq!(
-            find(&mut world, p3),
-            Some((
-                active_ball,
-                Vec3::new(5.0, 0.05, 6.0),
-                Vec3::Y * MINIGOLF_BUBBLE_HEIGHT
-            ))
-        );
-        assert_eq!(find(&mut world, p4), None);
-        assert_eq!(
-            find(&mut world, p5),
-            Some((
-                runner,
-                Vec3::new(9.0, 1.0, 10.0),
-                Vec3::Y * OBSTACLE_COURSE_BUBBLE_HEIGHT
-            ))
         );
     }
 }

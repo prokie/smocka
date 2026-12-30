@@ -7,8 +7,8 @@ use bevy::prelude::*;
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 
+use super::DodgerVisual;
 use super::cannoneer_visuals::Rider;
-use super::{CAMERA_EYE, DodgerVisual};
 use crate::PHASE;
 use crate::cannoneer::Cannoneer;
 use crate::config::PLAYER_HEIGHT;
@@ -21,7 +21,7 @@ use smocka_shared::minigames::Minigame;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::players::{local_peer_id, player_color};
 use smocka_shared::ui::hud::{HUD_BOTTOM_SAFE, HUD_PANEL_BG, HUD_PANEL_RADIUS};
-use smocka_shared::ui::scale::world_to_ui;
+use smocka_shared::ui::scale::{WorldLabelPlacement, place_world_label};
 
 pub(super) const HEART_IMAGE: &str = "minigames/dodge/heart.png";
 
@@ -309,18 +309,19 @@ fn move_tags(
             commands.entity(entity).despawn();
             continue;
         };
-        let feet = player.translation();
-        let head = feet + Vec3::Y * TAG_HEIGHT;
-        let Some(at) = world_to_ui(camera, camera_transform, &ui_scale, head) else {
-            visibility.set_if_neq(Visibility::Hidden);
-            continue;
-        };
-        node.left = px(at.x - TAG_WIDTH * 0.5);
-        // Its bottom is on that point: this is about how tall it is.
-        node.top = px(at.y - 40.0);
-        visibility.set_if_neq(Visibility::Inherited);
-        // Nearer dodgers' tags go on top.
-        z_index.set_if_neq(ZIndex(-(CAMERA_EYE.distance(feet) * 10.0) as i32));
+        place_world_label(
+            camera,
+            camera_transform,
+            &ui_scale,
+            WorldLabelPlacement {
+                world_pos: player.translation() + Vec3::Y * TAG_HEIGHT,
+                offset: Vec2::new(-TAG_WIDTH * 0.5, -40.0),
+                max_distance: None,
+            },
+            &mut node,
+            &mut visibility,
+            Some(&mut z_index),
+        );
     }
 }
 

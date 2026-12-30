@@ -22,7 +22,10 @@ use super::config::{
 };
 use super::course::{hole_layout, normalize_angle};
 use super::round::GolfMatch;
-use smocka_shared::controls::{AimSettings, actions, fired, strength};
+use smocka_shared::controls::{
+    AimSettings, actions, apply_mouse_look, apply_stick_look, fired, strength,
+    strongest_right_stick,
+};
 use smocka_shared::minigames::mark_controlled;
 use smocka_shared::ui::MenuOverlay;
 
@@ -82,21 +85,28 @@ impl GolfCamera {
 
     /// Apply mouse pixel delta using shared [`AimSettings`].
     pub fn apply_mouse_delta(&mut self, delta: Vec2, aim: AimSettings) {
-        let scale = MOUSE_SENSITIVITY * aim.mouse_scale();
-        let y_sign = if aim.invert_y { 1.0 } else { -1.0 };
-        self.yaw = normalize_angle(self.yaw - delta.x * scale);
-        self.pitch = (self.pitch + y_sign * delta.y * scale).clamp(MIN_PITCH, MAX_PITCH);
+        apply_mouse_look(
+            &mut self.yaw,
+            &mut self.pitch,
+            delta,
+            MOUSE_SENSITIVITY,
+            (MIN_PITCH, MAX_PITCH),
+            aim,
+        );
     }
 
     /// Apply gamepad right-stick deflection using shared [`AimSettings`].
     pub fn apply_stick(&mut self, stick: Vec2, dt: f32, aim: AimSettings) {
-        if stick.length() < STICK_LOOK_DEADZONE {
-            return;
-        }
-        let speed = STICK_LOOK_SPEED * aim.gamepad_scale();
-        let y_sign = if aim.invert_y { -1.0 } else { 1.0 };
-        self.yaw = normalize_angle(self.yaw - stick.x * speed * dt);
-        self.pitch = (self.pitch + y_sign * stick.y * speed * dt).clamp(MIN_PITCH, MAX_PITCH);
+        apply_stick_look(
+            &mut self.yaw,
+            &mut self.pitch,
+            stick,
+            dt,
+            STICK_LOOK_SPEED,
+            STICK_LOOK_DEADZONE,
+            (MIN_PITCH, MAX_PITCH),
+            aim,
+        );
     }
 }
 
@@ -183,11 +193,8 @@ fn update_golf_camera(
     if grabbed && motion.delta != Vec2::ZERO {
         cam.apply_mouse_delta(motion.delta, aim);
     }
-    for gamepad in &gamepads {
-        let stick = Vec2::new(
-            gamepad.get(GamepadAxis::RightStickX).unwrap_or(0.0),
-            gamepad.get(GamepadAxis::RightStickY).unwrap_or(0.0),
-        );
+    let stick = strongest_right_stick(gamepads.iter());
+    if stick != Vec2::ZERO {
         cam.apply_stick(stick, dt, aim);
     }
 

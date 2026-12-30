@@ -7,13 +7,14 @@
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_enhanced_input::prelude::{Action, ActionEvents};
 use lightyear::prelude::{Client, Connected, LocalId, PeerId};
 
 use super::PHASE;
 use super::body::Shooter;
 use smocka_shared::controls::actions;
 use smocka_shared::minigames::outcome::Participants;
+use smocka_shared::minigames::spectate::SpectateSwitch;
+pub use smocka_shared::minigames::spectate::next_watched;
 use smocka_shared::players::local_peer_id;
 use smocka_shared::ui::MenuOverlay;
 
@@ -57,37 +58,6 @@ impl Plugin for SpectatePlugin {
     }
 }
 
-/// The controls that switch between players, as pressed this frame.
-#[derive(SystemParam)]
-struct SwitchActions<'w, 's> {
-    left: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Left>>>>,
-    right: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Right>>>>,
-    fire: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Fire>>>>,
-    gamepads: Query<'w, 's, &'static Gamepad>,
-}
-
-impl SwitchActions<'_, '_> {
-    /// How many players to move on by: `1` for Strafe right, Fire or `RB`, `-1` for Strafe left
-    /// or `LB`.
-    fn step(&self) -> isize {
-        let pressed = |events: Option<&ActionEvents>| {
-            events.is_some_and(|events| events.contains(ActionEvents::START))
-        };
-        let next = pressed(self.right.as_deref().copied())
-            || pressed(self.fire.as_deref().copied())
-            || self
-                .gamepads
-                .iter()
-                .any(|g| g.just_pressed(GamepadButton::RightTrigger));
-        let back = pressed(self.left.as_deref().copied())
-            || self
-                .gamepads
-                .iter()
-                .any(|g| g.just_pressed(GamepadButton::LeftTrigger));
-        isize::from(next) - isize::from(back)
-    }
-}
-
 /// Watch the first player in seat order, then whoever the controls switch to. Presses while a menu
 /// is open are for the menu.
 fn choose_watched(
@@ -95,7 +65,7 @@ fn choose_watched(
     shooters: Query<&Shooter>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     overlays: Query<(), MenuOverlay>,
-    switch: SwitchActions,
+    switch: SpectateSwitch<actions::Fire>,
     mut watched: ResMut<Watched>,
 ) {
     let (Some(participants), Some(you)) = (participants, local_peer_id(&local_client)) else {
@@ -124,17 +94,6 @@ fn choose_watched(
     if let Some(shooter) = shooters.iter().find(|shooter| Some(shooter.owner) == next) {
         debug!("Watching {} ({:?})", shooter.name, shooter.owner);
     }
-}
-
-/// Who to watch out of the players `present`, `step` places on from `current` and wrapping around.
-/// The first of them if `current` isn't there (any more).
-pub fn next_watched(present: &[PeerId], current: Option<PeerId>, step: isize) -> Option<PeerId> {
-    let Some(index) = current.and_then(|current| present.iter().position(|id| *id == current))
-    else {
-        return present.first().copied();
-    };
-    let next = (index as isize + step).rem_euclid(present.len() as isize);
-    present.get(next as usize).copied()
 }
 
 #[cfg(test)]

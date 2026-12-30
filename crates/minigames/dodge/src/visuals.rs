@@ -39,6 +39,7 @@ use heart_visuals::HeartVisualsPlugin;
 use hud::HudPlugin;
 use knockouts::KnockoutsPlugin;
 use smocka_shared::camera::{GameplayCamera, gameplay_camera_3d};
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use smocka_shared::minigames::impact::{ShakyCamera, unfrozen};
 use smocka_shared::minigames::lighting::{
@@ -438,6 +439,7 @@ fn attach_dodger_visuals(
                     shadow,
                     in_air: false,
                 },
+                EmoteAnchor::head_3d(dodger.owner, PLAYER_HEIGHT + 1.3),
                 Transform::from_translation(state.position),
                 Visibility::default(),
             ))

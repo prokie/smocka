@@ -2,15 +2,14 @@
 //! still-running rival and lets you cycle targets with `Left`, `Right`, `Dive` (`Interact`), or
 //! gamepad `LB` / `RB`.
 
-use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy_enhanced_input::prelude::{Action, ActionEvents};
 use lightyear::prelude::{Client, Connected, LocalId, PeerId};
 
 use super::PHASE;
 use super::run::RunStatus;
 use super::runner::Runner;
 use smocka_shared::controls::actions;
+use smocka_shared::minigames::spectate::{SpectateSwitch, next_watched};
 use smocka_shared::players::local_peer_id;
 use smocka_shared::ui::MenuOverlay;
 
@@ -42,38 +41,11 @@ impl Plugin for SpectatePlugin {
     }
 }
 
-#[derive(SystemParam)]
-struct SwitchActions<'w, 's> {
-    left: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Left>>>>,
-    right: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Right>>>>,
-    interact: Option<Single<'w, 's, &'static ActionEvents, With<Action<actions::Interact>>>>,
-    gamepads: Query<'w, 's, &'static Gamepad>,
-}
-
-impl SwitchActions<'_, '_> {
-    fn step(&self) -> isize {
-        let pressed =
-            |events: Option<&ActionEvents>| events.is_some_and(|e| e.contains(ActionEvents::START));
-        let next = pressed(self.right.as_deref().copied())
-            || pressed(self.interact.as_deref().copied())
-            || self
-                .gamepads
-                .iter()
-                .any(|g| g.just_pressed(GamepadButton::RightTrigger));
-        let back = pressed(self.left.as_deref().copied())
-            || self
-                .gamepads
-                .iter()
-                .any(|g| g.just_pressed(GamepadButton::LeftTrigger));
-        isize::from(next) - isize::from(back)
-    }
-}
-
 fn choose_watched(
     runners: Query<(&Runner, &RunStatus)>,
     local_client: Query<&LocalId, (With<Client>, With<Connected>)>,
     overlays: Query<(), MenuOverlay>,
-    switch: SwitchActions,
+    switch: SpectateSwitch<actions::Interact>,
     mut watched: ResMut<Watched>,
 ) {
     let Some(you) = local_peer_id(&local_client) else {
@@ -92,26 +64,12 @@ fn choose_watched(
         .map(|(r, _)| r.owner)
         .collect();
     active.sort();
-    if active.is_empty() {
-        watched.0 = None;
-        return;
-    }
     let step = if overlays.is_empty() {
         switch.step()
     } else {
         0
     };
-    let next = match watched
-        .0
-        .and_then(|id| active.iter().position(|&p| p == id))
-    {
-        Some(idx) => {
-            let len = active.len() as isize;
-            let shifted = (idx as isize + step).rem_euclid(len) as usize;
-            Some(active[shifted])
-        }
-        None => Some(active[0]),
-    };
+    let next = next_watched(&active, watched.0, step);
     if watched.0 != next {
         watched.0 = next;
     }

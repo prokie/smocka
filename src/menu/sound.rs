@@ -1,16 +1,17 @@
 //! The Sound screen, shown over the main menu: the master, effects and music volumes, each with
 //! "-" and "+". Changing the master or effects volume plays a short beep at the new volume.
 
-use bevy::input_focus::tab_navigation::TabGroup;
-use bevy::input_focus::{AutoFocus, FocusCause, InputFocus};
+use bevy::input_focus::AutoFocus;
 use bevy::prelude::*;
 use bevy::ui::InteractionDisabled;
 
 use super::MenuButton;
-use super::widgets::{HINT_COLOR, label, menu_button, small_button};
+use super::widgets::{
+    HINT_COLOR, SettingsOverlay, close_overlay, escape_or_east_pressed, label, menu_button,
+    overlay_backdrop, small_button,
+};
 use crate::app_state::AppState;
 use crate::sound::{VOLUME_STEPS, VolumeControl, VolumeSettings, play_sound, volume_label};
-use crate::ui::OverlayMenu;
 
 /// Played at the new volume when the master or effects volume changes, so the player hears it.
 const VOLUME_CHECK_SOUND: &str = "menu/volume_check.wav";
@@ -46,7 +47,7 @@ fn save_volume(settings: Res<VolumeSettings>) {
 
 /// The Sound screen.
 #[derive(Component)]
-#[require(OverlayMenu)]
+#[require(SettingsOverlay)]
 pub struct SoundScreen;
 
 /// Shows one volume on the Sound screen.
@@ -95,25 +96,7 @@ impl Command for OpenSound {
             .get_resource::<State<AppState>>()
             .map_or(AppState::MainMenu, |state| *state.get());
         world
-            .spawn((
-                SoundScreen,
-                DespawnOnExit(state),
-                // `Tab` stays on this screen.
-                TabGroup::modal(),
-                // Above the in-session Escape menu (`GlobalZIndex(10)`).
-                GlobalZIndex(20),
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    height: percent(100),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    justify_content: JustifyContent::Center,
-                    row_gap: px(12),
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.05, 0.07, 0.12, 0.96)),
-            ))
+            .spawn((SoundScreen, overlay_backdrop(state, 12.0)))
             .with_children(|screen| {
                 screen.spawn(label("Sound", 48.0, Color::WHITE));
                 for control in VolumeControl::ALL {
@@ -173,24 +156,8 @@ impl Command for CloseSound {
     type Out = ();
 
     fn apply(self, world: &mut World) {
-        let screens: Vec<Entity> = world
-            .query_filtered::<Entity, With<SoundScreen>>()
-            .iter(world)
-            .collect();
-        if screens.is_empty() {
-            return;
-        }
-        for screen in screens {
-            world.despawn(screen);
-        }
-        debug!("Closed the sound screen");
-        let button = world
-            .query::<(Entity, &MenuButton)>()
-            .iter(world)
-            .find(|(_, button)| **button == MenuButton::Sound)
-            .map(|(entity, _)| entity);
-        if let (Some(button), Some(mut focus)) = (button, world.get_resource_mut::<InputFocus>()) {
-            focus.set(button, FocusCause::Navigated);
+        if close_overlay::<SoundScreen>(world, MenuButton::Sound) {
+            debug!("Closed the sound screen");
         }
     }
 }
@@ -232,11 +199,7 @@ pub(super) fn close_sound_on_escape(
     gamepads: Query<&Gamepad>,
     mut commands: Commands,
 ) {
-    let close = keys.just_pressed(KeyCode::Escape)
-        || gamepads
-            .iter()
-            .any(|gamepad| gamepad.just_pressed(GamepadButton::East));
-    if close {
+    if escape_or_east_pressed(&keys, &gamepads) {
         commands.queue(CloseSound);
     }
 }

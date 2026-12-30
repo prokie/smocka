@@ -15,10 +15,10 @@ pub mod sounds;
 mod visuals;
 
 pub use royale_input::RoyaleInput;
+pub use visuals::{RoyaleVisualsPlugin, ViewerView};
 /// For the menu's tests of where emotes go.
 #[doc(hidden)]
-pub use visuals::VIEW_HALF_HEIGHT;
-pub use visuals::{RoyaleVisualsPlugin, ViewerView};
+pub use visuals::{VIEW_HALF_HEIGHT, paddle_emote_offset};
 
 use std::time::Duration;
 

@@ -25,13 +25,7 @@ mod widgets;
 pub use main_menu::{AddressInput, MenuMessage, NameInput};
 
 /// Query filter matching the settings screens that cover whichever menu opened them.
-type SettingsScreen = Or<(
-    With<controls::ControlsScreen>,
-    With<display::DisplayScreen>,
-    With<sound::SoundScreen>,
-    With<minigame_settings::MinigameSettingsScreen>,
-    With<party_games::PartyGamesScreen>,
-)>;
+type SettingsScreen = With<widgets::SettingsOverlay>;
 
 use std::net::SocketAddr;
 
@@ -271,16 +265,7 @@ impl Plugin for MenuPlugin {
                     update_music_duck,
                 ),
                 (
-                    widgets::vote_skip_on_input.run_if(
-                        not(any_with_component::<session_menu::SessionMenuScreen>)
-                            .and_then(not(any_with_component::<controls::ControlsScreen>))
-                            .and_then(not(any_with_component::<display::DisplayScreen>))
-                            .and_then(not(any_with_component::<sound::SoundScreen>))
-                            .and_then(not(any_with_component::<
-                                minigame_settings::MinigameSettingsScreen,
-                            >))
-                            .and_then(not(any_with_component::<party_games::PartyGamesScreen>)),
-                    ),
+                    widgets::vote_skip_on_input.run_if(not(any_match_filter::<MenuOverlay>)),
                     widgets::update_skip_hints,
                 )
                     .run_if(any_with_component::<widgets::SkipHint>),

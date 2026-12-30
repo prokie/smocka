@@ -26,6 +26,7 @@ use effects::EffectsPlugin;
 use labels::LabelsPlugin;
 use smocka_shared::camera::GameplayCamera;
 use smocka_shared::config::network::TICK_RATE;
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::effect_materials::EffectMaterials;
 use smocka_shared::minigames::impact::unfrozen;
 use smocka_shared::minigames::lighting::brighter;
@@ -167,6 +168,7 @@ impl Plugin for RoyaleVisualsPlugin {
             (
                 sync_arena_visuals,
                 orient_camera.before(labels::update_labels),
+                sync_paddle_emote_anchors.after(orient_camera),
                 color_goal_lines,
                 animate_reshaping.run_if(unfrozen),
             )
@@ -641,6 +643,43 @@ fn add_paddle_model(
     let inward = (-layout.seat_normal(paddle.seat)).to_angle();
     let place = Transform::from_translation(place).with_rotation(facing(inward));
     models.dress(trigger.entity, look, place);
+}
+
+/// Emote bubble offset for a Pong Royale paddle at `paddle_pos` when the camera is rotated by
+/// `viewer_yaw`: paddles at the top of the screen lean inward so bubbles stay inside the view.
+pub fn paddle_emote_offset(paddle_pos: Vec3, viewer_yaw: f32) -> Vec3 {
+    const PADDLE_BUBBLE_HEIGHT: f32 = 2.1;
+    const ROYALE_TOP_BUBBLE_LEAN: f32 = 2.5;
+    let screen_up = Quat::from_rotation_y(viewer_yaw) * Vec3::NEG_Z;
+    let outward = Vec3::new(paddle_pos.x, 0.0, paddle_pos.z).normalize_or_zero();
+    if outward.dot(screen_up) > 0.5 {
+        -outward * ROYALE_TOP_BUBBLE_LEAN
+    } else {
+        Vec3::Y * PADDLE_BUBBLE_HEIGHT
+    }
+}
+
+fn sync_paddle_emote_anchors(
+    viewer: Option<Res<ViewerView>>,
+    mut paddles: Query<(Entity, &Paddle, &Transform, Option<&mut EmoteAnchor>)>,
+    mut commands: Commands,
+) {
+    let viewer_yaw = viewer.as_deref().map_or(0.0, |v| v.yaw);
+    for (entity, paddle, at, anchor) in &mut paddles {
+        let offset = paddle_emote_offset(at.translation, viewer_yaw);
+        match anchor {
+            Some(mut anchor) => {
+                if anchor.offset != offset {
+                    anchor.offset = offset;
+                }
+            }
+            None => {
+                commands
+                    .entity(entity)
+                    .insert(EmoteAnchor::head_3d_offset(paddle.owner, offset));
+            }
+        }
+    }
 }
 
 /// Draw each paddle between its last two ticks (see

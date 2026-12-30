@@ -8,7 +8,7 @@ mod hud;
 mod props;
 
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy::window::{CursorOptions, PrimaryWindow};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId};
 
@@ -24,7 +24,9 @@ use balls::BallsVisualsPlugin;
 use course_mesh::CourseVisualsPlugin;
 use effects::EffectsVisualsPlugin;
 use hud::HudVisualsPlugin;
-use smocka_shared::camera::{GameplayCamera, gameplay_camera_3d};
+use smocka_shared::camera::{
+    GameplayCamera, PlayerFov, apply_cursor_grab, gameplay_camera_3d, release_cursor,
+};
 use smocka_shared::display::DisplaySettings;
 use smocka_shared::minigames::impact::{ShakeCameras, ShakyCamera};
 use smocka_shared::minigames::lighting::{
@@ -117,10 +119,7 @@ impl Plugin for MinigolfVisualsPlugin {
         ));
         app.add_systems(OnEnter(PHASE), spawn_camera_and_park);
         app.add_systems(OnExit(PHASE), release_cursor);
-        app.add_systems(
-            Update,
-            (apply_camera_fov, update_cursor_grab).run_if(in_state(PHASE)),
-        );
+        app.add_systems(Update, update_cursor_grab.run_if(in_state(PHASE)));
         app.add_systems(
             PostUpdate,
             sync_camera.before(ShakeCameras).run_if(in_state(PHASE)),
@@ -134,18 +133,17 @@ fn spawn_camera_and_park(
     mut materials: ResMut<Assets<SurfaceGrainMaterial>>,
     mut commands: Commands,
 ) {
-    let fov = display
-        .map_or(DisplaySettings::default().fov_degrees, |d| d.fov_degrees)
-        .clamp(60, 110);
+    let fov = display.map(|d| *d).unwrap_or_default().fov_radians();
     commands.spawn((
         gameplay_camera_3d(PHASE),
+        PlayerFov,
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
         OpenSky,
         SKY_DOME,
         color_grading(0.025, SATURATION, 1.04),
         Projection::Perspective(PerspectiveProjection {
-            fov: (fov as f32).to_radians(),
+            fov,
             near: 0.05,
             ..default()
         }),
@@ -225,23 +223,6 @@ fn above_grass(position: Vec3) -> Vec3 {
     position.with_y(position.y.max(GROUND_Y + BALL_RADIUS))
 }
 
-fn apply_camera_fov(
-    display: Option<Res<DisplaySettings>>,
-    mut proj: Query<&mut Projection, With<GameplayCamera>>,
-) {
-    let Some(display) = display else {
-        return;
-    };
-    let wanted = (display.fov_degrees.clamp(60, 110) as f32).to_radians();
-    for mut p in &mut proj {
-        if let Projection::Perspective(ref mut persp) = *p
-            && (persp.fov - wanted).abs() > 1e-4
-        {
-            persp.fov = wanted;
-        }
-    }
-}
-
 fn update_cursor_grab(
     mut window: Option<Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>>,
     overlays: Query<(), MenuOverlay>,
@@ -254,25 +235,7 @@ fn update_cursor_grab(
     let between = golf_match.is_some_and(|m| m.between_holes);
     let own_active = own_ball.iter().any(|s| !s.is_hole_finished());
     let should_grab = window.focused && overlays.is_empty() && !between && own_active;
-    let target_mode = if should_grab {
-        CursorGrabMode::Locked
-    } else {
-        CursorGrabMode::None
-    };
-    let target_visible = !should_grab;
-    if cursor.grab_mode != target_mode {
-        cursor.grab_mode = target_mode;
-    }
-    if cursor.visible != target_visible {
-        cursor.visible = target_visible;
-    }
-}
-
-fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWindow>>>) {
-    if let Some(ref mut cursor) = cursor {
-        cursor.grab_mode = CursorGrabMode::None;
-        cursor.visible = true;
-    }
+    apply_cursor_grab(cursor, should_grab);
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -27,7 +27,7 @@ use avian3d::physics_transform::PhysicsTransformSystems;
 use avian3d::prelude::{SpatialQuery, SpatialQueryFilter};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use bevy::window::{CursorOptions, PrimaryWindow};
 use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
@@ -39,7 +39,7 @@ use super::round::{RoundClock, Scoreboard, shooter3d_placements, team_shooter3d_
 use super::shooter_input::{LookAngles, ShooterInput};
 use super::shots::LocalHitConfirmed;
 use super::sounds::Shooter3dSoundsPlugin;
-use super::spectate::Watched;
+use super::spectate::{Viewpoint, Watched};
 use super::team::{Shooter3dMode, Team};
 use backdrop::BackdropPlugin;
 use characters::{Character, CharactersPlugin};
@@ -50,9 +50,12 @@ use knockout::{Down, KnockoutPlugin};
 use paint::PaintPlugin;
 use props::PropsPlugin;
 use scenery::SceneryPlugin;
-use smocka_shared::camera::{GameplayCamera, gameplay_camera_3d};
+use smocka_shared::camera::{
+    GameplayCamera, PlayerFov, apply_cursor_grab, gameplay_camera_3d, release_cursor,
+};
 use smocka_shared::controls::{Controls, InputDevice};
 use smocka_shared::display::DisplaySettings;
+use smocka_shared::emotes::EmoteAnchor;
 use smocka_shared::minigames::Minigame;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::impact::{ShakeCameras, ShakyCamera, unfrozen};
@@ -60,7 +63,7 @@ use smocka_shared::minigames::lighting::{Glow, color_grading};
 use smocka_shared::minigames::outcome::ordinal;
 use smocka_shared::players::{local_peer_id, player_color};
 use smocka_shared::ui::MenuOverlay;
-use smocka_shared::ui::scale::world_to_ui;
+use smocka_shared::ui::scale::{WorldLabelPlacement, place_world_label};
 use splats::PaintSplatsPlugin;
 use weapons::{WeaponPadsPlugin, WeaponsInHand, weapon_color};
 
@@ -193,10 +196,7 @@ impl Plugin for Shooter3dVisualsPlugin {
             Update,
             (
                 sync_cursor_grab,
-                sync_fov.run_if(
-                    resource_exists::<DisplaySettings>
-                        .and_then(resource_changed::<DisplaySettings>),
-                ),
+                sync_shooter_emote_anchors,
                 attach_name_tags,
                 update_health_and_status_hud,
                 update_weapon_hud,
@@ -236,6 +236,30 @@ fn reset_hit_marker(mut marker: ResMut<HitMarkerState>) {
 /// Grab the cursor while actively playing in a focused window with no overlay menu open; release
 /// it immediately on Esc/menu, focus loss, or leaving the phase. Spectators, who don't aim, keep
 /// theirs.
+fn sync_shooter_emote_anchors(
+    viewpoint: Viewpoint,
+    mut shooters: Query<(Entity, &Shooter, &Health, Option<&mut EmoteAnchor>)>,
+    mut commands: Commands,
+) {
+    let height = PLAYER_HEIGHT * 0.5 + 0.45;
+    let viewed = viewpoint.player();
+    for (entity, shooter, health, anchor) in &mut shooters {
+        let active = health.is_alive() && viewed != Some(shooter.owner);
+        match anchor {
+            Some(mut anchor) => {
+                if anchor.active != active {
+                    anchor.active = active;
+                }
+            }
+            None => {
+                let mut anchor = EmoteAnchor::head_3d(shooter.owner, height);
+                anchor.active = active;
+                commands.entity(entity).insert(anchor);
+            }
+        }
+    }
+}
+
 fn sync_cursor_grab(
     mut window: Option<Single<(&Window, &mut CursorOptions), With<PrimaryWindow>>>,
     overlays: Query<(), MenuOverlay>,
@@ -245,31 +269,14 @@ fn sync_cursor_grab(
         return;
     };
     let should_grab = window.focused && overlays.is_empty() && !own_player.is_empty();
-    let target_mode = if should_grab {
-        CursorGrabMode::Locked
-    } else {
-        CursorGrabMode::None
-    };
-    let target_visible = !should_grab;
-    if cursor.grab_mode != target_mode {
-        cursor.grab_mode = target_mode;
-    }
-    if cursor.visible != target_visible {
-        cursor.visible = target_visible;
-    }
-}
-
-fn release_cursor(mut cursor: Option<Single<&mut CursorOptions, With<PrimaryWindow>>>) {
-    if let Some(ref mut cursor) = cursor {
-        cursor.grab_mode = CursorGrabMode::None;
-        cursor.visible = true;
-    }
+    apply_cursor_grab(cursor, should_grab);
 }
 
 fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
     let display = display.map(|display| *display).unwrap_or_default();
     let mut camera = commands.spawn((
         gameplay_camera_3d(PHASE),
+        PlayerFov,
         ShakyCamera::turning(SHAKE_ANGLE),
         GLOW,
         color_grading(0.0, SATURATION, 1.06),
@@ -284,21 +291,6 @@ fn spawn_camera(mut commands: Commands, display: Option<Res<DisplaySettings>>) {
         Transform::from_translation(WAITING_VIEW).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     camera.with_child(view_gun());
-}
-
-/// Apply live changes to [`DisplaySettings::fov_degrees`] while playing 3D Shooter.
-fn sync_fov(
-    display: Res<DisplaySettings>,
-    mut cameras: Query<&mut Projection, With<GameplayCamera>>,
-) {
-    let fov = display.fov_radians();
-    for mut projection in &mut cameras {
-        if let Projection::Perspective(ref mut perspective) = *projection
-            && (perspective.fov - fov).abs() > 1e-5
-        {
-            perspective.fov = fov;
-        }
-    }
 }
 
 /// Spawn the FPS HUD: top-centre round clock / score / leader bar, centre crosshair + hit marker,
@@ -1014,17 +1006,19 @@ fn update_name_tags(
             *visibility = Visibility::Hidden;
             continue;
         }
-        let head = target_center + Vec3::Y * NAME_TAG_HEIGHT;
-        match world_to_ui(camera, camera_transform, &ui_scale, head) {
-            Some(at) => {
-                node.left = px(at.x - 32.0);
-                node.top = px(at.y - 12.0);
-                *visibility = Visibility::Visible;
-            }
-            None => {
-                *visibility = Visibility::Hidden;
-            }
-        }
+        place_world_label(
+            camera,
+            camera_transform,
+            &ui_scale,
+            WorldLabelPlacement {
+                world_pos: target_center + Vec3::Y * NAME_TAG_HEIGHT,
+                offset: Vec2::new(-32.0, -12.0),
+                max_distance: None,
+            },
+            &mut node,
+            &mut visibility,
+            None,
+        );
     }
 }
 
@@ -1036,7 +1030,7 @@ mod tests {
 
     use super::{
         Down, EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, personal_ko_line, score_line,
-        sync_fov, team_score_line,
+        team_score_line,
     };
     use crate::body::{Shooter, ShooterState, look_rotation};
     use crate::round::{ScoreEntry, Scoreboard};
@@ -1214,11 +1208,14 @@ mod tests {
         let camera = world
             .spawn((
                 GameplayCamera,
+                super::PlayerFov,
                 Projection::Perspective(PerspectiveProjection::default()),
             ))
             .id();
 
-        world.run_system_cached(sync_fov).unwrap();
+        world
+            .run_system_cached(smocka_shared::camera::sync_player_fov)
+            .unwrap();
 
         let Projection::Perspective(perspective) = world.get::<Projection>(camera).unwrap() else {
             panic!("expected perspective projection");
