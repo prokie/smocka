@@ -30,6 +30,8 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::time::TimeSystems;
 use bevy::ui_widgets::Activate;
 use bevy::window::{CursorGrabMode, CursorOptions, PresentMode, PrimaryWindow, WindowEvent};
+use lightyear::prelude::LocalTimeline;
+use lightyear::prelude::input::native::InputMarker;
 
 use crate::app_state::AppState;
 use crate::bots::{BotNamesInOrder, ChangeBots};
@@ -37,6 +39,10 @@ use crate::menu::MenuButton;
 use crate::minigames::Minigame;
 use crate::minigames::countdown::has_started;
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
+use crate::minigames::shooter3d::ShooterInput;
+use crate::minigames::shooter3d::body::{Health, RespawnAt, Shooter};
+use crate::minigames::shooter3d::config::RESPAWN_DELAY;
+use crate::minigames::shooter3d::round::Scoreboard;
 use crate::minigames::water::StylizedWaterMaterial;
 use crate::minigames::wind_sway::WindSwayMaterial;
 use crate::network::{LanDiscoveryConfig, RelayConfig};
@@ -61,6 +67,8 @@ const WARM_UP: Duration = Duration::from_secs(4);
 const SETTLE: Duration = Duration::from_millis(1500);
 /// How long a minigame is played before its picture.
 const PLAY: Duration = Duration::from_millis(2500);
+/// How long after a knockout its picture is: once the player lies still, and before they're back.
+const KNOCKED_OUT: Duration = Duration::from_millis(1100);
 /// How many frames in a row must be drawn without waiting for shaders before a picture is taken.
 /// The count comes from the renderer, which is a frame or two behind.
 const CALM_FRAMES: u32 = 10;
@@ -366,8 +374,34 @@ fn minigame(game: Minigame) -> Vec<Step> {
         ));
     }
     steps.extend([Step::Run(PLAY), Step::random(format!("play-{name}"))]);
+    if game == Minigame::Shooter3d {
+        steps.extend([
+            Step::run(|world| world.run_system_cached(knock_yourself_out).unwrap_or(())),
+            Step::Run(KNOCKED_OUT),
+            Step::random(format!("knocked-out-{name}")),
+        ]);
+    }
     steps.extend(back_to_the_lobby());
     steps
+}
+
+/// 3D Shooter: have a bot knock this peer's own player out, wherever they both are.
+fn knock_yourself_out(
+    timeline: Res<LocalTimeline>,
+    fixed: Res<Time<Fixed>>,
+    mut boards: Query<&mut Scoreboard>,
+    mut own: Query<(&Shooter, &mut Health, &mut RespawnAt), With<InputMarker<ShooterInput>>>,
+    others: Query<&Shooter, Without<InputMarker<ShooterInput>>>,
+) {
+    let (Ok(mut board), Ok((you, mut health, mut respawn_at)), Some(bot)) =
+        (boards.single_mut(), own.single_mut(), others.iter().next())
+    else {
+        return;
+    };
+    let wait = RESPAWN_DELAY.as_secs_f32() / fixed.timestep().as_secs_f32();
+    health.remaining = 0;
+    respawn_at.0 = Some(timeline.tick() + wait as i32);
+    board.record_knockout(bot.owner, you.owner);
 }
 
 /// What's shown after a minigame.

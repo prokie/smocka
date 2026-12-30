@@ -7970,6 +7970,7 @@ dependencies = [
  "lightyear",
  "rand 0.10.5",
  "serde",
+ "serde_json",
  "smocka-shared",
  "smocka-shootout",
 ]

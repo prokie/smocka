@@ -10,6 +10,7 @@ use lightyear::prelude::input::native::InputMarker;
 
 use super::characters::CharacterLook;
 use super::feel::Feel;
+use super::knockout::Down;
 use super::paint::flash_size;
 use super::weapons::{WeaponsInHand, glowing_weapon};
 use crate::body::{Shooter, ShooterState};
@@ -46,6 +47,10 @@ const SWAY: Vec2 = Vec2::new(0.014, 0.010);
 const SWAY_SPEED: f32 = 9.0;
 /// How quickly it starts and stops swinging (per second).
 const SWAY_EASE: f32 = 8.0;
+/// How far the gun drops when its player is knocked out (metres), and how far over it tips
+/// (radians): well below the screen.
+const DROP: f32 = 0.60;
+const DROP_TILT: f32 = 50.0_f32.to_radians();
 /// Draws the gun over walls it's really inside of when standing up against one. It's how many of
 /// the smallest steps in depth it's moved closer by: just less than it takes to double it, so that
 /// its own parts stay in order.
@@ -321,10 +326,11 @@ fn show_weapon_parts(weapons: WeaponsInHand, mut parts: Query<(&WeaponParts, &mu
     }
 }
 
-/// Swing the gun while walking, and kick it back when firing.
+/// Swing the gun while walking, kick it back when firing, and drop it when knocked out.
 fn move_view_gun(
     time: Res<Time>,
     feel: Res<Feel>,
+    down: Res<Down>,
     watched: Res<Watched>,
     players: Query<(
         &Shooter,
@@ -332,7 +338,7 @@ fn move_view_gun(
         &LinearVelocity,
         Has<InputMarker<ShooterInput>>,
     )>,
-    mut guns: Query<(&mut ViewGun, &mut Transform)>,
+    mut guns: Query<(&mut ViewGun, &mut Transform, &mut Visibility)>,
 ) {
     let speed = players
         .iter()
@@ -340,12 +346,20 @@ fn move_view_gun(
         .filter(|(_, state, ..)| state.grounded)
         .map_or(0.0, |(_, _, velocity, _)| velocity.xz().length());
     let step = time.elapsed_secs_wrapped() * SWAY_SPEED;
-    for (mut gun, mut transform) in &mut guns {
+    let dropped = down.gun_dropped();
+    for (mut gun, mut transform, mut visibility) in &mut guns {
         let pace = (speed / WALK_SPEED).min(1.0);
         gun.pace.smooth_nudge(&pace, SWAY_EASE, time.delta_secs());
         // Sideways once for every two steps: a flat figure of eight.
         let sway = SWAY * Vec2::new(step.sin(), (step * 2.0).sin()) * gun.pace;
         *transform = view_pose(feel.kick(), sway);
+        transform.translation.y -= dropped * DROP;
+        transform.rotate_local_x(-dropped * DROP_TILT);
+        visibility.set_if_neq(if dropped >= 1.0 {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
     }
 }
 

@@ -1,10 +1,12 @@
 //! Non-colliding architectural details and themed accent lights mounted on and above 3D Shooter's
 //! perimeter walls. Everything here stays outside the playable floor volume so solid arena meshes
-//! and colliders remain a 1:1 match while each map gets its own skyline, silhouette and lighting.
+//! and colliders remain a 1:1 match while each map gets its own skyline, silhouette and lighting. The
+//! Blender models that stand on and behind the walls are in [`props`](super::props).
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 
+use super::props::{FIRE_FROM_CORNER, TOWER_OUT, TOWER_TOP};
 use super::scenery::ArenaLook;
 use crate::PHASE;
 use crate::arena::ArenaId;
@@ -33,7 +35,7 @@ impl ArenaDetails {
         };
         add_shared_perimeter(&mut details, look);
         match arena {
-            ArenaId::Courtyard => add_courtyard_details(&mut details, look),
+            ArenaId::Courtyard => add_courtyard_details(&mut details),
             ArenaId::Bridge => add_bridge_details(&mut details, look),
             ArenaId::Pillars => add_pillars_details(&mut details, look),
             ArenaId::Pyramid => add_pyramid_details(&mut details, look),
@@ -108,20 +110,18 @@ fn darkened(color: Color, factor: f32) -> LinearRgba {
     LinearRgba::rgb(c.red * factor, c.green * factor, c.blue * factor)
 }
 
-/// Shared corner watchtowers, stadium floodlight masts, wall pilasters and upper cornice beacons.
+/// Shared corner watchtowers, wall pilasters and upper cornice beacons.
 fn add_shared_perimeter(details: &mut ArenaDetails, look: &ArenaLook) {
     let wall_dark = darkened(look.wall, 0.72);
     let wall_cap = darkened(look.wall, 1.15);
-    let steel = Color::srgb(0.26, 0.29, 0.36);
     let trim_glow = glow(look.trim, DETAIL_GLOW);
-    let flood_glow = glow(Color::srgb(1.0, 0.96, 0.88), DETAIL_GLOW * 1.4);
 
-    // Four corner pylons with beacon collars and angled floodlight masts.
+    // Four corner pylons with beacon collars. `props` puts floodlights or obelisks on them.
     for sx in [-1.0_f32, 1.0] {
         for sz in [-1.0_f32, 1.0] {
-            let cx = sx * (ARENA_HALF_X + 0.75);
-            let cz = sz * (ARENA_HALF_Z + 0.75);
-            let tower_h = WALL_HEIGHT + 2.4;
+            let cx = sx * (ARENA_HALF_X + TOWER_OUT);
+            let cz = sz * (ARENA_HALF_Z + TOWER_OUT);
+            let tower_h = TOWER_TOP - 0.32;
 
             // Main pylon shaft (inner edge at 24.75 - 0.75 = 24.0, flush with outer wall).
             details.structural.add(
@@ -140,28 +140,6 @@ fn add_shared_perimeter(details: &mut ArenaDetails, look: &ArenaLook) {
                 Cuboid::new(1.62, 0.22, 1.62),
                 trim_glow,
                 Transform::from_xyz(cx, tower_h - 0.45, cz),
-            );
-
-            // Angled stadium floodlight mast rising above the pylon.
-            let mast_base = Vec3::new(cx, tower_h + 0.3, cz);
-            let inward = Vec3::new(-sx, 0.0, -sz).normalize();
-            let mast_top = mast_base + Vec3::Y * 2.6 + inward * 0.45;
-            details
-                .structural
-                .add_stick(mast_base, mast_top, 0.11, steel);
-
-            // Floodlight crossbar and glowing lamp face tilted inward.
-            let yaw = (-sx).atan2(-sz);
-            let head_rot = Quat::from_rotation_y(yaw) * Quat::from_rotation_x(0.45);
-            details.structural.add(
-                Cuboid::new(1.5, 0.36, 0.28),
-                steel,
-                Transform::from_translation(mast_top).with_rotation(head_rot),
-            );
-            details.glowing.add(
-                Cuboid::new(1.32, 0.22, 0.10),
-                flood_glow,
-                Transform::from_translation(mast_top + inward * 0.14).with_rotation(head_rot),
             );
         }
     }
@@ -212,58 +190,8 @@ fn add_shared_perimeter(details: &mut ArenaDetails, look: &ArenaLook) {
     }
 }
 
-/// Courtyard: sunny park pergola beams above the north/south walls and parapet planter boxes.
-fn add_courtyard_details(details: &mut ArenaDetails, look: &ArenaLook) {
-    let timber = Color::srgb(0.46, 0.30, 0.20);
-    let planter = Color::srgb(0.72, 0.42, 0.28);
-    let foliage = Color::srgb(0.24, 0.54, 0.28);
-
-    // Pergola frames perched atop the north and south walls over the side balconies.
-    for sz in [-1.0_f32, 1.0] {
-        let wz = sz * (ARENA_HALF_Z + 0.45);
-        for x in [-6.0_f32, -2.0, 2.0, 6.0] {
-            details.structural.add(
-                Cuboid::new(0.32, 1.8, 0.32),
-                timber,
-                Transform::from_xyz(x, WALL_HEIGHT + 0.9, wz),
-            );
-        }
-        details.structural.add(
-            Cuboid::new(13.2, 0.28, 0.50),
-            timber,
-            Transform::from_xyz(0.0, WALL_HEIGHT + 1.85, wz),
-        );
-        // Cross rafters overhanging slightly into the skyline (y > WALL_HEIGHT).
-        for i in -5..=5 {
-            let rx = i as f32 * 1.2;
-            details.structural.add(
-                Cuboid::new(0.18, 0.16, 1.7),
-                timber,
-                Transform::from_xyz(rx, WALL_HEIGHT + 2.04, wz - sz * 0.35),
-            );
-        }
-    }
-
-    // Parapet planter boxes with stylized hedges along the east/west walls.
-    for sx in [-1.0_f32, 1.0] {
-        let wx = sx * (ARENA_HALF_X + 0.45);
-        for z in [-8.0_f32, 0.0, 8.0] {
-            details.structural.add(
-                Cuboid::new(0.85, 0.55, 2.4),
-                planter,
-                Transform::from_xyz(wx, WALL_HEIGHT + 0.28, z),
-            );
-            for offset in [-0.75_f32, 0.0, 0.75] {
-                details.structural.add(
-                    Sphere::new(0.48).mesh().uv(10, 6),
-                    foliage,
-                    Transform::from_xyz(wx, WALL_HEIGHT + 0.85, z + offset)
-                        .with_scale(Vec3::new(0.85, 1.15, 0.85)),
-                );
-            }
-        }
-    }
-
+/// Courtyard: just the light. Its pergolas, planters and trees are models.
+fn add_courtyard_details(details: &mut ArenaDetails) {
     // Subtle warm sunlight bounce lights near the four fort wings.
     let warm = Color::srgb(1.0, 0.94, 0.82);
     for (x, z) in [(-18.0, -7.0), (-18.0, 7.0), (18.0, -7.0), (18.0, 7.0)] {
@@ -271,15 +199,13 @@ fn add_courtyard_details(details: &mut ArenaDetails, look: &ArenaLook) {
             .lights
             .push((Vec3::new(x, 4.8, z), warm, 45_000.0, 14.0));
     }
-    let _ = look;
 }
 
-/// Bridge: steel girder arches flanking the viaduct axis, sunset parapet lamps and overhead cables.
+/// Bridge: steel girder arches flanking the viaduct axis and overhead cables.
 fn add_bridge_details(details: &mut ArenaDetails, look: &ArenaLook) {
     let steel = Color::srgb(0.48, 0.20, 0.22);
-    let lamp_post = Color::srgb(0.22, 0.20, 0.28);
+    let cable = Color::srgb(0.22, 0.20, 0.28);
     let amber = Color::srgb(1.0, 0.66, 0.26);
-    let amber_glow = glow(amber, DETAIL_GLOW * 1.4);
 
     // Tall viaduct portal arches above the east and west walls aligned with the bridge.
     for sx in [-1.0_f32, 1.0] {
@@ -312,23 +238,6 @@ fn add_bridge_details(details: &mut ArenaDetails, look: &ArenaLook) {
         );
     }
 
-    // Sunset parapet street lamps along north and south walls.
-    for x in [-12.0_f32, 0.0, 12.0] {
-        for sz in [-1.0_f32, 1.0] {
-            let wz = sz * (ARENA_HALF_Z + 0.45);
-            let base = Vec3::new(x, WALL_HEIGHT, wz);
-            let top = base + Vec3::Y * 2.2;
-            let arm = top + Vec3::new(0.0, 0.15, -sz * 0.65);
-            details.structural.add_stick(base, top, 0.09, lamp_post);
-            details.structural.add_stick(top, arm, 0.07, lamp_post);
-            details.glowing.add(
-                Sphere::new(0.24).mesh().uv(10, 6),
-                amber_glow,
-                Transform::from_translation(arm - Vec3::Y * 0.12),
-            );
-        }
-    }
-
     // High suspension cables strung between the east and west corner towers.
     for sz in [-1.0_f32, 1.0] {
         let z = sz * (ARENA_HALF_Z + 0.6);
@@ -342,12 +251,9 @@ fn add_bridge_details(details: &mut ArenaDetails, look: &ArenaLook) {
             let sag1 = 1.6 * (1.0 - (2.0 * t1 - 1.0).powi(2));
             let y0 = WALL_HEIGHT + 3.2 - sag0;
             let y1 = WALL_HEIGHT + 3.2 - sag1;
-            details.structural.add_stick(
-                Vec3::new(x0, y0, z),
-                Vec3::new(x1, y1, z),
-                0.05,
-                lamp_post,
-            );
+            details
+                .structural
+                .add_stick(Vec3::new(x0, y0, z), Vec3::new(x1, y1, z), 0.05, cable);
         }
     }
 
@@ -424,14 +330,10 @@ fn add_pillars_details(details: &mut ArenaDetails, look: &ArenaLook) {
     let _ = look;
 }
 
-/// Pyramid: sandstone battlements, gilded corner obelisks with turquoise capstones and braziers.
+/// Pyramid: sandstone battlements, the blocks its statues lie on, and the light of its fires.
 fn add_pyramid_details(details: &mut ArenaDetails, look: &ArenaLook) {
     let sandstone = darkened(look.wall, 1.05);
-    let gold = Color::srgb(0.92, 0.72, 0.28);
-    let bowl = Color::srgb(0.28, 0.22, 0.18);
-    let turquoise_glow = glow(look.trim, DETAIL_GLOW * 1.2);
     let fire = Color::srgb(1.0, 0.55, 0.18);
-    let fire_glow = glow(fire, DETAIL_GLOW * 1.6);
 
     // Sandstone battlements (merlons) along the north/south and east/west wall tops.
     for i in -10..=10 {
@@ -455,43 +357,28 @@ fn add_pyramid_details(details: &mut ArenaDetails, look: &ArenaLook) {
         }
     }
 
-    // Tall corner obelisks with glowing turquoise tips + desert brazier bowls on wall pedestals.
+    // What the statues half way along each wall lie on, behind the wall.
+    let deep = 3.4;
+    for (at, size) in [
+        (Vec3::X * (ARENA_HALF_X + 1.0), Vec3::new(deep, 0.0, 2.3)),
+        (Vec3::Z * (ARENA_HALF_Z + 1.0), Vec3::new(2.3, 0.0, deep)),
+    ] {
+        let out = at + at.normalize() * deep / 2.0;
+        for side in [-1.0_f32, 1.0] {
+            details.structural.add(
+                Cuboid::from_size(size.with_y(WALL_HEIGHT)),
+                sandstone,
+                Transform::from_translation((out * side).with_y(WALL_HEIGHT / 2.0)),
+            );
+        }
+    }
+
+    // Firelight from the bowls on the east and west walls.
     for sx in [-1.0_f32, 1.0] {
         for sz in [-1.0_f32, 1.0] {
-            let ox = sx * (ARENA_HALF_X + 0.75);
-            let oz = sz * (ARENA_HALF_Z + 0.75);
-            let base_y = WALL_HEIGHT + 2.75;
-            details.structural.add(
-                Cuboid::new(0.75, 2.6, 0.75),
-                gold,
-                Transform::from_xyz(ox, base_y + 1.3, oz),
-            );
-            details.glowing.add(
-                Cone::new(0.55, 0.95).mesh().resolution(4),
-                turquoise_glow,
-                Transform::from_xyz(ox, base_y + 3.05, oz)
-                    .with_rotation(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4)),
-            );
-
-            // Brazier bowl perched on the wall top just inward from each corner.
-            let bx = sx * (ARENA_HALF_X + 0.45);
-            let bz = sz * (ARENA_HALF_Z - 3.5);
-            details.structural.add(
-                Cylinder::new(0.52, 0.45).mesh().resolution(10),
-                bowl,
-                Transform::from_xyz(bx, WALL_HEIGHT + 0.25, bz),
-            );
-            details.glowing.add(
-                Sphere::new(0.36).mesh().uv(10, 6),
-                fire_glow,
-                Transform::from_xyz(bx, WALL_HEIGHT + 0.62, bz),
-            );
-            details.lights.push((
-                Vec3::new(sx * (ARENA_HALF_X - 2.0), WALL_HEIGHT + 0.8, bz),
-                fire,
-                80_000.0,
-                18.0,
-            ));
+            let z = sz * (ARENA_HALF_Z - FIRE_FROM_CORNER);
+            let at = Vec3::new(sx * (ARENA_HALF_X - 2.0), WALL_HEIGHT + 0.8, z);
+            details.lights.push((at, fire, 80_000.0, 18.0));
         }
     }
 }

@@ -468,7 +468,7 @@ pub const BRIDGE: ArenaLayout = ArenaLayout {
 };
 
 /// How wide each of [`PILLARS`]' pillars is.
-const PILLAR: f32 = 1.8;
+pub const PILLAR: f32 = 1.8;
 
 /// A grand hypostyle hall of staggered full-height pillars around a ramped central stage and two
 /// side alcoves.

@@ -1,13 +1,15 @@
 //! What shooting and being shot feel like through the player's eyes: the camera and the gun (see
 //! [`gun`](super::gun)) kick when firing, the screen's edges flash red when hit, and a knockout
 //! freezes and shakes the view like in every minigame (see
-//! [`impact`](smocka_shared::minigames::impact)).
+//! [`impact`](smocka_shared::minigames::impact)). What it looks like from then on is in
+//! [`knockout`](super::knockout).
 //!
 //! Only the view moves. [`LookAngles`](crate::LookAngles) and the simulation
 //! never see any of it, so it can't spoil anyone's aim for longer than it shows.
 
 use bevy::prelude::*;
 
+use super::knockout::Down;
 use crate::PHASE;
 use crate::body::{ShooterHurt, ShooterKnockedOut, ShooterRespawned};
 use crate::shots::PaintBall;
@@ -22,12 +24,14 @@ const KICK_PITCH: f32 = 0.5_f32.to_radians();
 
 /// How hard the camera shakes for a player who's knocked out, and for whoever did it.
 const KNOCKED_OUT_SHAKE: f32 = 1.0;
-const SCORED_SHAKE: f32 = 0.5;
+const SCORED_SHAKE: f32 = 0.37;
 
 /// How long a full flash takes to fade (seconds).
 const FLASH_TIME: f32 = 0.6;
 /// How strongly the screen flashes when hit. Being knocked out is 1.
 const HURT_FLASH: f32 = 0.6;
+/// How strong it stays for as long as the player is knocked out.
+const DOWN_FLASH: f32 = 0.35;
 /// The edges of the screen at a full flash.
 const FLASH_COLOR: Color = Color::srgba(0.85, 0.05, 0.05, 0.75);
 /// How far out from the middle of the screen the flash starts, so it never hides the crosshair
@@ -171,15 +175,17 @@ fn fade_feel(time: Res<Time>, mut feel: ResMut<Feel>) {
 
 fn show_flash(
     feel: Res<Feel>,
+    down: Res<Down>,
     flash: Single<(&mut BackgroundGradient, &mut Visibility), With<DamageFlash>>,
 ) {
     let (mut gradient, mut visibility) = flash.into_inner();
-    if feel.flash <= 0.0 {
+    let strength = feel.flash.max(DOWN_FLASH * down.drained());
+    if strength <= 0.0 {
         visibility.set_if_neq(Visibility::Hidden);
         return;
     }
     visibility.set_if_neq(Visibility::Inherited);
-    *gradient = flash_gradient(feel.flash);
+    *gradient = flash_gradient(strength);
 }
 
 #[cfg(test)]

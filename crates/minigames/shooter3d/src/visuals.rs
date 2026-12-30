@@ -1,8 +1,8 @@
 //! Local-only 3D visuals and HUD for 3D Shooter: first-person camera, cursor grab, floating name
 //! tags, crosshair, hit marker, health bar, round clock, leader line, and hold-`Tab` scoreboard.
 //! The arena with its sky and light, what's beyond its walls, opponents, guns, weapon pads, flying
-//! paint and its splats, camera kicks and flashes, and the kill feed have their own files in
-//! `visuals/`.
+//! paint and its splats, camera kicks and flashes, being knocked out, and the kill feed have their
+//! own files in `visuals/`.
 //!
 //! Spectators get the same view and HUD through the eyes of the player they watch (see
 //! [`spectate`](super::spectate)), and that player's name.
@@ -13,7 +13,9 @@ mod details;
 mod feel;
 mod gun;
 mod kill_feed;
+mod knockout;
 mod paint;
+mod props;
 mod scenery;
 mod splats;
 mod tiles;
@@ -31,7 +33,7 @@ use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline, PeerId};
 
 use super::PHASE;
 use super::arena::ShooterLayer;
-use super::body::{Health, RespawnAt, Shooter, ShooterState, SpawnShield, look_rotation};
+use super::body::{Health, Shooter, ShooterState, SpawnShield, look_rotation};
 use super::config::{ARENA_HALF_X, ARENA_HALF_Z, EYE_HEIGHT, MAX_HEALTH, PLAYER_HEIGHT};
 use super::round::{RoundClock, Scoreboard, shooter3d_placements, team_shooter3d_placements};
 use super::shooter_input::{LookAngles, ShooterInput};
@@ -44,7 +46,9 @@ use characters::{Character, CharactersPlugin};
 use feel::{Feel, FeelPlugin};
 use gun::{ViewGunPlugin, view_gun};
 use kill_feed::KillFeedPlugin;
+use knockout::{Down, KnockoutPlugin};
 use paint::PaintPlugin;
+use props::PropsPlugin;
 use scenery::SceneryPlugin;
 use smocka_shared::camera::{GameplayCamera, gameplay_camera_3d};
 use smocka_shared::controls::{ControlAction, Controls, InputDevice, Verb};
@@ -73,7 +77,7 @@ const GLOW: Glow = Glow {
 /// Makes up for the colour that tonemapping takes away.
 const SATURATION: f32 = 1.45;
 /// How far a full shake turns the camera (radians).
-const SHAKE_ANGLE: f32 = 2.5_f32.to_radians();
+const SHAKE_ANGLE: f32 = 4.5_f32.to_radians();
 /// Offset from the capsule centre to the player's eye level.
 const EYE_OFFSET_Y: f32 = EYE_HEIGHT - PLAYER_HEIGHT * 0.5;
 /// Height above a player's capsule centre where their floating name tag is anchored.
@@ -94,6 +98,10 @@ struct NameTag {
 #[derive(Component)]
 struct HealthPip(u32);
 
+/// The crosshair, with the hit marker in it.
+#[derive(Component)]
+struct Crosshair;
+
 /// Marker on the HUD hit-marker ticks.
 #[derive(Component)]
 struct HitMarkerTick;
@@ -110,7 +118,7 @@ struct ScoreText;
 #[derive(Component)]
 struct LeaderText;
 
-/// Status banner above the health bar (respawn countdown or spawn shield).
+/// Status banner above the health bar (spawn shield).
 #[derive(Component)]
 struct StatusText;
 
@@ -166,12 +174,14 @@ impl Plugin for Shooter3dVisualsPlugin {
             Shooter3dSoundsPlugin,
             FeelPlugin,
             KillFeedPlugin,
+            KnockoutPlugin,
             CharactersPlugin,
             ViewGunPlugin,
             WeaponPadsPlugin,
             PaintPlugin,
             PaintSplatsPlugin,
             SceneryPlugin,
+            PropsPlugin,
             BackdropPlugin,
         ));
         app.init_resource::<HitMarkerState>();
@@ -354,11 +364,14 @@ fn spawn_hud(mut commands: Commands) {
         ))
         .with_children(|center| {
             center
-                .spawn(Node {
-                    width: px(32.0),
-                    height: px(32.0),
-                    ..default()
-                })
+                .spawn((
+                    Crosshair,
+                    Node {
+                        width: px(32.0),
+                        height: px(32.0),
+                        ..default()
+                    },
+                ))
                 .with_children(|reticle| {
                     // Four crosshair arms (left, right, top, bottom) around a 4 px centre gap.
                     for (left, top, width, height) in [
@@ -406,7 +419,7 @@ fn spawn_hud(mut commands: Commands) {
                 });
         });
 
-    // Bottom-left segmented health bar and respawn/shield status text (above "Esc: menu").
+    // Bottom-left segmented health bar and spawn shield text (above "Esc: menu").
     commands
         .spawn((
             Node {
@@ -577,25 +590,22 @@ fn spawn_hud(mut commands: Commands) {
 type PlayerStatus = (
     &'static Shooter,
     &'static Health,
-    &'static RespawnAt,
     &'static SpawnShield,
     Has<InputMarker<ShooterInput>>,
 );
 
-/// Show the health, respawn countdown and spawn shield of the player whose eyes this peer sees
-/// through.
+/// Show the health and spawn shield of the player whose eyes this peer sees through. What there is
+/// to say once they're knocked out is in [`knockout`].
 fn update_health_and_status_hud(
     timeline: Res<LocalTimeline>,
-    fixed: Res<Time<Fixed>>,
     watched: Res<Watched>,
     players: Query<PlayerStatus>,
     mut pips: Query<(&HealthPip, &mut BackgroundColor)>,
     mut status: Single<(&mut Text, &mut TextColor, &mut Visibility), With<StatusText>>,
 ) {
-    let tick = timeline.tick();
-    let Some((_, health, respawn_at, shield, _)) = players
+    let Some((_, health, shield, _)) = players
         .iter()
-        .find(|(shooter, _, _, _, own)| watched.sees_through(shooter, *own))
+        .find(|(shooter, _, _, own)| watched.sees_through(shooter, *own))
     else {
         status.2.set_if_neq(Visibility::Hidden);
         return;
@@ -611,15 +621,7 @@ fn update_health_and_status_hud(
         color.0 = if pip.0 < remaining { fill } else { empty };
     }
 
-    if !health.is_alive() {
-        let secs = respawn_at.0.map_or(0.0, |at| {
-            let ticks_left = (at - tick).max(0) as f32;
-            ticks_left * fixed.timestep().as_secs_f32()
-        });
-        status.0.0 = format!("Knocked out — respawning in {secs:.1}s");
-        status.1.0 = Color::srgb(1.0, 0.55, 0.55);
-        status.2.set_if_neq(Visibility::Inherited);
-    } else if shield.active(tick) {
+    if health.is_alive() && shield.active(timeline.tick()) {
         status.0.0 = "Spawn shield".into();
         status.1.0 = Color::srgb(0.45, 0.88, 1.0);
         status.2.set_if_neq(Visibility::Inherited);
@@ -935,9 +937,11 @@ type PlayerView = (
 
 /// Keep the first-person camera pinned to a player's smoothed eye position. For the local player
 /// it's oriented by the instant local [`LookAngles`], so rollback corrections never jerk the view;
-/// for a player a spectator watches, by where they look. [`Feel`] kicks it on top of that.
+/// for a player a spectator watches, by where they look. [`Feel`] kicks it on top of that, and
+/// [`Down`] lays it on the floor once they're knocked out.
 fn follow_viewed_player(
     feel: Res<Feel>,
+    down: Res<Down>,
     look: Res<LookAngles>,
     watched: Res<Watched>,
     players: Query<PlayerView, Without<GameplayCamera>>,
@@ -949,13 +953,14 @@ fn follow_viewed_player(
     let (Some((_, state, player, own)), Some(camera)) = (viewed, camera.as_deref_mut()) else {
         return;
     };
-    camera.translation = player.translation + Vec3::Y * EYE_OFFSET_Y;
+    let eyes = player.translation + Vec3::Y * EYE_OFFSET_Y;
     let looking = if own && look.initialized {
         look.rotation()
     } else {
         look_rotation(state.yaw, state.pitch)
     };
-    camera.rotation = looking * feel.turn();
+    let standing = Transform::from_translation(eyes).with_rotation(looking * feel.turn());
+    **camera = down.view(standing);
 }
 
 /// Give every opponent a floating name tag along with their [`Character`].
@@ -1048,7 +1053,7 @@ mod tests {
     use lightyear::prelude::input::native::InputMarker;
 
     use super::{
-        EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, personal_ko_line, score_line,
+        Down, EYE_OFFSET_Y, Feel, follow_viewed_player, format_clock, personal_ko_line, score_line,
         switch_hint, sync_fov, team_score_line,
     };
     use crate::body::{Shooter, ShooterState, look_rotation};
@@ -1097,6 +1102,7 @@ mod tests {
         let eye = Vec3::Y * EYE_OFFSET_Y;
         let mut world = World::new();
         world.init_resource::<Feel>();
+        world.init_resource::<Down>();
         world.init_resource::<LookAngles>();
         world.init_resource::<Watched>();
         world.spawn((GameplayCamera, Transform::from_xyz(9.0, 9.0, 9.0)));

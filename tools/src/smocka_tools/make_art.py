@@ -16,13 +16,14 @@ Then press F3 in a race to check that the road edges line up with the art.
 """
 
 import math
+import random
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from itertools import pairwise, starmap
 from pathlib import Path
 from typing import Final
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 type RGBA = tuple[int, int, int, int]
 
@@ -1106,6 +1107,51 @@ MOUTH_INSIDE: Final[RGBA] = (70, 22, 34, 255)
 TONGUE: Final[RGBA] = (230, 96, 110, 255)
 
 
+def draw_screen_splat() -> None:
+    """The wet splat that covers the edges of the screen when knocked out in 3D Shooter (see
+    minigames::shooter3d::visuals::knockout). In white and grey: the game tints it with the paint of
+    whoever did it. It's drawn big, so it has its own instead of Shootout's."""
+    size = 1024
+    middle = size / 2.0
+    rng = random.Random(21)
+    shape = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(shape)
+
+    def disc(x: float, y: float, radius: float) -> None:
+        draw.ellipse((x - radius, y - radius, x + radius, y + radius), fill=255)
+
+    for _ in range(9):
+        turn, out = rng.uniform(0.0, math.tau), rng.uniform(40.0, 95.0)
+        disc(middle + math.cos(turn) * out, middle + math.sin(turn) * out, rng.uniform(105.0, 150.0))
+    arms = 15
+    for arm in range(arms):
+        turn = (arm + rng.uniform(-0.3, 0.3)) / arms * math.tau
+        reach, drop = rng.uniform(255.0, 430.0), rng.uniform(13.0, 34.0)
+        # Thinnest just before the drop at its end, as paint is when it's about to let go.
+        for step in range(60):
+            along = step / 59.0
+            thickness = drop * (0.50 + 1.7 * (1.0 - along) ** 2)
+            disc(middle + math.cos(turn) * reach * along, middle + math.sin(turn) * reach * along, thickness)
+        disc(middle + math.cos(turn) * reach, middle + math.sin(turn) * reach, drop)
+        if arm % 2 == 0:
+            past = reach + drop * rng.uniform(2.2, 3.2)
+            if past < 470.0:
+                disc(middle + math.cos(turn) * past, middle + math.sin(turn) * past, drop * rng.uniform(0.4, 0.7))
+    # Blurring and sharpening it again rounds off where the discs meet.
+    shape = shape.filter(ImageFilter.GaussianBlur(9.0)).point(
+        [0 if v < 112 else min(255, (v - 112) * 8) for v in range(256)]
+    )
+
+    # Lit from the top left, and darker round its edge, as if it were thick.
+    def moved(image: Image.Image, by: int) -> Image.Image:
+        return ImageChops.offset(image, by, by)
+
+    thick = shape.filter(ImageFilter.GaussianBlur(20.0))
+    shade = ImageChops.subtract(moved(thick, 9), moved(thick, -9), scale=-1.0, offset=224)
+    splat = Image.merge("RGBA", (shade, shade, shade, shape)).resize((512, 512), Image.Resampling.LANCZOS)
+    splat.save(ASSETS / "shooter3d/screen_splat.png", optimize=True)
+
+
 def avatar_eyes(canvas: Canvas, square: bool = False) -> None:
     """Two big eyes, looking slightly up, above where the game puts the mouth."""
     for side in (-1.0, 1.0):
@@ -1633,6 +1679,7 @@ def main() -> None:
     draw_curvefever_powerups()
     draw_heart()
     draw_shooter3d_tiles()
+    draw_screen_splat()
     draw_avatars()
     # 2D thumbnails, after the art they're made from (3D ones come from `thumbnails.py`).
     draw_shootout_thumbnails()

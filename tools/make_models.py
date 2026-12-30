@@ -1127,6 +1127,7 @@ def main() -> None:
     import make_blend_in_models
     import make_minigolf_models
     import make_obstacle_course_models
+    import make_shooter3d_models
     import make_tier1_models
     import make_tier2_models
     import make_wizard_models
@@ -1138,6 +1139,7 @@ def main() -> None:
     minigolf_preview_path = parse_flag_arg(sys.argv, "--minigolf-preview")
     obstacle_course_preview_path = parse_flag_arg(sys.argv, "--obstacle-course-preview")
     blend_in_preview_path = parse_flag_arg(sys.argv, "--blend-in-preview")
+    shooter3d_preview_path = parse_flag_arg(sys.argv, "--shooter3d-preview")
     tier1_preview_path = parse_flag_arg(sys.argv, "--tier1-preview")
     tier2_preview_path = parse_flag_arg(sys.argv, "--tier2-preview")
     tier2_props_preview_path = parse_flag_arg(sys.argv, "--tier2-props-preview")
@@ -1160,6 +1162,8 @@ def main() -> None:
         make_obstacle_course_models.export_obstacle_course()
     if game in ("blend_in", "all"):
         make_blend_in_models.export_blend_in()
+    if game in ("shooter3d", "all"):
+        make_shooter3d_models.export_shooter3d()
 
     tier1_games = (
         list(make_tier1_models.GAME_EXPORTS.keys())
@@ -1200,6 +1204,10 @@ def main() -> None:
     if blend_in_preview_path is not None:
         make_blend_in_models.render_blend_in_previews(blend_in_preview_path)
         print(f"Rendered Blend In previews in {blend_in_preview_path}")
+
+    if shooter3d_preview_path is not None:
+        make_shooter3d_models.render_shooter3d_previews(shooter3d_preview_path)
+        print(f"Rendered 3D Shooter previews in {shooter3d_preview_path}")
 
     if tier1_preview_path is not None:
         make_tier1_models.render_tier1_preview(tier1_preview_path)

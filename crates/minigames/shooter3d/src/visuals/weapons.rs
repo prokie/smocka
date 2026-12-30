@@ -7,6 +7,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
+use bevy::world_serialization::WorldAssetRoot;
 use lightyear::prelude::{DisableReplicateHierarchy, LocalTimeline, PeerId, Tick};
 
 use super::characters::{CharacterLook, prepare_characters};
@@ -15,12 +16,16 @@ use crate::body::Shooter;
 use crate::config::WEAPON_PAD_RADIUS;
 use crate::pickups::{HeldWeapon, Stock, WeaponPad};
 use crate::spectate::Viewpoint;
+use smocka_shared::minigames::gltf_models::{TeamColorTint, load_glb_scene};
 use smocka_shared::minigames::lighting::brighter;
 use smocka_shared::minigames::model::Model;
 use smocka_shootout::pickups::BuffKind;
 
 /// How bright weapons are, as a multiple of their colour. Enough to glow.
 const WEAPON_GLOW: f32 = 3.8;
+
+/// Optional Blender `.glb` override for the pads weapons float over.
+const WEAPON_PAD_GLB: &str = "minigames/shooter3d/weapon_pad.glb";
 
 const PAD_METAL: Color = Color::srgb(0.16, 0.18, 0.23);
 const PAD_RIM: Color = Color::srgb(0.45, 0.49, 0.56);
@@ -197,10 +202,14 @@ struct PadVisual;
 /// Give every new [`WeaponPad`] its looks. Nothing on it is replicated: every peer has its own.
 fn attach_pads(
     mut commands: Commands,
+    assets: Option<Res<AssetServer>>,
     look: Res<PadLook>,
     character_look: Res<CharacterLook>,
     pads: Query<(Entity, &WeaponPad), Without<PadVisual>>,
 ) {
+    let model = assets
+        .as_deref()
+        .and_then(|assets| load_glb_scene(assets, WEAPON_PAD_GLB));
     let flat = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
     // Just off the pad, to not flicker.
     let on_top = Transform::from_xyz(0.0, PAD_HEIGHT + 0.005, 0.0).with_rotation(flat);
@@ -213,11 +222,17 @@ fn attach_pads(
                 Visibility::default(),
             ))
             .with_children(|parts| {
-                parts.spawn((
-                    Mesh3d(look.pad.clone()),
-                    MeshMaterial3d(character_look.skin.clone()),
-                    DisableReplicateHierarchy,
-                ));
+                let mut pad = parts.spawn((Transform::default(), DisableReplicateHierarchy));
+                match &model {
+                    Some(scene) => pad.insert((
+                        WorldAssetRoot(scene.clone()),
+                        TeamColorTint::NONE.without_shadow(),
+                    )),
+                    None => pad.insert((
+                        Mesh3d(look.pad.clone()),
+                        MeshMaterial3d(character_look.skin.clone()),
+                    )),
+                };
                 parts.spawn((
                     PadPart::Filling,
                     Mesh3d(look.filling.clone()),

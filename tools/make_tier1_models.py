@@ -2,9 +2,8 @@
 """Stylized low-poly PBR Blender `.glb` builders for Tier 1 Smocka minigames:
   - Racing (`assets/minigames/racing/`): `car.glb`, `tree.glb`, `grandstand.glb`, `tire_stack.glb`
   - Sumo (`assets/minigames/sumo/`): `wrestler_body.glb`, `wrestler_leg.glb`, `wrestler_arm.glb`
-  - 3D Shooter (`assets/minigames/shooter3d/`): `paint_gun.glb`
 
-Called from `tools/make_models.py` (`--game racing|sumo|shooter3d|all --tier1-preview <path>`).
+Called from `tools/make_models.py` (`--game racing|sumo|all --tier1-preview <path>`).
 Blender coordinates with `export_yup=True`:
   - Blender `+X` = Bevy `+X`
   - Blender `+Y` = Bevy `-Z`
@@ -24,7 +23,6 @@ from mathutils import Euler, Matrix, Vector
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RACING_DIR = REPO_ROOT / "assets" / "minigames" / "racing"
 SUMO_DIR = REPO_ROOT / "assets" / "minigames" / "sumo"
-SHOOTER3D_DIR = REPO_ROOT / "assets" / "minigames" / "shooter3d"
 
 
 # ---------------------------------------------------------------------------
@@ -581,108 +579,6 @@ def build_wrestler_arm(pal: dict[str, bpy.types.Material]) -> list[bpy.types.Obj
 
 
 # ---------------------------------------------------------------------------
-# 3D SHOOTER model (forward = Blender +Y = Bevy -Z, up = Blender +Z)
-# ---------------------------------------------------------------------------
-
-
-def build_paint_gun(pal: dict[str, bpy.types.Material]) -> list[bpy.types.Object]:
-    """Stylized sport paintball marker; muzzle tip sits at Blender (0, 0.47, 0.02)."""
-    parts: list[bpy.types.Object] = []
-
-    # Sculpted receiver body with bevelled lines & TeamColor side inlays.
-    parts.append(make_box("Receiver", (0.074, 0.345, 0.098), (0.0, 0.0, 0.0), pal["Metal"], bevel=0.012))
-    parts.append(make_box("UpperShroud", (0.062, 0.255, 0.042), (0.0, 0.035, 0.046), pal["DarkSteel"], bevel=0.008))
-    parts.append(make_box("TopRail", (0.028, 0.155, 0.020), (0.0, 0.095, 0.072), pal["DarkSteel"], bevel=0.004))
-    for side in (-1.0, 1.0):
-        parts.append(make_box(f"SideInlay_{side}", (0.010, 0.24, 0.026), (side * 0.039, 0.02, 0.012), pal["TeamColor"], bevel=0.003))
-
-    # Ported competition barrel pointing along +Y (muzzle at y = +0.47, z = +0.02).
-    parts.append(
-        make_cylinder(
-            "BarrelJacket",
-            0.029,
-            0.027,
-            0.125,
-            16,
-            (0.0, 0.215, 0.02),
-            pal["Metal"],
-            rot=(math.pi * 0.5, 0.0, 0.0),
-        )
-    )
-    parts.append(
-        make_cylinder(
-            "BarrelTube",
-            0.021,
-            0.021,
-            0.295,
-            16,
-            (0.0, 0.320, 0.02),
-            pal["DarkSteel"],
-            rot=(math.pi * 0.5, 0.0, 0.0),
-        )
-    )
-    parts.append(
-        make_cylinder(
-            "MuzzleCollar",
-            0.031,
-            0.030,
-            0.052,
-            16,
-            (0.0, 0.444, 0.02),
-            pal["TeamColor"],
-            rot=(math.pi * 0.5, 0.0, 0.0),
-        )
-    )
-    parts.append(
-        make_cylinder(
-            "MuzzleTip",
-            0.024,
-            0.024,
-            0.018,
-            16,
-            (0.0, 0.468, 0.02),
-            pal["DarkSteel"],
-            rot=(math.pi * 0.5, 0.0, 0.0),
-        )
-    )
-
-    # Vertical feedneck + sport paintball hopper on top with TeamColor shell & clear window.
-    parts.append(make_cylinder("Feedneck", 0.024, 0.028, 0.072, 12, (0.0, 0.01, 0.068), pal["DarkSteel"]))
-    parts.append(make_sphere("HopperBody", (0.052, 0.098, 0.052), (0.0, 0.0, 0.124), pal["TeamColor"], subdivisions=2))
-    parts.append(make_box("HopperWindow", (0.058, 0.068, 0.024), (0.0, 0.042, 0.132), pal["PaintWindow"], bevel=0.006))
-    parts.append(make_box("HopperLid", (0.056, 0.076, 0.018), (0.0, -0.028, 0.172), pal["DarkSteel"], bevel=0.005))
-
-    # Pistol grip, trigger guard, front vertical foregrip.
-    parts.append(make_box("PistolGrip", (0.042, 0.056, 0.135), (0.0, -0.095, -0.092), pal["Rubber"], bevel=0.008, rot=(-0.28, 0.0, 0.0)))
-    parts.append(
-        make_ring_torus(
-            "TriggerGuard",
-            0.026,
-            0.0065,
-            14,
-            8,
-            (0.0, -0.035, -0.062),
-            pal["DarkSteel"],
-            rot=(0.0, math.pi * 0.5, 0.0),
-        )
-    )
-    parts.append(make_box("Foregrip", (0.040, 0.050, 0.105), (0.0, 0.115, -0.078), pal["Rubber"], bevel=0.008))
-
-    # Rear HPA compressed-air tank + pressure gauge.
-    parts.append(make_cylinder("TankBody", 0.039, 0.039, 0.135, 16, (0.0, -0.238, -0.012), pal["LightMetal"], rot=(math.pi * 0.5, 0.0, 0.0)))
-    parts.append(make_sphere("TankBack", (0.039, 0.039, 0.039), (0.0, -0.305, -0.012), pal["LightMetal"], subdivisions=2))
-    parts.append(make_cylinder("TankBand", 0.041, 0.041, 0.028, 16, (0.0, -0.228, -0.012), pal["TeamColor"], rot=(math.pi * 0.5, 0.0, 0.0)))
-    parts.append(make_cylinder("Gauge", 0.016, 0.016, 0.016, 10, (0.038, -0.195, -0.012), pal["Gold"], rot=(0.0, math.pi * 0.5, 0.0)))
-
-    # Gloved hands matching gun.rs anchor points.
-    for hy, hz in ((-0.10, -0.095), (0.115, -0.082)):
-        parts.append(make_sphere(f"Hand_{hy:.2f}", (0.044, 0.050, 0.046), (0.0, hy, hz), pal["TeamColor"], subdivisions=2))
-        parts.append(make_box(f"Cuff_{hy:.2f}", (0.068, 0.042, 0.056), (0.0, hy - 0.032, hz - 0.006), pal["DarkSteel"], bevel=0.008))
-
-    return parts
-
-
-# ---------------------------------------------------------------------------
 # Export groups & studio preview
 # ---------------------------------------------------------------------------
 
@@ -703,12 +599,6 @@ GAME_EXPORTS = {
             ("wrestler_body", build_wrestler_body),
             ("wrestler_leg", build_wrestler_leg),
             ("wrestler_arm", build_wrestler_arm),
-        ],
-    ),
-    "shooter3d": (
-        SHOOTER3D_DIR,
-        [
-            ("paint_gun", build_paint_gun),
         ],
     ),
 }
@@ -753,7 +643,7 @@ def _place(objs: list[bpy.types.Object], loc: tuple[float, float, float], rot: t
 
 
 def render_tier1_preview(preview_path: Path) -> None:
-    """Render a clean studio lineup of Racing, Sumo, and 3D Shooter Tier 1 models."""
+    """Render a clean studio lineup of Racing and Sumo Tier 1 models."""
     clear_scene()
     pal = build_palette()
 
@@ -778,8 +668,6 @@ def render_tier1_preview(preview_path: Path) -> None:
         for o in build_wrestler_arm(pal):
             o.parent = sumo_root
             o.location = (o.location.x + 0.08, o.location.y + side * 0.43, o.location.z + 0.68)
-    # Left-front: 3D Shooter paint gun showcased whole in frame.
-    _place(build_paint_gun(pal), (-2.05, 0.55, 0.72), (0.0, math.radians(-8), math.radians(-62)), scale=2.05)
 
     # Studio floor.
     bm = bmesh.new()
