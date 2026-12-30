@@ -19,9 +19,9 @@ use crate::config::{
 use crate::pickups::{HeldWeapon, Stock, WeaponPad};
 use crate::shooter_input::ShooterInput;
 use smocka_shared::bots::look::Look;
-use smocka_shared::bots::play;
 use smocka_shared::bots::senses::Speeds;
 use smocka_shared::bots::terrain::{Solid, Terrain, Walker};
+use smocka_shared::bots::{crowd_avoidance, play};
 use smocka_shared::minigames::Minigame;
 
 /// How fast a bot turns at most, in radians a second.
@@ -42,6 +42,11 @@ const JUMPINESS: f64 = 0.25;
 const COMFORT: Range<f32> = 7.0..15.0;
 /// How far it goes for a weapon, in metres.
 const WORTH_FETCHING: f32 = 30.0;
+/// Preferred horizontal spacing from nearby shooters so bots spread out across sightlines instead
+/// of bunching up in the same doorway or corner (metres).
+const CROWD_SPACING: f32 = 3.2;
+/// Blend weight for [`crowd_avoidance`] steering.
+const CROWD_AVOID_WEIGHT: f32 = 0.75;
 
 pub fn plugin(app: &mut App) {
     play(app, Minigame::Shooter3d, fight);
@@ -159,7 +164,7 @@ fn fight(
         .filter(|pad| pad.distance(feet) < WORTH_FETCHING)
         .min_by_key(|pad| FloatOrd(pad.distance(feet)));
 
-    let (way, mut jump, goal, mut fire);
+    let (mut way, mut jump, goal, mut fire);
     match nearest {
         Some((entity, there, velocity, true, shielded)) => {
             let seen = match rival {
@@ -218,6 +223,21 @@ fn fight(
                 Look::along(way)
             };
             fire = false;
+        }
+    }
+    let avoidance = crowd_avoidance(
+        position.0.xz(),
+        rivals
+            .iter()
+            .filter(|(_, _, _, health, ..)| health.is_alive())
+            .map(|(_, _, at, ..)| at.0.xz()),
+        CROWD_SPACING,
+    );
+    if avoidance != Vec2::ZERO {
+        let spread = (way + avoidance * CROWD_AVOID_WEIGHT).normalize_or_zero();
+        let spread_next = feet + Vec3::new(spread.x, 0.0, spread.y);
+        if !state.grounded || terrain.is_walkable(feet, spread_next) {
+            way = spread;
         }
     }
     look.turn_towards(goal, TURN_SPEED, dt);

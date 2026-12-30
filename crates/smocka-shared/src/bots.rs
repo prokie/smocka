@@ -35,3 +35,54 @@ pub fn play<M>(
             .run_if(in_state(SessionPhase::Playing(game))),
     );
 }
+
+/// Steering repulsion vector (length in `0.0..=1.0`) pushing a bot at `me` away from nearby
+/// fighters in `others` closer than `min_spacing`, so multiple bots fan out instead of crowding
+/// onto the same spot.
+pub fn crowd_avoidance(me: Vec2, others: impl IntoIterator<Item = Vec2>, min_spacing: f32) -> Vec2 {
+    if min_spacing <= 0.0 {
+        return Vec2::ZERO;
+    }
+    let mut push = Vec2::ZERO;
+    for other in others {
+        let away = me - other;
+        let dist = away.length();
+        if dist < min_spacing {
+            let strength = 1.0 - dist / min_spacing;
+            let dir = away.try_normalize().unwrap_or(Vec2::X);
+            push += dir * strength;
+        }
+    }
+    push.clamp_length_max(1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use bevy::math::Vec2;
+
+    use super::crowd_avoidance;
+
+    #[test]
+    fn crowd_avoidance_pushes_away_from_close_neighbors_and_ignores_distant_ones() {
+        assert_eq!(
+            crowd_avoidance(Vec2::ZERO, [Vec2::new(5.0, 0.0)], 2.4),
+            Vec2::ZERO
+        );
+
+        let away = crowd_avoidance(Vec2::ZERO, [Vec2::new(1.2, 0.0)], 2.4);
+        assert!(away.x < -0.4 && away.y.abs() < 1e-5, "{away}");
+
+        // Multiple overlapping neighbors are clamped to unit length.
+        let crowded = crowd_avoidance(
+            Vec2::ZERO,
+            [
+                Vec2::new(0.2, 0.0),
+                Vec2::new(0.3, 0.1),
+                Vec2::new(0.1, -0.1),
+            ],
+            2.4,
+        );
+        assert!(crowded.length() <= 1.0 + 1e-5, "{crowded}");
+        assert!(crowded.x < -0.8, "{crowded}");
+    }
+}

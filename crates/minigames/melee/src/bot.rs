@@ -25,8 +25,8 @@ use crate::pickups::WeaponRack;
 use crate::wizard::{SpellKind, WizardState, wizard_aim_at};
 use crate::zone::FireRing;
 use smocka_shared::bots::look::Look;
-use smocka_shared::bots::play;
 use smocka_shared::bots::terrain::{Solid, Terrain, Walker};
+use smocka_shared::bots::{crowd_avoidance, play};
 use smocka_shared::minigames::Minigame;
 use smocka_shared::session::SessionPhase;
 
@@ -54,6 +54,11 @@ const HEAT: f32 = 1.5;
 /// How far it goes for better gear, and how far off every rival has to be meanwhile, in metres.
 const WORTH_FETCHING: f32 = 9.0;
 const UNDISTURBED: f32 = 7.0;
+/// Preferred horizontal spacing from other fighters (besides the active duel target) so multiple
+/// bots fan out around a rival instead of dogpiling one spot (metres).
+const CROWD_SPACING: f32 = 2.4;
+/// Blend weight for [`crowd_avoidance`] steering.
+const CROWD_AVOID_WEIGHT: f32 = 0.85;
 
 pub fn plugin(app: &mut App) {
     play(app, Minigame::Melee, fight);
@@ -328,6 +333,24 @@ fn fight(
         if ready && aimed && eye.distance(chest) < 0.95 * reach && terrain.is_visible(eye, chest) {
             strike = !before.strike;
             *hesitates = stats.total_secs() + rand::rng().random_range(HESITATION);
+        }
+    }
+    // Fan out from other fighters so multiple bots chasing the same target flank instead of
+    // crowding one spot.
+    let target_entity = nearest.map(|(entity, ..)| entity);
+    let avoidance = crowd_avoidance(
+        position.0.xz(),
+        rivals
+            .iter()
+            .filter(|(entity, _, _, _, health)| health.is_alive() && Some(*entity) != target_entity)
+            .map(|(_, _, at, ..)| at.0.xz()),
+        CROWD_SPACING,
+    );
+    if avoidance != Vec2::ZERO {
+        let spread = (way + avoidance * CROWD_AVOID_WEIGHT).normalize_or_zero();
+        let spread_next = feet + Vec3::new(spread.x, 0.0, spread.y);
+        if !state.grounded || terrain.is_walkable(feet, spread_next) {
+            way = spread;
         }
     }
     // Never step into the fire, or off somewhere there's no ground.
