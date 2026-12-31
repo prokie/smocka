@@ -921,6 +921,88 @@ def icefall_sounds() -> dict[str, Signal]:
             scaled(0.55, swelling(looped(9.0, 0.96, seed=165), 0.55, ((2, 0.0), (5, 0.35)))),
             scaled(0.22, swelling(looped(9.0, 0.72, seed=166), 0.80, ((3, 0.2), (4, 0.65)))),
         ),
+        # A Rimewing rearing up: a rusty hinge the size of a door.
+        "screech": mix(
+            scaled(0.65, tone(790.0, 0.55, 0.20, BRIGHT, glide=0.60, bright_decay=0.12)),
+            scaled(0.50, tone(850.0, 0.55, 0.18, BRIGHT, glide=0.56, bright_decay=0.10)),
+            scaled(0.50, swept(0.60, 0.10, 0.16, smoothing=0.55, seed=168)),
+        ),
+        # A Chanter holding a note, and another one just off it.
+        "chant": mix(
+            scaled(0.75, brass(d3 * 1.189, 1.9, attack=0.45)),
+            scaled(0.60, brass(a3 * 1.06, 1.9, attack=0.60)),
+            at(0.55, scaled(0.35, bell(d4 * 2.12, 1.5, 0.55))),
+            at(0.95, scaled(0.28, bell(a4 * 2.0, 1.2, 0.45))),
+        ),
+        # A Rumbler giving way all at once.
+        "rumble": mix(
+            scaled(1.1, noise(0.30, 0.055, smoothing=0.30, seed=169)),
+            scaled(1.0, tone(88.0, 0.70, 0.18, BRIGHT, glide=0.40, bright_decay=0.05)),
+            at(0.02, scaled(0.60, swept(1.1, 0.05, 0.28, smoothing=0.95, seed=170))),
+            at(0.03, scaled(0.60, crackle(0.8, 28, 1100.0, 4800.0, seed=171))),
+        ),
+        # The falls crack, high up, and it runs along the ice.
+        "ice_crack": mix(
+            scaled(1.0, noise(0.12, 0.020, smoothing=0.10, seed=172)),
+            scaled(0.75, tone(540.0, 0.60, 0.14, SOFT, glide=0.35)),
+            at(0.16, scaled(0.80, noise(0.10, 0.018, smoothing=0.14, seed=173))),
+            at(0.17, scaled(0.60, tone(700.0, 0.70, 0.16, SOFT, glide=0.28))),
+            at(0.10, scaled(0.65, crackle(1.5, 34, 900.0, 4200.0, seed=174))),
+            at(0.25, scaled(0.70, swept(1.8, 0.25, 0.50, smoothing=0.975, seed=175))),
+        ),
+        # A block of it hitting the flagstones.
+        "ice_crash": mix(
+            scaled(1.0, noise(0.24, 0.045, smoothing=0.34, seed=176)),
+            scaled(0.95, tone(118.0, 0.38, 0.09, SOFT, glide=0.50)),
+            scaled(0.50, tone(830.0, 0.22, 0.05, SOFT, glide=0.80)),
+            at(0.02, scaled(0.80, crackle(0.75, 30, 1400.0, 5600.0, seed=177))),
+        ),
+        # The blizzard closing in from the lake.
+        "gust": mix(
+            scaled(0.95, swept(5.5, 1.5, 1.60, smoothing=0.955, seed=178)),
+            scaled(0.50, swept(5.5, 1.9, 1.20, smoothing=0.80, seed=179)),
+            at(0.4, scaled(0.22, tone(410.0, 3.6, 1.60, SOFT, glide=1.35))),
+        ),
+        # Claws under the courtyard, coming closer.
+        "digging": mix(
+            *(
+                at(0.30 * i, scaled(0.35 + 0.07 * i, noise(0.16, 0.040, smoothing=0.80, seed=180 + i)))
+                for i in range(9)
+            ),
+            *(at(0.30 * i + 0.03, scaled(0.30 + 0.06 * i, tone(64.0, 0.22, 0.06, SOFT, glide=0.7))) for i in range(9)),
+            scaled(0.55, swept(2.9, 2.6, 0.12, smoothing=0.985, seed=189)),
+        ),
+        # The ground breaking open.
+        "breach": mix(
+            scaled(1.0, tone(78.0, 0.60, 0.15, BRIGHT, glide=0.50, bright_decay=0.05)),
+            scaled(1.1, noise(0.36, 0.080, smoothing=0.62, seed=190)),
+            at(0.03, scaled(0.55, crackle(0.8, 24, 500.0, 2600.0, seed=191))),
+            at(0.12, scaled(0.50, growl(1.35))),
+        ),
+        # Warmth running up someone's arms.
+        "ember": mix(
+            scaled(0.55, tone(d4, 0.30, 0.10, WARM_CHORD)),
+            at(0.06, scaled(0.55, tone(f4 * 1.06, 0.30, 0.10, WARM_CHORD))),
+            at(0.12, scaled(0.65, tone(a4, 0.34, 0.12, WARM_CHORD))),
+            at(0.18, scaled(0.75, tone(d4 * 2.0, 0.70, 0.24, WARM_CHORD))),
+            scaled(0.45, swept(0.55, 0.12, 0.14, smoothing=0.35, seed=192)),
+        ),
+        # The Heartfire throwing out embers.
+        "flare": mix(
+            scaled(0.95, swept(1.4, 0.18, 0.36, smoothing=0.72, seed=193)),
+            scaled(0.70, tone(92.0, 0.70, 0.22, SOFT, glide=0.75)),
+            at(0.20, scaled(0.55, brass(d4, 1.2, attack=0.12))),
+            at(0.32, scaled(0.60, brass(a4, 1.3, attack=0.12))),
+            at(0.15, scaled(0.35, crackle(1.0, 24, 1200.0, 3800.0, seed=194))),
+        ),
+        # The Colossus, hurt and angry.
+        "roar": mix(
+            scaled(1.0, growl(0.42)),
+            at(0.10, scaled(0.60, growl(0.63))),
+            scaled(0.70, brass(a2 / 2.0, 1.9, attack=0.18, bend=0.72)),
+            at(0.05, scaled(0.60, swept(2.3, 0.35, 0.60, smoothing=0.97, seed=195))),
+            at(0.30, scaled(0.35, crackle(1.4, 34, 600.0, 3000.0, seed=196))),
+        ),
     }
 
 

@@ -6,9 +6,11 @@ pub mod body;
 pub mod bot;
 pub mod combat;
 pub mod config;
+pub mod embers;
 pub mod foes;
 pub mod fortress;
 pub mod happenings;
+pub mod hazards;
 pub mod heroes;
 pub mod keep_input;
 pub mod missiles;
@@ -109,8 +111,10 @@ impl Plugin for IcefallPlugin {
             happenings::HappeningsPlugin,
             foes::FoesPlugin,
             missiles::MissilesPlugin,
+            embers::EmbersPlugin,
             combat::CombatPlugin,
             round::RoundPlugin,
+            hazards::HazardsPlugin,
             spectate::SpectatePlugin,
         ));
         let play = (

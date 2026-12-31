@@ -7,17 +7,21 @@ use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use lightyear::prelude::{Client, Connected, LocalId};
+use lightyear::prelude::{Client, Connected, LocalId, LocalTimeline};
 use rand::RngExt;
 
 use super::figures::{AttackSeen, FoeFigure, Stomped};
+use super::hazards::ember_color;
 use super::shots::{ARROW_COLOR, SLUSH_COLOR, SPARK_COLOR};
 use crate::PHASE;
+use crate::body::{Hero, Vitals};
 use crate::combat::{RALLY_RADIUS, THUNDER_RADIUS, TOLL_RADIUS};
 use crate::config::PLAYER_HEIGHT;
-use crate::foes::FoeKind;
+use crate::embers::EmberKind;
+use crate::foes::{Act, BOULDER_RADIUS, FoeKind, RUMBLE_RADIUS, SONG_RADIUS};
 use crate::fortress::{GATE, HEARTFIRE};
 use crate::happenings::{Happened, Happening};
+use crate::hazards::{ICE_RADIUS, Omen, PIT_RADIUS};
 use crate::heroes::{Attack, HeroKind};
 use crate::missiles::MissileKind;
 use smocka_shared::camera::GameplayCamera;
@@ -34,6 +38,8 @@ const SUN: Color = Color::srgb(1.0, 0.80, 0.36);
 const BRONZE: Color = Color::srgb(1.0, 0.68, 0.32);
 const WOOD: Color = Color::srgb(0.42, 0.28, 0.18);
 const STONE_DUST: Color = Color::srgb(0.55, 0.60, 0.70);
+/// A Chanter's voice, and whoever it spurs on.
+const SONG: Color = Color::srgb(0.72, 0.42, 1.0);
 /// Further away than this, nothing shakes the camera.
 const FELT_FROM: f32 = 30.0;
 
@@ -67,7 +73,7 @@ impl Plugin for EffectsPlugin {
         app.add_observer(feel_stomp);
         app.add_systems(
             Update,
-            (move_sweeps, fade_bolts, breathe_frost)
+            (move_sweeps, fade_bolts, breathe_frost, blaze)
                 .run_if(in_state(PHASE))
                 .run_if(unfrozen),
         );
@@ -249,10 +255,13 @@ fn show_happening(
             let middle = at + Vec3::Y * stats.height * 0.55;
             if killed {
                 let big = match kind {
-                    FoeKind::Nibbler => 1.0,
+                    // The burst that follows shows the rest of a Rumbler.
+                    FoeKind::Nibbler | FoeKind::Rumbler => 1.0,
                     FoeKind::Spitter => 1.4,
                     FoeKind::Brute => 2.4,
                     FoeKind::Colossus => 6.0,
+                    FoeKind::Rimewing => 1.3,
+                    FoeKind::Chanter => 1.7,
                 };
                 let count = (8.0 * big) as usize;
                 bursts.shards(middle, brighter(ICE, 1.1), throw(count, 5.0 + big, 0.9));
@@ -347,6 +356,13 @@ fn show_happening(
                     puffs(4, 1.3, (0.4, 1.3), 0.5),
                 );
             }
+            MissileKind::Boulder => {
+                bursts.ring(at, brighter(ICE, 1.8), (0.5, BOULDER_RADIUS), 0.4);
+                bursts.shards(at, brighter(ICE, 1.1), throw(16, 7.0, 0.9));
+                bursts.shards(at, DEEP_ICE, throw(10, 5.5, 1.1));
+                bursts.puffs(at, SNOW, puffs(9, 3.4, (0.7, 2.2), 0.9));
+                shake = 0.55 * felt(camera, at);
+            }
         },
         Happening::Special { hero, kind, at } => {
             let own = Some(hero) == you;
@@ -430,6 +446,85 @@ fn show_happening(
             bursts.shards(ground, brighter(DEEP_ICE, 1.2), throw(18, 8.0, 1.0));
             shake = 0.95 * felt(camera, at);
         }
+        Happening::Roar { at } => {
+            let mouth = at + Vec3::Y * FoeKind::Colossus.stats().height * 0.75;
+            for (radius, lasts) in [(18.0, 0.8), (13.0, 1.0), (8.0, 1.2)] {
+                bursts.ring(mouth, brighter(ICE, 1.8), (1.0, radius), lasts);
+            }
+            bursts.puffs(mouth, SNOW, puffs(18, 8.0, (0.8, 3.2), 1.3));
+            bursts.flash_light(mouth, ICE, 1_200_000.0, 45.0, 1.0);
+            shake = 0.9;
+        }
+        Happening::Song { at } => {
+            let feet = at + Vec3::Y * 0.15;
+            for (share, lasts) in [(1.0, 0.9), (0.66, 1.05), (0.33, 1.2)] {
+                let color = brighter(SONG, 2.4 * share).with_alpha(0.8);
+                bursts.ring(feet, color, (0.4, SONG_RADIUS * share), lasts);
+            }
+            bursts.light(at + Vec3::Y * 2.4, brighter(SONG, 2.4), (0.2, 1.3), 0.7);
+            bursts.flash_light(at + Vec3::Y * 2.4, SONG, 260_000.0, 16.0, 0.8);
+        }
+        Happening::Rumbled { at } => {
+            let middle = at + Vec3::Y * 0.6;
+            bursts.light(middle, brighter(ICE, 3.0), (0.5, RUMBLE_RADIUS), 0.26);
+            bursts.ring(
+                at + Vec3::Y * 0.15,
+                brighter(ICE, 2.4),
+                (0.6, RUMBLE_RADIUS * 1.15),
+                0.4,
+            );
+            bursts.shards(middle, brighter(ICE, 1.3), throw(22, 9.0, 0.9));
+            bursts.shards(middle, STONE_DUST, throw(10, 7.0, 1.0));
+            bursts.puffs(middle, SNOW, puffs(12, 4.6, (0.8, 2.6), 0.9));
+            bursts.flash_light(middle, ICE, 700_000.0, 20.0, 0.35);
+            shake = 0.65 * felt(camera, at);
+        }
+        Happening::Omen(omen) => match omen {
+            // The falls crack, far up behind the keep.
+            Omen::Icefall => shake = 0.35,
+            Omen::Burrow => shake = 0.22,
+            Omen::Blizzard => {}
+            Omen::Flare => {
+                let at = HEARTFIRE + Vec3::Y * 2.0;
+                bursts.light(at, brighter(SUN, 3.0), (0.8, 5.5), 0.8);
+                bursts.sparks(at, brighter(SUN, 3.4), sparks(40, 9.0, 1.4));
+                bursts.ring(at, brighter(SUN, 2.2), (0.8, 12.0), 0.9);
+                bursts.flash_light(at + Vec3::Y, SUN, 1_100_000.0, 34.0, 1.0);
+            }
+        },
+        Happening::IceFell { at } => {
+            let ground = at + Vec3::Y * 0.12;
+            bursts.ring(ground, brighter(ICE, 1.8), (0.4, ICE_RADIUS * 1.2), 0.35);
+            bursts.shards(at + Vec3::Y * 0.7, brighter(ICE, 1.15), throw(16, 7.0, 0.9));
+            bursts.shards(at + Vec3::Y * 0.4, DEEP_ICE, throw(8, 5.0, 1.0));
+            bursts.puffs(ground, SNOW, puffs(8, 3.2, (0.5, 1.7), 0.8));
+            shake = 0.45 * felt(camera, at).powi(2);
+        }
+        Happening::PitOpened { at } => {
+            let ground = at + Vec3::Y * 0.2;
+            bursts.puffs(ground, SNOW, puffs(16, 3.6, (0.7, 2.4), 1.1));
+            bursts.shards(ground, STONE_DUST, throw(18, 7.5, 1.0));
+            bursts.shards(ground, brighter(ICE, 1.0), throw(8, 6.0, 1.0));
+            bursts.ring(ground, SNOW.with_alpha(0.8), (0.6, PIT_RADIUS * 2.0), 0.5);
+            shake = 0.4 * felt(camera, at);
+        }
+        Happening::EmberTaken { hero, kind, at } => {
+            let color = ember_color(kind);
+            let feet = at - Vec3::Y * (PLAYER_HEIGHT / 2.0 - 0.12);
+            let far = if kind == EmberKind::Warmth { 9.0 } else { 2.6 };
+            bursts.ring(feet, brighter(color, 2.2), (0.3, far), 0.6);
+            bursts.light(at, brighter(color, 2.4).with_alpha(0.6), (0.3, 2.0), 0.45);
+            bursts.sparks(
+                at,
+                brighter(color, 3.2),
+                SparkSpray {
+                    gravity: -3.0,
+                    ..sparks(22, 4.0, 0.9)
+                },
+            );
+            bursts.flash_light(at, color, 260_000.0, 12.0, 0.45);
+            shake = if Some(hero) == you { 0.10 } else { 0.0 };
+        }
         Happening::GateHit => {
             let at = GATE.center() - Vec3::Z * 0.6;
             let mut rng = rand::rng();
@@ -478,7 +573,7 @@ fn show_happening(
             );
             shake = 0.15 * felt(camera, at);
         }
-        Happening::Wave(_) | Happening::BellReady => {}
+        Happening::Wave { .. } | Happening::BellReady => {}
         Happening::BellRang { .. } => {
             let at = crate::fortress::BELL + Vec3::Y * 3.0;
             bursts.ring(at, brighter(BRONZE, 2.4), (0.8, 16.0), 1.1);
@@ -648,7 +743,7 @@ fn feel_stomp(
     }
 }
 
-/// Cold comes off the big ones.
+/// Cold comes off the big ones, sparks off whoever a song spurs on, and snow off what rolls.
 fn breathe_frost(
     time: Res<Time>,
     figures: Query<(&FoeFigure, &Transform)>,
@@ -662,18 +757,34 @@ fn breathe_frost(
     *left = 0.16;
     let mut rng = rand::rng();
     for (figure, place) in &figures {
+        let stats = figure.kind.stats();
+        let mut around = |share: std::ops::Range<f32>| {
+            let up = rng.random_range(share) * stats.height;
+            let out = Vec2::from_angle(rng.random_range(0.0..TAU)) * stats.radius * 0.8;
+            place.transform_point(Vec3::new(out.x, up, out.y))
+        };
+        if figure.hurried {
+            let rising = SparkSpray {
+                gravity: -3.0,
+                ..sparks(1, 0.8, 0.55)
+            };
+            bursts.sparks(around(0.1..0.9), brighter(SONG, 3.0), rising);
+        }
+        if figure.act == Act::Roll {
+            let behind = place.translation + Vec3::Y * 0.15;
+            bursts.puffs(behind, SNOW, puffs(2, 1.2, (0.4, 1.2), 0.7));
+            continue;
+        }
+        let at = around(0.45..0.95);
         let chance = match figure.kind {
-            FoeKind::Brute => 0.25,
             FoeKind::Colossus => 1.0,
+            _ if figure.champion => 0.6,
+            FoeKind::Brute => 0.25,
             _ => continue,
         };
         if rng.random_range(0.0..1.0) > chance {
             continue;
         }
-        let stats = figure.kind.stats();
-        let up = rng.random_range(0.45..0.95) * stats.height;
-        let out = Vec2::from_angle(rng.random_range(0.0..TAU)) * stats.radius * 0.8;
-        let at = place.translation + Vec3::new(out.x, up, out.y);
         let size = stats.radius * 0.5;
         bursts.puffs(
             at,
@@ -684,6 +795,35 @@ fn breathe_frost(
                 ..puffs(1, 0.4, (size, size * 2.4), 1.1)
             },
         );
+    }
+}
+
+/// Whoever picked up a Blaze burns with it.
+fn blaze(
+    time: Res<Time>,
+    timeline: Res<LocalTimeline>,
+    heroes: Query<(&Vitals, &Transform), With<Hero>>,
+    mut left: Local<f32>,
+    mut bursts: Bursts,
+) {
+    *left -= time.delta_secs();
+    if *left > 0.0 {
+        return;
+    }
+    *left = 0.05;
+    let mut rng = rand::rng();
+    let color = brighter(ember_color(EmberKind::Blaze), 3.4);
+    for (vitals, place) in &heroes {
+        if vitals.is_up() && vitals.blaze_left(timeline.tick()) > 0 {
+            let out = Vec2::from_angle(rng.random_range(0.0..TAU)) * 0.42;
+            let up = rng.random_range(-0.8..0.5);
+            let at = place.translation + Vec3::new(out.x, up, out.y);
+            let rising = SparkSpray {
+                gravity: -4.0,
+                ..sparks(1, 0.7, 0.5)
+            };
+            bursts.sparks(at, color, rising);
+        }
     }
 }
 

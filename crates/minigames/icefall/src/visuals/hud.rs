@@ -9,11 +9,14 @@ use crate::PHASE;
 use crate::body::{Deeds, Hero, Tally, Vitals};
 use crate::combat::{Help, help_at};
 use crate::config::{RETURN_SECS, WAVES};
+use crate::embers::EmberKind;
 use crate::foes::{Foe, FoeHealth, FoeKind};
 use crate::happenings::{Happened, Happening};
+use crate::hazards::Omen;
 use crate::heroes::HeroKind;
-use crate::round::{Night, Siege};
+use crate::round::{Night, Siege, Theme};
 use crate::spectate::Watched;
+use crate::visuals::hazards::ember_color;
 use smocka_shared::controls::{Controls, InputDevice, Verb};
 use smocka_shared::minigames::Minigame;
 use smocka_shared::minigames::countdown::StartTick;
@@ -36,6 +39,7 @@ const BELL_COLOR: Color = Color::srgb(1.0, 0.82, 0.38);
 const SPECIAL_COLOR: Color = Color::srgb(0.46, 0.84, 1.0);
 const FROST_COLOR: Color = Color::srgb(0.40, 0.80, 1.0);
 const ALARM_COLOR: Color = Color::srgb(1.0, 0.36, 0.32);
+const CROWN_COLOR: Color = Color::srgb(1.0, 0.78, 0.36);
 const GROOVE: Color = Color::srgba(0.02, 0.04, 0.09, 0.80);
 /// Below this share, the gate's and the Heartfire's bars blink.
 const IN_DANGER: f32 = 0.30;
@@ -63,6 +67,8 @@ enum Line {
     Bell,
     Hero,
     Special,
+    Blaze,
+    Boss,
     Prompt,
     Down,
     DownHint,
@@ -238,7 +244,7 @@ fn spawn_hud(mut recent: ResMut<Recent>, mut commands: Commands) {
                 Pickable::IGNORE,
                 Visibility::Hidden,
                 children![
-                    hud_text("GLACIER COLOSSUS", 16.0, FROST_COLOR),
+                    line(Line::Boss, 16.0, FROST_COLOR),
                     gauge(Gauge::Boss, percent(100), 13.0, FROST_COLOR),
                 ],
             ),
@@ -305,6 +311,7 @@ fn spawn_hud(mut recent: ResMut<Recent>, mut commands: Commands) {
         root(),
         children![
             line(Line::Hero, 16.0, Color::WHITE),
+            line(Line::Blaze, 14.0, ember_color(EmberKind::Blaze)),
             gauge(Gauge::Health, percent(100), 15.0, health_bar_color(1.0)),
             gauge(Gauge::Special, percent(100), 9.0, SPECIAL_COLOR),
             line(Line::Special, 14.0, PALE),
@@ -350,6 +357,17 @@ fn clock(secs: f32) -> String {
 fn percentage(share: f32) -> String {
     // It's only at 0 when there's nothing left.
     format!("{}%", (share.clamp(0.0, 1.0) * 100.0).ceil() as u32)
+}
+
+/// The Colossus, or else the champion that has lost the most: who's on top of the screen, and how
+/// much health they have left, from 0 to 1.
+fn biggest<'a>(foes: impl Iterator<Item = (&'a Foe, &'a FoeHealth)>) -> Option<(Foe, f32)> {
+    foes.filter(|(foe, _)| foe.champion || foe.kind == FoeKind::Colossus)
+        .map(|(foe, health)| (*foe, health.0 / foe.max_health))
+        .min_by(|(a, left_a), (b, left_b)| {
+            let small = |foe: &Foe| foe.kind != FoeKind::Colossus;
+            small(a).cmp(&small(b)).then(left_a.total_cmp(left_b))
+        })
 }
 
 type NightClock<'w> = (&'w StartTick, &'w Night, &'w Siege);
@@ -414,11 +432,14 @@ fn read_gauges(
                 let dim = if share < 1.0 { 0.45 } else { 0.0 };
                 (share, SPECIAL_COLOR.mix(&Color::BLACK, dim))
             }
-            Gauge::Boss => {
-                let boss = foes.iter().find(|(foe, _)| foe.kind == FoeKind::Colossus);
-                let share = boss.map_or(0.0, |(foe, health)| health.0 / foe.max_health);
-                (share, FROST_COLOR)
-            }
+            Gauge::Boss => biggest(foes.iter()).map_or((0.0, FROST_COLOR), |(foe, share)| {
+                let color = if foe.champion {
+                    CROWN_COLOR
+                } else {
+                    FROST_COLOR
+                };
+                (share, color)
+            }),
         };
         let width = percent(share.clamp(0.0, 1.0) * 100.0);
         if node.width != width {
@@ -453,8 +474,9 @@ fn read_lines(
     you: Query<&LocalId, (With<Client>, With<Connected>)>,
     clock_of_night: Option<Single<NightClock>>,
     heroes: Query<(&Hero, &Vitals, &Deeds, &Transform)>,
+    foes: Query<(&Foe, &FoeHealth)>,
     mut recent: ResMut<Recent>,
-    mut lines: Query<(&Line, &mut Text)>,
+    mut lines: Query<(&Line, &mut Text, &mut TextColor)>,
 ) {
     let Some(clock_of_night) = clock_of_night else {
         return;
@@ -481,8 +503,27 @@ fn read_lines(
             .map(|(other, _, _, at)| (other.owner, at.translation));
         help_at(at.translation, siege, downed)
     });
-    for (line, mut text) in &mut lines {
+    let boss = biggest(foes.iter()).map(|(foe, _)| foe);
+    for (line, mut text, mut color) in &mut lines {
         let says = match line {
+            Line::Boss => boss.map_or(String::new(), |foe| {
+                let name = foe.kind.name().to_uppercase();
+                if foe.champion {
+                    color.set_if_neq(TextColor(CROWN_COLOR));
+                    format!("CROWNED {name}")
+                } else {
+                    color.set_if_neq(TextColor(FROST_COLOR));
+                    name
+                }
+            }),
+            Line::Blaze => {
+                let left = seen.map_or(0, |(_, vitals, ..)| vitals.blaze_left(tick));
+                if left > 0 {
+                    format!("BLAZE  x2 damage  {:.0} s", (left as f32 * dt).ceil())
+                } else {
+                    String::new()
+                }
+            }
             Line::Wave if siege.wave == 0 => "The horde gathers".into(),
             Line::Wave if siege.wave >= WAVES => "Last wave".into(),
             Line::Wave => format!("Wave {} of {WAVES}", siege.wave),
@@ -630,7 +671,9 @@ fn show_panels(
             Visibility::Hidden
         }
     };
-    let fights = foes.iter().any(|foe| foe.kind == FoeKind::Colossus);
+    let fights = foes
+        .iter()
+        .any(|foe| foe.champion || foe.kind == FoeKind::Colossus);
     for mut visibility in &mut boss {
         visibility.set_if_neq(shown(fights));
     }
@@ -643,10 +686,39 @@ fn show_panels(
 /// colour, and for how long.
 fn headline(happening: Happening) -> Option<(String, f32, Color, f32)> {
     Some(match happening {
-        Happening::Wave(wave) if wave >= WAVES => {
+        Happening::Wave { number, .. } if number >= WAVES => {
             ("THE GLACIER COLOSSUS COMES!".into(), 40.0, FROST_COLOR, 3.2)
         }
-        Happening::Wave(wave) => (format!("WAVE {wave}"), 40.0, PALE, 2.0),
+        Happening::Wave { number, theme } => {
+            let what = match theme {
+                Theme::Mixed => "",
+                Theme::Swarm => ": THE SWARM",
+                Theme::Wings => ": WINGS OVER THE WALL",
+                Theme::Siege => ": GATEBREAKERS",
+                Theme::Barrage => ": SLUSH AND SONG",
+            };
+            (format!("WAVE {number}{what}"), 40.0, PALE, 2.4)
+        }
+        Happening::Omen(Omen::Icefall) => (
+            "ICE IS BREAKING OFF THE FALLS!".into(),
+            36.0,
+            FROST_COLOR,
+            2.4,
+        ),
+        Happening::Omen(Omen::Blizzard) => ("A BLIZZARD ROLLS IN!".into(), 36.0, Color::WHITE, 2.4),
+        Happening::Omen(Omen::Burrow) => (
+            "THEY'RE DIGGING INTO THE YARD!".into(),
+            36.0,
+            ALARM_COLOR,
+            2.6,
+        ),
+        Happening::Omen(Omen::Flare) => (
+            "The Heartfire flares: grab an ember!".into(),
+            32.0,
+            FIRE_COLOR,
+            2.8,
+        ),
+        Happening::Roar { .. } => ("THE COLOSSUS ROARS!".into(), 42.0, FROST_COLOR, 2.4),
         Happening::GateBroke => ("THE GATE IS BROKEN!".into(), 40.0, ALARM_COLOR, 2.4),
         Happening::GateStands => ("The gate stands again".into(), 30.0, GATE_COLOR, 1.8),
         Happening::BellReady => ("THE GREAT BELL IS READY!".into(), 34.0, BELL_COLOR, 2.6),
@@ -716,6 +788,15 @@ fn announce(
             };
             Some(WorldPopupSpec::new(words, at + Vec3::Y, DAWN_COLOR).with_font_size(20.0))
         }
+        Happening::EmberTaken { hero, kind, at } if Some(hero) == you => {
+            let words = match kind {
+                EmberKind::Blaze => "BLAZE! Double damage",
+                EmberKind::Warmth => "WARMTH! Everyone nearby heals",
+                EmberKind::SecondWind => "SECOND WIND! Special ready",
+            };
+            let color = ember_color(kind);
+            Some(WorldPopupSpec::new(words, at + Vec3::Y * 1.2, color).with_font_size(22.0))
+        }
         Happening::Special {
             kind: HeroKind::Warden,
             at,
@@ -752,6 +833,24 @@ mod tests {
         assert_eq!(percentage(0.001), "1%");
         assert_eq!(percentage(0.0), "0%");
         assert_eq!(percentage(1.0), "100%");
+    }
+
+    #[test]
+    fn the_colossus_comes_before_champions_and_those_before_nobody() {
+        let foe = |kind, champion| Foe {
+            kind,
+            max_health: 100.0,
+            champion,
+            born: lightyear::prelude::Tick(0),
+        };
+        let (brute, crowned) = (foe(FoeKind::Brute, false), foe(FoeKind::Brute, true));
+        let (spitter, boss) = (foe(FoeKind::Spitter, true), foe(FoeKind::Colossus, false));
+        let (full, hurt) = (FoeHealth(100.0), FoeHealth(40.0));
+        assert_eq!(biggest([(&brute, &hurt)].into_iter()), None);
+        let champions = [(&crowned, &full), (&spitter, &hurt), (&brute, &hurt)];
+        assert_eq!(biggest(champions.into_iter()), Some((spitter, 0.4)));
+        let all = [(&spitter, &hurt), (&boss, &full)];
+        assert_eq!(biggest(all.into_iter()), Some((boss, 1.0)));
     }
 
     #[test]

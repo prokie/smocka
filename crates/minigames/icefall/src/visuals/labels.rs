@@ -11,6 +11,7 @@ use crate::config::PLAYER_HEIGHT;
 use crate::foes::{Foe, FoeHealth, FoeKind, FoeState};
 use crate::fortress::{BELL, GATE, GATE_HEIGHT, HEARTFIRE};
 use crate::happenings::{Happened, Happening};
+use crate::hazards::{Hazard, HazardKind};
 use crate::round::Siege;
 use crate::spectate::Watched;
 use smocka_shared::camera::GameplayCamera;
@@ -25,6 +26,9 @@ use smocka_shared::ui::waypoints::{OffscreenWaypoint, ProjectWaypoints, spawn_wa
 
 const REVIVAL_COLOR: Color = Color::srgb(0.45, 0.95, 1.0);
 const FROST_COLOR: Color = Color::srgb(0.40, 0.80, 1.0);
+const CROWN_COLOR: Color = Color::srgb(1.0, 0.78, 0.36);
+/// A Chanter's own colour, for it to stand out: the others are only half as bad without it.
+const SONG_COLOR: Color = Color::srgb(0.80, 0.50, 1.0);
 /// How long a warning about the gate or the Heartfire points to it, in seconds.
 const WARNING_SECS: f32 = 3.0;
 
@@ -43,6 +47,7 @@ enum Pointer {
     Gate,
     Heartfire,
     Bell,
+    Pit(Entity),
 }
 
 /// How much longer the arrows to the gate and the Heartfire are shown, in seconds.
@@ -61,7 +66,7 @@ impl Plugin for LabelsPlugin {
         app.add_observer(warn);
         app.add_systems(
             Update,
-            (label_heroes, label_foes, anchor_emotes).run_if(in_state(PHASE)),
+            (label_heroes, label_foes, label_pits, anchor_emotes).run_if(in_state(PHASE)),
         );
         app.add_systems(
             PostUpdate,
@@ -133,7 +138,18 @@ fn label_heroes(
     }
 }
 
-/// Nibblers go down too fast for it to matter, and the Colossus has the top of the screen.
+/// An arrow to where something digs its way into the keep.
+fn label_pits(hazards: Query<(Entity, &Hazard), Added<Hazard>>, mut commands: Commands) {
+    for (entity, hazard) in &hazards {
+        if hazard.kind == HazardKind::Pit {
+            let waypoint = OffscreenWaypoint::new("DIGGING", Color::srgb(1.0, 0.45, 0.25));
+            let waypoint = spawn_waypoint(&mut commands, PHASE, waypoint.with_distance());
+            commands.entity(waypoint).insert(Pointer::Pit(entity));
+        }
+    }
+}
+
+/// Small ones go down too fast for it to matter, and the Colossus has the top of the screen.
 fn label_foes(
     foes: Query<(Entity, &Foe), Added<Foe>>,
     mesh: Option<Res<WorldBarMesh>>,
@@ -144,9 +160,18 @@ fn label_foes(
         return;
     };
     for (entity, foe) in &foes {
-        if matches!(foe.kind, FoeKind::Brute | FoeKind::Spitter) {
-            let wide = foe.kind.stats().radius * 1.5;
-            let bar = WorldBar::new(Vec2::new(wide, 0.10), FROST_COLOR);
+        let tough = matches!(
+            foe.kind,
+            FoeKind::Brute | FoeKind::Spitter | FoeKind::Chanter | FoeKind::Rumbler
+        );
+        if tough || foe.champion {
+            let wide = foe.stats().radius * 1.5;
+            let color = match foe.kind {
+                _ if foe.champion => CROWN_COLOR,
+                FoeKind::Chanter => SONG_COLOR,
+                _ => FROST_COLOR,
+            };
+            let bar = WorldBar::new(Vec2::new(wide, 0.10), color);
             let bar = spawn_world_bar(&mut commands, &mesh, materials, bar, Vec3::ZERO, PHASE);
             commands.entity(bar).insert(Bar::Foe(entity));
         }
@@ -194,7 +219,8 @@ fn place_bars(
                     continue;
                 };
                 bar.set_fill(health.0 / foe.max_health);
-                let up = foe.kind.stats().height + 0.45;
+                let crown = if foe.champion { 0.55 } else { 0.0 };
+                let up = foe.stats().height + 0.45 + crown;
                 place.translation = state.position + Vec3::Y * up;
                 health.0 < foe.max_health
             }
@@ -207,11 +233,13 @@ fn place_bars(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn point_to_help(
     time: Res<Time>,
     watched: Res<Watched>,
     siege: Option<Single<&Siege>>,
     heroes: Query<(&Hero, &Vitals, &Transform)>,
+    hazards: Query<&Hazard>,
     mut warnings: ResMut<Warnings>,
     mut pointers: Query<(Entity, &Pointer, &mut OffscreenWaypoint)>,
     mut commands: Commands,
@@ -239,6 +267,13 @@ fn point_to_help(
             Pointer::Bell => {
                 let ready = siege.is_some_and(|siege| siege.bell >= 1.0);
                 (BELL + Vec3::Y * 3.0, ready)
+            }
+            Pointer::Pit(pit) => {
+                let Ok(hazard) = hazards.get(pit) else {
+                    commands.entity(entity).despawn();
+                    continue;
+                };
+                (hazard.at + Vec3::Y, true)
             }
         };
         waypoint.world_pos = at;

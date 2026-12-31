@@ -9,6 +9,7 @@ use super::config::WAVES;
 use super::foes::FoeKind;
 use super::fortress::{BELL, GATE, HEARTFIRE};
 use super::happenings::{Happened, Happening};
+use super::hazards::Omen;
 use super::heroes::HeroKind;
 use super::missiles::MissileKind;
 use super::visuals::{AttackSeen, Stomped, StrikeSeen};
@@ -51,6 +52,17 @@ struct KeepSounds {
     dawn: Handle<AudioSource>,
     fell: Handle<AudioSource>,
     wind: Handle<AudioSource>,
+    screech: Handle<AudioSource>,
+    chant: Handle<AudioSource>,
+    rumble: Handle<AudioSource>,
+    ice_crack: Handle<AudioSource>,
+    ice_crash: Handle<AudioSource>,
+    gust: Handle<AudioSource>,
+    digging: Handle<AudioSource>,
+    breach: Handle<AudioSource>,
+    ember: Handle<AudioSource>,
+    flare: Handle<AudioSource>,
+    roar: Handle<AudioSource>,
 }
 
 /// Loads Icefall Keep's sounds, and plays them as things happen.
@@ -102,6 +114,17 @@ fn load_sounds(assets: Res<AssetServer>, mut commands: Commands) {
         dawn: load("dawn"),
         fell: load("fell"),
         wind: load("wind"),
+        screech: load("screech"),
+        chant: load("chant"),
+        rumble: load("rumble"),
+        ice_crack: load("ice_crack"),
+        ice_crash: load("ice_crash"),
+        gust: load("gust"),
+        digging: load("digging"),
+        breach: load("breach"),
+        ember: load("ember"),
+        flare: load("flare"),
+        roar: load("roar"),
     });
 }
 
@@ -137,11 +160,13 @@ fn on_strike(trigger: On<StrikeSeen>, sounds: Option<Res<KeepSounds>>, mut comma
     };
     let StrikeSeen { kind, at } = *trigger.event();
     let (sound, volume, speed) = match kind {
-        // There are too many of them to hear every bite.
-        FoeKind::Nibbler => return,
+        // There are too many Nibblers to hear every bite, and Rumblers are heard when they burst.
+        FoeKind::Nibbler | FoeKind::Rumbler => return,
         FoeKind::Spitter => (&sounds.spit, 0.45, 1.0),
         FoeKind::Brute => (&sounds.growl, 0.50, 1.0),
         FoeKind::Colossus => (&sounds.growl, 0.85, 0.55),
+        FoeKind::Rimewing => (&sounds.screech, 0.42, 1.0),
+        FoeKind::Chanter => (&sounds.chant, 0.90, 1.0),
     };
     commands.spawn(spatial_sound_effect_at_speed(sound, volume, speed, at));
 }
@@ -207,6 +232,7 @@ fn on_happening(
                 MissileKind::Arrow => (&sounds.arrow_hit, 0.32),
                 MissileKind::Spark => (&sounds.spark_burst, 0.50),
                 MissileKind::Slush => (&sounds.slush, 0.45),
+                MissileKind::Boulder => (&sounds.ice_crash, 0.95),
             };
             play_varied_spatial_sound(commands, sound, volume, at);
         }
@@ -228,15 +254,37 @@ fn on_happening(
         Happening::HeartHit => {
             play_varied_spatial_sound(commands, &sounds.heart_hit, 0.75, HEARTFIRE);
         }
-        Happening::Wave(wave) if wave >= WAVES => play_sound(commands, &sounds.colossus, 0.85),
-        Happening::Wave(_) => play_sound(commands, &sounds.horn, 0.60),
+        Happening::Roar { .. } => play_sound(commands, &sounds.roar, 0.95),
+        Happening::Rumbled { at } => play_varied_spatial_sound(commands, &sounds.rumble, 0.95, at),
+        Happening::Omen(omen) => {
+            let (sound, volume) = match omen {
+                Omen::Icefall => (&sounds.ice_crack, 0.75),
+                Omen::Blizzard => (&sounds.gust, 0.75),
+                Omen::Burrow => (&sounds.digging, 0.75),
+                Omen::Flare => (&sounds.flare, 0.70),
+            };
+            play_sound(commands, sound, volume);
+        }
+        Happening::IceFell { at } => {
+            play_varied_spatial_sound(commands, &sounds.ice_crash, 0.75, at);
+        }
+        Happening::PitOpened { at } => play_spatial_sound(commands, &sounds.breach, 1.0, at),
+        Happening::EmberTaken { hero, at, .. } => {
+            let volume = if Some(hero) == you { 0.70 } else { 0.40 };
+            play_spatial_sound(commands, &sounds.ember, volume, at);
+        }
+        Happening::Wave { number, .. } if number >= WAVES => {
+            play_sound(commands, &sounds.colossus, 0.85);
+        }
+        Happening::Wave { .. } => play_sound(commands, &sounds.horn, 0.60),
         Happening::BellReady => play_sound(commands, &sounds.bell_ready, 0.55),
         Happening::BellRang { .. } => {
             play_sound(commands, &sounds.great_bell, 0.80);
             play_spatial_sound(commands, &sounds.great_bell, 0.60, BELL);
             play_sound(commands, &sounds.avalanche, 0.85);
         }
-        Happening::Avalanche => {}
+        // Both were heard as they began.
+        Happening::Avalanche | Happening::Song { .. } => {}
         Happening::Dawn => play_sound(commands, &sounds.dawn, 0.75),
         Happening::Fell => play_sound(commands, &sounds.fell, 0.80),
     }

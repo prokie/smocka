@@ -28,6 +28,8 @@ pub enum MissileKind {
     Spark,
     /// What spitters lob.
     Slush,
+    /// What the Colossus throws.
+    Boulder,
 }
 
 #[derive(Component, Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -51,7 +53,7 @@ pub struct Payload {
 impl Missile {
     /// One thrown in an arc that comes down at `to`.
     pub fn lobbed(kind: MissileKind, from: Vec3, to: Vec3, fired: Tick) -> Self {
-        let secs = (from.distance(to) / 15.0).max(0.45);
+        let secs = Self::lob_secs(from, to);
         let velocity = (to - from) / secs + Vec3::Y * 0.5 * SLUSH_DROP * secs;
         Self {
             kind,
@@ -60,6 +62,16 @@ impl Missile {
             drop: SLUSH_DROP,
             fired,
         }
+    }
+
+    /// How long one thrown in an arc takes.
+    fn lob_secs(from: Vec3, to: Vec3) -> f32 {
+        (from.distance(to) / 15.0).max(0.45)
+    }
+
+    /// How long this one takes to where it was [`lobbed`](Self::lobbed).
+    pub fn secs_to(&self, to: Vec3) -> f32 {
+        Self::lob_secs(self.from, to)
     }
 
     /// Where it is `secs` after it was fired.
@@ -144,7 +156,7 @@ fn fly(
             let at = from.lerp(to, i as f32 / steps as f32);
             if friendly {
                 for (foe_entity, foe, state, ..) in &foes {
-                    let stats = foe.kind.stats();
+                    let stats = foe.stats();
                     if to_upright(at, state.position, stats.height) < stats.radius + 0.18 {
                         hit = Some((at, Some(foe_entity)));
                         break 'way;
@@ -181,7 +193,7 @@ fn fly(
             // How far the edge of a foe is from where it hit, if it reaches that far.
             let reach = |entity: Entity, foe: &Foe, state: &FoeState| {
                 let direct = struck == Some(entity);
-                let stats = foe.kind.stats();
+                let stats = foe.stats();
                 let gap = to_upright(at, state.position, stats.height) - stats.radius;
                 (direct || (payload.splash > 0.0 && gap <= payload.splash)).then_some((direct, gap))
             };
@@ -242,7 +254,7 @@ mod tests {
     fn a_lobbed_missile_comes_down_where_it_was_meant_to() {
         let (from, to) = (Vec3::new(3.0, 1.0, -20.0), Vec3::new(8.0, 6.0, -1.0));
         let missile = Missile::lobbed(MissileKind::Slush, from, to, Tick(10));
-        let secs = from.distance(to) / 15.0;
+        let secs = missile.secs_to(to);
         assert!(missile.at(secs).distance(to) < 1e-3);
         assert!(missile.at(0.0).distance(from) < 1e-6);
         assert!(missile.at(secs / 2.0).y > from.y.max(to.y));

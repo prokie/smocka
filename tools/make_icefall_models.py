@@ -89,6 +89,9 @@ def build_palette() -> Palette:
         "EmberGlow": glow("EmberGlow", (1.0, 0.45, 0.12), 6.0),
         "WindowGlow": glow("WindowGlow", (1.0, 0.70, 0.32), 4.5),
         "FrostGlow": glow("FrostGlow", (0.25, 0.92, 1.0), 6.0),
+        "SongGlow": glow("SongGlow", (0.70, 0.38, 1.0), 6.0),
+        "Shroud": make_material("Shroud", srgb(0.23, 0.20, 0.38), 0.0, 0.86),
+        "ShroudPale": make_material("ShroudPale", srgb(0.44, 0.42, 0.64), 0.0, 0.82),
     }
 
 
@@ -207,6 +210,24 @@ def feather(root: Point, tip: Point, width: float, face: Point, material: Mat) -
         bm.faces.new((front[i], front[j], back[j], back[i]))
     bm.faces.new(back)
     return make_mesh_object("feather", bm, material)
+
+
+def sail(spars: list[tuple[Point, Point]], bite: float, material: Mat) -> Obj:
+    """A torn skin between `spars`, each from its root to its tip. Its edge is cut in towards the
+    roots between two tips, by `bite` of the way."""
+    bm = bmesh.new()
+    for lift in (0.009, -0.009):
+        up = Vector((0.0, 0.0, lift))
+        for (root_a, tip_a), (root_b, tip_b) in zip(spars, spars[1:]):
+            roots, tips = (Vector(root_a), Vector(root_b)), (Vector(tip_a), Vector(tip_b))
+            # It hangs a little between them.
+            sag = Vector((0.0, 0.0, -0.05))
+            notch = ((tips[0] + tips[1]) / 2).lerp((roots[0] + roots[1]) / 2, bite) + sag
+            corners = [bm.verts.new(p + up) for p in (roots[0], tips[0], notch, tips[1], roots[1])]
+            for i in (1, 2, 3):
+                face = (corners[0], corners[i], corners[i + 1])
+                bm.faces.new(face if lift > 0.0 else face[::-1])
+    return make_mesh_object("sail", bm, material)
 
 
 def move(objs: list[Obj], turn: Matrix) -> list[Obj]:
@@ -813,6 +834,190 @@ def build_colossus(pal: Palette) -> list[Obj]:
     return [part("Body", (0, 0, 2.2), body), part("Head", (0, 0.45, 4.25), head), *arms, *legs]
 
 
+def build_rimewing(pal: Palette) -> list[Obj]:
+    """Something the wind put together out of torn sails, driftwood and ice: more wing than body, with
+    a long jaw and a tail like a broken oar."""
+    rng = random.Random(7)
+    ice, deep, dark = pal["Ice"], pal["IceDeep"], pal["Slate"]
+    body = [
+        lump((0, 0.02, 0.48), (0.22, 0.40, 0.19), deep, rng, 0.10),
+        blob((0, 0.12, 0.40), (0.145, 0.22, 0.125), pal["FrostGlow"], 2),
+        *(make_ring_torus("rib", 0.205 - 0.03 * abs(i - 1), 0.024, 12, 4, (0, -0.12 + 0.16 * i, 0.46), dark, (math.radians(90), 0, 0)) for i in range(3)),
+        *chain([((0, -0.30, 0.48), 0.10), ((0, -0.62, 0.52), 0.055), ((0, -0.92, 0.46), 0.030)], dark, 6),
+        # The tail's blade.
+        slab([(-0.03, 0.40), (-0.20, 0.52), (-0.17, 0.80), (0.0, 0.70), (0.17, 0.80), (0.20, 0.52), (0.03, 0.40)], (-0.015, 0.015), ice),
+    ]
+    move(body[-1:], Matrix.Translation((0, -0.44, 0.46)) @ Matrix.Rotation(math.radians(90), 4, "X"))
+    for i in range(6):
+        y = 0.26 - 0.13 * i
+        body.append(shard((0, y, 0.60), (rng.uniform(-0.05, 0.05), y - 0.16, 0.80 + 0.07 * math.sin(i)), 0.055, ice, 4))
+    head = [
+        lump((0, 0.52, 0.56), (0.155, 0.20, 0.125), deep, rng, 0.08),
+        # A long jaw, half open.
+        shard((0, 0.56, 0.57), (0, 1.10, 0.50), 0.105, ice, 5),
+        shard((0, 0.54, 0.47), (0, 0.96, 0.33), 0.075, dark, 5),
+        blob((0, 0.66, 0.485), (0.050, 0.16, 0.030), pal["FrostGlow"], 1),
+    ]
+    for side in (-1.0, 1.0):
+        head.append(blob((side * 0.115, 0.60, 0.615), (0.046, 0.050, 0.040), pal["FrostGlow"], 2))
+        head.append(shard((side * 0.09, 0.46, 0.64), (side * 0.20, 0.16, 0.86), 0.050, ice, 4))
+        for i in range(3):
+            y = 0.72 + 0.10 * i
+            head.append(shard((side * (0.058 - 0.014 * i), y, 0.535), (side * (0.058 - 0.014 * i), y + 0.01, 0.455), 0.016, pal["Snow"], 4))
+    wings = []
+    for n, s in (("L", -1.0), ("R", 1.0)):
+        shoulder = (s * 0.17, 0.12, 0.56)
+        elbow, wrist = (s * 0.66, 0.34, 0.68), (s * 1.02, 0.30, 0.64)
+        tips = [(s * 1.72, 0.02, 0.58), (s * 1.42, -0.42, 0.52), (s * 0.94, -0.62, 0.50), (s * 0.42, -0.58, 0.48)]
+        spars: list[tuple[Point, Point]] = [
+            (wrist, tips[0]),
+            (wrist, tips[1]),
+            (elbow, tips[2]),
+            (shoulder, tips[3]),
+            (shoulder, (s * 0.14, -0.40, 0.50)),
+        ]
+        objs = [
+            *chain([(shoulder, 0.060), (elbow, 0.046), (wrist, 0.036), (tips[0], 0.012)], dark, 6),
+            limb(wrist, tips[1], 0.026, 0.009, dark, 5),
+            limb(elbow, tips[2], 0.028, 0.009, dark, 5),
+            limb(shoulder, tips[3], 0.028, 0.010, dark, 5),
+            sail(spars, 0.30, pal["ShroudPale"]),
+            # The skin in front of the arm.
+            sail([(shoulder, shoulder), (elbow, (s * 0.44, 0.42, 0.63)), (wrist, wrist)], 0.0, pal["ShroudPale"]),
+            shard(wrist, (s * 1.13, 0.52, 0.72), 0.040, ice, 4),
+            shard(elbow, (s * 0.72, 0.42, 0.92), 0.048, ice, 4),
+        ]
+        # Icicles along the edge.
+        for tip in tips[1:]:
+            objs.append(shard(tip, (tip[0] * 1.03, tip[1] - 0.13, tip[2] - 0.10), 0.026, ice, 4))
+        wings.append(part(f"Arm{n}", shoulder, objs))
+    claws = []
+    for n, s in (("L", -1.0), ("R", 1.0)):
+        hip = (s * 0.12, -0.10, 0.36)
+        objs = [*chain([(hip, 0.045), ((s * 0.17, -0.18, 0.20), 0.034), ((s * 0.17, -0.06, 0.09), 0.030)], dark, 5)]
+        for dx in (-0.07, 0.0, 0.07):
+            objs.append(shard((s * 0.17 + dx * 0.4, -0.05, 0.09), (s * 0.17 + dx, 0.09, -0.02), 0.022, ice, 4))
+        claws.append(part(f"Leg{n}", hip, objs))
+    return [part("Body", (0, 0, 0.46), body), part("Head", (0, 0.36, 0.54), head), *wings, *claws]
+
+
+def build_chanter(pal: Palette) -> list[Obj]:
+    """A tall singer in a frozen shroud, with a smooth mask, a round open mouth, and a staff hung with
+    icicles that ring."""
+    rng = random.Random(8)
+    ice, shroud, pale, glow = pal["Ice"], pal["Shroud"], pal["ShroudPale"], pal["SongGlow"]
+    body = [
+        lathe([(0.40, 0.16), (0.34, 0.55), (0.23, 1.02), (0.27, 1.36), (0.30, 1.54), (0.13, 1.70)], 12, shroud, squash=0.84),
+        # A cape over the shoulders, open in front.
+        lathe([(0.44, 1.18), (0.41, 1.40), (0.31, 1.62), (0.14, 1.74)], 12, pale, (0, -0.045, 0.0), 0.80),
+        make_ring_torus("cord", 0.245, 0.026, 14, 5, (0, 0, 1.03), pal["Copper"], scale=(1.0, 0.86, 1.0)),
+        # What it sings with.
+        blob((0, 0.215, 1.28), (0.070, 0.050, 0.105), glow, 2),
+    ]
+    for i in range(14):
+        a = TAU * i / 14
+        x, y = math.sin(a) * 0.385, math.cos(a) * 0.385 * 0.84
+        body.append(shard((x, y, 0.24), (x * 1.06, y * 1.06, 0.02 + rng.uniform(0.0, 0.09)), 0.062, ice if i % 3 else pale, 4))
+    for i in range(9):
+        a = math.pi * (0.25 + 1.5 * i / 8)
+        x, y = math.sin(a) * 0.42, math.cos(a) * 0.42 * 0.80 - 0.045
+        body.append(shard((x, y, 1.21), (x * 1.04, y * 1.04, 0.98 - rng.uniform(0.0, 0.10)), 0.040, ice, 4))
+    head = [
+        # The hood, with ice standing up from it.
+        lump((0, -0.03, 1.90), (0.215, 0.225, 0.255), shroud, rng, 0.04),
+        shard((0, -0.10, 2.04), (0, -0.30, 2.34), 0.120, shroud, 6),
+        blob((0, 0.105, 1.875), (0.150, 0.115, 0.205), pal["Dark"], 2),
+        blob((0, 0.135, 1.890), (0.128, 0.110, 0.185), pal["Enamel"], 2),
+        blob((0, 0.232, 1.800), (0.044, 0.026, 0.058), pal["Dark"], 2),
+        blob((0, 0.246, 1.800), (0.026, 0.016, 0.038), glow, 1),
+        shard((0, 0.225, 1.975), (0, 0.232, 2.055), 0.022, glow, 4),
+    ]
+    for side in (-1.0, 1.0):
+        # Eyes shut in song: two slanted slits.
+        head.append(slab([(side * 0.030, 1.905), (side * 0.092, 1.935), (side * 0.090, 1.915), (side * 0.030, 1.888)], (0.20, 0.250), glow))
+        for i in range(3):
+            foot = (side * (0.11 + 0.035 * i), -0.02 - 0.05 * i, 2.02 - 0.06 * i)
+            tip = (side * (0.20 + 0.13 * i), -0.08 - 0.07 * i, 2.36 - 0.11 * i)
+            head.append(shard(foot, tip, 0.042, ice, 4))
+    arms = []
+    for n, s in (("L", -1.0), ("R", 1.0)):
+        shoulder = (s * 0.29, 0.0, 1.56)
+        hand = (s * 0.40, 0.36, 1.12)
+        objs = [
+            limb(shoulder, (s * 0.41, 0.12, 1.30), 0.085, 0.110, shroud, 8),
+            # A sleeve that hangs wide.
+            limb((s * 0.41, 0.10, 1.32), (s * 0.405, 0.31, 1.13), 0.095, 0.150, pale, 8),
+            blob((s * 0.41, 0.12, 1.31), (0.112, 0.112, 0.112), shroud, 1),
+            lump(hand, (0.055, 0.070, 0.055), pal["IceDeep"], rng, 0.08, 1),
+        ]
+        for i in range(3):
+            objs.append(shard((hand[0] + 0.032 * (i - 1), hand[1] + 0.03, hand[2]), (hand[0] + 0.055 * (i - 1), hand[1] + 0.17, hand[2] + 0.02), 0.020, pal["IceDeep"], 4))
+        if s > 0:
+            x, y = hand[0], hand[1] + 0.05
+            objs.append(limb((x, y, 0.06), (x, y, 2.22), 0.026, 0.022, pal["TimberDark"], 6))
+            # A hoop on top, with a light in it and chimes under it.
+            objs.append(make_ring_torus("hoop", 0.185, 0.022, 18, 5, (x, y, 2.40), pal["Copper"], (math.radians(90), 0, 0)))
+            objs.append(shard((x, y, 2.28), (x, y, 2.55), 0.070, glow, 6))
+            for i in range(5):
+                dx = 0.085 * (i - 2)
+                top = 2.40 - math.sqrt(max(0.185**2 - dx**2, 0.0))
+                objs.append(shard((x + dx, y, top), (x + dx, y, top - 0.20 - 0.05 * (i % 2)), 0.022, ice, 4))
+        arms.append(part(f"Arm{n}", shoulder, objs))
+    legs = [
+        part(f"Leg{n}", (s * 0.13, 0, 0.50), [limb((s * 0.13, 0, 0.50), (s * 0.14, 0.02, 0.10), 0.09, 0.07, pal["Slate"], 6), lump((s * 0.14, 0.08, 0.055), (0.085, 0.16, 0.055), pal["IceDeep"], rng, 0.08, 1)])
+        for n, s in (("L", -1.0), ("R", 1.0))
+    ]
+    return [part("Body", (0, 0, 0.9), body), part("Head", (0, 0.0, 1.72), head), *arms, *legs]
+
+
+def build_rumbler(pal: Palette) -> list[Obj]:
+    """A beetle of a boulder in bands of ice, packed so full of cold that it shines through every
+    seam. Rolled up it's nearly a ball."""
+    rng = random.Random(9)
+    middle, radius = 0.75, 0.70
+    body = [blob((0, 0, middle), (radius * 0.90,) * 3, pal["FrostGlow"], 3)]
+    side_on = (0.0, math.radians(90), 0.0)
+    bands = 5
+    for i in range(bands):
+        x = (i - (bands - 1) / 2) * 0.27
+        r = math.sqrt(max(radius**2 - x**2, 0.05))
+        # Plates all the way around, with gaps between them where it shines.
+        plates = 9 if abs(x) < 0.4 else 7
+        for k in range(plates):
+            a = TAU * (k + 0.5 * (i % 2)) / plates
+            at = (x, math.cos(a) * r * 0.95, middle + math.sin(a) * r * 0.95)
+            wide = TAU * r / plates * 0.60
+            plate = lump((0, 0, 0), (0.158, wide, 0.115), pal["Slate"] if (k + i) % 3 else pal["StoneDark"], rng, 0.10, 1)
+            turn = Matrix.Rotation(a - math.radians(90), 4, "X")
+            body += move([plate], Matrix.Translation(at) @ turn)
+            if (k + i) % 3 == 0:
+                out = Vector((x * 0.5, math.cos(a), math.sin(a))).normalized()
+                foot = Vector(at) + out * 0.03
+                body.append(shard(tuple(foot), tuple(foot + out * 0.17), 0.075, pal["Ice"], 5, rng.uniform(0, 1)))
+    for side in (-1.0, 1.0):
+        body.append(lump((side * 0.62, 0, middle), (0.13, 0.36, 0.36), pal["IceDeep"], rng, 0.12))
+        body.append(make_ring_torus("hub", 0.21, 0.035, 14, 5, (side * 0.735, 0, middle), pal["FrostGlow"], side_on))
+        body.append(lump((side * 0.72, 0, middle), (0.07, 0.15, 0.15), pal["Ice"], rng, 0.10, 1))
+    head = [
+        lump((0, 0.66, 0.60), (0.26, 0.22, 0.20), pal["IceDeep"], rng, 0.10),
+        lump((0, 0.80, 0.50), (0.18, 0.14, 0.10), pal["Slate"], rng, 0.10, 1),
+    ]
+    for side in (-1.0, 1.0):
+        head.append(blob((side * 0.125, 0.835, 0.665), (0.056, 0.040, 0.056), pal["FrostGlow"], 2))
+        head.append(blob((side * 0.120, 0.868, 0.665), (0.018, 0.014, 0.030), pal["Dark"], 1))
+        head.append(slab([(side * 0.050, 0.760), (side * 0.205, 0.735), (side * 0.200, 0.705), (side * 0.050, 0.722)], (0.80, 0.880), pal["Slate"]))
+        head.append(shard((side * 0.13, 0.62, 0.76), (side * 0.24, 0.72, 1.00), 0.050, pal["Ice"], 4))
+        head.append(shard((side * 0.10, 0.90, 0.46), (side * 0.12, 1.00, 0.60), 0.030, pal["Snow"], 4))
+    legs = []
+    for n, s in (("L", -1.0), ("R", 1.0)):
+        objs = []
+        for y in (0.34, -0.34):
+            objs += chain([((s * 0.34, y * 0.8, 0.36), 0.115), ((s * 0.44, y * 1.1, 0.16), 0.090)], pal["StoneDark"], 6)
+            objs.append(lump((s * 0.45, y * 1.1 + 0.05, 0.07), (0.13, 0.17, 0.07), pal["IceDeep"], rng, 0.10, 1))
+        legs.append(part(f"Leg{n}", (s * 0.36, 0, 0.42), objs))
+    return [part("Body", (0, 0, middle), body), part("Head", (0, 0.48, 0.62), head), *legs]
+
+
 CHARACTERS: list[tuple[str, Callable[[Palette], list[Obj]]]] = [
     ("kestrel", build_kestrel),
     ("tempest", build_tempest),
@@ -822,6 +1027,9 @@ CHARACTERS: list[tuple[str, Callable[[Palette], list[Obj]]]] = [
     ("spitter", build_spitter),
     ("brute", build_brute),
     ("colossus", build_colossus),
+    ("rimewing", build_rimewing),
+    ("chanter", build_chanter),
+    ("rumbler", build_rumbler),
 ]
 
 
@@ -1211,6 +1419,11 @@ def render_icefall_previews(folder: Path) -> None:
     pal = build_palette()
     group(["nibbler", "spitter", "brute"], 2.2, 0.0, 0.4)
     _render_studio(folder / "frostborn.png", (-0.6, 8.2, 2.2), (-0.6, 0.0, 1.2))
+    for name, turn in (("frostborn_more", 0.45), ("frostborn_more_back", math.pi + 0.5)):
+        clear_scene()
+        pal = build_palette()
+        group(["rimewing", "chanter", "rumbler"], 2.9, 0.0, turn)
+        _render_studio(folder / f"{name}.png", (0.0, 8.4, 2.3), (0.0, 0.0, 1.1))
     clear_scene()
     pal = build_palette()
     group(["colossus"], 1.0, 0.0, 0.45)

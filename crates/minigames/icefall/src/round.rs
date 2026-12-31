@@ -6,6 +6,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use lightyear::prelude::*;
 use rand::RngExt;
+use rand::seq::{IndexedRandom, IteratorRandom};
 use serde::{Deserialize, Serialize};
 
 use super::body::{Hero, Tally, Vitals};
@@ -13,9 +14,10 @@ use super::combat::{Blow, FoeRow, strike_foe};
 use super::config::{
     GATE_HEALTH, HEARTFIRE_HEALTH, HORDE_STRENGTHS, NIGHT_LENGTHS, RAISED_SHARE, WAVES,
 };
-use super::foes::{Arrival, FoeKind};
-use super::fortress::{GateCollider, WALL_FRONT, gate_collider};
+use super::foes::{Arrival, Fallen, FoeKind};
+use super::fortress::{GateCollider, WALL_FRONT, WALL_TOP, gate_collider};
 use super::happenings::{Happening, Herald};
+use super::hazards::{Omen, omens};
 use super::{HORDE_SETTING, KeepSystems, NIGHT_SETTING, PHASE};
 use smocka_shared::minigames::countdown::{
     START_COUNTDOWN, StartTick, countdown_ticks, has_started,
@@ -23,11 +25,12 @@ use smocka_shared::minigames::countdown::{
 use smocka_shared::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use smocka_shared::minigames::settings::MinigameSettings;
 use smocka_shared::network::is_host;
+use smocka_shared::party::Party;
 
 /// How much the horde has to lose, in points for each hero, before the bell can be rung.
-const BELL_TOLL: f32 = 170.0;
-/// Share of the time between two waves over which one arrives.
-const WAVE_SPREAD: f32 = 0.55;
+const BELL_TOLL: f32 = 230.0;
+/// The waves that champions come with.
+const CHAMPION_WAVES: [u32; 3] = [4, 6, 7];
 
 /// Host only: the rules of the night, which tests change.
 #[derive(Resource, Debug, Clone, Copy)]
@@ -75,6 +78,8 @@ pub struct Siege {
     pub heart_max: f32,
     /// How charged the Great Bell is, from 0 to 1.
     pub bell: f32,
+    /// Whether a blizzard blows.
+    pub blizzard: bool,
 }
 
 impl Siege {
@@ -86,6 +91,7 @@ impl Siege {
         heart: HEARTFIRE_HEALTH,
         heart_max: HEARTFIRE_HEALTH,
         bell: 0.0,
+        blizzard: false,
     };
 
     /// Whether the gate is in the way.
@@ -135,6 +141,79 @@ impl Siege {
     }
 }
 
+/// What a wave is mostly made of.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Theme {
+    /// A bit of everything that has shown up by then.
+    #[default]
+    Mixed,
+    /// Nibblers, all at once.
+    Swarm,
+    /// Rimewings.
+    Wings,
+    /// What breaks gates: Brutes and Rumblers.
+    Siege,
+    /// Spitters, and a Chanter behind them.
+    Barrage,
+}
+
+impl Theme {
+    /// The theme of wave `wave`, which isn't the `last` one again.
+    fn pick(wave: u32, last: Self, rng: &mut impl RngExt) -> Self {
+        let themes: &[Self] = match wave {
+            0..=2 | WAVES.. => &[Self::Mixed],
+            3 => &[Self::Swarm, Self::Wings, Self::Barrage],
+            _ => &[
+                Self::Mixed,
+                Self::Swarm,
+                Self::Wings,
+                Self::Siege,
+                Self::Barrage,
+            ],
+        };
+        let fresh = |theme: &&Self| **theme != last || themes.len() == 1;
+        themes
+            .iter()
+            .filter(fresh)
+            .choose(rng)
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// How often each kind comes, and with which wave they first do.
+    const fn kinds(self) -> &'static [(FoeKind, u32, u32)] {
+        use FoeKind::{Brute, Chanter, Nibbler, Rimewing, Rumbler, Spitter};
+        match self {
+            Self::Mixed => &[
+                (Nibbler, 44, 1),
+                (Spitter, 15, 2),
+                (Rimewing, 17, 2),
+                (Rumbler, 10, 3),
+                (Brute, 10, 3),
+                (Chanter, 4, 4),
+            ],
+            Self::Swarm => &[(Nibbler, 1, 1)],
+            Self::Wings => &[(Rimewing, 65, 1), (Nibbler, 35, 1)],
+            Self::Siege => &[
+                (Rumbler, 32, 1),
+                (Brute, 26, 1),
+                (Chanter, 7, 1),
+                (Nibbler, 35, 1),
+            ],
+            Self::Barrage => &[(Spitter, 46, 1), (Chanter, 10, 1), (Nibbler, 44, 1)],
+        }
+    }
+
+    /// Share of the time until the next wave over which this one arrives.
+    const fn spread(self) -> f32 {
+        match self {
+            Self::Swarm => 0.35,
+            Self::Wings => 0.55,
+            Self::Mixed | Self::Siege | Self::Barrage => 0.70,
+        }
+    }
+}
+
 /// Host only: what the night has in store.
 #[derive(Resource, Default)]
 pub struct Watch {
@@ -142,43 +221,77 @@ pub struct Watch {
     /// How long until the next foe, and between two, in seconds.
     pub next_arrival: f32,
     pub arrival_gap: f32,
+    /// On their way up out of a pit, or behind the Colossus, however many others are about.
+    pub rising: VecDeque<Arrival>,
+    pub next_rising: f32,
+    /// Who fell since the last tick.
+    pub fallen: Vec<Fallen>,
+    /// What's coming besides foes, and in how many seconds.
+    pub omens: Vec<(f32, Omen)>,
+    /// How many blocks of ice are still loose, and how long until the next one, in seconds.
+    pub ice_blocks: u32,
+    pub next_block: f32,
+    pub blizzard_left: f32,
     /// Points earned this tick, by whom, and whether with a kill.
     pub earned: Vec<(PeerId, f32, bool)>,
     /// How much the horde lost since the bell last rang, in points.
     pub toll: f32,
     pub avalanche_in: Option<f32>,
-    strength: f32,
+    pub strength: f32,
+    theme: Theme,
+    last_omen: Option<Omen>,
     over: bool,
 }
 
-/// How many times the foes one hero would meet come for `heroes` of them. Slightly more than their
-/// share if there are few, as there's always a gate to hold.
-fn crowd(heroes: usize) -> f32 {
-    0.1 + 0.56 * heroes as f32
+/// How many times the foes one hero would meet come for `heroes` of them. Less than their share if
+/// there are many, as they all have the same gate and Heartfire to hold.
+pub fn crowd(heroes: usize) -> f32 {
+    0.76 * (heroes as f32).powf(0.85)
 }
 
 /// Which foes come in wave `wave` of [`WAVES`], for `heroes` heroes and a horde of `strength`.
-pub fn wave(wave: u32, heroes: usize, strength: f32, rng: &mut impl RngExt) -> Vec<FoeKind> {
-    let mut budget = ((6.0 + 4.0 * wave as f32) * crowd(heroes) * strength).round() as u32;
+pub fn wave(
+    wave: u32,
+    theme: Theme,
+    heroes: usize,
+    strength: f32,
+    rng: &mut impl RngExt,
+) -> Vec<FoeKind> {
+    let mut budget = ((7.0 + 5.0 * wave as f32) * crowd(heroes) * strength).round() as u32;
     let mut foes = Vec::new();
     if wave >= WAVES {
         foes.push(FoeKind::Colossus);
     }
+    // A few of them are a choir already.
+    let mut chanters = 1 + heroes / 3;
+    let kinds: Vec<_> = theme
+        .kinds()
+        .iter()
+        .filter(|(.., from)| wave >= *from)
+        .collect();
     while budget > 0 {
-        let kind = match rng.random_range(0..10) {
-            0..2 if wave >= 3 => FoeKind::Brute,
-            2..5 if wave >= 2 => FoeKind::Spitter,
-            _ => FoeKind::Nibbler,
-        };
-        let kind = if kind.stats().cost > budget {
-            FoeKind::Nibbler
-        } else {
-            kind
-        };
+        let kind = kinds
+            .choose_weighted(rng, |(_, share, _)| *share)
+            .map_or(FoeKind::Nibbler, |(kind, ..)| *kind);
+        let too_much = kind.stats().cost > budget || (kind == FoeKind::Chanter && chanters == 0);
+        let kind = if too_much { FoeKind::Nibbler } else { kind };
+        chanters -= usize::from(kind == FoeKind::Chanter);
         budget -= kind.stats().cost;
         foes.push(kind);
     }
     foes
+}
+
+/// The champions that come with wave `wave`.
+fn champions(wave: u32, heroes: usize, rng: &mut impl RngExt) -> Vec<FoeKind> {
+    let kinds: &[FoeKind] = match CHAMPION_WAVES.iter().position(|w| *w == wave) {
+        None => return Vec::new(),
+        Some(0) => &[FoeKind::Brute],
+        Some(_) => &[FoeKind::Brute, FoeKind::Spitter, FoeKind::Rimewing],
+    };
+    (0..1 + heroes / 4)
+        .filter_map(|_| kinds.choose(rng).copied())
+        .collect()
 }
 
 /// Everyone's places by their points, the most first. Whoever has as many shares a place.
@@ -300,23 +413,44 @@ fn send_waves(
         return;
     }
     siege.wave += 1;
-    let count = heroes.iter().len();
-    let foes = wave(siege.wave, count, watch.strength, &mut rand::rng());
-    info!("Wave {} of {WAVES}: {} frostborn", siege.wave, foes.len());
+    let rng = &mut rand::rng();
+    let (number, count, strength) = (siege.wave, heroes.iter().len(), watch.strength);
+    let theme = Theme::pick(number, watch.theme, rng);
+    watch.theme = theme;
+    let foes = wave(number, theme, count, strength, rng);
+    let champions = champions(number, count, rng);
+    info!(
+        "Wave {number} of {WAVES} ({theme:?}): {} frostborn and {} champions",
+        foes.len(),
+        champions.len()
+    );
     let between = night.ticks as f32 * time.delta_secs() / WAVES as f32;
-    watch.arrival_gap = between * WAVE_SPREAD / foes.len().max(1) as f32;
-    let strength = watch.strength;
+    watch.arrival_gap = between * theme.spread() / foes.len().max(1) as f32;
+    for omen in omens(number, watch.last_omen, rng) {
+        let at = between * rng.random_range(0.15..0.80);
+        watch.omens.push((at, omen));
+        watch.last_omen = Some(omen);
+    }
     for kind in foes {
         if kind == FoeKind::Colossus {
             // More heroes meet more foes, but only ever one Colossus. It doesn't wait its turn.
             let toughness = crowd(count) * strength;
-            watch.waiting.push_front(Arrival { kind, toughness });
+            watch.waiting.push_front(Arrival {
+                toughness,
+                ..Arrival::new(kind)
+            });
         } else {
-            let toughness = 1.0;
-            watch.waiting.push_back(Arrival { kind, toughness });
+            watch.waiting.push_back(Arrival::new(kind));
         }
     }
-    herald.tell(Happening::Wave(siege.wave));
+    for kind in champions {
+        // Behind the first few of the others.
+        let place = watch.waiting.len().min(4);
+        watch
+            .waiting
+            .insert(place, Arrival::champion(kind, strength));
+    }
+    herald.tell(Happening::Wave { number, theme });
 }
 
 fn charge_bell(
@@ -355,7 +489,9 @@ fn bring_avalanche(
     watch.avalanche_in = None;
     herald.tell(Happening::Avalanche);
     for mut row in &mut foes {
-        let buried = row.2.position.z < WALL_FRONT;
+        // Those in the air only come down.
+        let at = row.2.position;
+        let buried = at.z < WALL_FRONT && at.y < WALL_TOP * 0.5;
         let blow = Blow {
             by: None,
             damage: if buried { 320.0 } else { 0.0 },
@@ -370,6 +506,7 @@ fn bring_avalanche(
 fn end_round(
     timeline: Res<LocalTimeline>,
     clock: Single<(&StartTick, &Night, &Siege)>,
+    party: Query<(), With<Party>>,
     heroes: Query<(&Hero, &Tally, &Vitals)>,
     mut watch: ResMut<Watch>,
     mut herald: Herald,
@@ -379,8 +516,10 @@ fn end_round(
         return;
     }
     let (start, night, siege) = clock.into_inner();
-    if heroes.is_empty() {
-        info!("Abandoning Icefall Keep: nobody is left to defend it");
+    // The last one left may hold the keep alone, but that isn't much of a party.
+    let needed = if party.is_empty() { 1 } else { 2 };
+    if heroes.iter().len() < needed {
+        info!("Abandoning Icefall Keep: too few heroes are left to defend it");
         watch.over = true;
         commands.trigger(MinigameEnded::Abandoned);
         return;
@@ -444,10 +583,52 @@ mod tests {
     fn waves_grow_with_the_night_and_the_number_of_heroes() {
         let mut rng = rand::rng();
         let cost = |foes: &[FoeKind]| foes.iter().map(|foe| foe.stats().cost).sum::<u32>();
-        let mut size = |n, heroes| cost(&wave(n, heroes, 1.0, &mut rng));
+        let mut size = |n, heroes| cost(&wave(n, Theme::Mixed, heroes, 1.0, &mut rng));
         for n in 1..WAVES {
             assert!(size(n + 1, 2) > size(n, 2), "wave {n}");
             assert!(size(n, 6) > size(n, 2), "wave {n}");
+        }
+    }
+
+    #[test]
+    fn themes_are_known_before_they_come_and_dont_repeat() {
+        let mut rng = rand::rng();
+        let mut last = Theme::Mixed;
+        for n in 1..=WAVES {
+            for _ in 0..40 {
+                let theme = Theme::pick(n, last, &mut rng);
+                if (3..WAVES).contains(&n) {
+                    assert_ne!(theme, last, "wave {n}");
+                } else {
+                    assert_eq!(theme, Theme::Mixed, "wave {n}");
+                }
+            }
+            last = Theme::pick(n, last, &mut rng);
+        }
+        let wings = wave(5, Theme::Wings, 4, 1.0, &mut rng);
+        let flying = wings.iter().filter(|kind| **kind == FoeKind::Rimewing);
+        assert!(flying.count() * 3 > wings.len());
+        for theme in [Theme::Mixed, Theme::Siege, Theme::Barrage] {
+            let chanters = wave(7, theme, 8, 1.35, &mut rng)
+                .iter()
+                .filter(|kind| **kind == FoeKind::Chanter)
+                .count();
+            assert!(chanters <= 3, "{chanters}");
+        }
+    }
+
+    #[test]
+    fn champions_come_in_the_middle_of_the_night() {
+        let mut rng = rand::rng();
+        for n in 1..=WAVES {
+            let few = champions(n, 2, &mut rng).len();
+            let many = champions(n, 8, &mut rng).len();
+            let expected = if CHAMPION_WAVES.contains(&n) {
+                (1, 3)
+            } else {
+                (0, 0)
+            };
+            assert_eq!((few, many), expected, "wave {n}");
         }
     }
 
@@ -479,10 +660,10 @@ mod tests {
     #[test]
     fn only_the_last_wave_brings_the_colossus_and_the_first_only_nibblers() {
         let mut rng = rand::rng();
-        let first = wave(1, 4, 1.0, &mut rng);
+        let first = wave(1, Theme::Mixed, 4, 1.0, &mut rng);
         assert!(first.iter().all(|foe| *foe == FoeKind::Nibbler));
         for n in 1..=WAVES {
-            let colossi = wave(n, 4, 1.0, &mut rng)
+            let colossi = wave(n, Theme::Mixed, 4, 1.0, &mut rng)
                 .iter()
                 .filter(|foe| **foe == FoeKind::Colossus)
                 .count();

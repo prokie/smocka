@@ -70,6 +70,8 @@ pub(super) struct FoeMoves {
     pub strike: f32,
     pub stunned: bool,
     pub climb: f32,
+    /// How far it has curled up into a ball, from 0 to 1.
+    pub curl: f32,
     pub flinch: f32,
     /// How far it has come out of the snow, and how far it has fallen apart.
     pub risen: f32,
@@ -287,6 +289,51 @@ pub(super) fn foe_pose(moves: &FoeMoves) -> Pose {
             pose.torso.rotation *= x(0.20 * raised - 0.34 * through);
             pose.head *= x(0.15 * raised - 0.20 * through);
         }
+        FoeKind::Rimewing => {
+            // Rearing up with its wings high, and then down with them folded back.
+            let dive = strike(0.12, 0.75);
+            let (raised, through) = (dive.max(0.0), (-dive).max(0.0));
+            let beat = stride.sin();
+            // The tips come after.
+            let flap = 0.62 * beat + 0.12 * (stride * 2.0).cos();
+            let wing = |side: f32| {
+                let up = flap * (1.0 - 0.9 * through) + 0.75 * raised - 0.10 * through;
+                z(side * up) * y(side * (-0.95 * through + 0.12 * stride.cos()))
+            };
+            pose.arm_l = wing(-1.0);
+            pose.arm_r = wing(1.0);
+            pose.torso.translation.y = -0.09 * beat * (1.0 - through);
+            pose.torso.rotation = x(0.55 * raised - 0.70 * through - 0.12 * going);
+            pose.head = x(-0.25 * raised + 0.45 * through) * y(0.16 * (now * 2.3).sin());
+            pose.leg_l = x(-0.35 + 0.95 * raised + 0.55 * through);
+            pose.leg_r = pose.leg_l;
+        }
+        FoeKind::Chanter => {
+            // It glides rather than walks.
+            pose.leg_l = x(0.16 * step * going);
+            pose.leg_r = x(-0.16 * step * going);
+            pose.torso.translation.y = 0.05 * (now * 1.7).sin();
+            pose.torso.rotation = z(0.05 * (now * 1.1).sin()) * x(-0.06 * going);
+            // The staff and the other hand go up for as long as the note is held.
+            let song = plateau(moves.strike, 0.5, 1.1, 0.8);
+            pose.arm_r = x(0.10 * (now * 1.4).sin() + 0.75 * song) * z(-0.15 * song);
+            pose.arm_l = x(0.25 + 1.75 * song) * z(0.45 * song + 0.05 * (now * 1.9).sin());
+            pose.head = x(0.42 * song) * z(0.10 * (now * 9.0).sin() * song);
+            pose.torso.rotation *= x(0.12 * song);
+        }
+        FoeKind::Rumbler => {
+            let up = 1.0 - moves.curl;
+            pose.leg_l = x(0.55 * step * going * up + 1.1 * moves.curl);
+            pose.leg_r = x(-0.55 * step * going * up + 1.1 * moves.curl);
+            pose.head = x(-1.15 * moves.curl + 0.08 * (now * 2.7).sin() * up);
+            pose.torso.rotation = z(0.10 * step * going * up);
+            pose.torso.translation.y = 0.05 * (stride * 2.0).cos() * going * up;
+            // Head over heels around its middle.
+            let middle = Vec3::Y * stats.radius;
+            let turn = x(-stride * moves.curl);
+            pose.root.rotation = turn;
+            pose.root.translation += middle - turn * middle;
+        }
     }
 
     pose.torso.rotation *= x(0.20 * moves.flinch) * z(0.09 * moves.flinch * (now * 40.0).sin());
@@ -303,7 +350,7 @@ pub(super) fn foe_pose(moves: &FoeMoves) -> Pose {
     }
     // Out of the snow, a little too far at first.
     let risen = moves.risen;
-    if risen < 1.0 {
+    if risen < 1.0 && moves.kind != FoeKind::Rimewing {
         let up = (risen * FRAC_PI_2).sin() * (1.0 + 0.35 * (risen * PI).sin() * (1.0 - risen));
         pose.root.translation.y -= stats.height * 1.05 * (1.0 - up);
         pose.root.rotation *= y((1.0 - risen) * 1.4);
@@ -357,6 +404,7 @@ mod tests {
         strike: f32::INFINITY,
         stunned: false,
         climb: 0.0,
+        curl: 0.0,
         flinch: 0.0,
         risen: 1.0,
         crumbled: 0.0,
@@ -413,6 +461,7 @@ mod tests {
                     strike: secs,
                     stunned: true,
                     climb: 0.5,
+                    curl: 0.7,
                     flinch: 1.0,
                     risen: 0.5,
                     crumbled: 0.5,
@@ -443,6 +492,29 @@ mod tests {
         });
         assert!((pose.root.rotation * Vec3::NEG_Z).y > 0.95);
         assert!((pose.root.rotation * Vec3::NEG_Y).z < -0.95);
+    }
+
+    #[test]
+    fn a_rolling_rumbler_turns_around_its_middle_and_goes_forward() {
+        let radius = FoeKind::Rumbler.stats().radius;
+        for turn in [0.0, 1.0, 2.5, 4.0] {
+            let pose = foe_pose(&FoeMoves {
+                kind: FoeKind::Rumbler,
+                stride: turn,
+                curl: 1.0,
+                ..WAITING
+            });
+            let middle = pose.root.transform_point(Vec3::Y * radius);
+            assert!(middle.distance(Vec3::Y * radius) < 1e-4, "{middle}");
+        }
+        // What's on top goes the way it looks.
+        let pose = foe_pose(&FoeMoves {
+            kind: FoeKind::Rumbler,
+            stride: 0.3,
+            curl: 1.0,
+            ..WAITING
+        });
+        assert!(pose.root.transform_point(Vec3::Y * radius * 2.0).z < -0.1);
     }
 
     #[test]

@@ -7,9 +7,12 @@ use lightyear::prelude::{server::ClientOf, *};
 use serde::{Deserialize, Serialize};
 
 use super::PHASE;
+use super::embers::EmberKind;
 use super::foes::FoeKind;
+use super::hazards::Omen;
 use super::heroes::HeroKind;
 use super::missiles::MissileKind;
+use super::round::Theme;
 use smocka_shared::network::Hosting;
 use smocka_shared::session::SessionPhase;
 
@@ -54,11 +57,40 @@ pub enum Happening {
     Slam {
         at: Vec3,
     },
+    /// It threw its head back, and more is on the way.
+    Roar {
+        at: Vec3,
+    },
+    /// A Chanter sang.
+    Song {
+        at: Vec3,
+    },
+    /// A Rumbler burst.
+    Rumbled {
+        at: Vec3,
+    },
+    Omen(Omen),
+    /// A block of ice came down.
+    IceFell {
+        at: Vec3,
+    },
+    /// The ground broke open for something to climb out.
+    PitOpened {
+        at: Vec3,
+    },
+    EmberTaken {
+        hero: PeerId,
+        kind: EmberKind,
+        at: Vec3,
+    },
     GateHit,
     GateBroke,
     GateStands,
     HeartHit,
-    Wave(u32),
+    Wave {
+        number: u32,
+        theme: Theme,
+    },
     BellReady,
     /// `by` rang the Great Bell: the avalanche is on its way.
     BellRang {

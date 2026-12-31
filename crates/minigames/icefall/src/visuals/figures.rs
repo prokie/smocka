@@ -16,7 +16,7 @@ use lightyear::prelude::{LocalTimeline, PeerId, Tick};
 use crate::PHASE;
 use crate::body::{Deeds, Hero, HeroState, Vitals};
 use crate::combat::help_at;
-use crate::config::WALK_SPEED;
+use crate::config::{CHAMPION_SIZE, WALK_SPEED};
 use crate::foes::{Act, Foe, FoeKind, FoeState};
 use crate::fortress::is_clear;
 use crate::happenings::{Happened, Happening};
@@ -37,9 +37,11 @@ use smocka_shared::players::player_color;
 const RISE_SECS: f32 = 0.7;
 const CRUMBLE_SECS: f32 = 0.38;
 const COLOSSUS_CRUMBLE_SECS: f32 = 1.9;
-/// Those that appear further out than this rise out of the snow. Whoever joins later sees the rest
-/// already standing.
-const RISES_BEYOND: f32 = -24.0;
+/// Whoever came longer ago than this, in seconds, is already standing when it's first seen: this
+/// player joined late.
+const SEEN_COMING_SECS: f32 = 1.5;
+/// How fast a Rumbler turns over as it rolls, in radians for every metre.
+const ROLL_TURN: f32 = 1.0 / 0.75;
 
 /// Local, on every peer: a hero is seen starting an attack.
 #[derive(Event, Debug, Clone, Copy)]
@@ -123,24 +125,38 @@ struct HeroFigure {
 pub(super) struct FoeFigure {
     foe: Entity,
     pub(super) kind: FoeKind,
+    pub(super) champion: bool,
+    pub(super) hurried: bool,
     place: Vec3,
     yaw: f32,
-    act: Act,
+    pub(super) act: Act,
     stride: f32,
     pace: f32,
     seen_strikes: u8,
     strike_age: f32,
     flinch: f32,
     climb: f32,
+    curl: f32,
     /// How long it has been there, and how long it's been gone.
     age: f32,
     gone: Option<f32>,
     shift: f32,
 }
 
+impl FoeFigure {
+    /// How many times its usual size it's drawn.
+    fn size(&self) -> f32 {
+        if self.champion { CHAMPION_SIZE } else { 1.0 }
+    }
+}
+
 /// What spins over a stunned frostborn's head.
 #[derive(Component)]
 struct Daze(Entity);
+
+/// What a champion wears.
+#[derive(Component)]
+struct Crown(Entity);
 
 pub(super) struct FiguresPlugin;
 
@@ -154,7 +170,7 @@ impl Plugin for FiguresPlugin {
         );
         app.add_systems(
             PostUpdate,
-            (move_heroes, move_foes, spin_dazes)
+            (move_heroes, move_foes, (spin_dazes, carry_crowns))
                 .chain()
                 .after(PhysicsTransformSystems::PositionToTransform)
                 .before(TransformSystems::Propagate)
@@ -180,6 +196,9 @@ pub(super) const fn foe_model(kind: FoeKind) -> &'static str {
         FoeKind::Spitter => "minigames/icefall/spitter.glb",
         FoeKind::Brute => "minigames/icefall/brute.glb",
         FoeKind::Colossus => "minigames/icefall/colossus.glb",
+        FoeKind::Rimewing => "minigames/icefall/rimewing.glb",
+        FoeKind::Chanter => "minigames/icefall/chanter.glb",
+        FoeKind::Rumbler => "minigames/icefall/rumbler.glb",
     }
 }
 
@@ -288,14 +307,51 @@ fn daze_mesh() -> Mesh {
     model.build()
 }
 
+/// The crown of ice champions wear, around the origin: 1 m across, and standing on it.
+fn crown_mesh() -> Mesh {
+    let mut model = Model::default();
+    let gold = Color::srgb(1.0, 0.80, 0.42);
+    model.add(
+        Torus::new(0.44, 0.52)
+            .mesh()
+            .major_resolution(16)
+            .minor_resolution(6),
+        gold,
+        Transform::from_scale(Vec3::new(1.0, 1.6, 1.0)),
+    );
+    for i in 0..7 {
+        let turn = Quat::from_rotation_y(i as f32 * PI * 2.0 / 7.0);
+        let tall = if i % 2 == 0 { 0.52 } else { 0.34 };
+        model.add_flat(
+            Cone::new(0.105, tall).mesh().resolution(4),
+            gold.mix(&Color::WHITE, 0.45),
+            Transform::from_translation(turn * Vec3::new(0.0, tall * 0.5, 0.50))
+                .with_rotation(turn * Quat::from_rotation_x(0.22)),
+        );
+    }
+    model.build()
+}
+
+/// A mesh and what it's made of.
+type Looks = (Handle<Mesh>, Handle<StandardMaterial>);
+
+/// What goes over the heads of the stunned, and on those of champions.
+#[derive(Default)]
+struct Headwear {
+    daze: Option<Looks>,
+    crown: Option<Looks>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_foes(
     assets: Res<AssetServer>,
+    fixed: Res<Time<Fixed>>,
+    timeline: Res<LocalTimeline>,
     foes: Query<(Entity, &Foe, &FoeState)>,
     figures: Query<&FoeFigure>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut daze: Local<Option<(Handle<Mesh>, Handle<StandardMaterial>)>>,
+    mut headwear: Local<Headwear>,
     mut commands: Commands,
 ) {
     for (entity, foe, state) in &foes {
@@ -305,12 +361,15 @@ fn spawn_foes(
         let Some(scene) = load_glb_scene(&assets, foe_model(foe.kind)) else {
             continue;
         };
-        let rises = state.position.z < RISES_BEYOND;
+        let since = (timeline.tick() - foe.born).max(0) as f32 * fixed.timestep().as_secs_f32();
+        let rises = since < SEEN_COMING_SECS;
         let figure = commands
             .spawn((
                 FoeFigure {
                     foe: entity,
                     kind: foe.kind,
+                    champion: foe.champion,
+                    hurried: state.hurried,
                     place: state.position,
                     yaw: state.yaw,
                     act: state.act,
@@ -320,6 +379,7 @@ fn spawn_foes(
                     strike_age: f32::INFINITY,
                     flinch: 0.0,
                     climb: if state.act == Act::Climb { 1.0 } else { 0.0 },
+                    curl: if state.act == Act::Roll { 1.0 } else { 0.0 },
                     age: if rises { 0.0 } else { RISE_SECS },
                     gone: None,
                     shift: entity.index_u32() as f32 * 0.77,
@@ -332,7 +392,8 @@ fn spawn_foes(
                 DespawnOnExit(PHASE),
             ))
             .id();
-        let (mesh, material) = daze
+        let (mesh, material) = headwear
+            .daze
             .get_or_insert_with(|| {
                 (
                     meshes.add(daze_mesh()),
@@ -353,6 +414,63 @@ fn spawn_foes(
             NotShadowCaster,
             DespawnOnExit(PHASE),
         ));
+        if foe.champion {
+            let (mesh, material) = headwear
+                .crown
+                .get_or_insert_with(|| {
+                    (
+                        meshes.add(crown_mesh()),
+                        materials.add(StandardMaterial {
+                            emissive: LinearRgba::rgb(1.6, 0.95, 0.30),
+                            perceptual_roughness: 0.25,
+                            metallic: 0.3,
+                            ..default()
+                        }),
+                    )
+                })
+                .clone();
+            let glow = PointLight {
+                color: Color::srgb(1.0, 0.74, 0.36),
+                intensity: 90_000.0,
+                range: 8.0,
+                shadow_maps_enabled: false,
+                ..default()
+            };
+            commands
+                .spawn((
+                    Crown(figure),
+                    Mesh3d(mesh),
+                    MeshMaterial3d(material),
+                    Transform::default(),
+                    Visibility::Hidden,
+                    DespawnOnExit(PHASE),
+                ))
+                .with_child((glow, Transform::from_xyz(0.0, 0.5, 0.0)));
+        }
+    }
+}
+
+/// Crowns float over their champions, and tumble off as those fall.
+fn carry_crowns(
+    time: Res<Time>,
+    figures: Query<(&FoeFigure, &Transform)>,
+    mut crowns: Query<(Entity, &Crown, &mut Transform, &mut Visibility), Without<FoeFigure>>,
+    mut commands: Commands,
+) {
+    for (entity, Crown(figure), mut place, mut visibility) in &mut crowns {
+        let Ok((figure, body)) = figures.get(*figure) else {
+            commands.entity(entity).despawn();
+            continue;
+        };
+        visibility.set_if_neq(Visibility::Inherited);
+        let stats = figure.kind.stats();
+        let hover = 0.05 * (time.elapsed_secs() * 2.2).sin();
+        let up = stats.height + 0.16 + hover / figure.size();
+        *place = Transform {
+            translation: body.transform_point(Vec3::Y * up),
+            rotation: body.rotation * Quat::from_rotation_y(time.elapsed_secs() * 0.7),
+            scale: body.scale * (stats.radius * 0.95).max(0.55),
+        };
     }
 }
 
@@ -587,9 +705,13 @@ fn move_foes(
                 0.0
             };
             ease(&mut figure.pace, speed.min(1.4), 9.0, dt);
+            if state.act == Act::Roll {
+                figure.stride += moved * ROLL_TURN;
+            }
             figure.place = state.position;
             figure.yaw = state.yaw;
             figure.act = state.act;
+            figure.hurried = state.hurried;
             if state.strikes != figure.seen_strikes {
                 figure.seen_strikes = state.strikes;
                 figure.strike_age = 0.0;
@@ -613,18 +735,37 @@ fn move_foes(
         }
         let climbs = figure.act == Act::Climb;
         ease(&mut figure.climb, if climbs { 1.0 } else { 0.0 }, 10.0, dt);
+        let rolls = figure.act == Act::Roll;
+        ease(&mut figure.curl, if rolls { 1.0 } else { 0.0 }, 9.0, dt);
         let steps = match kind {
             FoeKind::Nibbler => 26.0,
             FoeKind::Spitter => 9.0,
             FoeKind::Brute => 6.2,
             FoeKind::Colossus => 3.6,
+            // It beats its wings wherever it goes.
+            FoeKind::Rimewing => 11.0,
+            FoeKind::Chanter => 5.0,
+            FoeKind::Rumbler => 8.5,
         };
         let before = figure.stride;
-        let going = if climbs { 1.0 } else { figure.pace };
+        let going = match kind {
+            _ if climbs => 1.0,
+            // The distance it covers turns it instead.
+            _ if rolls => 0.0,
+            FoeKind::Rimewing => 0.75 + 0.35 * figure.pace,
+            _ => figure.pace,
+        };
         if figure.gone.is_none() {
             figure.stride += dt * steps * going;
         }
         let heavy = matches!(kind, FoeKind::Brute | FoeKind::Colossus);
+        let rumbles = rolls && figure.gone.is_none();
+        if rumbles && (before * 0.25).floor() < (figure.stride * 0.25).floor() {
+            commands.trigger(Stomped {
+                at: figure.place,
+                heavy: false,
+            });
+        }
         // A foot comes down twice in every stride.
         if heavy
             && figure.pace > 0.3
@@ -649,12 +790,17 @@ fn move_foes(
             strike: figure.strike_age,
             stunned: figure.act == Act::Stunned,
             climb: figure.climb,
+            curl: figure.curl,
             flinch: figure.flinch,
             risen: (figure.age / RISE_SECS).min(1.0),
             crumbled: figure.gone.map_or(0.0, |gone| (gone / lasts).min(1.0)),
         });
-        let turn = Quat::from_rotation_y(figure.yaw);
-        *root = Transform::from_translation(figure.place).with_rotation(turn) * pose.root;
+        let base = Transform {
+            translation: figure.place,
+            rotation: Quat::from_rotation_y(figure.yaw),
+            scale: Vec3::splat(figure.size()),
+        };
+        *root = base * pose.root;
         apply(&pose, joints, &mut parts);
     }
 }
@@ -680,10 +826,10 @@ fn spin_dazes(
             let stats = figure.kind.stats();
             let now = time.elapsed_secs();
             *place = Transform {
-                translation: figure.place + Vec3::Y * (stats.height + 0.28),
+                translation: figure.place + Vec3::Y * (stats.height * figure.size() + 0.28),
                 rotation: Quat::from_rotation_y(now * 5.0)
                     * Quat::from_rotation_x(0.16 * (now * 3.0).sin()),
-                scale: Vec3::splat((stats.radius * 1.5).max(0.8)),
+                scale: Vec3::splat((stats.radius * figure.size() * 1.5).max(0.8)),
             };
         }
     }

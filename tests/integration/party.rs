@@ -229,6 +229,28 @@ fn a_party_ends_when_fewer_than_two_players_are_left() {
 }
 
 #[test]
+fn a_party_ends_when_the_last_player_could_hold_the_keep_alone() {
+    let (mut host, mut client) = pair();
+    quick_party(
+        &mut host,
+        3,
+        &[Minigame::IcefallKeep],
+        Duration::ZERO,
+        Duration::ZERO,
+    );
+
+    StartParty.apply(host.0.world_mut());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        playing_round(apps[0], 1) && apps[1].phase().is_some_and(SessionPhase::is_minigame)
+    });
+    client.leave();
+
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps[0].phase() == Some(SessionPhase::Lobby) && party(apps[0]).is_none()
+    });
+}
+
+#[test]
 fn each_round_of_tournaments_draws_a_new_bracket() {
     let (mut host, mut first, addr) = connected_pair();
     let mut second = TestApp::join(addr);

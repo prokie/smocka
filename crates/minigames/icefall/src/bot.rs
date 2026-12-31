@@ -1,5 +1,5 @@
 //! How bots defend Icefall Keep. The shooters man the wall and the fighters the courtyard, until a
-//! friend, the gate or the Great Bell needs them.
+//! friend, the gate, the Great Bell or an ember needs them, or something is about to land on them.
 
 use std::sync::OnceLock;
 
@@ -14,8 +14,12 @@ use rand::seq::IndexedRandom;
 use crate::body::{Deeds, Hero, HeroState, Vitals, aim_origin, body_center};
 use crate::combat::{Help, help_at};
 use crate::config::REVIVE_RANGE;
-use crate::foes::{Foe, FoeKind, FoeState};
-use crate::fortress::{BELL, BLOCKS, HALF_X, HALF_Z, HEARTFIRE, RAMPS, WALL_TOP, is_clear};
+use crate::embers::Ember;
+use crate::foes::{Act, Foe, FoeKind, FoeState};
+use crate::fortress::{
+    BELL, BLOCKS, HALF_X, HALF_Z, HEARTFIRE, RAMPS, WALL_TOP, is_clear, is_walkable,
+};
+use crate::hazards::Hazard;
 use crate::heroes::{Attack, HeroKind, PickHero};
 use crate::keep_input::KeepInput;
 use crate::round::Siege;
@@ -31,6 +35,15 @@ const TURN_SPEED: f32 = 7.5;
 const LEASH: f32 = 15.0;
 /// The gate is worth mending below this share of its health.
 const SHABBY: f32 = 0.75;
+/// How far shooters see, and how far in a blizzard, in metres.
+const SIGHT: f32 = 34.0;
+const SIGHT_IN_STORM: f32 = 19.0;
+/// How far one goes for an ember.
+const WORTH_THE_WALK: f32 = 12.0;
+/// How near something about to land has to be, from 0 (just marked) to 1, before it's noticed.
+const NOTICED: f32 = 0.35;
+/// How fast what rolls goes, in m/s, to aim ahead of it.
+const ROLLING: f32 = 9.0;
 
 pub fn plugin(app: &mut App) {
     play(app, Minigame::IcefallKeep, defend);
@@ -76,6 +89,45 @@ fn post(kind: HeroKind) -> Vec3 {
     }
 }
 
+/// Which way someone standing at `feet` gets out of all `hazards` the quickest, if they're in one.
+fn dodge<'a>(
+    feet: Vec3,
+    hazards: impl Iterator<Item = &'a Hazard> + Clone,
+    now: Tick,
+    gate: bool,
+) -> Option<Vec2> {
+    let in_way = |at: Vec3| {
+        hazards.clone().find(|hazard| {
+            let level = (hazard.at.y - at.y).abs() < 2.0;
+            let gap = hazard.at.xz().distance(at.xz());
+            level && gap < hazard.radius + 0.5 && hazard.nears(now) > NOTICED
+        })
+    };
+    let hazard = in_way(feet)?;
+    let away = (feet - hazard.at).xz().normalize_or(Vec2::Y);
+    let steps = [0.0, 0.8, -0.8, 1.6, -1.6, 2.4, -2.4, 3.1];
+    let ways = steps.map(|turn| Vec2::from_angle(turn).rotate(away));
+    let to = |way: &Vec2| feet + Vec3::new(way.x, 0.0, way.y) * (hazard.radius + 0.7);
+    let walkable = |way: &&Vec2| is_walkable(feet, to(way), gate);
+    let clear = |way: &&Vec2| walkable(way) && in_way(to(way)).is_none();
+    // Out of one and into the next is better than staying, but not off the wall.
+    ways.iter()
+        .find(clear)
+        .or_else(|| ways.iter().find(walkable))
+        .copied()
+}
+
+/// How much closer than it is, in metres, a foe seems for how badly it has to go.
+fn urgency(foe: &Foe, state: &FoeState) -> f32 {
+    match foe.kind {
+        FoeKind::Chanter => 16.0,
+        FoeKind::Rumbler if state.act == Act::Roll => 9.0,
+        FoeKind::Rimewing => 4.0,
+        _ => 0.0,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn defend(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
@@ -83,6 +135,8 @@ fn defend(
     me: Single<Me, With<InputMarker<KeepInput>>>,
     friends: Query<(&Hero, &Position, &Vitals), Without<InputMarker<KeepInput>>>,
     foes: Query<(&Foe, &FoeState)>,
+    hazards: Query<&Hazard>,
+    embers: Query<&Ember>,
     mut mind: Local<Mind>,
 ) {
     let Some(siege) = siege else {
@@ -135,15 +189,22 @@ fn defend(
     }
 
     // Whoever is closest to the Heartfire is the most pressing.
-    let middle =
-        |foe: &Foe, state: &FoeState| state.position + Vec3::Y * foe.kind.stats().height * 0.55;
+    let middle = |foe: &Foe, state: &FoeState| state.position + Vec3::Y * foe.stats().height * 0.55;
     let shoots = matches!(stats.attack, Attack::Shot { .. });
+    let sight = if siege.blizzard {
+        SIGHT_IN_STORM
+    } else {
+        SIGHT
+    };
     let target = foes
         .iter()
         .filter(|(foe, state)| {
             let there = middle(foe, state);
             if shoots {
-                there.distance(eye) < 34.0 && is_clear(eye, there, gate)
+                there.distance(eye) < sight && is_clear(eye, there, gate)
+            } else if foe.kind == FoeKind::Rimewing {
+                // Only once it comes down.
+                (state.position.y - feet.y).abs() < 1.8 && there.distance(position.0) < 6.0
             } else {
                 // Or over the wall already.
                 let reachable =
@@ -151,8 +212,9 @@ fn defend(
                 reachable && there.distance(position.0) < LEASH && state.position.z > -4.0
             }
         })
-        .min_by_key(|(_, state)| {
-            FloatOrd(state.position.distance(position.0) + 0.4 * state.position.distance(HEARTFIRE))
+        .min_by_key(|(foe, state)| {
+            let near = state.position.distance(position.0) - urgency(foe, state);
+            FloatOrd(near + 0.4 * state.position.distance(HEARTFIRE))
         });
 
     let downed = friends
@@ -175,6 +237,12 @@ fn defend(
             .iter()
             .any(|(_, at, vitals)| vitals.is_up() && at.distance(BELL) < position.distance(BELL));
     let mends = !shoots && siege.gate < siege.gate_max * SHABBY;
+    let ember = embers
+        .iter()
+        .map(|ember| ember.to)
+        .filter(|at| at.distance(feet) < WORTH_THE_WALK)
+        .min_by_key(|at| FloatOrd(at.distance(feet)));
+    let dodges = dodge(feet, hazards.iter(), tick, gate);
 
     let help = help_at(position.0, &siege, downed);
     let mut goal = at;
@@ -187,9 +255,12 @@ fn defend(
     } else if ringer {
         goal = BELL - Vec3::Z * 1.6;
         helps = help == Some(Help::RingBell);
+    } else if let Some(ember) = ember.filter(|_| !hard_pressed) {
+        goal = ember;
+        near = 0.4;
     } else if let Some((foe, state)) = target.filter(|_| !shoots) {
         goal = state.position;
-        near = foe.kind.stats().radius + 1.3;
+        near = foe.stats().radius + 1.3;
     } else if mends {
         goal = Vec3::new(at.x.clamp(-2.0, 2.0), 0.0, 2.0);
         helps = help == Some(Help::Mend);
@@ -203,6 +274,10 @@ fn defend(
     if helps {
         way = Vec2::ZERO;
     }
+    if let Some(aside) = dodges {
+        way = aside;
+        helps = false;
+    }
     let mut attack = false;
     let mut special = false;
     if let Some((foe, state)) = target.filter(|_| !helps) {
@@ -212,8 +287,12 @@ fn defend(
             // Over it by as much as the arrow drops, and ahead of it by as far as it walks.
             Attack::Shot { speed, drop, .. } => {
                 let secs = gap / speed;
-                let walked =
-                    Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z * foe.kind.stats().speed;
+                let pace = match state.act {
+                    Act::Roll => ROLLING,
+                    Act::Stunned => 0.0,
+                    _ => foe.stats().speed,
+                };
+                let walked = Quat::from_rotation_y(state.yaw) * Vec3::NEG_Z * pace;
                 there + walked * secs * 0.8 + Vec3::Y * 0.5 * drop * secs * secs
             }
             Attack::Swing { .. } => there,
@@ -223,7 +302,7 @@ fn defend(
         look.turn_towards(wanted, TURN_SPEED, dt);
         let reach = match stats.attack {
             Attack::Shot { .. } => f32::INFINITY,
-            Attack::Swing { reach, .. } => reach + foe.kind.stats().radius - 0.2,
+            Attack::Swing { reach, .. } => reach + foe.stats().radius - 0.2,
         };
         let flat = state.position.xz().distance(feet.xz());
         attack = flat < reach && off < if shoots { 0.05 } else { 0.7 };
@@ -239,7 +318,8 @@ fn defend(
             })
             .count();
         let hurt = hero.kind == HeroKind::Warden && vitals.health < vitals.max * 0.55;
-        let big = matches!(foe.kind, FoeKind::Brute | FoeKind::Colossus) && flat < 20.0;
+        let big = foe.champion || matches!(foe.kind, FoeKind::Brute | FoeKind::Colossus);
+        let big = big && flat < 20.0;
         special = attack
             && !before.special
             && (crowd >= 3 || big || hurt)
@@ -275,6 +355,26 @@ fn terrain() -> &'static Terrain {
 mod tests {
     use super::*;
     use crate::fortress::{SPAWNS, TERRACE_TOP};
+    use crate::hazards::HazardKind;
+
+    #[test]
+    fn bots_step_out_from_under_falling_ice_but_not_off_the_wall() {
+        let on_wall = Vec3::new(5.0, WALL_TOP, 1.2);
+        for (feet, at) in [
+            (Vec3::new(1.0, 0.0, 8.0), Vec3::new(1.4, 0.0, 8.0)),
+            // The only way out is along the wall.
+            (on_wall, on_wall - Vec3::Z * 0.4),
+        ] {
+            let ice = Hazard::new(HazardKind::Ice, at, 2.0, Tick(0), Tick(200));
+            assert_eq!(dodge(feet, [&ice].into_iter(), Tick(10), true), None);
+            let way = dodge(feet, [&ice].into_iter(), Tick(120), true).unwrap();
+            let to = feet + Vec3::new(way.x, 0.0, way.y) * 2.0;
+            assert!(is_walkable(feet, to, true), "{feet} to {to}");
+            assert!(to.distance(at) > feet.distance(at), "{feet} to {to}");
+            let far = feet + Vec3::X * 6.0;
+            assert_eq!(dodge(far, [&ice].into_iter(), Tick(120), true), None);
+        }
+    }
 
     #[test]
     fn bots_find_their_way_from_every_spawn_to_wherever_they_are_needed() {

@@ -113,8 +113,14 @@ Melee, Minigolf and Icefall Keep also share mouse/gamepad look sensitivity and *
   frostborn until dawn breaks. Everyone picks a hero on the setup screen: Kestrel (bow), Tempest
   (storm staff), Warden (sword and shield, heals friends) or Bellringer (a heavy bell that stuns).
   The keep falls if the Heartfire goes out or every hero is down at once. The horde's losses charge
-  the Great Bell, which brings an avalanche down on the lake. Won or lost together, the most points
-  come first. The host picks how long the night is and how large the horde.
+  the Great Bell, which brings an avalanche down on the lake. Waves can be a swarm, Rimewings that
+  dive over the wall, Rumblers that roll at the gate and burst (shoot one among its own, and it takes
+  them along) or Spitters around a Chanter, whose song mends and hurries them. Crowned champions come
+  in the middle of the night. Meanwhile ice breaks off the falls onto marked spots, blizzards hide the
+  lake, and frostborn dig their way into the courtyard. Fallen ones can leave an ember: walk over it
+  for double damage (orange), to heal everyone nearby and the Heartfire (green), or for your second
+  attack at once (blue). Won or lost together, the most points come first. The host picks how long the
+  night is and how large the horde.
 
 ### Session controls
 
@@ -309,8 +315,9 @@ wizards to `tools/make_wizard_models.py`, Minigolf to `tools/make_minigolf_model
   is drawn as one mesh with one material.
 - **Icefall Keep** (`assets/minigames/icefall/`): the heroes (`kestrel.glb`, `tempest.glb`,
   `warden.glb`, `bellringer.glb`) and frostborn (`nibbler.glb`, `spitter.glb`, `brute.glb`,
-  `colossus.glb`), in parts named `Body`, `Head`, `LegL`, `LegR` and, where they have arms, `ArmL`
-  and `ArmR`, which the game moves; and the keep's `hall.glb`, `tower.glb`, `gate_door.glb`, `merlon.glb`, `beacon.glb`,
+  `colossus.glb`, `rimewing.glb`, `chanter.glb`, `rumbler.glb`), in parts named `Body`, `Head`,
+  `LegL`, `LegR` and, where they have arms or wings, `ArmL` and `ArmR`, which the game moves; and the
+  keep's `hall.glb`, `tower.glb`, `gate_door.glb`, `merlon.glb`, `beacon.glb`,
   `heartfire.glb`, `great_bell.glb`, `banner.glb`, `ice_curtain.glb` and `snow_pine.glb`.
 
 ```sh

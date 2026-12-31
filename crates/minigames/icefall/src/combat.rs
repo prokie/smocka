@@ -15,7 +15,7 @@ use super::config::{
     RALLY_POINTS, RETURN_SECS, REVIVE_POINTS, REVIVE_RANGE, REVIVE_SECS, REVIVED_HEALTH, SAFE_SECS,
     THUNDER_FOES,
 };
-use super::foes::{Foe, FoeHealth, FoeState, Mind};
+use super::foes::{Fallen, Foe, FoeHealth, FoeState, Mind};
 use super::fortress::{BELL, BELL_RANGE, GATE, SPAWNS};
 use super::happenings::{Happening, Herald};
 use super::heroes::{Attack, HeroKind};
@@ -75,7 +75,7 @@ pub fn strike_foe(
     if health.0 <= 0.0 {
         return;
     }
-    let stats = foe.kind.stats();
+    let stats = foe.stats();
     let dealt = blow.damage.min(health.0);
     health.0 -= dealt;
     mind.push += blow.push * stats.lightness;
@@ -102,6 +102,13 @@ pub fn strike_foe(
         killed,
     });
     if killed {
+        watch.fallen.push(Fallen {
+            kind: foe.kind,
+            champion: foe.champion,
+            at: state.position,
+            by: blow.by,
+            arrived: false,
+        });
         commands.entity(*entity).despawn();
     }
 }
@@ -169,6 +176,7 @@ fn land_attacks(
         if !lands || !vitals.is_up() {
             continue;
         }
+        let strikes_for = stats.damage * vitals.might(tick);
         match stats.attack {
             Attack::Shot {
                 speed,
@@ -188,7 +196,7 @@ fn land_attacks(
                 };
                 commands.spawn(missile.bundle(
                     Some(hero.owner),
-                    stats.damage,
+                    strikes_for,
                     splash,
                     stats.knockback,
                 ));
@@ -196,7 +204,7 @@ fn land_attacks(
             Attack::Swing { reach, half_angle } => {
                 let ahead = look_direction(state.yaw, 0.0);
                 for mut row in &mut foes {
-                    let foe = row.1.kind.stats();
+                    let foe = row.1.stats();
                     let gap = (row.2.position - position.0).with_y(0.0);
                     let level = position.0.y + 1.4 > row.2.position.y
                         && position.0.y - 1.6 < row.2.position.y + foe.height;
@@ -207,7 +215,7 @@ fn land_attacks(
                     if level && faced && gap.length() < reach + foe.radius {
                         let blow = Blow {
                             by: Some(hero.owner),
-                            damage: stats.damage,
+                            damage: strikes_for,
                             push: way * stats.knockback,
                             stun: 0.0,
                             worth: CLOSE_SHARE,
@@ -232,7 +240,7 @@ pub fn aimed_at<'a>(
     for _ in 0..(THUNDER_RANGE / step) as u32 {
         at += way * step;
         let near_foe = foes.clone().any(|(foe, state)| {
-            let stats = foe.kind.stats();
+            let stats = foe.stats();
             let foot = state
                 .position
                 .with_y(at.y.clamp(state.position.y, state.position.y + stats.height));
@@ -264,13 +272,16 @@ fn use_specials(
     mut commands: Commands,
 ) {
     let tick = timeline.tick();
-    let used: Vec<(PeerId, HeroKind, Vec3, HeroState)> = heroes
+    let used: Vec<(PeerId, HeroKind, Vec3, HeroState, f32)> = heroes
         .iter()
         .filter(|(.., deeds, vitals)| deeds.special == Some(tick) && vitals.is_up())
-        .map(|(hero, position, state, ..)| (hero.owner, hero.kind, position.0, *state))
+        .map(|(hero, position, state, _, vitals)| {
+            let might = vitals.might(tick);
+            (hero.owner, hero.kind, position.0, *state, might)
+        })
         .collect();
     let party = heroes.iter().len();
-    for (owner, kind, center, state) in used {
+    for (owner, kind, center, state, might) in used {
         let from = aim_origin(center, state.yaw);
         // Everything within `radius` of `at` is hurt, pushed away and stunned.
         let (at, blast) = match kind {
@@ -285,7 +296,7 @@ fn use_specials(
                         drop: 5.0,
                         fired: tick,
                     };
-                    commands.spawn(missile.bundle(Some(owner), 34.0, 0.0, 4.0));
+                    commands.spawn(missile.bundle(Some(owner), 34.0 * might, 0.0, 4.0));
                 }
                 (from, None)
             }
@@ -322,7 +333,7 @@ fn use_specials(
         };
         // From the middle of the blast to a foe, if it's caught in it.
         let reach = |foe: &Foe, state: &FoeState| {
-            let stats = foe.kind.stats();
+            let stats = foe.stats();
             let gap = state.position + Vec3::Y * (stats.height * 0.5).min(1.2) - at;
             (gap.length() < radius + stats.radius).then_some(gap)
         };
@@ -340,7 +351,7 @@ fn use_specials(
                 let away = gap.with_y(0.0).normalize_or_zero();
                 let blow = Blow {
                     by: Some(owner),
-                    damage,
+                    damage: damage * might,
                     push: away * push,
                     stun,
                     worth,
@@ -548,6 +559,7 @@ mod tests {
             heart: 1.0,
             heart_max: 1.0,
             bell: 1.0,
+            blizzard: false,
         }
     }
 
@@ -601,12 +613,12 @@ mod tests {
         let foe = Foe {
             kind: super::super::foes::FoeKind::Brute,
             max_health: 1.0,
+            champion: false,
+            born: Tick(0),
         };
         let state = FoeState {
             position: Vec3::new(0.0, 0.0, -12.5),
-            yaw: 0.0,
-            act: super::super::foes::Act::Walk,
-            strikes: 0,
+            ..default()
         };
         let struck = aimed_at(from, down, [(&foe, &state)].into_iter(), true);
         assert!(struck.z > ground.z + 1.0, "{struck}");

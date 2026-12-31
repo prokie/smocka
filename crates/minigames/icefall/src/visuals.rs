@@ -6,6 +6,7 @@ mod avalanche;
 mod effects;
 mod figures;
 mod flames;
+mod hazards;
 mod hud;
 mod keep;
 mod labels;
@@ -74,6 +75,7 @@ impl Plugin for IcefallVisualsPlugin {
             shots::ShotsPlugin,
             effects::EffectsPlugin,
             avalanche::AvalanchePlugin,
+            hazards::HazardVisualsPlugin,
             hud::HudPlugin,
         ));
         app.insert_resource(Zoom(ScrollZoom::new(

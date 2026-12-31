@@ -17,6 +17,7 @@ use smocka_shared::minigames::model::Model;
 pub(super) const SPARK_COLOR: Color = Color::srgb(0.52, 0.80, 1.0);
 pub(super) const ARROW_COLOR: Color = Color::srgb(0.55, 1.0, 0.88);
 pub(super) const SLUSH_COLOR: Color = Color::srgb(0.30, 0.82, 1.0);
+const BOULDER_COLOR: Color = Color::srgb(0.62, 0.86, 1.0);
 /// How fast what's shown catches up with where the missile already is, per second.
 const CATCH_UP: f32 = 7.0;
 
@@ -32,10 +33,12 @@ struct Flying {
 struct ShotModels {
     arrow: Handle<Mesh>,
     orb: Handle<Mesh>,
+    boulder: Handle<Mesh>,
     streak: Handle<Mesh>,
     wood: Handle<StandardMaterial>,
     spark: Handle<StandardMaterial>,
     slush: Handle<StandardMaterial>,
+    ice: Handle<StandardMaterial>,
     arrow_streak: Handle<StandardMaterial>,
     spark_streak: Handle<StandardMaterial>,
     slush_streak: Handle<StandardMaterial>,
@@ -82,6 +85,22 @@ fn arrow_mesh() -> Mesh {
     model.build()
 }
 
+/// A lump of the glacier, about 1 m across.
+fn boulder_mesh() -> Mesh {
+    let mut model = Model::default();
+    for (i, size) in [0.95, 0.78, 0.70, 0.62].into_iter().enumerate() {
+        let turn = Quat::from_euler(EulerRot::XYZ, i as f32 * 1.1, i as f32 * 0.7, i as f32);
+        let color =
+            Color::srgb(0.26, 0.48, 0.74).mix(&Color::srgb(0.74, 0.90, 1.0), i as f32 * 0.3);
+        model.add_flat(
+            Cuboid::from_length(size),
+            color,
+            Transform::from_translation(turn * Vec3::X * 0.10 * i as f32).with_rotation(turn),
+        );
+    }
+    model.build()
+}
+
 fn make_models(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -102,12 +121,18 @@ fn make_models(
     let models = ShotModels {
         arrow: meshes.add(arrow_mesh()),
         orb: meshes.add(Sphere::new(1.0).mesh().ico(2).expect("a coarse sphere")),
+        boulder: meshes.add(boulder_mesh()),
         streak: meshes.add(Cone::new(1.0, 1.0).mesh().resolution(8)),
         spark: glowing(SPARK_COLOR, 4.5, 1.0),
         slush: glowing(SLUSH_COLOR, 2.2, 1.0),
         arrow_streak: glowing(ARROW_COLOR, 1.2, 0.30),
         spark_streak: glowing(SPARK_COLOR, 2.0, 0.42),
         slush_streak: glowing(SLUSH_COLOR, 1.2, 0.30),
+        ice: materials.add(StandardMaterial {
+            perceptual_roughness: 0.25,
+            emissive: LinearRgba::rgb(0.05, 0.13, 0.24),
+            ..default()
+        }),
         wood: materials.add(StandardMaterial {
             perceptual_roughness: 0.7,
             emissive: LinearRgba::rgb(0.08, 0.16, 0.14),
@@ -130,11 +155,13 @@ fn show(
             MissileKind::Arrow => (&models.arrow, &models.wood, 1.0),
             MissileKind::Spark => (&models.orb, &models.spark, 0.13),
             MissileKind::Slush => (&models.orb, &models.slush, 0.21),
+            MissileKind::Boulder => (&models.boulder, &models.ice, 1.15),
         };
         let (streak, wide, long) = match missile.kind {
             MissileKind::Arrow => (&models.arrow_streak, 0.030, 2.3),
             MissileKind::Spark => (&models.spark_streak, 0.17, 1.8),
             MissileKind::Slush => (&models.slush_streak, 0.22, 1.2),
+            MissileKind::Boulder => (&models.slush_streak, 0.72, 4.0),
         };
         let mut flying = commands.entity(entity);
         flying.insert((
@@ -201,7 +228,12 @@ fn fly(
         flying.secs += dt + behind * (CATCH_UP * dt).min(1.0);
         flying.spin += dt * 9.0;
         *place = pointing(missile, flying.secs);
-        place.rotation *= Quat::from_rotation_z(flying.spin);
+        let slow = if missile.kind == MissileKind::Boulder {
+            0.25
+        } else {
+            1.0
+        };
+        place.rotation *= Quat::from_rotation_z(flying.spin * slow);
         flying.next_trail -= dt;
         if flying.next_trail > 0.0 {
             continue;
@@ -230,6 +262,19 @@ fn fly(
                     lasts: 0.40,
                 };
                 bursts.puffs(place.translation, SLUSH_COLOR.with_alpha(0.30), puff);
+            }
+            MissileKind::Boulder => {
+                flying.next_trail = rng.random_range(0.03..0.06);
+                let puff = PuffBurst {
+                    count: 1,
+                    speed: 0.5,
+                    spread_y: -0.4,
+                    drag: 2.0,
+                    lift: 0.0,
+                    scale: (0.6, 1.5),
+                    lasts: 0.6,
+                };
+                bursts.puffs(place.translation, BOULDER_COLOR.with_alpha(0.26), puff);
             }
         }
     }

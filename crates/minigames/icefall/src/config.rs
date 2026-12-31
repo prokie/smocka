@@ -45,8 +45,30 @@ pub const HORDE_LABELS: [&str; 3] = ["Small", "Normal", "Huge"];
 
 /// How many waves come in a night. The last brings the Colossus.
 pub const WAVES: u32 = 8;
-/// The most monsters about at once: more wait on the lake until some are gone.
-pub const MOST_FOES: usize = 34;
+/// The most monsters about at once against `heroes` heroes: more wait on the lake until some are
+/// gone.
+pub const fn most_foes(heroes: usize) -> usize {
+    let most = 26 + 6 * heroes;
+    if most < 66 { most } else { 66 }
+}
+
+/// How much bigger, tougher and stronger a champion is than others of its kind, and how many times
+/// the points it's worth.
+pub const CHAMPION_SIZE: f32 = 1.4;
+pub const CHAMPION_HEALTH: f32 = 3.0;
+pub const CHAMPION_DAMAGE: f32 = 1.4;
+pub const CHAMPION_WORTH: f32 = 3.0;
+/// How many times as fast as usual the horde is while it hears a Chanter, and in a blizzard.
+pub const HURRY: f32 = 1.4;
+pub const TAILWIND: f32 = 1.15;
+
+/// How many times as hard a hero strikes who picked up a Blaze, and for how long, in seconds.
+pub const BLAZE_MIGHT: f32 = 2.0;
+pub const BLAZE_SECS: f32 = 10.0;
+/// How much health a Warmth gives everyone within this many metres, and the Heartfire.
+pub const WARMTH_HEALTH: f32 = 60.0;
+pub const WARMTH_RANGE: f32 = 12.0;
+pub const WARMTH_HEARTFIRE: f32 = 50.0;
 
 pub const GATE_HEALTH: f32 = 700.0;
 pub const HEARTFIRE_HEALTH: f32 = 1000.0;
@@ -77,9 +99,9 @@ pub const MEND_POINTS: f32 = 3.0;
 pub const RALLY_POINTS: f32 = 0.4;
 /// How many times the points of a shot a blow from up close earns: there are fewer to reach, and
 /// they hit back.
-pub const CLOSE_SHARE: f32 = 1.5;
+pub const CLOSE_SHARE: f32 = 1.35;
 /// A splash and a thunderclap earn the points of at most this many foes, divided by the number of
 /// heroes, however many they catch: the more heroes, the denser the horde, and with eight of them
 /// Tempest would always win.
-pub const SPLASH_FOES: f32 = 12.0;
-pub const THUNDER_FOES: f32 = 18.0;
+pub const SPLASH_FOES: f32 = 18.0;
+pub const THUNDER_FOES: f32 = 28.0;

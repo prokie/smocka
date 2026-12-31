@@ -16,7 +16,7 @@ use rand::{RngExt, SeedableRng};
 use super::FollowHero;
 use crate::PHASE;
 use crate::happenings::{Happened, Happening};
-use crate::round::Night;
+use crate::round::{Night, Siege};
 use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::impact::ShakeCameras;
@@ -40,6 +40,14 @@ const FIRST_LIGHT: f32 = 0.62;
 const BEFORE_DAWN: f32 = 0.72;
 /// How long that takes, in seconds.
 const DAWN_SECS: f32 = 1.3;
+/// How far one sees on a clear night, from where it gets hazy to where there's nothing, and in a
+/// blizzard, in metres.
+const CLEAR_VIEW: (f32, f32) = (26.0, 190.0);
+const STORM_VIEW: (f32, f32) = (3.0, 27.0);
+/// How long a blizzard takes to close in or blow over, in seconds.
+const STORM_COMES_SECS: f32 = 2.4;
+/// How far away the snow hides the sky.
+const WHITEOUT_DISTANCE: f32 = 150.0;
 /// The sky is only painted again when it changed at least this much.
 const REPAINT_STEP: f32 = 0.004;
 
@@ -179,6 +187,14 @@ pub(super) struct Daylight {
     painted: Option<f32>,
 }
 
+/// How hard the blizzard blows, from 0 to 1.
+#[derive(Resource, Default)]
+pub(super) struct Storm(pub f32);
+
+/// What hides the sky in a blizzard.
+#[derive(Component)]
+struct Whiteout;
+
 #[derive(Component)]
 struct Dome;
 
@@ -216,12 +232,13 @@ pub(super) struct SkyPlugin;
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Daylight>();
+        app.init_resource::<Storm>();
         app.add_systems(OnEnter(PHASE), (reset, raise_the_sky).chain());
         app.add_observer(break_of_dawn);
         app.add_systems(
             Update,
             (
-                pass_the_night,
+                (pass_the_night, blow),
                 (paint_the_sky, light_the_keep, wave_the_aurora),
             )
                 .chain()
@@ -253,10 +270,7 @@ pub(super) fn look() -> impl Bundle {
         },
         DistanceFog {
             color: NIGHT.fog,
-            falloff: FogFalloff::Linear {
-                start: 26.0,
-                end: 190.0,
-            },
+            falloff: view(0.0),
             ..default()
         },
         AmbientLight {
@@ -283,8 +297,57 @@ const SURROUNDINGS: Surroundings = Surroundings {
     toward_sun: TOWARD_MOON,
 };
 
-fn reset(mut daylight: ResMut<Daylight>) {
+fn reset(mut daylight: ResMut<Daylight>, mut storm: ResMut<Storm>) {
     *daylight = Daylight::default();
+    storm.0 = 0.0;
+}
+
+/// How far one sees with the blizzard blowing as hard as `storm`.
+fn view(storm: f32) -> FogFalloff {
+    // The far end comes in a lot further, and would seem to do nothing until the last moment.
+    let near = |clear: f32, blown: f32| clear * (blown / clear).powf(storm);
+    FogFalloff::Linear {
+        start: near(CLEAR_VIEW.0, STORM_VIEW.0),
+        end: near(CLEAR_VIEW.1, STORM_VIEW.1),
+    }
+}
+
+/// The colour of the air: that of the hour, but paler with more snow in it.
+fn air(hour: Hour, storm: f32) -> Color {
+    let snowy = hour.fog.mix(&Color::srgb(0.60, 0.70, 0.84), 0.30);
+    hour.fog.mix(&snowy, storm)
+}
+
+/// The blizzard comes and goes.
+fn blow(
+    time: Res<Time>,
+    siege: Option<Single<&Siege>>,
+    daylight: Res<Daylight>,
+    whiteout: Single<(&MeshMaterial3d<StandardMaterial>, &mut Visibility), With<Whiteout>>,
+    mut storm: ResMut<Storm>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let blows = !daylight.broke && siege.is_some_and(|siege| siege.blizzard);
+    let step = time.delta_secs() / STORM_COMES_SECS;
+    let wanted = if blows {
+        storm.0 + step
+    } else {
+        storm.0 - step
+    }
+    .clamp(0.0, 1.0);
+    let (material, mut visibility) = whiteout.into_inner();
+    visibility.set_if_neq(if wanted > 0.0 {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+    if wanted <= 0.0 && storm.0 <= 0.0 {
+        return;
+    }
+    storm.0 = wanted;
+    if let Some(mut material) = materials.get_mut(&material.0) {
+        material.base_color = air(Hour::at(daylight.light), wanted).with_alpha(wanted.powf(0.7));
+    }
 }
 
 fn break_of_dawn(trigger: On<Happened>, mut daylight: ResMut<Daylight>) {
@@ -553,6 +616,14 @@ fn raise_the_sky(
             sky(),
         ));
     }
+    commands.spawn((
+        Whiteout,
+        Skybound { up: true },
+        Mesh3d(meshes.add(Sphere::new(WHITEOUT_DISTANCE).mesh().uv(24, 14))),
+        MeshMaterial3d(materials.add(heavenly(NIGHT.fog.with_alpha(0.0), AlphaMode::Blend))),
+        Visibility::Hidden,
+        sky(),
+    ));
     let disc = meshes.add(Sphere::new(1.0).mesh().uv(28, 18));
     let place = |toward: Vec3, radius: f32| {
         Transform::from_translation(toward.normalize() * SKY_DISTANCE * 0.86)
@@ -679,6 +750,7 @@ type LightRow<'w> = (&'w mut DirectionalLight, &'w mut Transform);
 
 fn light_the_keep(
     daylight: Res<Daylight>,
+    storm: Res<Storm>,
     mut cameras: Query<Outdoors, With<GameplayCamera>>,
     main: Single<LightRow, (With<MainLight>, Without<FillLight>)>,
     mut fill: Single<&mut DirectionalLight, (With<FillLight>, Without<MainLight>)>,
@@ -689,14 +761,15 @@ fn light_the_keep(
     main.color = hour.sun;
     // Between the moon and the sun there's a moment with little of either.
     let dip = 1.0 - 0.45 * (1.0 - ((light - 0.38) / 0.28).abs()).clamp(0.0, 1.0);
-    main.illuminance = hour.sun_light * dip;
+    main.illuminance = hour.sun_light * dip * (1.0 - 0.55 * storm.0);
     *place =
         Transform::from_translation(toward_light(light) * 40.0).looking_at(Vec3::ZERO, Vec3::Y);
     fill.color = hour.fill;
     fill.illuminance = hour.fill_light;
     for (mut fog, mut ambient, mut camera, surroundings) in &mut cameras {
-        fog.color = hour.fog;
-        camera.clear_color = ClearColorConfig::Custom(hour.fog);
+        fog.color = air(hour, storm.0);
+        fog.falloff = view(storm.0);
+        camera.clear_color = ClearColorConfig::Custom(fog.color);
         // In high quality, the surroundings light the keep instead. They're made once, as the
         // screen goes dark for a moment while they are, and only get brighter.
         if let Some(mut surroundings) = surroundings {
@@ -756,6 +829,21 @@ mod tests {
             assert!(light >= last);
             last = light;
         }
+    }
+
+    #[test]
+    fn a_blizzard_leaves_the_wall_in_sight_but_not_the_far_end_of_the_lake() {
+        let far = |storm| match view(storm) {
+            FogFalloff::Linear { start, end } => {
+                assert!(start < end);
+                end
+            }
+            _ => unreachable!("the fog is linear"),
+        };
+        assert!((far(0.0) - CLEAR_VIEW.1).abs() < 1e-3);
+        assert!((far(1.0) - STORM_VIEW.1).abs() < 1e-3);
+        assert!(far(1.0) < -crate::fortress::HORDE_Z);
+        assert!(far(0.5) < far(0.2));
     }
 
     #[test]

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::PHASE;
 use super::config::{
-    AIM_RIGHT, AIM_UP, DEFAULT_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT, PLAYER_RADIUS,
+    AIM_RIGHT, AIM_UP, BLAZE_MIGHT, DEFAULT_PITCH, PLAYER_CAPSULE_LENGTH, PLAYER_HEIGHT,
+    PLAYER_RADIUS,
 };
 use super::fortress::{KeepLayer, SPAWNS};
 use super::heroes::{HeroKind, PlayerHero};
@@ -37,6 +38,8 @@ pub struct Vitals {
     pub revival: f32,
     /// Can't be hurt until then.
     pub safe_until: Option<Tick>,
+    /// Strikes harder until then, thanks to an ember.
+    pub blaze_until: Option<Tick>,
 }
 
 impl Vitals {
@@ -46,6 +49,7 @@ impl Vitals {
             max,
             revival: 0.0,
             safe_until: None,
+            blaze_until: None,
         }
     }
 
@@ -55,6 +59,21 @@ impl Vitals {
 
     pub fn is_safe(self, tick: Tick) -> bool {
         self.safe_until.is_some_and(|until| tick < until)
+    }
+
+    /// For how many more ticks they strike harder.
+    pub fn blaze_left(self, tick: Tick) -> u32 {
+        self.blaze_until
+            .map_or(0, |until| (until - tick).max(0) as u32)
+    }
+
+    /// How many times as hard as usual they strike.
+    pub fn might(self, tick: Tick) -> f32 {
+        if self.blaze_left(tick) > 0 {
+            BLAZE_MIGHT
+        } else {
+            1.0
+        }
     }
 }
 

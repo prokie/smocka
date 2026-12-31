@@ -1,5 +1,6 @@
 //! Icefall Keep integration tests: the heroes players picked, shooting the frostborn, breaking and
-//! mending the gate, getting friends up, the Great Bell, and how a night ends.
+//! mending the gate, getting friends up, the Great Bell, what the night has in store besides the
+//! waves, embers, and how a night ends.
 
 use std::f32::consts::PI;
 use std::time::Duration;
@@ -9,9 +10,11 @@ use bevy::prelude::*;
 use lightyear::prelude::{Interpolated, PeerId, Predicted};
 use smocka::minigames::Minigame;
 use smocka::minigames::icefall::body::{Hero, Tally, Vitals, aim_origin, body_center};
-use smocka::minigames::icefall::foes::{Arrival, Foe, FoeKind, FoeState, Mind};
-use smocka::minigames::icefall::fortress::{BELL, GateCollider, WALL_TOP};
+use smocka::minigames::icefall::embers::{Ember, EmberKind};
+use smocka::minigames::icefall::foes::{Arrival, Foe, FoeHealth, FoeKind, FoeState, Mind};
+use smocka::minigames::icefall::fortress::{BELL, GateCollider, WALL_FRONT, WALL_TOP};
 use smocka::minigames::icefall::happenings::{Happened, Happening};
+use smocka::minigames::icefall::hazards::{Hazard, HazardKind, Omen};
 use smocka::minigames::icefall::heroes::{HeroKind, PickHero, PlayerHero};
 use smocka::minigames::icefall::keep_input::LookAngles;
 use smocka::minigames::icefall::round::{Siege, SiegeRules, Watch};
@@ -174,10 +177,7 @@ fn bring(host: &mut TestApp, client: &mut TestApp, kind: FoeKind, feet: Vec3, st
     {
         let mut watch = host.0.world_mut().resource_mut::<Watch>();
         watch.next_arrival = 0.0;
-        watch.waiting.push_back(Arrival {
-            kind,
-            toughness: 1.0,
-        });
+        watch.waiting.push_back(Arrival::new(kind));
     }
     update_until(&mut [host, client], |apps| foes(apps[0]) > before);
     let world = host.0.world_mut();
@@ -379,6 +379,215 @@ fn the_great_bell_brings_an_avalanche_onto_the_lake_but_not_into_the_keep() {
     assert!(siege(&mut client).is_some_and(|siege| siege.bell < 1.0));
 }
 
+/// How much health every foe has left, by kind.
+fn health(app: &mut TestApp, kind: FoeKind) -> Vec<f32> {
+    let world = app.0.world_mut();
+    world
+        .query::<(&Foe, &FoeHealth)>()
+        .iter(world)
+        .filter(|(foe, _)| foe.kind == kind)
+        .map(|(_, health)| health.0)
+        .collect()
+}
+
+fn hurt(host: &mut TestApp, kind: FoeKind, left: f32) {
+    let world = host.0.world_mut();
+    for (foe, mut health) in world.query::<(&Foe, &mut FoeHealth)>().iter_mut(world) {
+        if foe.kind == kind {
+            health.0 = left;
+        }
+    }
+}
+
+fn soon(host: &mut TestApp, omen: Omen) {
+    let mut watch = host.0.world_mut().resource_mut::<Watch>();
+    watch.omens.push((0.0, omen));
+}
+
+/// Both heroes up on the wall, out of everyone's way.
+fn up_on_the_wall(host: &mut TestApp) {
+    place(host, true, Vec3::new(18.0, WALL_TOP, 0.0));
+    place(host, false, Vec3::new(-18.0, WALL_TOP, 0.0));
+}
+
+#[test]
+fn a_rumbler_rolls_into_the_gate_and_every_peer_sees_what_that_costs() {
+    let (mut host, mut client) = long_night();
+    up_on_the_wall(&mut host);
+    let on_lake = Vec3::new(0.0, 0.0, -14.0);
+    bring(&mut host, &mut client, FoeKind::Rumbler, on_lake, 0.0);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            let gate = siege(app).map_or(1.0, |siege| siege.gate_share());
+            foes(app) == 0
+                && gate < 0.95
+                && heard(app, |happening| {
+                    matches!(happening, Happening::Rumbled { .. })
+                })
+        })
+    });
+    // Nobody shot it.
+    assert_eq!(hero(&mut host, true).1.kills, 0);
+}
+
+#[test]
+fn a_rimewing_flies_over_the_wall_and_hurts_whoever_is_behind_it() {
+    let (mut host, mut client) = long_night();
+    // The only one it can reach. The other one is knocked out.
+    place(&mut host, true, Vec3::new(0.0, 0.0, 9.0));
+    knock_out(&mut host, false);
+    let on_lake = Vec3::new(0.0, 9.0, -16.0);
+    bring(&mut host, &mut client, FoeKind::Rimewing, on_lake, 0.0);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            let (vitals, _) = hero(app, true);
+            vitals.health < vitals.max
+        })
+    });
+    assert!(siege(&mut host).is_some_and(|siege| siege.gate_share() >= 1.0));
+}
+
+#[test]
+fn a_chanter_mends_and_hurries_whoever_hears_it() {
+    let (mut host, mut client) = long_night();
+    up_on_the_wall(&mut host);
+    let on_lake = Vec3::new(0.0, 0.0, -16.0);
+    bring(&mut host, &mut client, FoeKind::Brute, on_lake, 60.0);
+    hurt(&mut host, FoeKind::Brute, 50.0);
+    // Bringing one stuns everyone for as long.
+    bring(&mut host, &mut client, FoeKind::Chanter, on_lake, 0.0);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            let mended = health(app, FoeKind::Brute).iter().all(|left| *left > 80.0);
+            let world = app.0.world_mut();
+            let hurried = world
+                .query::<(&Foe, &FoeState)>()
+                .iter(world)
+                .any(|(foe, state)| foe.kind == FoeKind::Brute && state.hurried);
+            mended && hurried
+        })
+    });
+}
+
+#[test]
+fn ice_off_the_falls_is_marked_for_every_peer_before_it_hurts_heroes_and_foes() {
+    let (mut host, mut client) = long_night();
+    soon(&mut host, Omen::Icefall);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            let world = app.0.world_mut();
+            let marked = world
+                .query::<&Hazard>()
+                .iter(world)
+                .any(|hazard| hazard.kind == HazardKind::Ice);
+            marked && heard(app, |told| *told == Happening::Omen(Omen::Icefall))
+        })
+    });
+    assert!(!heard(&host, |told| matches!(
+        told,
+        Happening::IceFell { .. }
+    )));
+    // One right on a hero and on a Nibbler next to them.
+    let at = Vec3::new(0.0, 0.0, 9.0);
+    place(&mut host, true, at);
+    bring(&mut host, &mut client, FoeKind::Nibbler, at + Vec3::X, 60.0);
+    let world = host.0.world_mut();
+    for mut hazard in world.query::<&mut Hazard>().iter_mut(world) {
+        hazard.at = at;
+    }
+    update_until(&mut [&mut host, &mut client], |apps| {
+        let (vitals, _) = hero(apps[1], true);
+        vitals.health < vitals.max && health(apps[1], FoeKind::Nibbler).is_empty()
+    });
+}
+
+#[test]
+fn frostborn_dig_their_way_into_the_courtyard_with_the_gate_still_whole() {
+    let (mut host, mut client) = long_night();
+    up_on_the_wall(&mut host);
+    soon(&mut host, Omen::Burrow);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            let world = app.0.world_mut();
+            let inside = world
+                .query::<&FoeState>()
+                .iter(world)
+                .filter(|state| state.position.z > WALL_FRONT)
+                .count();
+            inside >= 2 && heard(app, |told| matches!(told, Happening::PitOpened { .. }))
+        })
+    });
+    assert!(siege(&mut client).is_some_and(|siege| siege.gate_stands()));
+}
+
+#[test]
+fn a_blizzard_blows_for_every_peer_and_passes() {
+    let (mut host, mut client) = long_night();
+    soon(&mut host, Omen::Blizzard);
+    let blows = |app: &mut TestApp| siege(app).is_some_and(|siege| siege.blizzard);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| blows(app))
+    });
+    host.0.world_mut().resource_mut::<Watch>().blizzard_left = 0.1;
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| !blows(app))
+    });
+}
+
+#[test]
+fn a_joiner_picks_up_an_ember_and_burns_with_it_on_every_peer() {
+    let (mut host, mut client) = long_night();
+    let at = Vec3::new(3.0, 0.0, 9.0);
+    place(&mut host, false, at);
+    place(&mut host, true, Vec3::new(-5.0, 0.0, 9.0));
+    let world = host.0.world_mut();
+    let now = world.resource::<lightyear::prelude::LocalTimeline>().tick();
+    world.spawn(Ember::new(EmberKind::Blaze, at + Vec3::Y * 3.0, at, now).bundle());
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            hero(app, false).0.blaze_until.is_some()
+                && heard(app, |told| {
+                    matches!(
+                        told,
+                        Happening::EmberTaken { hero, kind: EmberKind::Blaze, .. } if !hosts(*hero)
+                    )
+                })
+        })
+    });
+    for app in [&mut host, &mut client] {
+        assert!(hero(app, true).0.blaze_until.is_none());
+        let world = app.0.world_mut();
+        assert_eq!(world.query::<&Ember>().iter(world).count(), 0);
+    }
+}
+
+#[test]
+fn the_colossus_roars_once_it_has_lost_a_third_of_its_health() {
+    let (mut host, mut client) = long_night();
+    up_on_the_wall(&mut host);
+    let on_lake = Vec3::new(0.0, 0.0, -20.0);
+    bring(&mut host, &mut client, FoeKind::Colossus, on_lake, 60.0);
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(200));
+    let roars = |app: &TestApp| {
+        let told = &app.0.world().resource::<Heard>().0;
+        told.iter()
+            .filter(|told| matches!(told, Happening::Roar { .. }))
+            .count()
+    };
+    assert_eq!(roars(&host), 0);
+    let most = FoeKind::Colossus.stats().health;
+    hurt(&mut host, FoeKind::Colossus, most * 0.6);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter().all(|app| roars(app) == 1)
+    });
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(200));
+    assert_eq!(roars(&host), 1);
+    hurt(&mut host, FoeKind::Colossus, most * 0.3);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter().all(|app| roars(app) == 2)
+    });
+}
+
 #[test]
 fn dawn_ends_the_night_and_whoever_scored_most_wins() {
     let (mut host, mut client) = keep_pair(Duration::from_secs(2));
@@ -431,7 +640,10 @@ fn the_waves_come_over_the_lake_for_every_peer() {
         apps.iter_mut()
             .all(|app| foes(app) > 0 && siege(app).is_some_and(|siege| siege.wave == 1))
     });
-    assert!(heard(&client, |happening| *happening == Happening::Wave(1)));
+    assert!(heard(&client, |happening| matches!(
+        happening,
+        Happening::Wave { number: 1, .. }
+    )));
 }
 
 #[test]
