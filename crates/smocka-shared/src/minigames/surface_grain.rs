@@ -2,7 +2,10 @@
 //!
 //! Adds subtle albedo and roughness breakup to flat stone, wall, and sand surfaces while keeping
 //! full PBR lighting, shadows, and `Surroundings` reflections
-//! in both forward and deferred rendering.
+//! in both forward and deferred rendering. With [`SurfaceGrain::with_relief`] the light also shows
+//! small bumps.
+//!
+//! The grain stays where it is in the world, so it's only for things that don't move.
 
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
 use bevy::prelude::*;
@@ -24,17 +27,38 @@ pub struct SurfaceGrain {
     /// high-frequency micro-sparkle strength (for snow/ice).
     #[uniform(100)]
     pub params: Vec4,
+    /// `x`: bumps per metre, `y`: how steep they are, or 0 for a flat surface, `z` and `w`: the same
+    /// where the surface is green.
+    #[uniform(100)]
+    pub relief: Vec4,
 }
 
 impl SurfaceGrain {
     pub const fn new(scale: f32, color_strength: f32, roughness_strength: f32) -> Self {
         Self {
             params: Vec4::new(scale, color_strength, roughness_strength, 0.0),
+            relief: Vec4::ZERO,
         }
     }
 
     pub fn with_sparkle(mut self, sparkle: f32) -> Self {
         self.params.w = sparkle;
+        self
+    }
+
+    /// Bumps for the light to catch, `per_metre` of them and `steepness` steep (1 is about 45°).
+    /// They're only in the shading: the surface itself stays flat. They fade out where they get
+    /// smaller than a pixel.
+    pub const fn with_relief(mut self, per_metre: f32, steepness: f32) -> Self {
+        self.relief = Vec4::new(per_metre, steepness, per_metre, steepness);
+        self
+    }
+
+    /// Other bumps than [`Self::with_relief`]'s where the surface is green, for a picture with both
+    /// grass and something else on it.
+    pub const fn with_grass_relief(mut self, per_metre: f32, steepness: f32) -> Self {
+        let [elsewhere, elsewhere_steepness, ..] = self.relief.to_array();
+        self.relief = Vec4::new(elsewhere, elsewhere_steepness, per_metre, steepness);
         self
     }
 
@@ -57,6 +81,7 @@ impl SurfaceGrain {
     pub const fn snow() -> Self {
         Self {
             params: Vec4::new(1.4, 0.04, 0.07, 0.55),
+            relief: Vec4::ZERO,
         }
     }
 
@@ -110,6 +135,8 @@ fn remake_materials(
 
 #[cfg(test)]
 mod tests {
+    use bevy::prelude::*;
+
     use super::{SHADER_ASSET_PATH, SurfaceGrain};
     use crate::minigames::gltf_models::asset_exists;
 
@@ -131,5 +158,15 @@ mod tests {
             assert!(preset.params.w >= 0.0 && preset.params.w <= 1.0);
         }
         assert!(SurfaceGrain::snow().params.w > 0.0);
+    }
+
+    #[test]
+    fn relief_covers_everything_unless_grass_has_its_own() {
+        assert_eq!(SurfaceGrain::stone().relief, Vec4::ZERO, "flat by default");
+        let stone = SurfaceGrain::stone().with_relief(40.0, 0.2);
+        assert_eq!(stone.relief, Vec4::new(40.0, 0.2, 40.0, 0.2));
+        let track = stone.with_grass_relief(30.0, 0.3);
+        assert_eq!(track.relief, Vec4::new(40.0, 0.2, 30.0, 0.3));
+        assert_eq!(track.params, SurfaceGrain::stone().params);
     }
 }

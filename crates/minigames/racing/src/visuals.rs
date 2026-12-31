@@ -33,6 +33,7 @@ use smocka_shared::minigames::gltf_models::{MaterialFinish, TeamColorTint, load_
 use smocka_shared::minigames::lighting::brighter;
 use smocka_shared::minigames::settings::PublishedSettings;
 use smocka_shared::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
+use smocka_shared::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use smocka_shared::minigames::wind_sway::{WindSway, WindSwayTarget};
 use smocka_shared::players::{local_peer_id, player_color};
 
@@ -59,6 +60,11 @@ const LAP_TEXT_MARGIN: f32 = 16.0;
 const STATUS_TEXT_SIZE: f32 = 72.0;
 
 const MEADOW_COLOR: Color = Color::srgb(0.32, 0.65, 0.29);
+/// For the track's picture, with fine asphalt and coarser grass, and for the meadow around it, so
+/// that the grass is the same on both.
+const GROUND_GRAIN: SurfaceGrain = SurfaceGrain::new(1.5, 0.08, 0.08)
+    .with_relief(44.0, 0.15)
+    .with_grass_relief(28.0, 0.25);
 const RAIL_COLOR: Color = Color::srgb(0.76, 0.79, 0.84);
 const POST_RED_COLOR: Color = Color::srgb(0.84, 0.22, 0.20);
 const POST_WHITE_COLOR: Color = Color::srgb(0.95, 0.95, 0.97);
@@ -304,6 +310,7 @@ fn spawn_track(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
     mut commands: Commands,
 ) {
     let Some(track_id) = track_id.map(|id| **id) else {
@@ -317,15 +324,21 @@ fn spawn_track(
     let size_3d = layout.size * WORLD_SCALE;
     debug!("Building the 3D {} track", track_id.name());
 
-    let track_mat = materials.add(StandardMaterial {
-        base_color_texture: Some(assets.load(layout.image)),
-        perceptual_roughness: 0.92,
-        ..default()
+    let track_mat = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color_texture: Some(assets.load(layout.image)),
+            perceptual_roughness: 0.92,
+            ..default()
+        },
+        extension: GROUND_GRAIN,
     });
-    let meadow_mat = materials.add(StandardMaterial {
-        base_color: MEADOW_COLOR,
-        perceptual_roughness: 0.96,
-        ..default()
+    let meadow_mat = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            base_color: MEADOW_COLOR,
+            perceptual_roughness: 0.96,
+            ..default()
+        },
+        extension: GROUND_GRAIN,
     });
     let rail_mat = materials.add(StandardMaterial {
         base_color: RAIL_COLOR,
