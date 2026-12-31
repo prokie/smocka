@@ -19,6 +19,7 @@ use crate::arena::{ArenaId, ArenaLayout, Block, BlockKind, Ramp, face_normal};
 use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::lighting::{fill_light, shadows, sunlight};
 use smocka_shared::minigames::sky::SkyDome;
+use smocka_shared::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use smocka_shared::minigames::surroundings::{Surroundings, SurroundingsSystems};
 
 /// How tall the glowing line along the top of the outer walls is, and of platforms (metres).
@@ -221,6 +222,7 @@ fn build_scenery(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
 ) {
     let (Some(arena), Some(camera)) = (arena, camera) else {
         return;
@@ -228,12 +230,18 @@ fn build_scenery(
     let look = look(**arena);
 
     for (surface, shape) in arena_shapes(arena.layout()) {
-        commands.spawn((
+        let base = surface.material(look, &tiles);
+        let mut part = commands.spawn((
             ArenaMesh,
             Mesh3d(meshes.add(shape.build())),
-            MeshMaterial3d(materials.add(surface.material(look, &tiles))),
             DespawnOnExit(PHASE),
         ));
+        if let Some(extension) = surface.grain() {
+            let material = grain_materials.add(SurfaceGrainMaterial { base, extension });
+            part.insert(MeshMaterial3d(material));
+        } else {
+            part.insert(MeshMaterial3d(materials.add(base)));
+        }
     }
     spawn_arena_details(&mut commands, &mut meshes, &mut materials, **arena, look);
 
@@ -327,6 +335,15 @@ impl Surface {
             Surface::Platform => Some(Tile::Plate),
             Surface::Ramp => Some(Tile::Chevrons),
             Surface::Trim => None,
+        }
+    }
+
+    /// Concrete is rough. Everything else is painted.
+    const fn grain(self) -> Option<SurfaceGrain> {
+        match self {
+            Surface::Floor => Some(SurfaceGrain::stone().with_relief(18.0, 0.30)),
+            Surface::Wall => Some(SurfaceGrain::wall().with_relief(16.0, 0.25)),
+            _ => None,
         }
     }
 

@@ -203,8 +203,8 @@ pub struct ScrollFade {
 pub struct HiddenUnderSettings;
 
 /// Darkens the scene behind a [`screen`], so that even [`HINT_COLOR`] text is readable over its
-/// brightest parts, such as the snow on the cabin's roof.
-const SCREEN_BACKDROP: Color = Color::srgba(0.05, 0.07, 0.12, 0.85);
+/// brightest parts, such as the sun on the sea.
+const SCREEN_BACKDROP: Color = Color::srgba(0.05, 0.07, 0.12, 0.93);
 /// Behind everything with the default `GlobalZIndex(0)`, so that [`SCREEN_BACKDROP`] doesn't darken
 /// what stays up across screens, such as the emote bar.
 const SCREEN_Z_INDEX: i32 = -1;

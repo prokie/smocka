@@ -101,9 +101,9 @@ fn spawn_arena_visuals(
             ..default()
         },
         extension: if layout.sand_floor {
-            SurfaceGrain::sand()
+            SurfaceGrain::sand().with_relief(16.0, 0.20)
         } else {
-            SurfaceGrain::stone()
+            SurfaceGrain::stone().with_relief(12.0, 0.18)
         },
     });
     let wall_mat = grain_materials.add(SurfaceGrainMaterial {
@@ -112,7 +112,7 @@ fn spawn_arena_visuals(
             perceptual_roughness: 0.88,
             ..default()
         },
-        extension: SurfaceGrain::wall(),
+        extension: SurfaceGrain::wall().with_relief(8.0, 0.25),
     });
     let platform_mat = grain_materials.add(SurfaceGrainMaterial {
         base: StandardMaterial {
@@ -120,7 +120,7 @@ fn spawn_arena_visuals(
             perceptual_roughness: 0.82,
             ..default()
         },
-        extension: SurfaceGrain::stone(),
+        extension: SurfaceGrain::stone().with_relief(10.0, 0.20),
     });
     let flame_mat = materials.add(StandardMaterial {
         base_color: brighter(Color::srgb(1.0, 0.55, 0.14), 3.4),

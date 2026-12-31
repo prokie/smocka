@@ -1,7 +1,7 @@
 //! Procedural sky domes, drifting sunlit cumulus clouds, and distant horizon mountain/hill ridges
 //! for outdoor 3D minigames.
 //!
-//! Attach [`SkyDome`] to a 3D [`GameplayCamera`] to surround it with:
+//! Attach [`SkyDome`] to a 3D [`GameplayCamera`], or the [`MenuBackdropCamera`], to surround it with:
 //! - a smooth three-stop sky gradient (`horizon` → `mid_sky` → `zenith`, plus a below-horizon
 //!   `ground` blend) with a warm solar halo and glowing sun disc,
 //! - optional concentric distant mountain/hill silhouettes ([`HorizonLayer`]) painted with
@@ -17,7 +17,7 @@
 use std::f32::consts::{PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::visibility::NoFrustumCulling;
+use bevy::camera::visibility::{NoFrustumCulling, RenderLayers};
 use bevy::light::NotShadowCaster;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -28,7 +28,7 @@ use super::impact::ShakeCameras;
 use super::lighting::OpenSky;
 use super::model::Model;
 use super::surroundings::SurroundingsSystems;
-use crate::camera::GameplayCamera;
+use crate::camera::{GameplayCamera, MenuBackdropCamera};
 use crate::display::DisplaySettings;
 
 /// Radius of the sky dome sphere around the camera (metres). Well inside the default 1000 m far
@@ -83,7 +83,7 @@ pub struct SkyClouds {
 }
 
 /// Procedural sky dome, optional distant horizon silhouettes, and optional drifting cumulus clouds
-/// attached to a 3D [`GameplayCamera`].
+/// attached to a 3D [`GameplayCamera`] or the [`MenuBackdropCamera`].
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct SkyDome {
     /// Sky colour straight overhead (`+Y`).
@@ -350,11 +350,11 @@ struct DriftingClouds {
     drift_rad_per_sec: f32,
 }
 
-/// Cached spawned entities on a [`GameplayCamera`] so [`SkyDome`] changes rebuild cleanly.
+/// Cached spawned entities on a camera so [`SkyDome`] changes rebuild cleanly.
 #[derive(Component, Debug, Clone)]
 struct SpawnedSky(Vec<Entity>);
 
-/// Spawns, animates, positions, hides, and cleans up [`SkyDome`] visuals for 3D [`GameplayCamera`]s.
+/// Spawns, animates, positions, hides, and cleans up [`SkyDome`] visuals for 3D cameras.
 pub struct SkyPlugin;
 
 impl Plugin for SkyPlugin {
@@ -380,6 +380,9 @@ fn uses_atmosphere(high_quality: bool, open_sky: bool, camera: &Camera) -> bool 
     high_quality && open_sky && camera.is_active
 }
 
+/// Cameras that can have a [`SkyDome`].
+type DrawsSky = Or<(With<GameplayCamera>, With<MenuBackdropCamera>)>;
+
 type SkyDomeCameras<'w, 's> = Query<
     'w,
     's,
@@ -390,8 +393,9 @@ type SkyDomeCameras<'w, 's> = Query<
         &'static Transform,
         Has<OpenSky>,
         Option<&'static SpawnedSky>,
+        Option<&'static RenderLayers>,
     ),
-    With<GameplayCamera>,
+    DrawsSky,
 >;
 
 fn anchor_position(cam_pos: Vec3, anchor: SkyAnchor) -> Vec3 {
@@ -425,7 +429,7 @@ fn sync_sky_domes(
         .unwrap_or_default()
         .high_quality;
 
-    for (camera_entity, sky, camera, cam_transform, open_sky, existing) in &cameras {
+    for (camera_entity, sky, camera, cam_transform, open_sky, existing, layers) in &cameras {
         let already_spawned = existing.is_some_and(|s| s.0.iter().all(|&e| parts.contains(e)));
         if already_spawned && !sky.is_changed() {
             continue;
@@ -438,6 +442,8 @@ fn sync_sky_domes(
             }
         }
 
+        // Only for this camera, if it has a layer to itself.
+        let layers = layers.cloned().unwrap_or_default();
         let sky_material = materials.add(StandardMaterial {
             base_color: Color::WHITE,
             unlit: true,
@@ -465,6 +471,7 @@ fn sync_sky_domes(
                 MeshMaterial3d(sky_material.clone()),
                 Transform::from_translation(cam_transform.translation),
                 dome_visibility,
+                layers.clone(),
                 NotShadowCaster,
                 NoFrustumCulling,
             ))
@@ -487,6 +494,7 @@ fn sync_sky_domes(
                 Mesh3d(meshes.add(Sphere::new(SUN_RADIUS).mesh().uv(20, 12))),
                 MeshMaterial3d(sun_material),
                 Transform::from_translation(sun_dir * SUN_DISTANCE),
+                layers.clone(),
                 NotShadowCaster,
                 NoFrustumCulling,
             ));
@@ -505,6 +513,7 @@ fn sync_sky_domes(
                     MeshMaterial3d(sky_material.clone()),
                     Transform::from_translation(anchor_position(cam_transform.translation, anchor)),
                     Visibility::default(),
+                    layers.clone(),
                     NotShadowCaster,
                     NoFrustumCulling,
                 ))
@@ -530,6 +539,7 @@ fn sync_sky_domes(
                     MeshMaterial3d(sky_material),
                     Transform::from_translation(anchor_position(cam_transform.translation, anchor)),
                     Visibility::default(),
+                    layers,
                     NotShadowCaster,
                     NoFrustumCulling,
                 ))
@@ -543,7 +553,7 @@ fn sync_sky_domes(
 
 fn sync_sky_dome_visibility(
     display: Option<Res<DisplaySettings>>,
-    cameras: Query<(&Camera, Has<OpenSky>), With<GameplayCamera>>,
+    cameras: Query<(&Camera, Has<OpenSky>), DrawsSky>,
     mut domes: Query<(&SkyPart, &mut Visibility), With<SkyDomeSphere>>,
 ) {
     let high_quality = display
@@ -576,7 +586,7 @@ fn drift_sky_clouds(time: Option<Res<Time>>, mut clouds: Query<(&DriftingClouds,
 }
 
 fn keep_sky_around_camera(
-    cameras: Query<&Transform, (With<GameplayCamera>, Without<SkyPart>)>,
+    cameras: Query<&Transform, (DrawsSky, Without<SkyPart>)>,
     mut parts: Query<(&SkyPart, &mut Transform)>,
 ) {
     for (part, mut transform) in &mut parts {
@@ -590,13 +600,14 @@ fn keep_sky_around_camera(
 mod tests {
     use std::time::Duration;
 
+    use bevy::camera::visibility::RenderLayers;
     use bevy::mesh::{Indices, VertexAttributeValues};
     use bevy::prelude::*;
 
     use super::{
         DriftingClouds, HorizonLayer, SkyClouds, SkyDome, SkyDomeSphere, SkyPart, SkyPlugin,
     };
-    use crate::camera::GameplayCamera;
+    use crate::camera::{GameplayCamera, MENU_SCENE_LAYER, MenuBackdropCamera};
     use crate::display::DisplaySettings;
     use crate::minigames::lighting::OpenSky;
 
@@ -840,6 +851,31 @@ mod tests {
             clouds_tf.rotation.angle_between(Quat::IDENTITY) > 0.05,
             "clouds should drift over time"
         );
+    }
+
+    #[test]
+    fn the_menus_sky_is_only_drawn_behind_the_menus() {
+        let mut app = sky_test_app();
+        let layer = RenderLayers::layer(MENU_SCENE_LAYER);
+        app.world_mut().spawn((
+            MenuBackdropCamera,
+            Camera::default(),
+            Transform::default(),
+            layer.clone(),
+            SAMPLE_SKY,
+        ));
+        app.update();
+
+        let mut drawn = app
+            .world_mut()
+            .query_filtered::<Option<&RenderLayers>, With<Mesh3d>>();
+        let layers: Vec<_> = drawn.iter(app.world()).collect();
+        assert_eq!(
+            layers.len(),
+            4,
+            "the dome, the sun, the hills and the clouds"
+        );
+        assert!(layers.into_iter().all(|on| on == Some(&layer)));
     }
 
     #[test]

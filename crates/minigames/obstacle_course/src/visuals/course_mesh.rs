@@ -29,6 +29,7 @@ use crate::runner::RunnerState;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::lighting::brighter;
 use smocka_shared::minigames::model::Model;
+use smocka_shared::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 
 /// Marker ensuring the course 3D meshes are built once per run.
 #[derive(Resource, Default)]
@@ -104,6 +105,7 @@ fn build_course_visuals(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
     mut commands: Commands,
 ) {
     if built.0 {
@@ -201,10 +203,14 @@ fn build_course_visuals(
     // Deterministic sky-parkour backdrop: floating islands, festival hot-air balloons, crowd blimps.
     spawn_sky_backdrop(&course, &assets, &mut meshes, &fallback_mat, &mut commands);
 
-    let solid_mat = materials.add(StandardMaterial {
-        perceptual_roughness: 0.44,
-        reflectance: 0.38,
-        ..default()
+    // Rubber to run on. Only for what stands still, as the grain does too.
+    let solid_mat = grain_materials.add(SurfaceGrainMaterial {
+        base: StandardMaterial {
+            perceptual_roughness: 0.44,
+            reflectance: 0.38,
+            ..default()
+        },
+        extension: SurfaceGrain::new(2.0, 0.05, 0.08).with_relief(11.0, 0.20),
     });
     commands.spawn((
         Mesh3d(meshes.add(solid.build())),

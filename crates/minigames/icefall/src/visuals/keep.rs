@@ -826,9 +826,9 @@ fn build_keep(
             extension,
         })
     };
-    let stone = rough(SurfaceGrain::wall(), 0.90);
-    let snowy = rough(SurfaceGrain::snow(), 0.95);
-    let craggy = rough(SurfaceGrain::stone(), 0.86);
+    let stone = rough(SurfaceGrain::wall().with_relief(8.0, 0.25), 0.90);
+    let snowy = rough(SurfaceGrain::snow().with_relief(5.0, 0.12), 0.95);
+    let craggy = rough(SurfaceGrain::stone().with_relief(3.5, 0.30), 0.86);
     for (model, material) in [
         (masonry(), &stone),
         (snow(), &snowy),

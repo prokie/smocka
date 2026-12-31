@@ -46,6 +46,7 @@ use smocka_shared::minigames::lighting::{
     Glow, arena_shadows, color_grading, fill_light, sunlight,
 };
 use smocka_shared::minigames::smoothing::{Smoothed, remember_previous_tick, smoothed};
+use smocka_shared::minigames::surface_grain::{SurfaceGrain, SurfaceGrainMaterial};
 use smocka_shared::minigames::surroundings::Surroundings;
 use smocka_shared::players::{local_peer_id, player_color};
 
@@ -268,22 +269,38 @@ fn spawn_arena(
     assets: Res<AssetServer>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut grain_materials: ResMut<Assets<SurfaceGrainMaterial>>,
 ) {
-    let mut material = |color: Color| {
-        materials.add(StandardMaterial {
-            base_color: color,
-            perceptual_roughness: 0.8,
-            ..default()
-        })
+    let disc = |radius: f32, height: f32| {
+        let cylinder = Cylinder::new(radius, height).mesh();
+        cylinder.resolution(96).build()
     };
-    let [floor, line, side, rim, hub] = [
-        FLOOR_COLOR,
-        FLOOR_LINE_COLOR,
-        SIDE_COLOR,
-        RIM_COLOR,
-        HUB_COLOR,
-    ]
-    .map(&mut material);
+    let plain = |color: Color| StandardMaterial {
+        base_color: color,
+        perceptual_roughness: 0.8,
+        ..default()
+    };
+    let [line, rim, hub] =
+        [FLOOR_LINE_COLOR, RIM_COLOR, HUB_COLOR].map(|color| materials.add(plain(color)));
+    // Its bumps are big, as the camera is far away.
+    let [floor, side] = [FLOOR_COLOR, SIDE_COLOR].map(|color| {
+        grain_materials.add(SurfaceGrainMaterial {
+            base: plain(color),
+            extension: SurfaceGrain::stone().with_relief(7.0, 0.16),
+        })
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(disc(ARENA_RADIUS, 0.1))),
+        MeshMaterial3d(floor),
+        Transform::from_xyz(0.0, -0.05, 0.0),
+        DespawnOnExit(PHASE),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(disc(ARENA_RADIUS + 0.2, 1.1))),
+        MeshMaterial3d(side),
+        Transform::from_xyz(0.0, -0.61, 0.0),
+        DespawnOnExit(PHASE),
+    ));
 
     let mut part = |mesh: Mesh, material: Handle<StandardMaterial>, transform: Transform| {
         commands.spawn((
@@ -293,17 +310,6 @@ fn spawn_arena(
             DespawnOnExit(PHASE),
         ));
     };
-    let disc = |radius: f32, height: f32| Cylinder::new(radius, height).mesh().resolution(96);
-    part(
-        disc(ARENA_RADIUS, 0.1).build(),
-        floor,
-        Transform::from_xyz(0.0, -0.05, 0.0),
-    );
-    part(
-        disc(ARENA_RADIUS + 0.2, 1.1).build(),
-        side,
-        Transform::from_xyz(0.0, -0.61, 0.0),
-    );
     // Rings and spokes, to judge distances by.
     for radius in [3.2, 5.6] {
         part(
@@ -333,7 +339,7 @@ fn spawn_arena(
     let hub_glb = load_glb_scene(&assets, LASER_HUB_GLB);
     if hub_glb.is_none() {
         part(
-            disc(HUB_RADIUS, HUB_HEIGHT).build(),
+            disc(HUB_RADIUS, HUB_HEIGHT),
             hub.clone(),
             Transform::from_xyz(0.0, HUB_HEIGHT * 0.5, 0.0),
         );
