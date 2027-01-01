@@ -51,6 +51,7 @@ from make_tier1_models import (
 )
 from make_tier2_models import _place, _render_studio, srgb
 from make_wizard_models import join, lerp
+from shade_models import shade_model
 
 BLEND_IN_DIR = REPO_ROOT / "assets" / "minigames" / "blend_in"
 TAU = 2.0 * math.pi
@@ -1679,6 +1680,7 @@ def _export_painted(filepath: Path, whole: bpy.types.Object) -> None:
         export_materials="EXPORT",
         export_vertex_color="ACTIVE",
     )
+    shade_model(filepath)
 
 
 def export_blend_in(out_dir: Path = BLEND_IN_DIR) -> None:

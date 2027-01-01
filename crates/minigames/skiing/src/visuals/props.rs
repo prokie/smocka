@@ -3,8 +3,8 @@
 //! There are thousands of them, so they aren't spawned one by one as other `.glb` models are (see
 //! [`gltf_models`](smocka_shared::minigames::gltf_models)): each is read once into a [`Prop`],
 //! which the mountain adds to its own [`Model`]s. Those have one material and colours at their
-//! corners, so of a prop's materials only the names and base colours count. Any that are missing
-//! are built in code.
+//! corners, so of a prop's materials only the names and base colours count, darkened by the shade
+//! baked into its corners. Any that are missing are built in code.
 
 use std::collections::HashMap;
 
@@ -127,8 +127,11 @@ impl PropAssets<'_> {
                     .and_then(|material| self.gltf_materials.get(material))
                     .map_or(LinearRgba::WHITE, |material| material.base_color.into());
                 let name = material.and_then(|material| names.get(&material.id()));
-                prop.part(name.copied().unwrap_or_default(), color)
-                    .add(mesh.clone(), color, at);
+                prop.part(name.copied().unwrap_or_default(), color).add(
+                    mesh.clone(),
+                    LinearRgba::WHITE,
+                    at,
+                );
             }
         }
         (!prop.parts.is_empty()).then_some(prop)
@@ -150,7 +153,7 @@ pub(super) struct Prop {
     parts: Vec<Part>,
 }
 
-/// Everything in a [`Prop`] with the same material.
+/// Everything in a [`Prop`] with the same material. The shape is white, apart from its shade.
 struct Part {
     material: String,
     color: LinearRgba,
@@ -222,7 +225,7 @@ pub(super) mod tests {
     use bevy::ecs::system::RunSystemOnce;
     use bevy::gltf::GltfPlugin;
     use bevy::image::ImagePlugin;
-    use bevy::mesh::MeshPlugin;
+    use bevy::mesh::{MeshPlugin, VertexAttributeValues};
     use bevy::prelude::*;
     use bevy::world_serialization::WorldSerializationPlugin;
 
@@ -292,6 +295,29 @@ pub(super) mod tests {
         // The door is on the right.
         let (low, high) = size(props.cabin.as_ref().expect("cabin.glb"));
         assert!(high.x > -low.x, "{low} {high}");
+    }
+
+    #[test]
+    fn the_shade_baked_into_the_models_is_kept() {
+        let props = load_real_props();
+        let mut model = Model::default();
+        let red = LinearRgba::rgb(0.8, 0.0, 0.0);
+        let pine = props.pine.as_ref().unwrap();
+        pine.add_to(&mut model, Transform::IDENTITY, |_, _| Some(red));
+        let mesh = model.build();
+        let Some(VertexAttributeValues::Float32x4(colors)) = mesh.attribute(Mesh::ATTRIBUTE_COLOR)
+        else {
+            panic!("the model has no colours");
+        };
+        let reds = colors.iter().map(|color| color[0]);
+        let (darkest, lightest) = reds.fold((f32::MAX, f32::MIN), |(low, high), red| {
+            (low.min(red), high.max(red))
+        });
+        assert!(
+            darkest < 0.6 && lightest > 0.75,
+            "from {darkest} to {lightest}"
+        );
+        assert!(colors.iter().all(|color| color[1] == 0.0));
     }
 
     #[test]

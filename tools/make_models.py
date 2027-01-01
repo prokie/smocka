@@ -25,6 +25,12 @@ import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
 
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from shade_models import shade_model
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = REPO_ROOT / "assets" / "minigames" / "melee"
 
@@ -941,6 +947,7 @@ def export_selected(filepath: Path, objs: list[bpy.types.Object]) -> None:
         export_apply=True,
         export_materials="EXPORT",
     )
+    shade_model(filepath)
 
 
 def render_preview(preview_path: Path, pal: dict[str, bpy.types.Material]) -> None:
@@ -1121,9 +1128,6 @@ def parse_str_flag_arg(argv: list[str], flag: str) -> str | None:
 
 
 def main() -> None:
-    scripts_dir = str(Path(__file__).resolve().parent)
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
     import make_blend_in_models
     import make_icefall_models
     import make_minigolf_models

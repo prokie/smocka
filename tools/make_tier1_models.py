@@ -14,11 +14,18 @@ Any material named `TeamColor` is automatically tinted by `GltfModelsPlugin` at 
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 
 import bmesh
 import bpy
 from mathutils import Euler, Matrix, Vector
+
+_SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPTS_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPTS_DIR)
+
+from shade_models import shade_model
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RACING_DIR = REPO_ROOT / "assets" / "minigames" / "racing"
@@ -617,6 +624,7 @@ def export_selected(filepath: Path, objs: list[bpy.types.Object]) -> None:
         export_apply=True,
         export_materials="EXPORT",
     )
+    shade_model(filepath)
 
 
 def export_games(games: list[str]) -> None:

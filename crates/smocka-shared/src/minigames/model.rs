@@ -5,7 +5,7 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::{Indices, PrimitiveTopology, VertexAttributeValues};
 use bevy::prelude::*;
 
 /// The most light [`Model::shade`] takes away, at the bottom.
@@ -21,7 +21,9 @@ pub struct Model {
 }
 
 impl Model {
-    /// Add `shape`, all in `color`, moved to `at`. `at` can stretch it, but not mirror it.
+    /// Add `shape`, all in `color`, moved to `at`. `at` can stretch it, but not mirror it. If it has
+    /// colours at its corners, as the shade baked into Blender models, they're multiplied with
+    /// `color`.
     pub fn add(&mut self, shape: impl Into<Mesh>, color: impl Into<LinearRgba>, at: Transform) {
         let shape: Mesh = shape.into();
         let points = |attribute| shape.attribute(attribute).and_then(|v| v.as_float3());
@@ -41,8 +43,15 @@ impl Model {
                 .iter()
                 .map(|&n| (at.rotation * (Vec3::from(n) / at.scale)).normalize_or_zero()),
         );
-        self.colors
-            .resize(self.positions.len(), color.into().with_alpha(1.0));
+        let color = color.into().with_alpha(1.0);
+        if let Some(VertexAttributeValues::Float32x4(own)) = shape.attribute(Mesh::ATTRIBUTE_COLOR)
+        {
+            self.colors.extend(
+                own.iter()
+                    .map(|&own| tinted(color, LinearRgba::from_f32_array(own))),
+            );
+        }
+        self.colors.resize(self.positions.len(), color);
         self.indices
             .extend(indices.iter().map(|index| first + index as u32));
     }
@@ -79,7 +88,7 @@ impl Model {
         );
     }
 
-    /// Add `shape`, all in `color` whatever its own colours are, moved to `at` as in [`add`].
+    /// Add `shape`, with its own colours multiplied with `color`, moved to `at` as in [`add`].
     ///
     /// [`add`]: Self::add
     pub fn add_model(&mut self, shape: &Model, color: LinearRgba, at: Transform) {
@@ -93,7 +102,7 @@ impl Model {
                 .map(|&n| (at.rotation * (n / at.scale)).normalize_or_zero()),
         );
         self.colors
-            .resize(self.positions.len(), color.with_alpha(1.0));
+            .extend(shape.colors.iter().map(|&own| tinted(color, own)));
         self.indices
             .extend(shape.indices.iter().map(|index| first + index));
     }
@@ -111,12 +120,7 @@ impl Model {
     /// Shine `light` on it, given which way each corner looks. For models drawn without light.
     pub fn light(&mut self, light: impl Fn(Vec3) -> LinearRgba) {
         for (normal, color) in self.normals.iter().zip(&mut self.colors) {
-            let light = light(*normal);
-            *color = LinearRgba::rgb(
-                color.red * light.red,
-                color.green * light.green,
-                color.blue * light.blue,
-            );
+            *color = tinted(*color, light(*normal));
         }
     }
 
@@ -163,6 +167,15 @@ impl Model {
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_indices(Indices::U32(self.indices))
     }
+}
+
+/// `color` seen in `light`, or through glass of that colour.
+fn tinted(color: LinearRgba, light: LinearRgba) -> LinearRgba {
+    LinearRgba::rgb(
+        color.red * light.red,
+        color.green * light.green,
+        color.blue * light.blue,
+    )
 }
 
 /// A ball stretched to any size, and squared off towards a box as much as wanted (a
