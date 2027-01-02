@@ -26,110 +26,6 @@ are built in, with nothing to unzip.
   through the [relay server](#relay-server). If the relay can't be reached, the lobby says so; the
   host can then forward **UDP port 5000** and others can join with the host's public IP instead.
 
-### Playing alone, or with too few players
-
-**Play with bots** in the main menu starts a game just for you, with three bots. Nobody else can
-find or join it, and it works without a network connection.
-
-When you host, you can fill up with **bots** too: press **+ Add bot** under the player list in the
-lobby, up to eight players in all, or **Remove bot** to take the last one away. When someone joins
-a full lobby, a bot makes room for them. Bots leave with the host.
-
-Bots play every minigame, walk the party board, bet in tournaments, and vote to skip every waiting
-screen at once, so only people hold a party up.
-
-## Minigames and controls
-
-Play with keyboard or gamepad. These are the defaults — rebind them under **Controls** in the main
-menu or in the `Esc` menu during a session. Opened during a minigame or its setup screen, Controls
-shows only that minigame's bindings, and **Defaults** resets only those. 3D Shooter, Medieval
-Melee, Minigolf and Icefall Keep also share mouse/gamepad look sensitivity and *Invert Y* there.
-
-- **Pong:** `W` / `S` / `↑` / `↓` / left stick move. While waiting for your match, bet on who wins
-  the next one with `←` / `→`, `A` / `D`, gamepad LB / RB, or a click: a right call is worth a
-  point. Parties of five or more skip it, unless it's the only minigame picked.
-- **Racing:** `W` / `↑` / right trigger accelerate, `S` / `↓` / left trigger brake and reverse,
-  `A` / `D` / `←` / `→` / left stick steer. Two tracks; press `F3` to draw road edges, checkpoints
-  and boost pads over the track.
-- **Shootout:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick aim, left
-  click / right trigger fire, `Space` / `Left Shift` / gamepad `A` dodge roll (the bar under you
-  shows cooldown). Knocked out, you take over a paint mortar on the wall: the mouse or the move
-  controls aim it and firing lobs a bomb over cover. Free-for-All or Teams across four arenas; the
-  host picks whether paint balls bounce. `F3` draws cover blocks and pickup spots.
-- **Pong Royale:** up to four players, one per side — `W` / `S` / `↑` / `↓` / left stick on left
-  or right sides, `A` / `D` / `←` / `→` / left stick on bottom or top.
-- **Sumo:** `W` / `A` / `S` / `D` / arrows / left stick move, `Space` / `Left Shift` / gamepad `A`
-  Sumo Charge to shove rivals off the shrinking *dohyō*. Out, you sit down beside the ring and throw
-  cushions at those still in it: the move controls aim and the charge throws. The host picks ring
-  shrink speed, shrink delay and rounds.
-- **Mimic:** microphone only (uses the system default input). Listen to the clip, then copy it when
-  the screen says *Mimic it now!* Bars show loudness over time after half a second of quiet; during
-  playback, each avatar takes the stage and sings along. The host scores pitch contour, rhythm,
-  tone and length. Everyone records at the same time, so players in one room will bleed into each
-  other's mics. Without a microphone you still play along, but score nothing; if recordings are
-  silent, check microphone permissions for the game (or your terminal).
-- **Curve Fever:** `A` / `←` / left stick turn left, `D` / `→` / left stick turn right. Steer a
-  growing glowing trail with random gaps and seven power-ups; every crash gives +1 point to each
-  curve still alive. The host picks speed, power-ups and rounds.
-- **3D Shooter:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
-  `Space` / gamepad `A` jump, left click / right trigger fire. First-person paint-ball across four
-  arenas. Weapon pads in the spots worth fighting over give a triple shot or rapid fire for 10
-  seconds.
-- **Dodge:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump. Jump over
-  laser arms and cannonballs and escape marked danger lanes and circles before they hit. Lost a
-  heart? Now and then one to pick up appears where it's hard to get. Knocked out, you take over a
-  cannon: the run controls aim it and jump fires. The host picks hearts and which hazards appear.
-- **Skiing:** `A` / `D` / `←` / `→` / left stick turn, `W` / `↑` / right trigger tuck (faster,
-  turns wider), `S` / `↓` / left trigger brake, `Space` / gamepad `A` jump. Gates and ramps boost
-  you, deep snow slows you down, logs can be jumped, and an optional avalanche chases you down a
-  new slope each run.
-- **Medieval Melee:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
-  scroll wheel zoom, `Space` / gamepad `A` jump, left click / right trigger strike, right click /
-  left trigger block and timed parry, `E` / gamepad `X` pick up weapons or shields from arena racks.
-  Third-person Free-for-All or Teams melee across two arenas (Castle Yard and Colosseum), with
-  starting loadouts on the setup screen and a shrinking sudden-death fire ring.
-- **Minigolf:** mouse or right stick (or `A` / `D` / `←` / `→` / left stick) aim, `W` /
-  `S` / `↑` / `↓` tilt camera, hold and release left click / right trigger to charge and putt,
-  right click / left trigger to cancel a shot, `Space` / gamepad `A` for Course Overview.
-  Simultaneous 3D miniature golf across up to 9 handcrafted adventure holes with ramps, spinning
-  windmills, water jumps, sliding gates, pinball bumpers, and sand traps. Balls knock each other
-  about once they're off the tee, unless the host turns *Ball bumps* off. Fewest total strokes
-  wins.
-- **Obstacle Course:** `W` / `A` / `S` / `D` / arrows / left stick run, `Space` / gamepad `A` jump,
-  `E` / gamepad `X` dive. Race across a floating 3D sky-parkour gauntlet of sweeper bars, wall
-  pistons, moving stepping stones, swinging pendulum hammers, conveyor/boost lanes, spinning
-  turntables, and trampoline bounce pads, with checkpoints along the way. First across the finish
-  line wins.
-- **Blend In:** `W` / `A` / `S` / `D` / arrows / left stick walk, `Space` / `Left Shift` / gamepad `A`
-  pounce. Everyone on the town square looks the same, and only some of them are players. Stand still
-  in your circle to run your secret errand for a point, but a bell rings for everyone when you do.
-  Pounce on another player for 2 points and they come back as someone else; pounce on a local and you
-  lose one, seeing stars where everyone can see you. The host picks the points to win and how large
-  the crowd is.
-- **Icefall Keep:** `W` / `A` / `S` / `D` / arrows / left stick move, mouse or right stick look,
-  scroll wheel zoom, `Space` / gamepad `A` jump, left click / right trigger attack, right click /
-  left trigger your hero's second attack, hold `E` / gamepad `X` to mend the gate, get a friend up
-  or ring the Great Bell. Hold a keep under a frozen waterfall together against eight waves of
-  frostborn until dawn breaks. Everyone picks a hero on the setup screen: Kestrel (bow), Tempest
-  (storm staff), Warden (sword and shield, heals friends) or Bellringer (a heavy bell that stuns).
-  The keep falls if the Heartfire goes out or every hero is down at once. The horde's losses charge
-  the Great Bell, which brings an avalanche down on the lake. Waves can be a swarm, Rimewings that
-  dive over the wall, Rumblers that roll at the gate and burst (shoot one among its own, and it takes
-  them along) or Spitters around a Chanter, whose song mends and hurries them. Crowned champions come
-  in the middle of the night. Meanwhile ice breaks off the falls onto marked spots, blizzards hide the
-  lake, and frostborn dig their way into the courtyard. Fallen ones can leave an ember: walk over it
-  for double damage (orange), to heal everyone nearby and the Heartfire (green), or for your second
-  attack at once (blue). Won or lost together, the most points come first. The host picks how long the
-  night is and how large the horde.
-
-### Session controls
-
-- `Tab` (or gamepad Back): hold during a minigame or tournament wait to view standings.
-- `1`–`4` (or gamepad D-pad, or click the corner emote bar between minigames): pop a quick emote.
-- `Space`, `Enter`, or gamepad `A`: vote to skip waiting screens (moves on once everyone agrees).
-- `Esc`: open the in-session menu (Resume, Controls, Display, Sound, **Back to lobby** for the host
-  outside the lobby, or Leave session).
-
 ## Running from source
 
 Requires **Rust (edition 2024)** and Bevy's native platform dependencies (see the
@@ -187,70 +83,6 @@ side adds half the delay, so with `--lag` on both ends the round trip is roughly
 100 ms (`average`), or 200 ms (`poor`), with 0.2%, 2% or 10% packet loss. The host's local player
 never lags.
 
-## Art and 3D models
-
-### 2D sprites, avatars, and thumbnails
-
-The art is flat and stylized (solid colours, bold outlines), authored for 1080p: 3 texture pixels
-per world unit on the 640×360 virtual screen (`ART_SCALE` in `crates/smocka-shared/src/config.rs`).
-Sprites are placed by world-unit size, so image resolution never changes gameplay. Draw
-player-coloured parts in white or grey so the game can tint them.
-
-- **Sprites:** live in `assets/minigames/<minigame>/`. Replace any PNG in place at 3× its world
-  size (e.g. a 16×56 paddle is 48×168 px; a full-screen background is 1920×1080).
-- **Avatars:** live in `assets/avatars/` (listed in `AVATARS` in
-  `crates/smocka-shared/src/avatars.rs`, matching the player colour order): a white `<name>.png`
-  body (tinted per player), `<name>_face.png` drawn as is, and a shared `mouth.png` that opens and
-  closes (leave room for it in the same spot on every face).
-- **Thumbnails:** each minigame has a `thumbnail.png` (480×270) for its lobby tile, except Racing,
-  Shootout, 3D Shooter and Medieval Melee, which show the chosen track or arena
-  (`<track>_thumbnail.png` / `<arena>_thumbnail.png`). `assets/menu/gear.png` is the tile settings
-  icon.
-- **App icon:** `icon/smocka.png` is shown on the game's window (on Windows and X11), and
-  `icon/smocka.ico` is built into the Windows executable by `build.rs`.
-
-Placeholders are generated by `uv run --project tools make-art` (`make_art.py`; see [Tools](#tools)),
-which also builds the 2D minigames' thumbnails (Shootout and Mimic) from their source sprites.
-The 3D minigames' thumbnails are captured from the real game with
-`uv run --project tools thumbnails` (`thumbnails.py`). With `cargo run`, edited PNGs hot-reload in
-the running game.
-
-### Blender `.glb` models
-
-The 3D models in `assets/minigames/` are generated by `tools/make_models.py`, which runs in Blender.
-The `tools/make_*_models.py` scripts it calls list their `--game` names and preview flags at the top:
-
-```sh
-blender --background --python tools/make_models.py -- --game all
-blender --background --python tools/make_models.py -- --game melee --knight-preview /tmp/knight.png
-```
-
-Each model is exported with soft shade baked into its corners (`COLOR_0`) by
-`tools/shade_models.py`: darker between parts and close to the ground, with every graphics setting. To
-shade a model made in another way, name its file; those that are shaded already are left as they are:
-
-```sh
-blender --background --python tools/shade_models.py -- assets/minigames/melee/pillar.glb
-```
-
-## Sound
-
-Sound effects are 16-bit WAV files in `assets/minigames/<minigame>/`, plus shared cues in
-`assets/minigames/` (`countdown.wav`, `go.wav`, `minigame_won.wav`). Replace any file in place with
-the same name. `racing/engine.wav`, `skiing/skis.wav` and `skiing/rumble.wav` loop continuously
-(pitch/volume scales with speed and avalanche distance), as does `icefall/wind.wav`, so they should
-loop cleanly without clicks.
-
-Placeholders are generated with `uv run --project tools make-sounds` (`make_sounds.py`).
-
-Mimic's reference clips live in `assets/minigames/mimic/`, listed in `CLIPS` in
-`crates/minigames/mimic/src/config.rs`. They are CC0 / Public Domain recordings fetched and trimmed
-by `uv run --project tools fetch-mimic-sounds` (requires `gst-launch-1.0`). Replace any clip with a
-WAV (1–3 s ideal, max 5 s; mono/stereo, 16/24/32-bit or float) or add a file plus a `CLIPS` entry.
-
-The **Sound** menu adjusts master, effects and music volumes live and saves them with your other
-settings.
-
 ## Development
 
 Checks run in CI (`.github/workflows/ci.yml`) on every push to `main` and every pull request:
@@ -288,6 +120,8 @@ To view game `debug!` logs without noisy graphics output:
 RUST_LOG=info,smocka=debug,wgpu=error,naga=warn cargo run
 ```
 
+To make or replace art, 3D models and sounds, see [docs/assets.md](docs/assets.md).
+
 ### Tools
 
 `tools/` is a [uv](https://docs.astral.sh/uv/) project with the Python tools, which are in
@@ -314,7 +148,7 @@ uv run --directory tools ruff format
 uv run --directory tools ty check
 ```
 
-The Blender scripts in `tools/` run in [Blender's own Python](#blender-glb-models) instead, so they
+The Blender scripts in `tools/` run in [Blender's own Python](docs/assets.md#blender-glb-models) instead, so they
 aren't part of this.
 
 ### Comparing pictures
