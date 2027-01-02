@@ -42,6 +42,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/skiing/thumbnail.png",
+    assets: &["minigames/skiing"],
     settings: &[
         Setting {
             name: "Run",

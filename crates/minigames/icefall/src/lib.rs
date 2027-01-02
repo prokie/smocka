@@ -47,6 +47,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: fortress::SPAWNS.len(),
     thumbnail: "minigames/icefall/thumbnail.png",
+    assets: &["minigames/icefall"],
     settings: &[
         Setting {
             name: "Night",

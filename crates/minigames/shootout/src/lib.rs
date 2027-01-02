@@ -48,6 +48,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     max_players: SPAWNS.len(),
     // The default arena's: see `thumbnail`.
     thumbnail: arena::CLASSIC.thumbnail,
+    assets: &["minigames/shootout"],
     settings: &[
         Setting {
             name: "Hits to knock out",

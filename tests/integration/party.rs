@@ -6,6 +6,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use smocka::config::party::ROUNDS;
 use smocka::minigames::Minigame;
+use smocka::minigames::asset_preload::PreloadedAssets;
 use smocka::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use smocka::party::board::{
     BATTERY_COST, BUMP_CLASH_DAMAGE, EMP_MINE_DAMAGE, KO_BOLT_DROP, MAX_HP, STARTING_BOLTS,
@@ -21,7 +22,7 @@ use smocka::session::{ReturnToLobby, SessionPhase, SessionRules};
 use smocka::standings::Points;
 use smocka::tournament::{Tournament, TournamentRules};
 
-use crate::common::{TestApp, connected_pair, update_until};
+use crate::common::{TestApp, connected_pair, update_for, update_until};
 
 /// Make every screen between minigames instant, except the next round's and the winner's, which
 /// stay up for `next_round` and `winner`. Parties have `rounds` rounds of `games`.
@@ -43,6 +44,7 @@ fn quick_party(
         next_round,
         winner,
         games: games.to_vec(),
+        ..default()
     });
     world.insert_resource(BoardRules::instant());
     world.insert_resource(TournamentRules {
@@ -907,4 +909,118 @@ fn a_player_leaving_during_minigame_vote_does_not_stall_the_round() {
     update_until(&mut [&mut host, &mut first, &mut second], |apps| {
         apps[0].phase() == Some(expected) && apps[2].phase() == Some(expected)
     });
+}
+
+/// Have `app` load minigames from now on, like one with a window does. It never finishes, as
+/// nothing here loads them, until [`finish_loading`].
+fn start_loading(app: &mut TestApp) {
+    app.0.init_resource::<PreloadedAssets>();
+}
+
+fn finish_loading(app: &mut TestApp) {
+    app.0.world_mut().remove_resource::<PreloadedAssets>();
+}
+
+/// The names of the players that `app` sees the coming round wait for.
+fn waiting_for(app: &mut TestApp) -> Vec<String> {
+    let players = app.player_list();
+    party(app)
+        .filter(Party::is_waiting_for_players)
+        .map(|party| {
+            let missing = party.loading.missing(&players);
+            missing.iter().map(|player| player.name.clone()).collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Start a party of Sumo rounds that wait for `loading` at most.
+fn start_sumo_party(host: &mut TestApp, loading: Duration) {
+    quick_party(host, 2, &[Minigame::Sumo], Duration::ZERO, Duration::ZERO);
+    host.0.world_mut().resource_mut::<PartyRules>().loading = loading;
+    StartParty.apply(host.0.world_mut());
+}
+
+#[test]
+fn a_round_starts_once_everyone_has_loaded_its_minigame() {
+    let (mut host, mut client) = pair();
+    let joiner = client.player_list()[1].name.clone();
+    start_loading(&mut client);
+    start_sumo_party(&mut host, Duration::from_secs(60));
+
+    // Everyone sees who the round waits for.
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| waiting_for(app) == [joiner.as_str()])
+    });
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(300));
+    assert_eq!(host.phase(), Some(SessionPhase::NextRound));
+
+    finish_loading(&mut client);
+    let playing = Some(SessionPhase::Playing(Minigame::Sumo));
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter().all(|app| app.phase() == playing)
+    });
+
+    // The next round waits again, this time for the host.
+    start_loading(&mut host);
+    win(&mut host);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| waiting_for(app).len() == 1)
+    });
+    assert_ne!(waiting_for(&mut client), [joiner.as_str()]);
+    finish_loading(&mut host);
+    update_until(&mut [&mut host, &mut client], |apps| {
+        playing_round(apps[0], 2)
+    });
+}
+
+#[test]
+fn a_round_starts_without_waiting_forever_for_a_slow_player() {
+    let (mut host, mut client) = pair();
+    start_loading(&mut client);
+    start_sumo_party(&mut host, Duration::from_millis(300));
+
+    update_until(&mut [&mut host, &mut client], |apps| {
+        waiting_for(apps[1]).len() == 1
+    });
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| playing_round(app, 1))
+    });
+}
+
+#[test]
+fn a_round_stops_waiting_for_a_player_who_leaves() {
+    let (mut host, mut first, addr) = connected_pair();
+    let mut second = TestApp::join(addr);
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        apps.iter_mut().all(|app| app.players() == 3)
+    });
+    start_loading(&mut first);
+    start_sumo_party(&mut host, Duration::from_secs(60));
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        waiting_for(apps[2]).len() == 1
+    });
+
+    first.leave();
+    update_until(&mut [&mut host, &mut first, &mut second], |apps| {
+        playing_round(apps[0], 1) && playing_round(apps[2], 1)
+    });
+}
+
+#[test]
+fn going_back_to_the_lobby_while_waiting_does_not_start_the_round() {
+    let (mut host, mut client) = pair();
+    start_loading(&mut client);
+    start_sumo_party(&mut host, Duration::from_secs(60));
+    update_until(&mut [&mut host, &mut client], |apps| {
+        waiting_for(apps[0]).len() == 1
+    });
+
+    ReturnToLobby.apply(host.0.world_mut());
+    finish_loading(&mut client);
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(300));
+    for app in [&mut host, &mut client] {
+        assert_eq!(app.phase(), Some(SessionPhase::Lobby));
+        assert!(party(app).is_none());
+    }
 }

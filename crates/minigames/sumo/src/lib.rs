@@ -39,6 +39,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/sumo/thumbnail.png",
+    assets: &["minigames/sumo"],
     settings: &[
         Setting {
             name: "Ring shrink",

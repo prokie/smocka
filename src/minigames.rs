@@ -100,9 +100,14 @@ impl Plugin for MinigameVisualsPlugin {
             bursts::BurstsPlugin,
             paddle_model::PaddleModelPlugin,
             countdown::CountdownVisualsPlugin,
-            shader_preload::ShaderPreloadPlugin,
+            asset_preload::AssetPreloadPlugin,
         ));
-        app.add_plugins((outline::OutlinePlugin, sky::SkyPlugin, tumble::TumblePlugin));
+        app.add_plugins((
+            shader_preload::ShaderPreloadPlugin,
+            outline::OutlinePlugin,
+            sky::SkyPlugin,
+            tumble::TumblePlugin,
+        ));
         app.add_plugins((
             two_player_pong::PongVisualsPlugin,
             racing::RacingVisualsPlugin,

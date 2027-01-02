@@ -3,13 +3,14 @@
 //!
 //! The host starts a party from the lobby with [`StartParty`]. Each round goes: simultaneous
 //! turns on the board ([`SessionPhase::Board`]), the round's minigame announcement
-//! ([`SessionPhase::NextRound`]), the minigame, its results with the standings, then back to the
-//! board. After the last round, [`SessionPhase::PartyOver`] shows who won, and everyone goes back
-//! to the lobby. A minigame that can't go on (a player left) is played again with a new pick;
-//! with fewer than two players left, the party ends.
+//! ([`SessionPhase::NextRound`]), the minigame once everyone has [loaded](loading) it, its results
+//! with the standings, then back to the board. After the last round, [`SessionPhase::PartyOver`]
+//! shows who won, and everyone goes back to the lobby. A minigame that can't go on (a player left)
+//! is played again with a new pick; with fewer than two players left, the party ends.
 
 pub mod awards;
 pub mod board;
+pub mod loading;
 pub mod vote;
 
 pub use awards::{PartyAward, PartyStats};
@@ -18,6 +19,7 @@ pub use board::{
     BoardState, BoardVisualsPlugin, MAX_HP, PickBranch, RollDice, UseItem, board_party_winners,
     board_standings, skill_die_value,
 };
+pub use loading::RoundLoading;
 pub use vote::{
     Ballot, MinigameVote, MinigameVoteRequest, VoteMinigame, VoteOutcome, double_voters_from_board,
     double_voters_from_points,
@@ -36,8 +38,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::app_state::AppState;
 use crate::config::party::{
-    MAX_ROUNDS, MAX_TOURNAMENT_PLAYERS, MIN_ROUNDS, NEXT_ROUND_DURATION, ROUNDS, VOTE_CHOICES,
-    VOTE_DURATION, WINNER_DURATION,
+    LOADING_WAIT, MAX_ROUNDS, MAX_TOURNAMENT_PLAYERS, MIN_ROUNDS, NEXT_ROUND_DURATION, ROUNDS,
+    VOTE_CHOICES, VOTE_DURATION, WINNER_DURATION,
 };
 use crate::config::session::MIN_PLAYERS;
 use crate::emotes::EmoteReceived;
@@ -67,6 +69,8 @@ pub struct Party {
     pub vote: Option<MinigameVote>,
     /// Monotonically incremented on each new vote so stale client vote requests are ignored.
     pub vote_generation: u32,
+    /// Who has loaded [`next`](Self::next), which starts once everyone has.
+    pub loading: RoundLoading,
     /// Superlative badges handed out when the party finishes (empty until [`SessionPhase::PartyOver`]).
     pub awards: Vec<PartyAward>,
 }
@@ -81,6 +85,7 @@ impl Party {
             last: None,
             vote: None,
             vote_generation: 0,
+            loading: RoundLoading::default(),
             awards: Vec::new(),
         }
     }
@@ -95,6 +100,17 @@ impl Party {
     /// [`next`](Self::next).
     pub fn rounds_ended(&self) -> u32 {
         self.played + u32::from(self.next.is_some())
+    }
+
+    /// Pick `game` for the coming round. Everyone starts loading it.
+    fn announce(&mut self, game: Minigame) {
+        self.next = Some(game);
+        self.loading.restart();
+    }
+
+    /// Whether the coming round would have started by now, if everyone had loaded its minigame.
+    pub fn is_waiting_for_players(&self) -> bool {
+        self.next.is_some() && self.loading.waiting
     }
 
     /// Whether every round has been played.
@@ -114,6 +130,9 @@ pub struct PartyRules {
     /// How long each round's minigame is announced before it starts. Defaults to
     /// [`NEXT_ROUND_DURATION`].
     pub next_round: Duration,
+    /// How long a round waits after that for players who are still loading its minigame. Defaults
+    /// to [`LOADING_WAIT`].
+    pub loading: Duration,
     /// How long the winner is shown. Defaults to [`WINNER_DURATION`].
     pub winner: Duration,
     /// The minigames each round picks from. Defaults to every minigame.
@@ -126,6 +145,7 @@ impl Default for PartyRules {
             rounds: ROUNDS,
             vote: VOTE_DURATION,
             next_round: NEXT_ROUND_DURATION,
+            loading: LOADING_WAIT,
             winner: WINNER_DURATION,
             games: Minigame::ALL.to_vec(),
         }
@@ -344,7 +364,16 @@ pub fn winners_line(winners: &[Player]) -> String {
     match names.as_slice() {
         [] => "Nobody wins the party.".into(),
         [one] => format!("{one} wins the party!"),
-        [rest @ .., last] => format!("{} and {last} win the party!", rest.join(", ")),
+        several => format!("{} win the party!", name_list(several)),
+    }
+}
+
+/// "Ada", "Ada and Bo" or "Ada, Bo and Cy". Empty without any names.
+pub fn name_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -360,6 +389,7 @@ impl Plugin for PartyPlugin {
         app.component::<PartyGames>().replicate();
         app.register_message::<MinigameVoteRequest>()
             .add_direction(NetworkDirection::ClientToServer);
+        loading::plugin(app);
         app.init_resource::<PartyRules>();
         app.add_observer(spawn_party_rounds);
         app.add_observer(spawn_party_games);
@@ -481,7 +511,7 @@ fn start_round(
             party.round(),
             party.rounds
         );
-        party.next = Some(game);
+        party.announce(game);
         commands.queue(MoveOnAfter {
             during: SessionPhase::NextRound,
             wait: rules.next_round,
@@ -630,7 +660,7 @@ fn tick_minigame_vote(
         party.round(),
         party.rounds
     );
-    party.next = Some(winner);
+    party.announce(winner);
     commands.remove_resource::<VoteTimer>();
     commands.queue(MoveOnAfter {
         during: SessionPhase::NextRound,
@@ -676,6 +706,7 @@ fn clear_party_stats(mut commands: Commands) {
     commands.remove_resource::<PartyStats>();
     commands.remove_resource::<PartyMinigameBag>();
     commands.remove_resource::<VoteTimer>();
+    commands.remove_resource::<loading::WaitingToStart>();
 }
 
 /// Host only: announce the winner, hand out superlative awards on [`Party::awards`], then go back

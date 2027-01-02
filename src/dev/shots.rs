@@ -21,14 +21,15 @@ use lightyear::prelude::LocalTimeline;
 use lightyear::prelude::input::native::InputMarker;
 
 use super::harness::{
-    BOTS, CALM_FRAMES, CustomStepOutcome, ScriptStep, WaitingShaders, advance_steps,
-    configure_capture_app, file_name, push_join_bots, set_clock_held,
+    BOTS, CALM_FRAMES, CustomStepOutcome, ScriptStep, advance_steps, configure_capture_app,
+    file_name, push_join_bots, set_clock_held,
 };
 use crate::app_state::AppState;
 use crate::menu::MenuButton;
 use crate::minigames::Minigame;
 use crate::minigames::countdown::has_started;
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Placement};
+use crate::minigames::shader_preload::WaitingShaders;
 use crate::minigames::shooter3d::ShooterInput;
 use crate::minigames::shooter3d::body::{Health, RespawnAt, Shooter};
 use crate::minigames::shooter3d::config::RESPAWN_DELAY;

@@ -78,6 +78,9 @@ pub struct MinigameInfo {
     /// `make_art.py`. A minigame whose look depends on its settings shows another picture
     /// once they're known: see [`Minigame::thumbnail`].
     pub thumbnail: &'static str,
+    /// The folders under `assets/` with the models and pictures it uses. They're loaded on the
+    /// screen before it: see [`asset_preload`](super::asset_preload).
+    pub assets: &'static [&'static str],
     /// What the host can pick before it's played, in the order its settings screen shows them.
     /// The minigame names each with a [`SettingId`](super::settings::SettingId) const.
     pub settings: &'static [Setting],

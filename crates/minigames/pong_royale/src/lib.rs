@@ -44,6 +44,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: MIN_PLAYERS,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/pong_royale/thumbnail.png",
+    assets: &["minigames/pong_royale", "minigames/two_player_pong"],
     settings: &[Setting {
         name: "Lives",
         min: MIN_LIVES,

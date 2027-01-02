@@ -43,6 +43,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     max_players: GRID_SLOTS,
     // The default track's: see `thumbnail`.
     thumbnail: track::FIGURE_EIGHT.thumbnail,
+    assets: &["minigames/racing"],
     settings: &[
         Setting {
             name: "Laps",

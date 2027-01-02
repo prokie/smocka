@@ -619,6 +619,8 @@ pub fn show_rows_with<R: PartialEq>(
 pub struct Countdown {
     timer: Timer,
     prefix: &'static str,
+    /// Shown instead of the seconds, for when the screen stays up for another reason.
+    pub instead: Option<String>,
 }
 
 impl Countdown {
@@ -650,6 +652,7 @@ pub fn countdown(duration: Duration, prefix: &'static str) -> impl Bundle {
         Countdown {
             timer: Timer::new(duration, TimerMode::Once),
             prefix,
+            instead: None,
         },
         label("", 20.0, HINT_COLOR),
     )
@@ -758,11 +761,13 @@ pub(super) fn update_countdowns(
 ) {
     for (mut countdown, mut text) in &mut countdowns {
         countdown.tick(time.delta());
-        let shown = format!(
-            "{} {}...",
-            countdown.prefix,
-            countdown.timer.remaining_secs().ceil().max(1.0)
-        );
+        let shown = countdown.instead.clone().unwrap_or_else(|| {
+            format!(
+                "{} {}...",
+                countdown.prefix,
+                countdown.timer.remaining_secs().ceil().max(1.0)
+            )
+        });
         if text.0 != shown {
             text.0 = shown;
         }

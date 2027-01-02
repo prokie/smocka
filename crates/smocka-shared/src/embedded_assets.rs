@@ -21,6 +21,19 @@ pub fn get(path: &str) -> Option<&'static [u8]> {
         .map(|index| EMBEDDED_ASSETS[index].1)
 }
 
+/// The paths of every embedded file in `folder` and the folders in it.
+pub fn files_in(folder: &str) -> Vec<String> {
+    EMBEDDED_ASSETS
+        .iter()
+        .map(|&(path, _)| path)
+        .filter(|path| {
+            path.strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        })
+        .map(Into::into)
+        .collect()
+}
+
 /// Register the embedded `assets/` tree as Bevy's default asset source.
 ///
 /// Must be called **before** [`DefaultPlugins`] (or [`AssetPlugin`]) is added to `app`, so

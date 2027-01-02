@@ -16,13 +16,13 @@ use bevy::prelude::*;
 use bevy::window::{PresentMode, PrimaryWindow};
 
 use super::harness::{
-    BOTS, CALM_FRAMES, CustomStepOutcome, ScriptStep, WaitingShaders, advance_steps,
-    configure_capture_app, file_name, host_and_join_bots, json_str, push_wait_playing,
-    selected_games,
+    BOTS, CALM_FRAMES, CustomStepOutcome, ScriptStep, advance_steps, configure_capture_app,
+    file_name, host_and_join_bots, json_str, push_wait_playing, selected_games,
 };
 use crate::display::{DisplaySettings, FpsCap};
 use crate::minigames::Minigame;
 use crate::minigames::countdown::has_started;
+use crate::minigames::shader_preload::WaitingShaders;
 use crate::session::{ReturnToLobby, SessionPhase, StartMinigame, VoteSkip};
 
 /// Default seconds of live gameplay recorded per minigame.

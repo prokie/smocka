@@ -46,6 +46,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     max_players: arena::COURTYARD.spawns.len(),
     // The default arena's: see `thumbnail`.
     thumbnail: arena::COURTYARD.thumbnail,
+    assets: &["minigames/shooter3d", "minigames/shootout"],
     settings: &[
         Setting {
             name: "Knockouts to win",

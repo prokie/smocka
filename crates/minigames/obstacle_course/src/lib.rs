@@ -37,6 +37,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/obstacle_course/thumbnail.png",
+    assets: &["minigames/obstacle_course", "minigames/dodge"],
     settings: &[
         Setting {
             name: "Course",

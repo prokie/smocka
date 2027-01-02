@@ -97,6 +97,39 @@ pub fn asset_exists(relative_path: &str) -> bool {
         .is_file()
 }
 
+/// Every file in `folder` (a forward-slash path under `assets/`) and the folders in it, in the same
+/// place as [`asset_exists`] looks, as paths under `assets/`.
+pub fn asset_files(folder: &str) -> Vec<String> {
+    #[cfg(not(feature = "dev"))]
+    {
+        let embedded = crate::embedded_assets::files_in(folder);
+        if !embedded.is_empty() {
+            return embedded;
+        }
+    }
+    let assets = FileAssetReader::get_base_path().join("assets");
+    let mut files = Vec::new();
+    let mut folders = vec![folder.to_owned()];
+    while let Some(folder) = folders.pop() {
+        let entries = match std::fs::read_dir(assets.join(&folder)) {
+            Ok(entries) => entries,
+            Err(error) => {
+                warn!("Can't list the files in assets/{folder}: {error}");
+                continue;
+            }
+        };
+        for entry in entries.flatten() {
+            let path = format!("{folder}/{}", entry.file_name().to_string_lossy());
+            if entry.path().is_dir() {
+                folders.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+    }
+    files
+}
+
 /// Load scene 0 of a `.glb` at `relative_path` under `assets/`, returning `None` if the file
 /// does not exist so callers can fall back to procedural meshes.
 pub fn load_glb_scene(assets: &AssetServer, relative_path: &str) -> Option<Handle<WorldAsset>> {
@@ -266,7 +299,7 @@ mod tests {
     use bevy::prelude::*;
 
     use super::{
-        MaterialFinish, TeamColorTint, TintMeshQuery, apply_team_color, asset_exists,
+        MaterialFinish, TeamColorTint, TintMeshQuery, apply_team_color, asset_exists, asset_files,
         is_team_color_material,
     };
 
@@ -274,6 +307,19 @@ mod tests {
     fn asset_exists_finds_real_assets_and_rejects_missing_glbs() {
         assert!(asset_exists("menu/gear.png"));
         assert!(!asset_exists("minigames/melee/does_not_exist.glb"));
+    }
+
+    #[test]
+    fn asset_files_lists_folders_in_folders_too() {
+        let files = asset_files("minigames/two_player_pong");
+        for file in [
+            "minigames/two_player_pong/paddle_classic.png",
+            "minigames/two_player_pong/skins/README.md",
+        ] {
+            assert!(files.iter().any(|found| found == file), "{file}: {files:?}");
+        }
+        assert!(files.iter().all(|file| asset_exists(file)), "{files:?}");
+        assert!(asset_files("minigames/not_there").is_empty());
     }
 
     #[test]

@@ -97,6 +97,9 @@ pub mod party {
     pub const VOTE_CHOICES: usize = 3;
     /// How long the chosen minigame is announced (and preloaded) before it starts.
     pub const NEXT_ROUND_DURATION: Duration = Duration::from_secs(3);
+    /// How much longer a round then waits for players who are still loading its minigame. After
+    /// that it starts anyway, and they see the rest of it appear while they play.
+    pub const LOADING_WAIT: Duration = Duration::from_secs(5);
     /// How long the party's winner is shown before everyone goes back to the lobby.
     pub const WINNER_DURATION: Duration = Duration::from_secs(8);
 }

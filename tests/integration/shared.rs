@@ -6,6 +6,7 @@
 mod assets;
 mod controls;
 mod party;
+mod preload;
 mod profile;
 mod session;
 mod settings;

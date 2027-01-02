@@ -13,6 +13,7 @@ use crate::minigames::Minigame;
 use crate::minigames::outcome::{MinigameEnded, MinigameResult, Participants, Placement};
 use crate::network::is_host;
 use crate::party::Party;
+use crate::party::loading::StartWhenLoaded;
 use crate::players::{Player, local_peer_id};
 use crate::standings::{Points, award_points};
 use crate::tournament::{Tournament, needs_tournament, start_tournament};
@@ -231,7 +232,8 @@ impl Command for MoveOnAfter {
 pub enum Then {
     /// Move on to this phase.
     Phase(SessionPhase),
-    /// Start this minigame with everyone here, as a tournament if it seats fewer than are here.
+    /// Start this minigame with everyone here, once they've [loaded](crate::party::loading) it. As
+    /// a tournament, if it seats fewer than are here.
     Minigame(Minigame),
 }
 
@@ -705,7 +707,7 @@ fn move_on_when_the_timer_ends(
         votes.voters.clear();
         match timer.then {
             Then::Phase(then) => phase.0 = then,
-            Then::Minigame(game) => commands.queue(BeginMinigame(game)),
+            Then::Minigame(game) => commands.queue(StartWhenLoaded(game)),
         }
         commands.remove_resource::<PhaseTimer>();
     }

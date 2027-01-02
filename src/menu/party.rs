@@ -19,7 +19,8 @@ use crate::controls::InputDevice;
 use crate::minigames::Minigame;
 use crate::minigames::settings::{PublishedSettings, SettingValues};
 use crate::party::{
-    BoardState, Party, PartyAward, VoteMinigame, board_party_winners, party_winners, winners_line,
+    BoardState, Party, PartyAward, VoteMinigame, board_party_winners, name_list, party_winners,
+    winners_line,
 };
 use crate::players::{Player, local_peer_id, player_color};
 use crate::session::SessionPhase;
@@ -140,6 +141,9 @@ const NEXT_ROUND_THUMB_WIDTH: f32 = 240.0;
 const VOTE_CARD_WIDTH: f32 = 220.0;
 const VOTE_THUMB_WIDTH: f32 = 200.0;
 const MOST_VOTERS_CHARS: usize = 28;
+/// The most characters of names in the line that says who is still loading. With more, it says how
+/// many players instead.
+const MOST_LOADING_CHARS: usize = 60;
 
 fn vote_card(slot: usize) -> impl Bundle {
     (
@@ -358,9 +362,15 @@ pub(super) fn update_next_round_screen(
             node.display = preview_display;
         }
     }
+    // Once the round waits for someone to load, there's nothing left to skip.
+    let skip_display = if party.is_waiting_for_players() {
+        Display::None
+    } else {
+        preview_display
+    };
     for mut node in &mut skip_hints {
-        if node.display != preview_display {
-            node.display = preview_display;
+        if node.display != skip_display {
+            node.display = skip_display;
         }
     }
     if let Ok((entity, mut countdown)) = countdowns.single_mut() {
@@ -417,6 +427,45 @@ pub(super) fn update_next_round_screen(
         for mut text in &mut controls {
             if text.0 != info.controls_hint {
                 text.0 = info.controls_hint.into();
+            }
+        }
+    }
+}
+
+/// Say who the round waits for instead of counting down, once it would have started if everyone had
+/// loaded its minigame.
+pub(super) fn show_who_is_loading(
+    party: Option<Single<&Party>>,
+    players: Query<&Player>,
+    clients: Query<&LocalId, (With<Client>, With<Connected>)>,
+    mut countdowns: Query<&mut Countdown>,
+) {
+    let shown = party
+        .filter(|party| party.is_waiting_for_players())
+        .map(|party| loading_line(&party.loading.missing(players), local_peer_id(&clients)));
+    for mut countdown in &mut countdowns {
+        if countdown.instead != shown {
+            countdown.instead.clone_from(&shown);
+        }
+    }
+}
+
+/// Who the round waits for, as the player `you` sees it: "Waiting for Ada and Bo to load...".
+fn loading_line(missing: &[&Player], you: Option<PeerId>) -> String {
+    let is_you = |player: &Player| Some(player.id) == you;
+    match missing {
+        [] => "Starting...".into(),
+        [only] if is_you(only) => "Loading...".into(),
+        _ => {
+            let names: Vec<&str> = missing
+                .iter()
+                .map(|player| if is_you(player) { "you" } else { player.name() })
+                .collect();
+            let names = name_list(&names);
+            if names.chars().count() <= MOST_LOADING_CHARS {
+                format!("Waiting for {names} to load...")
+            } else {
+                format!("Waiting for {} players to load...", missing.len())
             }
         }
     }
@@ -839,11 +888,12 @@ mod tests {
 
     use super::{
         AWARD_TITLE_COLOR, NextRoundLine, NextRoundPreview, VoteCard, VoteSection, VoteText,
-        next_round_line, spawn_next_round_screen, update_next_round_screen, update_vote_screen,
-        vote_hint,
+        loading_line, next_round_line, show_who_is_loading, spawn_next_round_screen,
+        update_next_round_screen, update_vote_screen, vote_hint,
     };
     use crate::controls::InputDevice;
     use crate::menu::widgets::tests::{assert_text_measured, text_layout_app};
+    use crate::menu::widgets::{Countdown, SkipHint, update_countdowns};
     use crate::minigames::{Minigame, register_all};
     use crate::party::{MinigameVote, Party};
     use crate::players::Player;
@@ -877,6 +927,82 @@ mod tests {
         );
         party.played = 4;
         assert_eq!(next_round_line(NextRoundLine::Round, &party), "Final round");
+    }
+
+    fn player(number: u32, name: &str) -> Player {
+        Player {
+            id: PeerId::Netcode(number.into()),
+            number,
+            name: name.into(),
+            color: 0,
+        }
+    }
+
+    #[test]
+    fn the_loading_line_names_whoever_the_round_waits_for() {
+        let (ada, bo) = (player(1, "Ada"), player(2, "Bo"));
+        assert_eq!(loading_line(&[&ada], None), "Waiting for Ada to load...");
+        assert_eq!(
+            loading_line(&[&ada, &bo], None),
+            "Waiting for Ada and Bo to load..."
+        );
+        assert_eq!(loading_line(&[&bo], Some(bo.id)), "Loading...");
+        assert_eq!(
+            loading_line(&[&ada, &bo], Some(bo.id)),
+            "Waiting for Ada and you to load..."
+        );
+        assert_eq!(loading_line(&[], Some(bo.id)), "Starting...");
+
+        let long = player(3, "Maximiliana-Anne");
+        assert_eq!(
+            loading_line(&[&long; 5], None),
+            "Waiting for 5 players to load..."
+        );
+    }
+
+    #[test]
+    fn the_screen_stops_counting_down_while_someone_is_loading() {
+        register_all();
+        let mut app = text_layout_app(1280, 720);
+        app.init_resource::<Time>();
+        app.add_systems(Startup, spawn_next_round_screen);
+        app.add_systems(
+            Update,
+            (
+                update_next_round_screen,
+                show_who_is_loading,
+                update_countdowns,
+            )
+                .chain(),
+        );
+        let mut party = Party::new(5);
+        party.next = Some(Minigame::Racing);
+        let ada = player(1, "Ada");
+        party.loading.loaded = vec![ada.id];
+        let world = app.world_mut();
+        world.spawn(ada);
+        world.spawn(player(2, "Bo"));
+        world.spawn(party);
+
+        let shown = |app: &mut App, waiting: bool| {
+            let world = app.world_mut();
+            let mut party = world.query::<&mut Party>().single_mut(world).unwrap();
+            party.loading.waiting = waiting;
+            app.update();
+            let world = app.world_mut();
+            let mut line = world.query_filtered::<&Text, With<Countdown>>();
+            let line = line.single(world).unwrap().0.clone();
+            let mut hint = world.query_filtered::<&Node, With<SkipHint>>();
+            (line, hint.single(world).unwrap().display)
+        };
+        assert_eq!(
+            shown(&mut app, false),
+            ("Starting in 3...".into(), Display::Flex)
+        );
+        assert_eq!(
+            shown(&mut app, true),
+            ("Waiting for Bo to load...".into(), Display::None)
+        );
     }
 
     #[test]

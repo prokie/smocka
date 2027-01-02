@@ -1,6 +1,7 @@
 //! What minigames share, and the [`Minigame`]s themselves as the rest of the game knows them: what
 //! each one is called, its settings and its controls.
 
+pub mod asset_preload;
 pub mod bursts;
 mod catalog;
 pub mod countdown;

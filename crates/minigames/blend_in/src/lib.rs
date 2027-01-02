@@ -53,6 +53,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/blend_in/thumbnail.png",
+    assets: &["minigames/blend_in"],
     settings: &[
         Setting {
             name: "Points to win",

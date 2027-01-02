@@ -18,7 +18,7 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use lightyear::prelude::LocalTimeline;
 
 use super::harness::{
-    BOTS, CALM_FRAMES, ClockHeld, CustomStepOutcome, ScriptStep, WaitingShaders, advance_steps,
+    BOTS, CALM_FRAMES, ClockHeld, CustomStepOutcome, ScriptStep, advance_steps,
     configure_capture_app, host_and_join_bots, push_wait_playing, set_clock_held,
 };
 use crate::camera::{GameplayCamera, UiCamera};
@@ -37,6 +37,7 @@ use crate::minigames::obstacle_course::runner::RunnerState;
 use crate::minigames::racing::car::CarState;
 use crate::minigames::racing::track::TrackId;
 use crate::minigames::settings::{MinigameSettings, SettingId};
+use crate::minigames::shader_preload::WaitingShaders;
 use crate::minigames::shooter3d::arena::ArenaId as Shooter3dArena;
 use crate::minigames::skiing::skier::SkierState;
 use crate::minigames::skiing::slope::Course as SkiCourse;

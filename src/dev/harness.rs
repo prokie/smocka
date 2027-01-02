@@ -2,8 +2,6 @@
 //! `speed`, and `balance`).
 
 use std::collections::VecDeque;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use bevy::app::RunFixedMainLoopSystems;
@@ -13,8 +11,6 @@ use bevy::input::keyboard::KeyboardInput;
 use bevy::input::mouse::{MouseButtonInput, MouseMotion, MouseWheel};
 use bevy::picking::PickingSystems;
 use bevy::prelude::*;
-use bevy::render::render_resource::PipelineCache;
-use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::time::TimeSystems;
 use bevy::ui_widgets::Activate;
 use bevy::window::{CursorGrabMode, CursorOptions, PresentMode, PrimaryWindow, WindowEvent};
@@ -261,13 +257,6 @@ pub(crate) fn configure_capture_app(
         );
         app.add_systems(PostUpdate, hold_water_and_wind);
     }
-
-    let waiting = WaitingShaders::default();
-    app.insert_resource(waiting.clone());
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
-        render_app.insert_resource(waiting);
-        render_app.add_systems(Render, count_shaders.in_set(RenderSystems::Cleanup));
-    }
 }
 
 /// Press `button` in the UI if present, returning whether it was found.
@@ -413,20 +402,4 @@ pub(crate) fn keep_window_out_of_the_way(
         cursor.grab_mode = CursorGrabMode::None;
         cursor.visible = true;
     }
-}
-
-/// Number of shader pipelines still compiling in the render world.
-#[derive(Resource, Default, Clone)]
-pub(crate) struct WaitingShaders(pub(crate) Arc<AtomicUsize>);
-
-impl WaitingShaders {
-    pub(crate) fn is_idle(&self) -> bool {
-        self.0.load(Ordering::Relaxed) == 0
-    }
-}
-
-pub(crate) fn count_shaders(cache: Res<PipelineCache>, waiting: Res<WaitingShaders>) {
-    waiting
-        .0
-        .store(cache.waiting_pipelines().count(), Ordering::Relaxed);
 }

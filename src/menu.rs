@@ -282,6 +282,7 @@ impl Plugin for MenuPlugin {
                 ),
                 (
                     party::update_next_round_screen,
+                    party::show_who_is_loading,
                     party::update_vote_screen,
                     party::vote_on_input.run_if(not(any_match_filter::<MenuOverlay>)),
                 )

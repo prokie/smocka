@@ -36,6 +36,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/minigolf/thumbnail.png",
+    assets: &["minigames/minigolf"],
     settings: &[
         Setting {
             name: "Holes",

@@ -47,6 +47,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     max_players: arena::CASTLE_YARD.spawns.len(),
     // The default arena's: see `thumbnail`.
     thumbnail: arena::CASTLE_YARD.thumbnail,
+    assets: &["minigames/melee"],
     settings: &[
         Setting {
             name: "Mode",

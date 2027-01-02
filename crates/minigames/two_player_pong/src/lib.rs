@@ -38,6 +38,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: 2,
     thumbnail: "minigames/two_player_pong/thumbnail.png",
+    assets: &["minigames/two_player_pong"],
     settings: &[Setting {
         name: "Goals to win",
         min: MIN_GOALS_TO_WIN,

@@ -49,6 +49,7 @@ pub const INFO: MinigameInfo = MinigameInfo {
     min_players: 2,
     max_players: MAX_PLAYERS,
     thumbnail: "minigames/dodge/thumbnail.png",
+    assets: &["minigames/dodge"],
     settings: &[
         Setting {
             name: "Hearts",
