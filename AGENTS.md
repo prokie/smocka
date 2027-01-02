@@ -29,6 +29,7 @@ Release builds use `--no-default-features` (embeds `assets/` and disables Bevy's
 - **Assets:** All art, audio, and `.glb` models live in root `assets/` (never inside crate subdirectories).
 - **Bevy / Lightyear / Avian3D APIs:** These crates break APIs across releases — don't code from memory; check exact versions in `Cargo.lock` and inspect `~/.cargo/registry/src/` (or matching docs.rs) when unsure.
 - **Logging:** Use Bevy's `info!`/`warn!`/`error!`/`debug!` (never `println!`), log once per state/event on both host and clients with player/cause context, and never log inside per-tick systems.
+- **Bugs:** If you spot a bug unrelated to your current task, flag it and suggest a separate PR with a fix (or a minimal repro/issue) rather than mixing it into the current change.
 
 ## Commits
 Write player-facing, one-line imperative summaries (`Add ...`, `Fix ...`, `Remove ...`) — **not** Conventional Commits (`feat:`, `fix:`). `cliff.toml` builds release notes by grouping on the first word; start test-only commits with `Test ...` so they are omitted.

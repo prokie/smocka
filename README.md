@@ -2,7 +2,7 @@
 
 A multiplayer party game, built with [Bevy](https://bevyengine.org/) and
 [Lightyear](https://github.com/cBournhonesque/lightyear). Players gather in a shared session and
-play 14 short minigames over LAN or internet room codes.
+play short minigames over LAN or internet room codes.
 
 ## Download and play
 
@@ -215,127 +215,14 @@ The 3D minigames' thumbnails are captured from the real game with
 `uv run --project tools thumbnails` (`thumbnails.py`). With `cargo run`, edited PNGs hot-reload in
 the running game.
 
-### 3D scenes
-
-Thirteen of the fifteen minigames render in 3D (all except Shootout and Mimic), as does the party
-board. They share lighting, shadows and glow (`crates/smocka-shared/src/minigames/lighting.rs`,
-respecting **Display** settings), particle materials
-(`crates/smocka-shared/src/minigames/effect_materials.rs`), and camera shake/hit-stop
-(`crates/smocka-shared/src/minigames/impact.rs`, also used by Shootout).
-
-With **3D High quality** on, each of them is lit by the sky, walls and ground around it, which shiny
-things reflect (`crates/smocka-shared/src/minigames/surroundings.rs`). The colours are the
-`*SURROUNDINGS` next to each one's camera or scenery; 3D Shooter's come from its arenas'
-`ArenaLook`. With shadows on too, the moon and the sun shine in shafts through the frosty air of
-Icefall Keep: that takes `LightShafts` on the camera (`lighting.rs`) and a `FogVolume` to shine
-through.
-
-- **Tabletop (Pong, Pong Royale, Curve Fever):** played flat in 2D simulation, rendered on a shared
-  3D table (`crates/smocka-shared/src/minigames/tabletop.rs`) with hit bursts (`bursts.rs`) and
-  extruded paddles (`paddle_model.rs`). Paddle skin art lives under
-  `assets/minigames/two_player_pong/skins/` (see its `README.md`). Curve Fever's power-ups use
-  `curvefever/powerup_*.png`.
-- **Racing:** 2D simulation rendered as a 3D diorama over `racing/figure_eight.png` and
-  `racing/oval.png`. Track art must match `Layout` in `crates/minigames/racing/src/track.rs` and the
-  copy in `make_art.py`; press `F3` in a race to check alignment. Boost pads aren't
-  in the art: `boost_visuals.rs` builds them.
-- **3D Shooter:** arenas in `crates/minigames/shooter3d/src/arena.rs` use seamless white/grey
-  textures (`floor.png`, `wall.png`, `crate.png`, `plate.png`, `chevrons.png`, `stripes.png`;
-  `wall.png` tiles horizontally only), tinted per arena in
-  `crates/minigames/shooter3d/src/visuals/scenery.rs`. The paint gun, the weapon pads and what
-  stands on and around the walls and cover are Blender `.glb` models: `props.rs` lists where they go
-  in each arena. Players shoot at the arena's own blocks, so a model inside the walls may only stick
-  out of its block by a few centimetres. Characters (`characters.rs`) and backdrop (`backdrop.rs`)
-  are built in code. `screen_splat.png` (white) covers the screen's edges when knocked out
-  (`knockout.rs`).
-- **Dodge, Skiing and Sumo:** arenas are built in code (`crates/minigames/dodge/src/visuals.rs`,
-  `skiing/src/visuals/`, `sumo/src/visuals.rs`); characters, hazards and slope props use Blender
-  `.glb` models with procedural mesh fallback. Dodge uses `dodge/heart.png` (white) for the HUD and
-  the hearts to pick up; Skiing and Sumo only use their thumbnails.
-- **Medieval Melee:** arenas are built in code; knights, weapons, shields and arena props use Blender
-  `.glb` models with procedural mesh fallback (banners are left out without theirs).
-- **Blend In:** nearly everything is a Blender `.glb` model; only the paving is built in code. Where
-  things stand is in `crates/minigames/blend_in/src/square.rs` for what people walk round, and in the
-  rows at the top of `visuals/scenery.rs` for the houses and everything else around the square.
-  People have to look exactly alike, so nothing drawn may depend on what only the host knows.
-- **Icefall Keep:** heroes, frostborn and the keep's towers, hall, gate and falls are Blender `.glb`
-  models; the wall, rocks, sky, snow and effects are built in code. Everyone walks and shoots by the
-  blocks in `crates/minigames/icefall/src/fortress.rs`, and `visuals/keep.rs` builds what's seen
-  around them. The heroes and frostborn are one model each, whose parts
-  `visuals/figures/pose.rs` moves. Kestrel also has elbows, and a bow that bends: see
-  `visuals/figures/archer.rs`.
-
 ### Blender `.glb` models
 
-`crates/smocka-shared/src/minigames/gltf_models.rs` loads glTF Binary (`.glb`) models from `assets/`
-— hot-reloading in dev builds and embedded automatically into single-file releases. At runtime,
-callers fall back to procedural meshes if a file is missing; this repository ships every referenced
-`.glb` under `assets/minigames/` and checks them with `every_glb_asset_exists_and_is_referenced`.
-Any material named `TeamColor` (including numbered variants like `TeamColor.001`) is tinted to the
-owning player or team colour on spawn.
-
-Skiing's slope props are the exception: there are thousands, so
-`crates/minigames/skiing/src/visuals/props.rs` bakes them into the mountain's own meshes. Only their
-materials' names and base colours count (`TeamColor` for gates, `Foliage` for trees, `Lamplight` for
-what glows), with the shade in their corners, and changing one shows from the next run on.
-
-Blender models are generated by `tools/make_models.py` (which delegates Tier 1 assets to
-`tools/make_tier1_models.py`, Tier 2 assets to `tools/make_tier2_models.py`, Medieval Melee's
-wizards to `tools/make_wizard_models.py`, Minigolf to `tools/make_minigolf_models.py`, Blend In to
-`tools/make_blend_in_models.py`, 3D Shooter to `tools/make_shooter3d_models.py` and Icefall Keep to
-`tools/make_icefall_models.py`):
-
-- **Medieval Melee** (`assets/minigames/melee/`): 6 weapons, 3 shields, knight torso and legs, the
-  fallen wizard in parts (`wizard.glb`, `wizard_upper_arm.glb`, `wizard_forearm.glb`,
-  `wizard_staff.glb`, `wizard_tome.glb`, `wizard_halo.glb`), and arena props `brazier.glb`,
-  `weapon_rack.glb`, `banner.glb` and `pillar.glb` (21 models).
-- **Racing** (`assets/minigames/racing/`): `car.glb`, `tree.glb`, `grandstand.glb` and
-  `tire_stack.glb`.
-- **Sumo** (`assets/minigames/sumo/`): `wrestler_body.glb`, `wrestler_leg.glb` and
-  `wrestler_arm.glb`.
-- **3D Shooter** (`assets/minigames/shooter3d/`): `paint_gun.glb`, `weapon_pad.glb`, what's on cover
-  (`corner_steel.glb`, `corner_neon.glb`, `corner_gold.glb`, `pillar_frame.glb`) and what's round the
-  arenas: `floodlight.glb`; Courtyard's `park_tree.glb`, `pergola.glb` and `planter.glb`; Bridge's
-  `harbour_crane.glb`, `container_stack.glb` and `harbour_lamp.glb`; Pillars' `neon_sign.glb` and
-  `water_tower.glb`; and Pyramid's `jackal_statue.glb`, `obelisk.glb`, `palm.glb` and
-  `fire_bowl.glb`.
-- **Skiing** (`assets/minigames/skiing/`): the skier in parts (`skier_upper.glb`, `skier_legs.glb`,
-  `skier_arm_left.glb`, `skier_arm_right.glb`, `ski.glb`) and slope props `pine.glb`, `rock.glb`,
-  `gate_flag.glb` and `cabin.glb`.
-- **Dodge** (`assets/minigames/dodge/`): `runner.glb`, `cannon_barrel.glb`, `cannon_stand.glb`,
-  `bomb.glb` and `laser_hub.glb`.
-- **Minigolf** (`assets/minigames/minigolf/`): `windmill.glb` and its `windmill_sails.glb`,
-  `castle_arch.glb`, `timber_arch.glb`, `pine.glb`, `boulder.glb`, `lantern.glb`, `flower_bed.glb` and
-  `flagstick.glb`.
-- **Obstacle Course** (`assets/minigames/obstacle_course/`): `sweeper_beam.glb`, `piston_ram.glb`,
-  `piston_housing.glb`, `pendulum_hammer.glb`, `pendulum_frame.glb`, `bumper.glb`,
-  `checkpoint_arch.glb`, `finish_arch.glb`, `floating_island.glb`, `hot_air_balloon.glb` and
-  `crowd_blimp.glb`.
-- **Blend In** (`assets/minigames/blend_in/`): the townsperson in parts (`figure_body.glb`,
-  `figure_arm.glb`, `figure_leg.glb`, `figure_hat.glb`), the places errands are run at, the houses,
-  archways and town hall, and what's on and around the square, down to `cat.glb` and `pigeon.glb`
-  (38 models). People, pigeons and the cat have their colours in the mesh, so each part of the crowd
-  is drawn as one mesh with one material.
-- **Icefall Keep** (`assets/minigames/icefall/`): the heroes (`kestrel.glb`, `tempest.glb`,
-  `warden.glb`, `bellringer.glb`) and frostborn (`nibbler.glb`, `spitter.glb`, `brute.glb`,
-  `colossus.glb`, `rimewing.glb`, `chanter.glb`, `rumbler.glb`), in parts named `Body`, `Head`,
-  `LegL`, `LegR` and, where they have arms or wings, `ArmL` and `ArmR`, which the game moves; and the
-  keep's `hall.glb`, `tower.glb`, `gate_door.glb`, `merlon.glb`, `beacon.glb`,
-  `heartfire.glb`, `great_bell.glb`, `banner.glb`, `ice_curtain.glb` and `snow_pine.glb`.
+The 3D models in `assets/minigames/` are generated by `tools/make_models.py`, which runs in Blender.
+The `tools/make_*_models.py` scripts it calls list their `--game` names and preview flags at the top:
 
 ```sh
 blender --background --python tools/make_models.py -- --game all
-blender --background --python tools/make_models.py -- --game melee --preview /tmp/melee.png
 blender --background --python tools/make_models.py -- --game melee --knight-preview /tmp/knight.png
-blender --background --python tools/make_models.py -- --game melee_wizard --wizard-preview /tmp/wizard.png
-blender --background --python tools/make_models.py -- --game racing --tier1-preview /tmp/tier1.png
-blender --background --python tools/make_models.py -- --game dodge --tier2-preview /tmp/tier2.png
-blender --background --python tools/make_models.py -- --game skiing --tier2-props-preview /tmp/props.png
-blender --background --python tools/make_models.py -- --game minigolf --minigolf-preview /tmp/golf.png
-blender --background --python tools/make_models.py -- --game obstacle_course --obstacle-course-preview /tmp/obstacle.png
-blender --background --python tools/make_models.py -- --game blend_in --blend-in-preview /tmp/blend_in
-blender --background --python tools/make_models.py -- --game shooter3d --shooter3d-preview /tmp/shooter3d
-blender --background --python tools/make_models.py -- --game icefall --icefall-preview /tmp/icefall
 ```
 
 Each model is exported with soft shade baked into its corners (`COLOR_0`) by
@@ -358,18 +245,11 @@ Placeholders are generated with `uv run --project tools make-sounds` (`make_soun
 
 Mimic's reference clips live in `assets/minigames/mimic/`, listed in `CLIPS` in
 `crates/minigames/mimic/src/config.rs`. They are CC0 / Public Domain recordings fetched and trimmed
-by `uv run --project tools fetch-mimic-sounds` (requires `gst-launch-1.0`; see [CREDITS.md](CREDITS.md)
-for sources and licenses). Replace any clip with a WAV (1–3 s ideal, max 5 s; mono/stereo,
-16/24/32-bit or float) or add a file plus a `CLIPS` entry. Scoring weights live at the top of
-`crates/minigames/mimic/src/analysis.rs`.
+by `uv run --project tools fetch-mimic-sounds` (requires `gst-launch-1.0`). Replace any clip with a
+WAV (1–3 s ideal, max 5 s; mono/stereo, 16/24/32-bit or float) or add a file plus a `CLIPS` entry.
 
 The **Sound** menu adjusts master, effects and music volumes live and saves them with your other
-settings. In code, play effects via `sound::play_sound` (or spawn a `sound::Sound`) so they follow
-those sliders.
-
-Music isn't included yet, but the hook is ready: place an Ogg Vorbis (`.ogg`) file under `assets/`
-and queue `PlayMusic(assets.load("music/theme.ogg"))` from `crates/smocka-shared/src/sound.rs`. It
-loops at the music volume until `StopMusic` or another `PlayMusic`.
+settings.
 
 ## Development
 
@@ -396,12 +276,7 @@ The game is split into crates, in layers. Nothing may use a layer above its own:
 `crates/smocka-relay` is the [relay server](#relay-server). The game's crates share the version in
 the root `Cargo.toml`, because it decides who can play together.
 
-Integration tests run real host and client apps headlessly over localhost UDP; add new suites as
-modules in `tests/integration/main.rs`, not as separate files under `tests/`.
-
-Each minigame's crate has a brain for bots in `bot.rs`, and `src/bots/` adds them all and runs the
-bots. A new minigame needs a brain too, or bots stand still in it. To see bots play every minigame
-to the end, in real time (about six minutes):
+To see bots play every minigame to the end, in real time (about six minutes):
 
 ```sh
 cargo test --test integration -- --ignored --nocapture bots_play_every_minigame
@@ -462,9 +337,6 @@ with those in their names. Pictures are kept in `screenshots/` (which git ignore
 Most menus look the same every time, so any difference is a change to the game. Minigames are random
 and played live, so their pictures always differ, and are for looking through. So are those of the few
 menus with something random on them.
-
-The game takes the pictures itself, in development builds only: `src/shots.rs` lists what to open
-before each. A new minigame is included by itself; add new menus there.
 
 ### Measuring frame times
 
