@@ -15,11 +15,11 @@ use lightyear::prelude::input::native::InputMarker;
 use lightyear::prelude::{LocalTimeline, PeerId, Tick};
 
 use crate::PHASE;
-use crate::body::{Deeds, Hero, HeroState, Vitals};
+use crate::body::{Deeds, Hero, HeroState, Vitals, body_center};
 use crate::combat::help_at;
-use crate::config::{CHAMPION_SIZE, WALK_SPEED};
+use crate::config::{CHAMPION_SIZE, CLIMB_SPEED, WALK_SPEED};
 use crate::foes::{Act, Foe, FoeKind, FoeState};
-use crate::fortress::is_clear;
+use crate::fortress::{is_clear, ladder_in_reach};
 use crate::happenings::{Happened, Happening};
 use crate::heroes::HeroKind;
 use crate::keep_input::{KeepInput, LookAngles};
@@ -44,6 +44,8 @@ const COLOSSUS_CRUMBLE_SECS: f32 = 1.9;
 const SEEN_COMING_SECS: f32 = 1.5;
 /// How fast a Rumbler turns over as it rolls, in radians for every metre.
 const ROLL_TURN: f32 = 1.0 / 0.75;
+/// How fast a hero's stride goes on a ladder, where each step is π: two rungs at a time.
+const CLIMB_STRIDE: f32 = 13.0;
 /// How long after a shot the archer keeps their bow up, in seconds, and how fast it goes up and down.
 const BOW_STAYS_UP_SECS: f32 = 1.3;
 const BOW_UP_PACE: f32 = 42.0;
@@ -146,6 +148,8 @@ pub(super) struct HeroFigure {
     flinch: f32,
     /// How long they've been in the air, in seconds.
     airborne: f32,
+    /// How far they've taken hold of a ladder, from 0 to 1.
+    climb: f32,
 }
 
 #[derive(Component)]
@@ -295,6 +299,7 @@ fn spawn_heroes(
                 helping: 0.0,
                 flinch: 0.0,
                 airborne: 0.0,
+                climb: 0.0,
             },
             Jointed,
             WorldAssetRoot(scene),
@@ -677,12 +682,24 @@ fn move_heroes(
         };
         ease(&mut figure.raised, wanted, pace, dt);
 
-        let velocity = velocity.map_or(Vec3::ZERO, |velocity| velocity.0.with_y(0.0));
+        let velocity = velocity.map_or(Vec3::ZERO, |velocity| velocity.0);
+        let feet = place.translation - body_center(Vec3::ZERO);
+        let climbs =
+            !state.grounded && velocity.y > 0.5 * CLIMB_SPEED && ladder_in_reach(feet).is_some();
+        ease(&mut figure.climb, if climbs { 1.0 } else { 0.0 }, 12.0, dt);
+        let velocity = velocity.with_y(0.0);
         let ahead = turn.inverse() * velocity / WALK_SPEED;
         let speed = ahead.length().min(1.3);
         ease(&mut figure.pace, speed, 14.0, dt);
-        figure.stride += dt * (3.0 + 8.5 * figure.pace) * if speed > 0.05 { 1.0 } else { 0.0 };
-        figure.airborne = if state.grounded {
+        figure.stride += dt
+            * if climbs {
+                CLIMB_STRIDE
+            } else if speed > 0.05 {
+                3.0 + 8.5 * figure.pace
+            } else {
+                0.0
+            };
+        figure.airborne = if state.grounded || climbs {
             0.0
         } else {
             figure.airborne + dt
@@ -718,6 +735,7 @@ fn move_heroes(
             aside: ahead.x,
             pace: figure.pace,
             airborne: figure.airborne,
+            climb: figure.climb,
             pitch,
             attack: figure.attack_age,
             special: figure.special_age,

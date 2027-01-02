@@ -53,6 +53,8 @@ pub(super) struct HeroMoves {
     pub aside: f32,
     pub pace: f32,
     pub airborne: f32,
+    /// How far they've taken hold of a ladder, from 0 to 1.
+    pub climb: f32,
     pub pitch: f32,
     /// How long ago they started an attack, and their second attack, in seconds.
     pub attack: f32,
@@ -147,6 +149,13 @@ pub(super) fn hero_pose(moves: &HeroMoves) -> Pose {
     pose.leg_l = pose.leg_l.slerp(x(0.75), air);
     pose.leg_r = pose.leg_r.slerp(x(-0.35), air);
     pose.arm_l = pose.arm_l.slerp(x(0.35) * z(-0.25), air * 0.6);
+
+    // Up a ladder: hand over hand, and each foot with the other side's hand.
+    let climb = smooth(moves.climb);
+    pose.leg_l = pose.leg_l.slerp(x(0.55 + 0.45 * step), climb);
+    pose.leg_r = pose.leg_r.slerp(x(0.55 - 0.45 * step), climb);
+    pose.arm_l = pose.arm_l.slerp(x(1.15 - 0.40 * step), climb);
+    pose.arm_r = pose.arm_r.slerp(x(1.15 + 0.40 * step), climb);
 
     let aim = moves.pitch * 0.85;
     match moves.kind {
@@ -396,6 +405,7 @@ mod tests {
         aside: 0.0,
         pace: 0.0,
         airborne: 0.0,
+        climb: 0.0,
         pitch: 0.0,
         attack: f32::INFINITY,
         special: f32::INFINITY,
@@ -450,6 +460,7 @@ mod tests {
                     aside: -0.4,
                     pace: 0.9,
                     airborne: 0.1,
+                    climb: 0.6,
                     pitch: 0.4,
                     attack: secs,
                     special: secs + 0.1,

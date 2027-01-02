@@ -17,7 +17,8 @@ use crate::config::REVIVE_RANGE;
 use crate::embers::Ember;
 use crate::foes::{Act, Foe, FoeKind, FoeState};
 use crate::fortress::{
-    BELL, BLOCKS, HALF_X, HALF_Z, HEARTFIRE, RAMPS, WALL_TOP, is_clear, is_walkable,
+    BELL, BLOCKS, HALF_X, HALF_Z, HEARTFIRE, LADDERS, PARAPET_BACK, PARAPET_TOP, RAMPS, WALL_TOP,
+    is_clear, is_walkable, ladder_at,
 };
 use crate::hazards::Hazard;
 use crate::heroes::{Attack, HeroKind, PickHero};
@@ -115,6 +116,18 @@ fn dodge<'a>(
         .find(clear)
         .or_else(|| ways.iter().find(walkable))
         .copied()
+}
+
+/// The foot of the ladder that someone at `feet` needs to get to `goal`, if they're shut out.
+fn ladder_back(feet: Vec3, goal: Vec3, gate: bool) -> Option<Vec3> {
+    let outside = |at: Vec3| at.z < PARAPET_BACK && (at.y < PARAPET_TOP || ladder_at(at).is_some());
+    if !gate || !outside(feet) || outside(goal) {
+        return None;
+    }
+    LADDERS
+        .into_iter()
+        .min_by_key(|ladder| FloatOrd(ladder.distance(feet)))
+        .map(|ladder| ladder - Vec3::Z * 0.6)
 }
 
 /// How much closer than it is, in metres, a foe seems for how badly it has to go.
@@ -266,7 +279,15 @@ fn defend(
         helps = help == Some(Help::Mend);
     }
 
-    let (mut way, jump) = if feet.distance(goal) > near {
+    let (mut way, jump) = if let Some(ladder) = ladder_back(feet, goal, gate) {
+        if ladder_at(feet).is_some() {
+            // Up, and over the parapet. From there it's another way.
+            *walker = Walker::default();
+            (Vec2::Y, false)
+        } else {
+            walker.walk(terrain, feet, state.grounded, ladder, dt)
+        }
+    } else if feet.distance(goal) > near {
         walker.walk(terrain, feet, state.grounded, goal, dt)
     } else {
         (Vec2::ZERO, false)
@@ -374,6 +395,27 @@ mod tests {
             let far = feet + Vec3::X * 6.0;
             assert_eq!(dodge(far, [&ice].into_iter(), Tick(120), true), None);
         }
+    }
+
+    #[test]
+    fn bots_shut_out_of_the_keep_take_the_nearest_ladder() {
+        let post = Vec3::new(3.0, WALL_TOP, -0.7);
+        for (x, side) in [(-4.0, -1.0), (2.0, 1.0), (20.0, 1.0)] {
+            let feet = Vec3::new(x, 0.0, -6.0);
+            let ladder = ladder_back(feet, post, true).unwrap();
+            assert!(ladder.x * side > 0.0, "{x} to {ladder}");
+            assert!(ladder_at(ladder).is_some(), "{ladder}");
+            assert!(terrain().way(feet, ladder).is_some(), "{x} to {ladder}");
+            // All the way up, and not just to the top.
+            for height in [2.0, PARAPET_TOP + 0.1] {
+                let feet = ladder.with_y(height);
+                assert_eq!(ladder_back(feet, post, true), Some(ladder));
+            }
+            // Through the gate once it's down, and not for anything outside.
+            assert_eq!(ladder_back(feet, post, false), None);
+            assert_eq!(ladder_back(feet, feet + Vec3::X, true), None);
+        }
+        assert_eq!(ladder_back(post, BELL, true), None);
     }
 
     #[test]

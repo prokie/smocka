@@ -18,9 +18,13 @@ pub const HALF_Z: f32 = 32.0;
 /// How high the wall's walkway and the terrace are.
 pub const WALL_TOP: f32 = 5.0;
 pub const TERRACE_TOP: f32 = 3.0;
+/// How high the top of the parapet is.
+pub const PARAPET_TOP: f32 = WALL_TOP + 0.8;
 /// The wall's outer and inner face.
 pub const WALL_FRONT: f32 = -2.0;
 pub const WALL_BACK: f32 = 2.0;
+/// The parapet's inner face.
+pub const PARAPET_BACK: f32 = WALL_FRONT + 0.4;
 /// Half as wide as the gateway, and how high it is.
 pub const GATE_HALF_WIDTH: f32 = 3.0;
 pub const GATE_HEIGHT: f32 = 4.0;
@@ -86,7 +90,7 @@ pub const BLOCKS: [Block; 11] = [
     // Its parapet, low enough to shoot over.
     block(
         [-HALF_X, WALL_TOP, WALL_FRONT],
-        [HALF_X, WALL_TOP + 0.8, WALL_FRONT + 0.4],
+        [HALF_X, PARAPET_TOP, PARAPET_BACK],
         BlockKind::Cover,
     ),
     // The terrace, and the Heartfire's bowl on it.
@@ -120,6 +124,30 @@ pub const RAMPS: [Ramp; 3] = [
         RampDirection::PosZ,
     ),
 ];
+
+/// Where ladders hang down the outside of the wall (the middle of their foot), for heroes who
+/// jumped off it or were thrown. Between two merlons each. They aren't ramps, as the horde would
+/// come up those too.
+pub const LADDERS: [Vec3; 2] = [
+    Vec3::new(-11.0, 0.0, WALL_FRONT),
+    Vec3::new(11.0, 0.0, WALL_FRONT),
+];
+/// How far to the side of a ladder's middle, and from the wall, someone still gets hold of it.
+const LADDER_HALF_WIDTH: f32 = 0.7;
+const LADDER_REACH: f32 = 0.75;
+
+/// The ladder that someone whose feet are at `feet` is right in front of, or over the top of.
+pub fn ladder_at(feet: Vec3) -> Option<Vec3> {
+    LADDERS.into_iter().find(|ladder| {
+        (feet.x - ladder.x).abs() < LADDER_HALF_WIDTH
+            && (WALL_FRONT - LADDER_REACH..WALL_FRONT).contains(&feet.z)
+    })
+}
+
+/// The ladder that someone whose feet are at `feet` can hold on to.
+pub fn ladder_in_reach(feet: Vec3) -> Option<Vec3> {
+    ladder_at(feet).filter(|_| feet.y < PARAPET_TOP)
+}
 
 /// The gate while it stands.
 pub const GATE: Block = block(
@@ -314,6 +342,24 @@ mod tests {
             Vec3::new(8.0, 1.0, -6.0),
             true
         ));
+    }
+
+    #[test]
+    fn ladders_reach_the_top_of_the_wall_for_heroes_alone() {
+        for ladder in LADDERS {
+            let foot = ladder - Vec3::Z * 0.5;
+            let climbable = |feet: Vec3| ladder_in_reach(feet) == Some(ladder);
+            assert!(climbable(foot), "{ladder}");
+            assert!(climbable(foot.with_y(PARAPET_TOP - 0.1)), "{ladder}");
+            assert!(!climbable(foot.with_y(PARAPET_TOP)), "{ladder}");
+            assert!(!climbable(foot + Vec3::X), "{ladder}");
+            assert!(!climbable(foot - Vec3::Z), "{ladder}");
+            // Nor by someone on the wall, or behind it.
+            assert!(!climbable(ladder.with_y(WALL_TOP) + Vec3::Z));
+            // The horde goes wherever it can walk.
+            let top = ladder.with_y(WALL_TOP) + Vec3::Z * 1.5;
+            assert!(!is_walkable(foot, top, false), "{ladder}");
+        }
     }
 
     #[test]

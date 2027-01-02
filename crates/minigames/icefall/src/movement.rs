@@ -1,4 +1,4 @@
-//! Walking and jumping about the keep, and being thrown.
+//! Walking and jumping about the keep, climbing back up its wall, and being thrown.
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
@@ -6,13 +6,13 @@ use lightyear::prelude::input::native::ActionState;
 use lightyear::prelude::*;
 
 use super::KeepSystems;
-use super::body::{Deeds, Hero, HeroState, Vitals};
+use super::body::{Deeds, Hero, HeroState, Vitals, body_center};
 use super::config::{
-    AIR_ACCELERATION, ATTACK_MOVE_SHARE, GRAVITY, GROUND_ACCELERATION, GROUND_BRAKING,
-    GROUND_PROBE_DISTANCE, JUMP_SPEED, KNOCKBACK_DECAY, MAX_SLOPE_ANGLE, RAMP_SNAP_DISTANCE,
-    WALK_SPEED,
+    AIR_ACCELERATION, ATTACK_MOVE_SHARE, CLIMB_PUSH, CLIMB_SPEED, GRAVITY, GROUND_ACCELERATION,
+    GROUND_BRAKING, GROUND_PROBE_DISTANCE, JUMP_SPEED, KNOCKBACK_DECAY, LADDER_PULL,
+    MAX_SLOPE_ANGLE, RAMP_SNAP_DISTANCE, WALK_SPEED,
 };
-use super::fortress::KeepLayer;
+use super::fortress::{KeepLayer, ladder_in_reach};
 use super::keep_input::KeepInput;
 use smocka_shared::minigames::kinematic_3d::{
     DEFAULT_LANDING_PROBE_DISTANCE, KinematicConfig, horizontal_wish_velocity, step_kinematic_body,
@@ -99,12 +99,22 @@ fn move_heroes(
                         1.0
                     };
                     let speed = WALK_SPEED * stats.speed * share;
-                    let wish =
+                    let mut wish =
                         horizontal_wish_velocity(input.move_x, input.move_z, yaw, speed).xz();
 
                     let thrown = state.knockback.y > 0.5;
-                    let jumps = state.grounded && input.jump && !thrown;
-                    let (faster, slower) = if state.grounded {
+                    // The ladders are on the outside of the wall, so inwards is up.
+                    let feet = position.0 - body_center(Vec3::ZERO);
+                    let ladder =
+                        ladder_in_reach(feet).filter(|_| !thrown && wish.y > CLIMB_PUSH * speed);
+                    let climbs = ladder.is_some();
+                    if let Some(ladder) = ladder {
+                        // They hold on to it, however askew they push.
+                        wish.x = (ladder.x - feet.x) * LADDER_PULL;
+                    }
+                    let jumps = state.grounded && input.jump && !thrown && !climbs;
+                    // On a ladder as well, or whoever runs at it from the side slips off.
+                    let (faster, slower) = if state.grounded || climbs {
                         (GROUND_ACCELERATION, GROUND_BRAKING)
                     } else {
                         (AIR_ACCELERATION, AIR_ACCELERATION)
@@ -112,6 +122,9 @@ fn move_heroes(
                     let walk = approach_velocity(state.walk_velocity, wish, faster, slower, dt);
                     let vertical = if thrown {
                         velocity.y.max(state.knockback.y)
+                    } else if climbs {
+                        // The step takes this tick's fall off again.
+                        CLIMB_SPEED + GRAVITY * dt
                     } else if jumps {
                         JUMP_SPEED
                     } else if state.grounded {
@@ -129,7 +142,7 @@ fn move_heroes(
                         walk,
                         push,
                         vertical,
-                        state.grounded && !jumps && !thrown,
+                        state.grounded && !jumps && !thrown && !climbs,
                         delta,
                     );
                     let knockback = state.knockback.with_y(0.0) * (-KNOCKBACK_DECAY * dt).exp();

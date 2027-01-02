@@ -320,6 +320,7 @@ mod tests {
         aside: 0.0,
         pace: 0.0,
         airborne: 0.0,
+        climb: 0.0,
         pitch: 0.0,
         attack: f32::INFINITY,
         special: f32::INFINITY,

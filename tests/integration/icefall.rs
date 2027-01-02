@@ -1,4 +1,4 @@
-//! Icefall Keep integration tests: the heroes players picked, shooting the frostborn, breaking and
+//! Icefall Keep integration tests: the heroes players picked, climbing back up the wall, shooting the frostborn, breaking and
 //! mending the gate, getting friends up, the Great Bell, what the night has in store besides the
 //! waves, embers, and how a night ends.
 
@@ -12,7 +12,9 @@ use smocka::minigames::Minigame;
 use smocka::minigames::icefall::body::{Hero, Tally, Vitals, aim_origin, body_center};
 use smocka::minigames::icefall::embers::{Ember, EmberKind};
 use smocka::minigames::icefall::foes::{Arrival, Foe, FoeHealth, FoeKind, FoeState, Mind};
-use smocka::minigames::icefall::fortress::{BELL, GateCollider, WALL_FRONT, WALL_TOP};
+use smocka::minigames::icefall::fortress::{
+    BELL, GateCollider, LADDERS, PARAPET_BACK, WALL_FRONT, WALL_TOP,
+};
 use smocka::minigames::icefall::happenings::{Happened, Happening};
 use smocka::minigames::icefall::hazards::{Hazard, HazardKind, Omen};
 use smocka::minigames::icefall::heroes::{HeroKind, PickHero, PlayerHero};
@@ -161,6 +163,17 @@ fn place(host: &mut TestApp, of_host: bool, feet: Vec3) {
     }
 }
 
+/// Where the feet of the host's hero are, or the joiner's.
+fn feet(app: &mut TestApp, of_host: bool) -> Vec3 {
+    let world = app.0.world_mut();
+    world
+        .query::<(&Hero, &Position)>()
+        .iter(world)
+        .find(|(hero, _)| hosts(hero.owner) == of_host)
+        .map(|(_, position)| position.0 - body_center(Vec3::ZERO))
+        .expect("both players have a hero")
+}
+
 /// Knock out the host's hero, or the joiner's.
 fn knock_out(host: &mut TestApp, of_host: bool) {
     let world = host.0.world_mut();
@@ -226,6 +239,35 @@ fn every_peer_sees_the_heroes_picked_and_each_predicts_only_their_own() {
         assert_eq!(predicted, !hosts(hero.owner));
         assert_eq!(interpolated, hosts(hero.owner));
     }
+}
+
+#[test]
+fn whoever_jumped_off_the_wall_climbs_back_up_a_ladder_and_nowhere_else() {
+    let (mut host, mut client) = long_night();
+    let [_, ladder] = LADDERS;
+    // Both run at the wall at an angle, but only the joiner gets to a ladder there.
+    place(&mut host, true, ladder + Vec3::new(3.0, 0.0, -1.5));
+    place(&mut host, false, ladder - Vec3::new(1.0, 0.0, 1.5));
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut()
+            .all(|app| feet(app, false).distance(ladder) < 2.5)
+    });
+    for app in [&mut host, &mut client] {
+        *app.0.world_mut().resource_mut::<LookAngles>() = LookAngles {
+            yaw: PI + 0.5,
+            pitch: 0.0,
+            initialized: true,
+        };
+        hold(app, KeyCode::KeyW);
+    }
+    update_until(&mut [&mut host, &mut client], |apps| {
+        apps.iter_mut().all(|app| {
+            let feet = feet(app, false);
+            feet.z > PARAPET_BACK && (feet.y - WALL_TOP).abs() < 0.1
+        })
+    });
+    let beside = feet(&mut host, true);
+    assert!(beside.y < 0.1 && beside.z < WALL_FRONT, "{beside}");
 }
 
 #[test]

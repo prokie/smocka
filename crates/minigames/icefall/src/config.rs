@@ -12,6 +12,12 @@ pub const GROUND_ACCELERATION: f32 = WALK_SPEED / 0.14;
 pub const GROUND_BRAKING: f32 = WALK_SPEED / 0.10;
 pub const AIR_ACCELERATION: f32 = 16.0;
 pub const JUMP_SPEED: f32 = 7.6;
+/// How fast heroes go up a ladder. They hop over the parapet with what's left of it at the top.
+pub const CLIMB_SPEED: f32 = 3.6;
+/// Share of their speed heroes have to push against the wall with to go up a ladder there.
+pub const CLIMB_PUSH: f32 = 0.5;
+/// How fast a ladder pulls whoever is on it to its middle, in metres per second for every metre.
+pub const LADDER_PULL: f32 = 8.0;
 pub const GRAVITY: f32 = 20.0;
 pub const MAX_SLOPE_ANGLE: f32 = 45.0_f32.to_radians();
 pub const GROUND_PROBE_DISTANCE: f32 = 0.25;

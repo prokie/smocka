@@ -15,8 +15,8 @@ use super::flames::Fire;
 use crate::PHASE;
 use crate::body::Hero;
 use crate::fortress::{
-    BELL, GATE_HALF_WIDTH, GATE_HEIGHT, HALF_X, HALF_Z, HEARTFIRE, RAMPS, RampDirection,
-    TERRACE_TOP, WALL_BACK, WALL_FRONT, WALL_TOP,
+    BELL, GATE_HALF_WIDTH, GATE_HEIGHT, HALF_X, HALF_Z, HEARTFIRE, LADDERS, PARAPET_BACK,
+    PARAPET_TOP, RAMPS, RampDirection, TERRACE_TOP, WALL_BACK, WALL_FRONT, WALL_TOP,
 };
 use crate::happenings::{Happened, Happening};
 use crate::round::Siege;
@@ -40,6 +40,8 @@ const SNOW: Color = Color::srgb(0.88, 0.93, 1.0);
 const PACKED_SNOW: Color = Color::srgb(0.70, 0.77, 0.88);
 const ROCK: Color = Color::srgb(0.30, 0.34, 0.43);
 const BLUE_ICE: Color = Color::srgb(0.38, 0.62, 0.84);
+const TIMBER: Color = Color::srgb(0.50, 0.33, 0.19);
+const IRON: Color = Color::srgb(0.20, 0.22, 0.27);
 /// How high the first tier of the falls reaches, and how high the second is over it.
 const FALLS_TOP: f32 = TERRACE_TOP + 24.0;
 /// Where the upper tier of the falls comes down.
@@ -402,6 +404,62 @@ fn masonry() -> Model {
         TERRACE_TOP,
         0.16,
     );
+    model
+}
+
+/// The ladders on the outside of the wall: each hooked over the parapet, and wide enough to fill
+/// the gap between two merlons.
+fn ladders() -> Model {
+    const HALF_WIDTH: f32 = 0.34;
+    const RUNG_GAP: f32 = 0.36;
+    let mut rng = StdRng::seed_from_u64(0x1ADD);
+    let mut model = Model::default();
+    let timber = |rng: &mut StdRng| TIMBER.to_linear() * rng.random_range(0.80..1.15);
+    for ladder in LADDERS {
+        // Clear of the stones that stand out.
+        let at = |x: f32, y: f32, out: f32| ladder + Vec3::new(x, y, -0.15 - out);
+        for side in [-HALF_WIDTH, HALF_WIDTH] {
+            let height = PARAPET_TOP + 0.30;
+            model.add(
+                Cuboid::new(0.10, height, 0.09),
+                timber(&mut rng),
+                Transform::from_translation(at(side, height / 2.0, 0.0)),
+            );
+            // Over the parapet, and down behind it.
+            let over = PARAPET_BACK - WALL_FRONT + 0.22;
+            model.add(
+                Cuboid::new(0.07, 0.05, over),
+                IRON,
+                Transform::from_translation(at(side, PARAPET_TOP + 0.05, -over / 2.0)),
+            );
+            model.add(
+                Cuboid::new(0.07, 0.30, 0.05),
+                IRON,
+                Transform::from_translation(at(side, PARAPET_TOP - 0.08, -over)),
+            );
+        }
+        let rungs = (PARAPET_TOP / RUNG_GAP) as u32;
+        for rung in 1..=rungs {
+            let y = rung as f32 * RUNG_GAP;
+            let tilt = rng.random_range(-0.02..0.02);
+            model.add_stick(
+                at(-HALF_WIDTH - 0.07, y - tilt, 0.02),
+                at(HALF_WIDTH + 0.07, y + tilt, 0.02),
+                0.034,
+                timber(&mut rng),
+            );
+            // Trodden snow lies on most of them.
+            if rng.random_range(0.0..1.0) < 0.7 {
+                let wide = rng.random_range(0.16..0.5);
+                let x = rng.random_range(-0.1..0.1);
+                model.add(
+                    Cuboid::new(wide, 0.03, 0.06),
+                    SNOW,
+                    Transform::from_translation(at(x, y + 0.04, 0.02)),
+                );
+            }
+        }
+    }
     model
 }
 
@@ -831,6 +889,7 @@ fn build_keep(
     let craggy = rough(SurfaceGrain::stone().with_relief(3.5, 0.30), 0.86);
     for (model, material) in [
         (masonry(), &stone),
+        (ladders(), &craggy),
         (snow(), &snowy),
         (cliffs(-1.0), &craggy),
         (cliffs(1.0), &craggy),
@@ -1202,6 +1261,24 @@ mod tests {
         for out in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
             assert!((facing(out) * Vec3::Z).distance(out) < 1e-5);
             assert!((facing(out) * Vec3::Y).distance(Vec3::Y) < 1e-5);
+        }
+    }
+
+    #[test]
+    fn every_ladder_is_between_two_merlons_and_out_of_the_way() {
+        for ladder in LADDERS {
+            let merlons = furniture()
+                .into_iter()
+                .filter(|(file, _)| *file == MERLON)
+                .map(|(_, place)| (place.translation.x - ladder.x).abs());
+            // They're 1.3 m wide.
+            let nearest = merlons.fold(f32::INFINITY, f32::min) - 0.65;
+            assert!(nearest > 0.40, "{nearest} beside {ladder}");
+        }
+        for at in &ladders().positions {
+            assert!(at.y >= -1e-3 && at.z > WALL_FRONT - 0.3, "{at}");
+            // Nobody trips over the hooks.
+            assert!(at.z < PARAPET_BACK + 0.15, "{at}");
         }
     }
 
