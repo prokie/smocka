@@ -5,7 +5,7 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::asset::RenderAssetUsages;
 use bevy::camera::visibility::NoFrustumCulling;
-use bevy::light::{EnvironmentMapLight, NotShadowCaster};
+use bevy::light::{EnvironmentMapLight, FogVolume, NotShadowCaster};
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::view::ColorGrading;
@@ -21,7 +21,7 @@ use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::impact::ShakeCameras;
 use smocka_shared::minigames::lighting::{
-    Glow, brighter, color_grading, fill_light, shadows, sunlight,
+    Glow, LightShafts, brighter, color_grading, fill_light, shadows, sunlight,
 };
 use smocka_shared::minigames::model::Model;
 use smocka_shared::minigames::sky::SkyDome;
@@ -48,6 +48,9 @@ const STORM_VIEW: (f32, f32) = (3.0, 27.0);
 const STORM_COMES_SECS: f32 = 2.4;
 /// How far away the snow hides the sky.
 const WHITEOUT_DISTANCE: f32 = 150.0;
+/// From where to where the light shows in the air. It comes in over the wall, and between what
+/// stands on it. Out on the lake nothing is in its way, so it would only make it hazy.
+const AIR: (Vec3, Vec3) = (Vec3::new(-34.0, -1.0, -4.0), Vec3::new(34.0, 9.0, 36.0));
 /// The sky is only painted again when it changed at least this much.
 const REPAINT_STEP: f32 = 0.004;
 
@@ -65,6 +68,8 @@ struct Hour {
     ambient: Color,
     ambient_light: f32,
     fog: Color,
+    /// How bright the light is in the frosty air.
+    shafts: f32,
     /// How much light the mountains catch.
     peaks: Color,
 }
@@ -81,6 +86,7 @@ const NIGHT: Hour = Hour {
     ambient: Color::srgb(0.50, 0.66, 1.0),
     ambient_light: 330.0,
     fog: Color::srgb(0.095, 0.190, 0.330),
+    shafts: 1.0,
     peaks: Color::srgb(0.34, 0.46, 0.68),
 };
 
@@ -97,6 +103,7 @@ const DAYBREAK: Hour = Hour {
     ambient: Color::srgb(0.74, 0.70, 0.94),
     ambient_light: 400.0,
     fog: Color::srgb(0.500, 0.350, 0.420),
+    shafts: 3.0,
     peaks: Color::srgb(0.74, 0.55, 0.66),
 };
 
@@ -112,6 +119,7 @@ const MORNING: Hour = Hour {
     ambient: Color::srgb(0.94, 0.90, 0.94),
     ambient_light: 520.0,
     fog: Color::srgb(0.840, 0.690, 0.580),
+    shafts: 3.0,
     peaks: Color::srgb(1.0, 0.86, 0.74),
 };
 
@@ -130,6 +138,7 @@ impl Hour {
             ambient: color(self.ambient, other.ambient),
             ambient_light: self.ambient_light.lerp(other.ambient_light, t),
             fog: color(self.fog, other.fog),
+            shafts: self.shafts.lerp(other.shafts, t),
             peaks: color(self.peaks, other.peaks),
         }
     }
@@ -263,6 +272,7 @@ pub(super) fn look() -> impl Bundle {
             above: 1.35,
             strength: 0.34,
         },
+        LightShafts,
         grading(),
         Camera {
             clear_color: ClearColorConfig::Custom(NIGHT.fog),
@@ -673,6 +683,22 @@ fn raise_the_sky(
         fill_light(NIGHT.fill, NIGHT.fill_light, Vec3::new(14.0, 9.0, 16.0)),
         DespawnOnExit(PHASE),
     ));
+    commands.spawn((frosty_air(), DespawnOnExit(PHASE)));
+}
+
+/// The frosty air that [`LightShafts`] show in.
+fn frosty_air() -> impl Bundle {
+    (
+        FogVolume {
+            density_factor: 0.03,
+            absorption: 0.0,
+            scattering: 0.3,
+            scattering_asymmetry: 0.5,
+            light_intensity: NIGHT.shafts,
+            ..default()
+        },
+        Transform::from_translation(AIR.0.midpoint(AIR.1)).with_scale(AIR.1 - AIR.0),
+    )
 }
 
 fn pass_the_night(
@@ -754,6 +780,7 @@ fn light_the_keep(
     mut cameras: Query<Outdoors, With<GameplayCamera>>,
     main: Single<LightRow, (With<MainLight>, Without<FillLight>)>,
     mut fill: Single<&mut DirectionalLight, (With<FillLight>, Without<MainLight>)>,
+    mut frosty_air: Single<&mut FogVolume>,
 ) {
     let light = daylight.light;
     let hour = Hour::at(light);
@@ -766,6 +793,8 @@ fn light_the_keep(
         Transform::from_translation(toward_light(light) * 40.0).looking_at(Vec3::ZERO, Vec3::Y);
     fill.color = hour.fill;
     fill.illuminance = hour.fill_light;
+    // There are no shadows in a blizzard, so no shafts either.
+    frosty_air.light_intensity = hour.shafts * (1.0 - storm.0);
     for (mut fog, mut ambient, mut camera, surroundings) in &mut cameras {
         fog.color = air(hour, storm.0);
         fog.falloff = view(storm.0);

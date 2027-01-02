@@ -9,7 +9,10 @@ use bevy::core_pipeline::prepass::{
     DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass,
 };
 use bevy::light::atmosphere::ScatteringMedium;
-use bevy::light::{Atmosphere, CascadeShadowConfig, CascadeShadowConfigBuilder, SunDisk};
+use bevy::light::{
+    Atmosphere, CascadeShadowConfig, CascadeShadowConfigBuilder, SunDisk, VolumetricFog,
+    VolumetricLight,
+};
 use bevy::pbr::{
     AtmosphereSettings, ContactShadows, DefaultOpaqueRendererMethod, ScreenSpaceAmbientOcclusion,
     ScreenSpaceReflections,
@@ -58,6 +61,10 @@ impl Glow {
 #[derive(Component)]
 struct Sun;
 
+/// Marker on [`fill_light`].
+#[derive(Component)]
+struct Fill;
+
 /// Marker on a 3D [`GameplayCamera`] that currently has High Quality rendering effects attached.
 #[derive(Component)]
 struct HighQualityApplied;
@@ -74,6 +81,16 @@ pub struct SpeedBlur {
     pub shutter_angle: f32,
     pub samples: u32,
 }
+
+/// Opt-in light shafts on a 3D [`GameplayCamera`]: [`sunlight`] shows in the air of every
+/// [`FogVolume`](bevy::light::FogVolume), except where something keeps it out. They need
+/// [`DisplaySettings::high_quality`], and [`DisplaySettings::shadows`] to know where that is.
+#[derive(Component, Debug, Clone, Copy, Default)]
+pub struct LightShafts;
+
+/// At how many places on the way to what's behind the air it's seen whether the sun gets there.
+/// With fewer, light shafts get stripes.
+const SHAFT_STEPS: u32 = 64;
 
 #[derive(Component)]
 struct EarthAtmosphere;
@@ -95,6 +112,7 @@ impl Plugin for LightingPlugin {
                 apply_high_quality,
                 defer_other_cameras,
                 apply_atmosphere.after(SurroundingsSystems),
+                apply_light_shafts,
                 remake_materials,
             ),
         );
@@ -337,6 +355,54 @@ fn apply_atmosphere(
     }
 }
 
+/// A [`sunlight`] or a [`fill_light`].
+type OurLight = Or<(With<Sun>, With<Fill>)>;
+
+/// Show [`sunlight`] in the air for cameras with [`LightShafts`].
+///
+/// The lights' part has to go together with the cameras': Bevy 0.20's `extract_volumetric_fog`
+/// keeps drawing a camera's fog without its [`VolumetricFog`] for as long as there's a
+/// [`VolumetricLight`].
+///
+/// [`fill_light`] has to be one too. Bevy 0.20 puts those last rather than first, and then stops
+/// looking at the first light that isn't one, so it would never get to the sun. It also has to have
+/// shadows, but as there are no shadow maps in them, none are drawn, and it doesn't show in the air.
+/// Bevy's main branch has this fixed: the `fills` can go with the first release after 0.20.
+fn apply_light_shafts(
+    display: Option<Res<DisplaySettings>>,
+    cameras: Query<(Entity, Has<VolumetricFog>), (DrawsMinigame, With<LightShafts>)>,
+    lights: Query<(Entity, Has<VolumetricLight>), OurLight>,
+    mut fills: Query<&mut DirectionalLight, With<Fill>>,
+    mut commands: Commands,
+) {
+    let display = display.map(|display| *display).unwrap_or_default();
+    let wanted = display.high_quality && display.shadows && !cameras.is_empty();
+    for (camera, applied) in &cameras {
+        if wanted && !applied {
+            commands.entity(camera).insert(VolumetricFog {
+                // Only the sun lights the air: what else there is, the distance fog has already.
+                ambient_intensity: 0.0,
+                step_count: SHAFT_STEPS,
+                ..default()
+            });
+        } else if applied && !wanted {
+            commands.entity(camera).remove::<VolumetricFog>();
+        }
+    }
+    for (light, applied) in &lights {
+        if wanted && !applied {
+            commands.entity(light).insert(VolumetricLight);
+        } else if applied && !wanted {
+            commands.entity(light).remove::<VolumetricLight>();
+        }
+    }
+    for mut fill in &mut fills {
+        if fill.shadow_maps_enabled != wanted {
+            fill.shadow_maps_enabled = wanted;
+        }
+    }
+}
+
 /// A minigame's main light, shining from `from` towards the middle. It casts `shadows`, unless
 /// [`DisplaySettings::shadows`] is off.
 pub fn sunlight(
@@ -385,11 +451,18 @@ pub fn arena_shadows() -> CascadeShadowConfig {
 /// keep their shape. It casts no shadows, which makes it nearly free.
 pub fn fill_light(color: Color, illuminance: f32, from: Vec3) -> impl Bundle {
     (
+        Fill,
         DirectionalLight {
             color,
             illuminance,
             shadow_maps_enabled: false,
             ..default()
+        },
+        // No shadow maps, for when `apply_light_shafts` turns its shadows on.
+        CascadeShadowConfig {
+            bounds: Vec::new(),
+            overlap_proportion: 0.0,
+            minimum_distance: 0.0,
         },
         Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
     )
@@ -422,10 +495,12 @@ pub fn brighter(color: Color, times: f32) -> Color {
 #[cfg(test)]
 mod tests {
     use bevy::camera::Hdr;
+    use bevy::light::{CascadeShadowConfig, VolumetricFog, VolumetricLight};
     use bevy::post_process::bloom::Bloom;
     use bevy::prelude::*;
 
-    use super::{Glow, LightingPlugin, arena_shadows, brighter, fill_light, sunlight};
+    use super::{Glow, LightShafts, LightingPlugin, arena_shadows, brighter, fill_light, sunlight};
+    use crate::camera::GameplayCamera;
     use crate::display::DisplaySettings;
 
     const GLOW: Glow = Glow {
@@ -472,6 +547,44 @@ mod tests {
         assert!(app.world().get::<Bloom>(camera).is_some());
         assert!(casts(&app, sun));
         assert!(!casts(&app, fill), "turning shadows on is for the sun only");
+    }
+
+    #[test]
+    fn light_shafts_need_high_quality_and_shadows() {
+        let mut app = App::new();
+        app.add_plugins(LightingPlugin);
+        let world = app.world_mut();
+        let camera = world.spawn((GameplayCamera, LightShafts)).id();
+        let plain_camera = world.spawn(GameplayCamera).id();
+        let sun = world
+            .spawn(sunlight(Color::WHITE, 1.0, Vec3::Y, arena_shadows()))
+            .id();
+        let fill = world.spawn(fill_light(Color::WHITE, 1.0, Vec3::ONE)).id();
+
+        for (high_quality, shadows) in [(false, true), (true, true), (true, false), (true, true)] {
+            app.insert_resource(DisplaySettings {
+                high_quality,
+                shadows,
+                ..default()
+            });
+            app.update();
+            let wanted = high_quality && shadows;
+            let world = app.world();
+            assert_eq!(world.get::<VolumetricFog>(camera).is_some(), wanted);
+            assert!(world.get::<VolumetricFog>(plain_camera).is_none());
+            for light in [sun, fill] {
+                assert_eq!(world.get::<VolumetricLight>(light).is_some(), wanted);
+            }
+            let fill_shadows = world.get::<DirectionalLight>(fill).unwrap();
+            assert_eq!(fill_shadows.shadow_maps_enabled, wanted);
+            let maps = world.get::<CascadeShadowConfig>(fill).unwrap();
+            assert!(maps.bounds.is_empty(), "only the sun casts shadows");
+        }
+
+        app.world_mut().despawn(camera);
+        app.update();
+        let sun = app.world().get::<VolumetricLight>(sun);
+        assert!(sun.is_none(), "nobody would see it");
     }
 
     #[test]
