@@ -1,6 +1,7 @@
 //! Everyone who's seen at the keep: a jointed model for every hero and every frostborn, moved by
 //! what they're doing.
 
+mod archer;
 mod pose;
 
 use std::f32::consts::PI;
@@ -24,6 +25,7 @@ use crate::heroes::HeroKind;
 use crate::keep_input::{KeepInput, LookAngles};
 use crate::round::Siege;
 use crate::spectate::Watched;
+use crate::visuals::shots::ShotModels;
 use pose::{FoeMoves, HeroMoves, Pose, foe_pose, hero_pose};
 use smocka_shared::camera::GameplayCamera;
 use smocka_shared::minigames::gltf_models::{TeamColorTint, load_glb_scene};
@@ -42,6 +44,10 @@ const COLOSSUS_CRUMBLE_SECS: f32 = 1.9;
 const SEEN_COMING_SECS: f32 = 1.5;
 /// How fast a Rumbler turns over as it rolls, in radians for every metre.
 const ROLL_TURN: f32 = 1.0 / 0.75;
+/// How long after a shot the archer keeps their bow up, in seconds, and how fast it goes up and down.
+const BOW_STAYS_UP_SECS: f32 = 1.3;
+const BOW_UP_PACE: f32 = 42.0;
+const BOW_DOWN_PACE: f32 = 6.0;
 
 /// Local, on every peer: a hero is seen starting an attack.
 #[derive(Event, Debug, Clone, Copy)]
@@ -80,6 +86,16 @@ enum Part {
     ArmR,
     LegL,
     LegR,
+    // Only the archer has these.
+    ForeL,
+    ForeR,
+    Bow,
+    LimbT,
+    LimbB,
+    StringT,
+    StringB,
+    /// The arrow on the string, which isn't in the model.
+    Arrow,
 }
 
 impl Part {
@@ -91,6 +107,13 @@ impl Part {
             "ArmR" => Self::ArmR,
             "LegL" => Self::LegL,
             "LegR" => Self::LegR,
+            "ForeL" => Self::ForeL,
+            "ForeR" => Self::ForeR,
+            "Bow" => Self::Bow,
+            "LimbT" => Self::LimbT,
+            "LimbB" => Self::LimbB,
+            "StringT" => Self::StringT,
+            "StringB" => Self::StringB,
             _ => return None,
         })
     }
@@ -101,10 +124,14 @@ impl Part {
 struct Jointed;
 
 #[derive(Component)]
-struct HeroFigure {
+pub(super) struct HeroFigure {
     hero: Entity,
     owner: PeerId,
-    kind: HeroKind,
+    pub(super) kind: HeroKind,
+    /// Where the archer's bow is in the world.
+    pub(super) bow: Vec3,
+    /// How far they've raised it, from 0 to 1.
+    raised: f32,
     stride: f32,
     pace: f32,
     seen_attack: Option<Tick>,
@@ -204,14 +231,15 @@ pub(super) const fn foe_model(kind: FoeKind) -> &'static str {
 
 fn find_joints(
     trigger: On<WorldInstanceReady>,
-    jointed: Query<(), With<Jointed>>,
+    jointed: Query<Option<&HeroFigure>, With<Jointed>>,
     children: Query<&Children>,
     parts: Query<(&Name, &Transform)>,
+    shots: Option<Res<ShotModels>>,
     mut commands: Commands,
 ) {
-    if !jointed.contains(trigger.entity) {
+    let Ok(hero) = jointed.get(trigger.entity) else {
         return;
-    }
+    };
     let mut joints = Joints::default();
     for entity in children.iter_descendants(trigger.entity) {
         let Ok((name, place)) = parts.get(entity) else {
@@ -223,6 +251,14 @@ fn find_joints(
         {
             joints.0.push((part, entity, *place));
         }
+    }
+    if hero.is_some_and(|hero| hero.kind == HeroKind::Kestrel)
+        && let Some(shots) = shots
+    {
+        let arrow = commands
+            .spawn((shots.arrow(), ChildOf(trigger.entity)))
+            .id();
+        joints.0.push((Part::Arrow, arrow, Transform::IDENTITY));
     }
     commands.entity(trigger.entity).insert(joints);
 }
@@ -246,6 +282,8 @@ fn spawn_heroes(
                 hero: entity,
                 owner: hero.owner,
                 kind: hero.kind,
+                bow: Vec3::ZERO,
+                raised: 0.0,
                 stride: 0.0,
                 pace: 0.0,
                 seen_attack: deeds.attack,
@@ -528,6 +566,26 @@ fn apply(pose: &Pose, joints: Option<&Joints>, parts: &mut Parts) {
             Part::ArmR => pose.torso * turned(pose.arm_r),
             Part::LegL => turned(pose.leg_l),
             Part::LegR => turned(pose.leg_r),
+            _ => *rest,
+        };
+        let Some(archer) = &pose.archer else {
+            continue;
+        };
+        *place = match part {
+            Part::ArmL => archer.upper_arms[0],
+            Part::ArmR => archer.upper_arms[1],
+            Part::ForeL => archer.forearms[0],
+            Part::ForeR => archer.forearms[1],
+            Part::Bow => archer.bow,
+            Part::LimbT => archer.limbs[0],
+            Part::LimbB => archer.limbs[1],
+            Part::StringT => archer.strings[0],
+            Part::StringB => archer.strings[1],
+            // Too small to see while there's none.
+            Part::Arrow => archer
+                .arrow
+                .unwrap_or(Transform::from_scale(Vec3::splat(1e-4))),
+            Part::Body | Part::Head | Part::LegL | Part::LegR => continue,
         };
     }
 }
@@ -611,6 +669,14 @@ fn move_heroes(
             figure.seen_special = deeds.special;
         }
 
+        let shooting = figure.attack_age.min(figure.special_age) < BOW_STAYS_UP_SECS;
+        let (wanted, pace) = if shooting {
+            (1.0, BOW_UP_PACE)
+        } else {
+            (0.0, BOW_DOWN_PACE)
+        };
+        ease(&mut figure.raised, wanted, pace, dt);
+
         let velocity = velocity.map_or(Vec3::ZERO, |velocity| velocity.0.with_y(0.0));
         let ahead = turn.inverse() * velocity / WALK_SPEED;
         let speed = ahead.length().min(1.3);
@@ -656,12 +722,16 @@ fn move_heroes(
             attack: figure.attack_age,
             special: figure.special_age,
             backhand: figure.backhand,
+            raised: figure.raised,
             fallen: figure.fallen,
             revival: vitals.revival,
             helping: figure.helping,
             flinch: figure.flinch,
         });
         *root = Transform::from_translation(place.translation).with_rotation(turn) * pose.root;
+        if let Some(archer) = &pose.archer {
+            figure.bow = root.transform_point(archer.bow.translation);
+        }
         // Whoever just came back shimmers for as long as nothing hurts them.
         if vitals.is_safe(timeline.tick()) {
             let blink = (time.elapsed_secs() * 22.0).sin() > -0.4;

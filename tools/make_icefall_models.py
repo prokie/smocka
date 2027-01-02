@@ -10,8 +10,8 @@ Blender coordinates with `export_yup=True`:
 Any material named `TeamColor` is tinted by `GltfModelsPlugin` at runtime.
 
 Characters are made of parts named `Body`, `Head`, `ArmL`, `ArmR`, `LegL` and `LegR`, each with its
-origin where it turns: `visuals/figures.rs` finds them by name and moves them. Heroes have their
-origin in the middle of their body, 0.9 m up; frostborn at their feet.
+origin where it turns: `visuals/figures.rs` finds them by name and moves them. The archer has more
+of them. Heroes have their origin in the middle of their body, 0.9 m up; frostborn at their feet.
 """
 
 from __future__ import annotations
@@ -318,26 +318,58 @@ def build_kestrel(pal: Palette) -> list[Obj]:
             lift = 0.10 + 0.045 * i
             head.append(feather((side * 0.13, 0.03 - 0.03 * i, 0.70 + 0.01 * i), (side * (0.20 + 0.01 * i), -0.13 - 0.04 * i, 0.70 + lift), 0.065, (side, 0.2, 0), pal["Horn"] if i == 1 else team))
 
-    # The bow arm reaches out to the front; the bow stands upright in its hand.
+    # Both arms bend at the elbow, and the bow with its string, so that it can be drawn.
+    # `visuals/figures/archer.rs` has the same joints, and moves them.
     left, right = (-0.245, 0.0, SHOULDER_Z), (0.245, 0.0, SHOULDER_Z)
-    grip = (-0.15, 0.50, 0.30)
-    bow = [((-0.15, 0.36, 0.30 + 0.66), 0.010), ((-0.15, 0.50, 0.30 + 0.50), 0.020), ((-0.15, 0.55, 0.30 + 0.24), 0.028), ((-0.15, 0.50, 0.30), 0.030)]
-    mirrored = [((x, y, 0.60 - z), r) for (x, y, z), r in reversed(bow[:-1])]
-    arm_l = [
-        *chain([(left, 0.075), ((-0.27, 0.24, 0.26), 0.058), (grip, 0.045)], cream),
-        limb((-0.25, 0.27, 0.265), (-0.17, 0.45, 0.295), 0.064, 0.054, pal["Leather"]),
-        blob(grip, (0.052, 0.052, 0.058), pal["Leather"], 1),
-        *chain(bow + mirrored, pal["Horn"], 6),
-        *(make_ring_torus("wrap", 0.032, 0.010, 8, 4, (-0.15, 0.54, 0.30 + dz), pal["Brass"]) for dz in (-0.16, 0.16)),
-        limb((-0.15, 0.36, 0.95), (-0.15, 0.36, -0.35), 0.006, 0.006, pal["StringGlow"], 5),
+    elbow_l, elbow_r = (-0.27, 0.24, 0.26), (0.33, -0.03, 0.10)
+    grip, hand = (-0.15, 0.50, 0.30), (0.19, 0.25, 0.145)
+
+    def along(a: Point, b: Point, t: float) -> Point:
+        return Vector(a).lerp(Vector(b), t)[:]
+
+    def upper_arm(shoulder: Point, elbow: Point) -> list[Obj]:
+        return [limb(shoulder, elbow, 0.075, 0.058, cream), blob(elbow, (0.060,) * 3, cream, 1)]
+
+    def forearm(elbow: Point, palm: Point) -> list[Obj]:
+        return [
+            limb(elbow, palm, 0.058, 0.045, cream),
+            limb(along(elbow, palm, 0.12), along(elbow, palm, 0.82), 0.066, 0.055, pal["Leather"]),
+            blob(palm, (0.054, 0.056, 0.056), pal["Leather"], 1),
+        ]
+
+    # The bow stands upright around `grip`, and its string hangs between the tips of its limbs.
+    bend, tip, nock = (0.0, 0.03, 0.17), (0.0, -0.13, 0.69), (0.0, -0.13, 0.05)
+
+    def on_bow(p: Point, side: float = 1.0) -> Point:
+        return (grip[0] + p[0], grip[1] + p[1], grip[2] + p[2] * side)
+
+    bow = [
+        *chain([(on_bow(bend, -1.0), 0.034), (grip, 0.036), (on_bow(bend), 0.034)], pal["Horn"], 6),
+        *(make_ring_torus("wrap", 0.036, 0.012, 8, 4, on_bow((0.0, 0.018, 0.10), side), pal["Brass"]) for side in (-1.0, 1.0)),
     ]
-    arm_r = [
-        *chain([(right, 0.075), ((0.33, -0.03, 0.10), 0.058), ((0.20, 0.23, 0.14), 0.045)], cream),
-        limb((0.31, 0.02, 0.108), (0.215, 0.20, 0.135), 0.064, 0.054, pal["Leather"]),
-        blob((0.19, 0.25, 0.145), (0.05, 0.055, 0.05), pal["Leather"], 1),
+    limbs, strings = [], []
+    for name, side in (("T", 1.0), ("B", -1.0)):
+        curve: list[tuple[Point, float]] = [(bend, 0.034), ((0.0, 0.065, 0.35), 0.030), ((0.0, 0.015, 0.54), 0.023), (tip, 0.014), ((0.0, -0.105, 0.755), 0.010)]
+        objs = chain([(on_bow(p, side), r) for p, r in curve], pal["Horn"], 6)
+        objs.append(make_ring_torus("band", 0.030, 0.009, 8, 4, on_bow((0.0, 0.050, 0.41), side), pal["Brass"]))
+        limbs.append(part(f"Limb{name}", on_bow(bend, side), objs))
+        # Half a string, 1 m long from where the arrow sits. It's stretched to where it has to reach.
+        x, y, z = on_bow(nock)
+        half = part(f"String{name}", (x, y, z), [limb((x, y, z), (x, y, z + 1.0), 0.008, 0.008, pal["StringGlow"], 5)])
+        half.scale.z = tip[2] - side * nock[2]
+        half.rotation_euler.x = 0.0 if side > 0.0 else math.pi
+        strings.append(half)
+    arms = [
+        part("ArmL", left, upper_arm(left, elbow_l)),
+        part("ArmR", right, upper_arm(right, elbow_r)),
+        part("ForeL", elbow_l, forearm(elbow_l, grip)),
+        part("ForeR", elbow_r, forearm(elbow_r, hand)),
+        part("Bow", grip, bow),
+        *limbs,
+        *strings,
     ]
     legs = [part(f"Leg{n}", (s * HIP, 0, HIP_Z), boot_leg(s, pal["DarkCloth"], pal["Leather"], pal["Horn"])) for n, s in (("L", -1.0), ("R", 1.0))]
-    return [part("Body", (0, 0, 0), body), part("Head", (0, 0, 0.45), head), part("ArmL", left, arm_l), part("ArmR", right, arm_r), *legs]
+    return [part("Body", (0, 0, 0), body), part("Head", (0, 0, 0.45), head), *arms, *legs]
 
 
 def build_tempest(pal: Palette) -> list[Obj]:

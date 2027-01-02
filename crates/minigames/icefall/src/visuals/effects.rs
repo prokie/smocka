@@ -646,14 +646,16 @@ fn show_attack(
     let stats = event.kind.stats();
     let turn = Quat::from_rotation_y(event.yaw);
     let Attack::Swing { reach, half_angle } = stats.attack else {
-        // Shots leave with a glint.
-        let at = event.at + turn * Vec3::new(0.35, 0.45, -0.6);
-        let color = if event.kind == HeroKind::Tempest {
-            SPARK_COLOR
-        } else {
-            ARROW_COLOR
-        };
-        bursts.light(at, brighter(color, 1.6).with_alpha(0.5), (0.1, 0.45), 0.14);
+        // Magic leaves with a glint. An arrow is seen to leave the bow.
+        if event.kind == HeroKind::Tempest {
+            let at = event.at + turn * Vec3::new(0.35, 0.45, -0.6);
+            bursts.light(
+                at,
+                brighter(SPARK_COLOR, 1.6).with_alpha(0.5),
+                (0.1, 0.45),
+                0.14,
+            );
+        }
         return;
     };
     let Some(models) = models else {

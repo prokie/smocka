@@ -226,7 +226,9 @@ respecting **Display** settings), particle materials
 With **3D High quality** on, each of them is lit by the sky, walls and ground around it, which shiny
 things reflect (`crates/smocka-shared/src/minigames/surroundings.rs`). The colours are the
 `*SURROUNDINGS` next to each one's camera or scenery; 3D Shooter's come from its arenas'
-`ArenaLook`.
+`ArenaLook`. With shadows on too, the moon and the sun shine in shafts through the frosty air of
+Icefall Keep: that takes `LightShafts` on the camera (`lighting.rs`) and a `FogVolume` to shine
+through.
 
 - **Tabletop (Pong, Pong Royale, Curve Fever):** played flat in 2D simulation, rendered on a shared
   3D table (`crates/smocka-shared/src/minigames/tabletop.rs`) with hit bursts (`bursts.rs`) and
@@ -260,7 +262,8 @@ things reflect (`crates/smocka-shared/src/minigames/surroundings.rs`). The colou
   models; the wall, rocks, sky, snow and effects are built in code. Everyone walks and shoots by the
   blocks in `crates/minigames/icefall/src/fortress.rs`, and `visuals/keep.rs` builds what's seen
   around them. The heroes and frostborn are one model each, whose parts
-  `visuals/figures/pose.rs` moves.
+  `visuals/figures/pose.rs` moves. Kestrel also has elbows, and a bow that bends: see
+  `visuals/figures/archer.rs`.
 
 ### Blender `.glb` models
 

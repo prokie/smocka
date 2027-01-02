@@ -5,6 +5,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use bevy::prelude::*;
 
+use super::archer::{Archer, hold_bow, stance};
 use crate::config::PLAYER_HEIGHT;
 use crate::foes::FoeKind;
 use crate::heroes::HeroKind;
@@ -20,6 +21,8 @@ pub(super) struct Pose {
     pub arm_r: Quat,
     pub leg_l: Quat,
     pub leg_r: Quat,
+    /// The archer's arms and bow, which are placed without the torso.
+    pub archer: Option<Archer>,
 }
 
 impl Default for Pose {
@@ -33,6 +36,7 @@ impl Default for Pose {
             arm_r: Quat::IDENTITY,
             leg_l: Quat::IDENTITY,
             leg_r: Quat::IDENTITY,
+            archer: None,
         }
     }
 }
@@ -54,6 +58,8 @@ pub(super) struct HeroMoves {
     pub attack: f32,
     pub special: f32,
     pub backhand: bool,
+    /// How far the archer has raised their bow, from 0 to 1.
+    pub raised: f32,
     pub fallen: f32,
     pub revival: f32,
     pub helping: f32,
@@ -78,19 +84,19 @@ pub(super) struct FoeMoves {
     pub crumbled: f32,
 }
 
-fn x(angle: f32) -> Quat {
+pub(super) fn x(angle: f32) -> Quat {
     Quat::from_rotation_x(angle)
 }
 
-fn y(angle: f32) -> Quat {
+pub(super) fn y(angle: f32) -> Quat {
     Quat::from_rotation_y(angle)
 }
 
-fn z(angle: f32) -> Quat {
+pub(super) fn z(angle: f32) -> Quat {
     Quat::from_rotation_z(angle)
 }
 
-fn smooth(t: f32) -> f32 {
+pub(super) fn smooth(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -108,7 +114,7 @@ pub(super) fn blow(secs: f32, windup: f32, drop: f32, rest: f32) -> f32 {
 }
 
 /// Up to 1 within `rise` seconds, there until `hold` later, and down again within `fall`.
-fn plateau(secs: f32, rise: f32, hold: f32, fall: f32) -> f32 {
+pub(super) fn plateau(secs: f32, rise: f32, hold: f32, fall: f32) -> f32 {
     smooth(secs / rise) * (1.0 - smooth((secs - rise - hold) / fall))
 }
 
@@ -145,15 +151,11 @@ pub(super) fn hero_pose(moves: &HeroMoves) -> Pose {
     let aim = moves.pitch * 0.85;
     match moves.kind {
         HeroKind::Kestrel => {
-            // The bow comes up to shoot, and stays up for a moment.
-            let shot = moves.attack.min(moves.special);
-            let ready = plateau(shot, 0.05, 1.1, 0.5);
-            let draw = blow(shot, stats.windup_secs, 0.05, 0.22).max(-0.25);
-            let volley = plateau(moves.special, 0.06, 0.22, 0.35);
-            pose.arm_l = (pose.arm_l * x(-0.62) * y(-0.20)).slerp(x(aim + 0.05), ready);
-            pose.arm_r = (pose.arm_r * x(-0.30))
-                .slerp(x(aim + 0.42) * y(0.35 - 0.62 * draw.max(0.0)), ready);
-            lean = lean * y(0.30 * ready) * x(0.10 * volley);
+            lean *= stance(moves);
+            // One foot ahead of the other, to stand firmly.
+            let braced = smooth(moves.raised) * (1.0 - going) * (1.0 - air);
+            pose.leg_l *= x(0.30 * braced);
+            pose.leg_r *= y(-0.45 * braced) * x(-0.26 * braced);
         }
         HeroKind::Tempest => {
             let cast = blow(moves.attack, stats.windup_secs, 0.09, 0.34);
@@ -210,6 +212,10 @@ pub(super) fn hero_pose(moves: &HeroMoves) -> Pose {
 
     lean *= x(0.24 * moves.flinch) * z(0.10 * moves.flinch);
     pose.torso.rotation = lean;
+    if moves.kind == HeroKind::Kestrel {
+        // However they stand, they look where they aim.
+        pose.head = lean.inverse() * x(moves.pitch * 0.75) * z(-0.10 * smooth(moves.raised));
+    }
 
     // Knocked out: flat on their back, with an arm that comes up as help gets to them.
     let fallen = smooth(moves.fallen);
@@ -224,8 +230,12 @@ pub(super) fn hero_pose(moves: &HeroMoves) -> Pose {
         pose.arm_l = pose.arm_l.slerp(x(-0.9) * z(-0.5), fallen);
         let plea = 0.35 * (now * 2.2).sin();
         pose.arm_r = pose.arm_r.slerp(x(0.2 + plea), fallen);
-        pose.torso = Transform::IDENTITY;
+        pose.torso.translation *= 1.0 - fallen;
+        pose.torso.rotation = pose.torso.rotation.slerp(Quat::IDENTITY, fallen);
         pose.head = pose.head.slerp(z(0.25), fallen);
+    }
+    if moves.kind == HeroKind::Kestrel {
+        pose.archer = Some(hold_bow(moves, pose.torso));
     }
     pose
 }
@@ -390,6 +400,7 @@ mod tests {
         attack: f32::INFINITY,
         special: f32::INFINITY,
         backhand: false,
+        raised: 0.0,
         fallen: 0.0,
         revival: 0.0,
         helping: 0.0,
@@ -442,6 +453,7 @@ mod tests {
                     pitch: 0.4,
                     attack: secs,
                     special: secs + 0.1,
+                    raised: 0.5,
                     fallen: 0.5,
                     revival: 0.4,
                     helping: 0.5,
