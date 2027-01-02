@@ -2,8 +2,11 @@
 //! what's in the shade, and a [`Glow`] around bright things. [`DisplaySettings`] turns shadows and
 //! glow on and off, also while playing.
 
+use std::path::{Path, PathBuf};
+
 use bevy::anti_alias::contrast_adaptive_sharpening::ContrastAdaptiveSharpening;
 use bevy::anti_alias::smaa::Smaa;
+use bevy::asset::io::embedded::EmbeddedAssetRegistry;
 use bevy::camera::Hdr;
 use bevy::core_pipeline::prepass::{
     DeferredPrepass, DepthPrepass, MotionVectorPrepass, NormalPrepass,
@@ -61,10 +64,6 @@ impl Glow {
 #[derive(Component)]
 struct Sun;
 
-/// Marker on [`fill_light`].
-#[derive(Component)]
-struct Fill;
-
 /// Marker on a 3D [`GameplayCamera`] that currently has High Quality rendering effects attached.
 #[derive(Component)]
 struct HighQualityApplied;
@@ -89,8 +88,11 @@ pub struct SpeedBlur {
 pub struct LightShafts;
 
 /// At how many places on the way to what's behind the air it's seen whether the sun gets there.
-/// With fewer, light shafts get stripes.
-const SHAFT_STEPS: u32 = 64;
+/// With fewer, light shafts get grainy.
+const SHAFT_STEPS: u32 = 32;
+/// Ours, and the one of Bevy's that it takes the place of. It says why at the top.
+const SHAFTS_SHADER: &[u8] = include_bytes!("../../../../assets/shaders/light_shafts.wesl");
+const BEVY_SHAFTS_SHADER: &str = "bevy_pbr/volumetric_fog/volumetric_fog.wesl";
 
 #[derive(Component)]
 struct EarthAtmosphere;
@@ -116,6 +118,14 @@ impl Plugin for LightingPlugin {
                 remake_materials,
             ),
         );
+    }
+
+    /// Bevy has its own shader in place by now, and only reads it once something is drawn.
+    fn finish(&self, app: &mut App) {
+        if let Some(embedded) = app.world().get_resource::<EmbeddedAssetRegistry>() {
+            let place = Path::new(BEVY_SHAFTS_SHADER);
+            embedded.insert_asset(PathBuf::from(place), place, SHAFTS_SHADER);
+        }
     }
 }
 
@@ -355,24 +365,14 @@ fn apply_atmosphere(
     }
 }
 
-/// A [`sunlight`] or a [`fill_light`].
-type OurLight = Or<(With<Sun>, With<Fill>)>;
-
 /// Show [`sunlight`] in the air for cameras with [`LightShafts`].
 ///
-/// The lights' part has to go together with the cameras': Bevy 0.20's `extract_volumetric_fog`
-/// keeps drawing a camera's fog without its [`VolumetricFog`] for as long as there's a
-/// [`VolumetricLight`].
-///
-/// [`fill_light`] has to be one too. Bevy 0.20 puts those last rather than first, and then stops
-/// looking at the first light that isn't one, so it would never get to the sun. It also has to have
-/// shadows, but as there are no shadow maps in them, none are drawn, and it doesn't show in the air.
-/// Bevy's main branch has this fixed: the `fills` can go with the first release after 0.20.
+/// The suns' part has to go together with the cameras': Bevy 0.20's `extract_volumetric_fog` keeps
+/// drawing a camera's fog without its [`VolumetricFog`] for as long as there's a [`VolumetricLight`].
 fn apply_light_shafts(
     display: Option<Res<DisplaySettings>>,
     cameras: Query<(Entity, Has<VolumetricFog>), (DrawsMinigame, With<LightShafts>)>,
-    lights: Query<(Entity, Has<VolumetricLight>), OurLight>,
-    mut fills: Query<&mut DirectionalLight, With<Fill>>,
+    suns: Query<(Entity, Has<VolumetricLight>), With<Sun>>,
     mut commands: Commands,
 ) {
     let display = display.map(|display| *display).unwrap_or_default();
@@ -380,8 +380,6 @@ fn apply_light_shafts(
     for (camera, applied) in &cameras {
         if wanted && !applied {
             commands.entity(camera).insert(VolumetricFog {
-                // Only the sun lights the air: what else there is, the distance fog has already.
-                ambient_intensity: 0.0,
                 step_count: SHAFT_STEPS,
                 ..default()
             });
@@ -389,16 +387,11 @@ fn apply_light_shafts(
             commands.entity(camera).remove::<VolumetricFog>();
         }
     }
-    for (light, applied) in &lights {
+    for (sun, applied) in &suns {
         if wanted && !applied {
-            commands.entity(light).insert(VolumetricLight);
+            commands.entity(sun).insert(VolumetricLight);
         } else if applied && !wanted {
-            commands.entity(light).remove::<VolumetricLight>();
-        }
-    }
-    for mut fill in &mut fills {
-        if fill.shadow_maps_enabled != wanted {
-            fill.shadow_maps_enabled = wanted;
+            commands.entity(sun).remove::<VolumetricLight>();
         }
     }
 }
@@ -451,18 +444,11 @@ pub fn arena_shadows() -> CascadeShadowConfig {
 /// keep their shape. It casts no shadows, which makes it nearly free.
 pub fn fill_light(color: Color, illuminance: f32, from: Vec3) -> impl Bundle {
     (
-        Fill,
         DirectionalLight {
             color,
             illuminance,
             shadow_maps_enabled: false,
             ..default()
-        },
-        // No shadow maps, for when `apply_light_shafts` turns its shadows on.
-        CascadeShadowConfig {
-            bounds: Vec::new(),
-            overlap_proportion: 0.0,
-            minimum_distance: 0.0,
         },
         Transform::from_translation(from).looking_at(Vec3::ZERO, Vec3::Y),
     )
@@ -494,12 +480,19 @@ pub fn brighter(color: Color, times: f32) -> Color {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use bevy::camera::Hdr;
-    use bevy::light::{CascadeShadowConfig, VolumetricFog, VolumetricLight};
+    use bevy::light::{VolumetricFog, VolumetricLight};
+    use bevy::pbr::VolumetricFogPlugin;
     use bevy::post_process::bloom::Bloom;
     use bevy::prelude::*;
+    use bevy::tasks::block_on;
 
-    use super::{Glow, LightShafts, LightingPlugin, arena_shadows, brighter, fill_light, sunlight};
+    use super::{
+        BEVY_SHAFTS_SHADER, Glow, LightShafts, LightingPlugin, SHAFTS_SHADER, arena_shadows,
+        brighter, fill_light, sunlight,
+    };
     use crate::camera::GameplayCamera;
     use crate::display::DisplaySettings;
 
@@ -572,19 +565,45 @@ mod tests {
             let world = app.world();
             assert_eq!(world.get::<VolumetricFog>(camera).is_some(), wanted);
             assert!(world.get::<VolumetricFog>(plain_camera).is_none());
-            for light in [sun, fill] {
-                assert_eq!(world.get::<VolumetricLight>(light).is_some(), wanted);
-            }
-            let fill_shadows = world.get::<DirectionalLight>(fill).unwrap();
-            assert_eq!(fill_shadows.shadow_maps_enabled, wanted);
-            let maps = world.get::<CascadeShadowConfig>(fill).unwrap();
-            assert!(maps.bounds.is_empty(), "only the sun casts shadows");
+            assert_eq!(world.get::<VolumetricLight>(sun).is_some(), wanted);
+            assert!(world.get::<VolumetricLight>(fill).is_none());
         }
 
         app.world_mut().despawn(camera);
         app.update();
         let sun = app.world().get::<VolumetricLight>(sun);
         assert!(sun.is_none(), "nobody would see it");
+    }
+
+    /// Fails when Bevy moves its shader, or gives it other settings.
+    #[test]
+    fn our_light_shafts_take_the_place_of_bevys() {
+        let mut app = App::new();
+        app.add_plugins((TaskPoolPlugin::default(), AssetPlugin::default()))
+            .init_asset::<Mesh>()
+            .add_plugins((LightingPlugin, VolumetricFogPlugin));
+        let read = |app: &App| {
+            let server = app.world().resource::<AssetServer>();
+            let embedded = server.get_source("embedded").unwrap();
+            block_on(async {
+                let mut text = Vec::new();
+                let file = embedded.reader().read(Path::new(BEVY_SHAFTS_SHADER));
+                let mut file = file.await.expect("Bevy's shader is there");
+                file.read_to_end(&mut text).await.unwrap();
+                String::from_utf8(text).unwrap()
+            })
+        };
+        let settings = |shader: &str| {
+            let from = shader.find("struct VolumetricFog {").unwrap();
+            let long = shader[from..].find('}').unwrap();
+            shader[from..from + long].to_string()
+        };
+        let bevys = read(&app);
+        app.finish();
+        let ours = read(&app);
+        assert_eq!(ours.as_bytes(), SHAFTS_SHADER);
+        assert_ne!(ours, bevys);
+        assert_eq!(settings(&ours), settings(&bevys));
     }
 
     #[test]
