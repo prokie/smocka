@@ -45,7 +45,8 @@ fn settings_survive_a_save() {
             fov_degrees: 75,
             shadows: false,
             glow: false,
-            high_quality: true,
+            high_quality: false,
+            high_quality_chosen: Some(true),
         },
         volume: VolumeSettings {
             master: 7,
@@ -62,6 +63,7 @@ fn settings_survive_a_save() {
     assert_eq!(loaded.profile.name, "Åsa \"Ö\"");
     assert_eq!(loaded.last_address.0, "192.168.1.42");
     assert!(!loaded.updates.check_for_updates);
+    assert!(loaded.display.high_quality);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

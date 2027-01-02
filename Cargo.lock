@@ -7972,6 +7972,7 @@ dependencies = [
  "toml",
  "tracing",
  "ureq",
+ "wgpu-types",
 ]
 
 [[package]]

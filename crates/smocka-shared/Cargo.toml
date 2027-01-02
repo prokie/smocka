@@ -26,6 +26,8 @@ toml = { workspace = true }
 # Not 3.6: its TLS library (aws-lc-rs instead of ring) needs NASM to build on Windows, which
 # release.yml doesn't install.
 ureq = { version = "~3.5.2", default-features = false, features = ["rustls"] }
+# The same version as Bevy's, to tell what kind of graphics card it uses.
+wgpu-types = { version = "30", default-features = false }
 # Only for their features. They're here rather than in the game so that testing one crate doesn't
 # build Bevy again without them.
 log = { version = "0.4", features = [

@@ -8,8 +8,10 @@
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
+use bevy::render::renderer::RenderAdapterInfo;
 use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
 use serde::{Deserialize, Serialize};
+use wgpu_types::DeviceType;
 
 /// Narrowest allowed vertical field of view in 3D minigames (degrees).
 pub const MIN_FOV_DEGREES: u16 = 45;
@@ -137,8 +139,14 @@ pub struct DisplaySettings {
     /// Blur light around bright things (bloom) in 3D minigames.
     pub glow: bool,
     /// Enable high-quality 3D effects (SSAO, contact shadows, screen-space reflections, SMAA, CAS,
-    /// procedural atmosphere). Off by default so laptops stay fast.
+    /// procedural atmosphere). Until the player chooses, [`DisplayPlugin`] turns it on with a separate
+    /// graphics card. It's too much for the one in most laptops' processors.
+    ///
+    /// It isn't saved, but what they chose is.
+    #[serde(skip_serializing)]
     pub high_quality: bool,
+    /// What the player chose for [`Self::high_quality`], if they ever did.
+    pub high_quality_chosen: Option<bool>,
 }
 
 impl Default for DisplaySettings {
@@ -152,11 +160,20 @@ impl Default for DisplaySettings {
             shadows: true,
             glow: true,
             high_quality: false,
+            high_quality_chosen: None,
         }
     }
 }
 
 impl DisplaySettings {
+    /// The defaults with this graphics card, or without any.
+    fn defaults_with(card: Option<&RenderAdapterInfo>) -> Self {
+        Self {
+            high_quality: card.is_some_and(|card| card.device_type == DeviceType::DiscreteGpu),
+            ..default()
+        }
+    }
+
     /// Current state of `toggle`.
     pub fn get_toggle(self, toggle: DisplayToggle) -> bool {
         match toggle {
@@ -203,10 +220,19 @@ impl DisplaySettings {
         }
     }
 
-    /// Clamp out-of-range values that may have been edited by hand in `settings.toml`.
+    /// Clamp out-of-range values that may have been edited by hand in `settings.toml`, and work out
+    /// whether the player chose [`Self::high_quality`].
+    ///
+    /// Versions up to 0.3.8 saved it whether they did or not. It was off by default then, so they
+    /// must have if it's on. If it's off, they most likely never touched it.
     pub fn sanitized(self) -> Self {
+        let chosen = self
+            .high_quality_chosen
+            .or(self.high_quality.then_some(true));
         Self {
             fov_degrees: self.fov_degrees.clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES),
+            high_quality: chosen.unwrap_or_default(),
+            high_quality_chosen: chosen,
             ..self
         }
     }
@@ -240,6 +266,9 @@ impl Command for ToggleDisplay {
         let value = settings.get_toggle_mut(self.0);
         let before = *value;
         *value = !before;
+        if self.0 == DisplayToggle::HighQuality {
+            settings.high_quality_chosen = Some(!before);
+        }
         info!(
             "{} {} -> {}",
             self.0.name(),
@@ -312,10 +341,10 @@ impl Command for ResetDisplaySettings {
     type Out = ();
 
     fn apply(self, world: &mut World) {
+        let defaults = DisplaySettings::defaults_with(world.get_resource());
         let Some(mut settings) = world.get_resource_mut::<DisplaySettings>() else {
             return;
         };
-        let defaults = DisplaySettings::default();
         if *settings == defaults {
             debug!("Not resetting display settings: they're already the defaults");
             return;
@@ -337,7 +366,8 @@ const SLEEP_SPIN_MARGIN: Duration = Duration::from_micros(1500);
 const MIN_SLEEP_THRESHOLD: Duration = Duration::from_millis(2);
 
 /// Keeps the primary window's fullscreen and `VSync` mode in sync with [`DisplaySettings`], and
-/// applies software frame pacing when [`DisplaySettings::fps_cap`] is enabled.
+/// applies software frame pacing when [`DisplaySettings::fps_cap`] is enabled. Also decides on
+/// [`DisplaySettings::high_quality`] for players who haven't.
 pub struct DisplayPlugin;
 
 impl Plugin for DisplayPlugin {
@@ -349,6 +379,24 @@ impl Plugin for DisplayPlugin {
             apply_window_settings.run_if(resource_changed::<DisplaySettings>),
         );
         app.add_systems(Last, pace_frames);
+    }
+
+    /// Bevy knows the graphics card by now, and nothing has been drawn yet.
+    fn finish(&self, app: &mut App) {
+        let world = app.world_mut();
+        let Some(card) = world.get_resource::<RenderAdapterInfo>() else {
+            return;
+        };
+        let (name, kind) = (card.name.clone(), card.device_type);
+        let wanted = DisplaySettings::defaults_with(Some(card)).high_quality;
+        let mut settings = world.resource_mut::<DisplaySettings>();
+        if settings.high_quality_chosen.is_none() {
+            settings.high_quality = wanted;
+            info!(
+                "3D High quality is {} by default with {name} ({kind:?})",
+                toggle_label(wanted)
+            );
+        }
     }
 }
 
@@ -406,7 +454,9 @@ fn apply_window_settings(
 #[cfg(test)]
 mod tests {
     use bevy::prelude::*;
+    use bevy::render::renderer::RenderAdapterInfo;
     use bevy::window::{MonitorSelection, PresentMode, PrimaryWindow, WindowMode};
+    use wgpu_types::{AdapterInfo, Backend, DeviceType};
 
     use super::{
         ChangeFov, ChangeFpsCap, DEFAULT_FOV_DEGREES, DisplayPlugin, DisplaySettings,
@@ -438,6 +488,56 @@ mod tests {
                 ..DisplaySettings::default()
             }
         );
+    }
+
+    /// The settings after starting the game with this kind of graphics card.
+    fn started_with(kind: DeviceType, saved: &str) -> App {
+        let loaded: DisplaySettings = toml::from_str(saved).unwrap();
+        let card = AdapterInfo::new(kind, Backend::Vulkan);
+        let mut app = App::new();
+        app.insert_resource(loaded.sanitized())
+            .insert_resource(RenderAdapterInfo::new(card))
+            .add_plugins(DisplayPlugin);
+        app.finish();
+        app
+    }
+
+    #[test]
+    fn the_graphics_card_decides_on_high_quality_until_the_player_does() {
+        use DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other, VirtualGpu};
+
+        let on = |app: &App| app.world().resource::<DisplaySettings>().high_quality;
+        for kind in [DiscreteGpu, IntegratedGpu, VirtualGpu, Cpu, Other] {
+            let separate = kind == DiscreteGpu;
+            assert_eq!(on(&started_with(kind, "")), separate, "{kind:?}");
+            // From before this was saved separately: off was the default, so on was chosen.
+            assert_eq!(on(&started_with(kind, "high_quality = false")), separate);
+            assert!(on(&started_with(kind, "high_quality = true")));
+            assert!(on(&started_with(kind, "high_quality_chosen = true")));
+            assert!(!on(&started_with(kind, "high_quality_chosen = false")));
+        }
+    }
+
+    #[test]
+    fn only_a_choice_of_high_quality_is_saved_and_a_reset_forgets_it() {
+        let mut app = started_with(DeviceType::DiscreteGpu, "");
+        let saved = |app: &App| toml::to_string(app.world().resource::<DisplaySettings>()).unwrap();
+        assert!(!saved(&app).contains("high_quality"), "nobody chose it");
+
+        let world = app.world_mut();
+        world
+            .commands()
+            .queue(ToggleDisplay(DisplayToggle::HighQuality));
+        world.flush();
+        assert!(!world.resource::<DisplaySettings>().high_quality);
+        let after = started_with(DeviceType::DiscreteGpu, &saved(&app));
+        assert!(!after.world().resource::<DisplaySettings>().high_quality);
+
+        let world = app.world_mut();
+        world.commands().queue(ResetDisplaySettings);
+        world.flush();
+        assert!(world.resource::<DisplaySettings>().high_quality);
+        assert!(!saved(&app).contains("high_quality"));
     }
 
     #[test]

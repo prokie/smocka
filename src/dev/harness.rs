@@ -22,6 +22,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PresentMode, PrimaryWindow, Wi
 use crate::app_state::AppState;
 use crate::bots::{BotNamesInOrder, ChangeBots, MinigameBrainsPlugin};
 use crate::config::network::HOST_ADDR;
+use crate::display::DisplaySettings;
 use crate::menu::MenuButton;
 use crate::minigames::Minigame;
 use crate::minigames::countdown::has_started;
@@ -231,6 +232,9 @@ pub(crate) fn configure_capture_app(
         check_for_updates: false,
     });
     app.insert_resource(GlobalVolume::new(Volume::SILENT));
+    // The graphics card doesn't decide on the quality, so that every computer draws the same.
+    let mut display = app.world_mut().resource_mut::<DisplaySettings>();
+    display.high_quality_chosen = Some(display.high_quality);
 
     if with_brains {
         app.add_plugins(MinigameBrainsPlugin);

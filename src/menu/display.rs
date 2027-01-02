@@ -354,6 +354,7 @@ mod tests {
             shadows: false,
             glow: true,
             high_quality: true,
+            high_quality_chosen: None,
         });
         world.commands().queue(OpenDisplay);
         world.flush();
