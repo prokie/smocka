@@ -27,6 +27,7 @@ use super::shooter_input::{LookAngles, ShooterInput};
 use super::team::{Shooter3dMode, Team, team_spawns};
 use super::{PHASE, Shooter3dSystems};
 use smocka_shared::minigames::countdown::countdown_ticks;
+use smocka_shared::minigames::lag_compensation::PastPositions;
 use smocka_shared::minigames::outcome::Participants;
 use smocka_shared::network::is_host;
 use smocka_shared::players::{Player, local_peer_id};
@@ -620,6 +621,7 @@ fn spawn_shooters(
                 Rotation(Quat::from_rotation_y(state.yaw)),
                 LinearVelocity::ZERO,
                 AngularVelocity::ZERO,
+                PastPositions::default(),
             ),
             (
                 DespawnOnExit(PHASE),

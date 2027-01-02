@@ -5,7 +5,7 @@
 use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
 
-use avian3d::prelude::{Physics, PhysicsTime, Position, RigidBody};
+use avian3d::prelude::{LinearVelocity, Physics, PhysicsTime, Position, RigidBody};
 use bevy::prelude::*;
 use lightyear::prelude::{Client, Connected, Interpolated, LocalId, PeerId, Predicted};
 use smocka::minigames::Minigame;
@@ -14,12 +14,12 @@ use smocka::minigames::outcome::MinigameResult;
 use smocka::minigames::shooter3d::arena::{ArenaCollider, ArenaId, ArenaLayout, COURTYARD};
 use smocka::minigames::shooter3d::body::{
     Health, Shooter, ShooterHurt, ShooterKnockedOut, ShooterRespawned, ShooterState, SpawnShield,
-    body_center_from_feet, normalize_angle,
+    body_center_from_feet, eye_position, normalize_angle,
 };
-use smocka::minigames::shooter3d::config::MAX_HEALTH;
+use smocka::minigames::shooter3d::config::{MAX_HEALTH, PAINT_BALL_GRAVITY, PAINT_BALL_SPEED};
 use smocka::minigames::shooter3d::pickups::{HeldWeapon, Stock, WeaponPad};
 use smocka::minigames::shooter3d::round::{RoundClock, Scoreboard, Shooter3dRules};
-use smocka::minigames::shooter3d::shots::{LocalHitConfirmed, PaintBall};
+use smocka::minigames::shooter3d::shots::{LocalHitConfirmed, PaintBall, PaintBallPlayerHit};
 use smocka::minigames::shooter3d::spectate::Watched;
 use smocka::minigames::shooter3d::team::{
     PickShooter3dTeam, PlayerShooter3dTeam, Shooter3dMode, Team, TeamPick,
@@ -28,9 +28,12 @@ use smocka::minigames::shooter3d::{
     ARENA_SETTING, KNOCKOUTS_TO_WIN_SETTING, LookAngles, MODE_SETTING, PHASE, TIME_LIMIT_SETTING,
 };
 use smocka::minigames::shootout::pickups::BuffKind;
+use smocka::network::LagPreset;
 use smocka::session::{ReturnToLobby, SessionPhase};
 
-use crate::common::{TestApp, connected_pair, update_for, update_until};
+use crate::common::{
+    TestApp, connected_pair, lagged_pair, update_for, update_until, update_until_within,
+};
 
 fn arena_colliders(app: &mut TestApp) -> usize {
     app.0
@@ -228,12 +231,24 @@ fn line_up_joiner_shot(host: &mut TestApp, client: &mut TestApp) {
 
 /// Start a host and joiner in 3D Shooter with custom `rules`, once both see both shooters.
 fn shooter3d_pair_with(rules: Shooter3dRules) -> (TestApp, TestApp) {
-    let (mut host, mut client, _) = connected_pair();
+    let (host, client, _) = connected_pair();
+    start_shooter3d(host, client, rules)
+}
+
+/// Start 3D Shooter with custom `rules` between connected peers, once both see both shooters.
+fn start_shooter3d(
+    mut host: TestApp,
+    mut client: TestApp,
+    rules: Shooter3dRules,
+) -> (TestApp, TestApp) {
     host.0.world_mut().insert_resource(rules);
-    update_until(&mut [&mut host, &mut client], |apps| apps[0].players() == 2);
+    let patience = Duration::from_secs(15);
+    update_until_within(&mut [&mut host, &mut client], patience, |apps| {
+        apps[0].players() == 2
+    });
     host.start_minigame(Minigame::Shooter3d);
     let expected_colliders = colliders_in(&COURTYARD);
-    update_until(&mut [&mut host, &mut client], |apps| {
+    update_until_within(&mut [&mut host, &mut client], patience, |apps| {
         apps.iter_mut().all(|app| {
             app.phase() == Some(PHASE)
                 && has_start_tick(app)
@@ -457,6 +472,103 @@ fn joiner_shooting_the_host_knocks_it_out_and_it_respawns_with_shield() {
         assert_eq!(seen.respawned.len(), 1);
         assert!(hosts(seen.respawned[0]));
     }
+}
+
+/// Where to look from `eye` to hit someone at `target` who keeps walking at `velocity`.
+fn lead(eye: Vec3, target: Vec3, velocity: Vec3) -> (f32, f32) {
+    let mut at = target;
+    for _ in 0..3 {
+        let flight = at.distance(eye) / PAINT_BALL_SPEED;
+        at = target + velocity * flight + Vec3::Y * 0.5 * PAINT_BALL_GRAVITY * flight * flight;
+    }
+    let aim = at - eye;
+    ((-aim.x).atan2(-aim.z), aim.y.atan2(aim.xz().length()))
+}
+
+/// What a joiner sees its paint balls hit should be what they hit, however late it sees the others.
+#[test]
+fn a_joiners_shots_hit_who_they_see_them_hit_over_a_slow_connection() {
+    /// Hits on the host that the joiner saw, and how many of them counted.
+    #[derive(Resource, Default)]
+    struct Hits {
+        seen: u32,
+        counted: u32,
+    }
+
+    let (host, client) = lagged_pair(LagPreset::Average);
+    let (mut host, mut client) = start_shooter3d(
+        host,
+        client,
+        Shooter3dRules {
+            countdown: Duration::ZERO,
+            weapon_first_delay: Duration::from_secs(600),
+            ..default()
+        },
+    );
+    client.0.init_resource::<Hits>();
+    client
+        .0
+        .add_observer(|hit: On<PaintBallPlayerHit>, mut hits: ResMut<Hits>| {
+            hits.seen += u32::from(hosts(hit.victim));
+        });
+    client
+        .0
+        .add_observer(|_: On<LocalHitConfirmed>, mut hits: ResMut<Hits>| hits.counted += 1);
+
+    // The host runs from side to side in the north lane, across the joiner's line of fire.
+    for app in [&mut host, &mut client] {
+        let world = app.0.world_mut();
+        for (shooter, mut pos) in world.query::<(&Shooter, &mut Position)>().iter_mut(world) {
+            let z = if hosts(shooter.owner) { -9.5 } else { -3.6 };
+            pos.0 = body_center_from_feet(Vec3::new(0.0, 0.0, z));
+        }
+    }
+    host.0
+        .world_mut()
+        .resource_mut::<LookAngles>()
+        .set(0.0, 0.0);
+    hold(&mut host, KeyCode::KeyD);
+    hold_mouse(&mut client, MouseButton::Left);
+
+    let patience = Duration::from_secs(30);
+    update_until_within(&mut [&mut host, &mut client], patience, |apps| {
+        let [host, client] = apps else { unreachable!() };
+        let (at, _) = shooter_of(host, hosts).unwrap();
+        if at.x > 3.0 {
+            release(host, KeyCode::KeyD);
+            hold(host, KeyCode::KeyA);
+        } else if at.x < -3.0 {
+            release(host, KeyCode::KeyA);
+            hold(host, KeyCode::KeyD);
+        }
+        // Nobody is knocked out, so the host keeps running.
+        let world = host.0.world_mut();
+        for mut health in world.query::<&mut Health>().iter_mut(world) {
+            *health = Health::full(MAX_HEALTH);
+        }
+
+        let world = client.0.world_mut();
+        let (target, velocity) = world
+            .query_filtered::<(&Position, &LinearVelocity), (With<Shooter>, With<Interpolated>)>()
+            .single(world)
+            .map(|(pos, velocity)| (pos.0, velocity.0))
+            .unwrap();
+        let (own, _) = shooter_of(client, joiners).unwrap();
+        let (yaw, pitch) = lead(eye_position(own), target, velocity);
+        let world = client.0.world_mut();
+        world.resource_mut::<LookAngles>().set(yaw, pitch);
+        world.resource::<Hits>().seen >= 20
+    });
+    release_mouse(&mut client, MouseButton::Left);
+    update_for(&mut [&mut host, &mut client], Duration::from_millis(600));
+
+    let hits = client.0.world().resource::<Hits>();
+    assert!(
+        hits.counted * 10 >= hits.seen * 7,
+        "only {} of the {} hits the joiner saw counted",
+        hits.counted,
+        hits.seen
+    );
 }
 
 /// The weapon that the player `is_owner` picks has, as `app` sees it.

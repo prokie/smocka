@@ -9,6 +9,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy_enhanced_input::prelude::{Action, TriggerState};
 use lightyear::input::client::InputSystems;
 use lightyear::input::server::InputValidationAppExt;
+use lightyear::prelude::input::InputConfig;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -184,7 +185,13 @@ impl Plugin for ShooterInputPlugin {
                 .in_set(InputSystems::WriteClientInputs)
                 .run_if(in_state(PHASE)),
         );
-        app.add_plugins(input::native::InputPlugin::<ShooterInput>::default());
+        // Joiners also say how late they see the others: see `lag_compensation`.
+        app.add_plugins(input::native::InputPlugin::<ShooterInput> {
+            config: InputConfig {
+                lag_compensation: true,
+                ..default()
+            },
+        });
         app.add_input_validator(
             lightyear::prelude::server::input::authorize_controlled_targets::<
                 input::native::NativeStateSequence<ShooterInput>,
