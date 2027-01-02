@@ -20,7 +20,7 @@ use super::trails::LocalTrailStore;
 use super::{CurveFeverSystems, PHASE};
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::outcome::Participants;
-use smocka_shared::network::is_host;
+use smocka_shared::network::{Simulated, is_host};
 use smocka_shared::players::{Player, local_peer_id};
 
 /// Distance threshold above which [`CurveState`] interpolation snaps instead of lerping across the
@@ -421,7 +421,7 @@ fn step_curves(
     timeline: Res<LocalTimeline>,
     start: Option<Single<&StartTick>>,
     board: Option<Single<&CurveFeverBoard>>,
-    mut curves: Query<SimulatedCurve, (With<CurveHead>, Without<Interpolated>)>,
+    mut curves: Query<SimulatedCurve, (With<CurveHead>, Simulated)>,
 ) {
     let Some(start) = start else {
         return;

@@ -19,6 +19,7 @@ use super::skier::{Skier, SkierState};
 use super::slope::Course;
 use super::{PHASE, SkiingSystems};
 use smocka_shared::minigames::countdown::StartTick;
+use smocka_shared::network::Simulated;
 use smocka_shared::party::PartyStats;
 
 /// How much faster than falling the snow has to drop away, in metres per second each tick, for a
@@ -63,7 +64,7 @@ fn move_skiers(
     run: Option<Single<(&StartTick, &Course)>>,
     rollback: Option<Res<Rollback>>,
     mut party_stats: Option<ResMut<PartyStats>>,
-    mut skiers: Query<SimulatedSkier, Without<Interpolated>>,
+    mut skiers: Query<SimulatedSkier, Simulated>,
 ) {
     let Some((start, course)) = run.map(|run| *run) else {
         return;

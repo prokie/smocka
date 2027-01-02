@@ -11,6 +11,7 @@ use super::play::ArenaState;
 use super::royale_input::RoyaleInput;
 use super::{PHASE, RoyaleSystems};
 use smocka_shared::minigames::pong_paddle::PaddleShape;
+use smocka_shared::network::Simulated;
 use smocka_shared::players::Player;
 
 /// Who plays this paddle, which polygon seat (`0..players`) it defends, and what shape it has.
@@ -116,7 +117,7 @@ type SimulatedPaddles<'w, 's> = Query<
         Option<&'static mut PreviousPaddlePosition>,
         &'static ActionState<RoyaleInput>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 /// Runs on the host for every paddle, and on each player's machine for their own (the one it

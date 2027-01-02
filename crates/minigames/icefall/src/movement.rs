@@ -18,6 +18,7 @@ use smocka_shared::minigames::kinematic_3d::{
     DEFAULT_LANDING_PROBE_DISTANCE, KinematicConfig, horizontal_wish_velocity, step_kinematic_body,
 };
 use smocka_shared::minigames::util::approach_velocity;
+use smocka_shared::network::Simulated;
 
 const KINEMATICS: KinematicConfig = KinematicConfig {
     gravity: GRAVITY,
@@ -49,7 +50,7 @@ type Reads<'w, 's> = Query<
         &'static Vitals,
         Option<&'static ActionState<KeepInput>>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 type Writes<'w, 's> = Query<
@@ -61,7 +62,7 @@ type Writes<'w, 's> = Query<
         &'static mut LinearVelocity,
         &'static mut HeroState,
     ),
-    (With<Hero>, Without<Interpolated>),
+    (With<Hero>, Simulated),
 >;
 
 /// The [`ParamSet`] is there because [`MoveAndSlide`] reads every body's position.

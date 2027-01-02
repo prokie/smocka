@@ -13,6 +13,7 @@ use super::hazards::{Bomb, Cannonball, Lasers, seconds_since};
 use super::round::DodgeDirector;
 use super::{DodgeSystems, PHASE};
 use smocka_shared::minigames::countdown::{StartTick, countdown_ticks, has_started};
+use smocka_shared::network::Simulated;
 use smocka_shared::party::PartyStats;
 use smocka_shared::session::undecided;
 
@@ -104,7 +105,7 @@ type SimulatedDodgers<'w, 's> = Query<
         &'static mut DodgerState,
         &'static mut Hearts,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 /// Lightyear re-runs it during rollback, so it only reads the tick, the hazards and the state.

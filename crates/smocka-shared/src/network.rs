@@ -60,6 +60,16 @@ pub fn is_host(hosting: Hosting) -> bool {
     hosting.is_hosting()
 }
 
+/// Query filter for what this peer simulates: everything on the host, and what it predicts on a
+/// joiner. The rest is [`Interpolated`]: Lightyear moves that, so systems that step the simulation
+/// leave it alone.
+///
+/// Two things to watch for, as all it checks is that an entity isn't [`Interpolated`]:
+/// - Leave the host's own player out of the [`InterpolationTarget`], or Lightyear marks the entity
+///   on the host too, and nobody simulates it.
+/// - Something replicated without being predicted or interpolated passes on a joiner as well.
+pub type Simulated = Without<Interpolated>;
+
 /// Destination parsed from the Join field or CLI `join` argument: either a 4-letter relay room
 /// code or a direct IPv4 / `localhost` socket address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

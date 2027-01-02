@@ -7,7 +7,7 @@
 //! ago. Spectators interpolate the host's results.
 
 use bevy::prelude::*;
-use lightyear::prelude::{Interpolated, PeerId, Rollback};
+use lightyear::prelude::{PeerId, Rollback};
 
 use super::PHASE;
 use super::RacingSystems;
@@ -15,6 +15,7 @@ use super::car::{Car, CarState, in_bounds};
 use super::config::{BOOST_MAX_SPEED, BUMP_RESTITUTION, CAR_LENGTH, CAR_WIDTH, MAX_REVERSE_SPEED};
 use super::track::TrackId;
 use smocka_shared::config::network::TICK_RATE;
+use smocka_shared::network::Simulated;
 use smocka_shared::party::PartyStats;
 
 // A car's outline is a capsule along its length, so it must be longer than it is wide.
@@ -197,7 +198,7 @@ fn bump_cars(
     rollback: Option<Res<Rollback>>,
     track: Option<Single<&TrackId>>,
     mut party_stats: Option<ResMut<PartyStats>>,
-    mut cars: Query<(Entity, &Car, &mut CarState), Without<Interpolated>>,
+    mut cars: Query<(Entity, &Car, &mut CarState), Simulated>,
     mut touching: Local<Vec<(Entity, Entity)>>,
     mut commands: Commands,
 ) {

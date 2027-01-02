@@ -5,12 +5,13 @@
 //! host does, from the same states. Spectators interpolate the host's results.
 
 use bevy::prelude::*;
-use lightyear::prelude::{Interpolated, PeerId, Rollback};
+use lightyear::prelude::{PeerId, Rollback};
 
 use super::config::{BOOST_SPEED, BUMP_DISTANCE, BUMP_RESTITUTION, SKIER_HEIGHT};
 use super::skier::{Skier, SkierState};
 use super::slope::Course;
 use super::{PHASE, SkiingSystems};
+use smocka_shared::network::Simulated;
 use smocka_shared::party::PartyStats;
 
 /// Two skiers just bumped into each other. Triggered locally (never sent) on every machine that
@@ -81,7 +82,7 @@ fn bump_skiers(
     rollback: Option<Res<Rollback>>,
     course: Option<Single<&Course>>,
     mut party_stats: Option<ResMut<PartyStats>>,
-    mut skiers: Query<(Entity, &Skier, &mut SkierState), Without<Interpolated>>,
+    mut skiers: Query<(Entity, &Skier, &mut SkierState), Simulated>,
     mut touching: Local<Vec<(Entity, Entity)>>,
     mut commands: Commands,
 ) {

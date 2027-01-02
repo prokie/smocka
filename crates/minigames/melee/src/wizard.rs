@@ -24,7 +24,7 @@ use super::config::{
 };
 use super::melee_input::MeleeInput;
 use super::{MeleeSystems, PHASE};
-use smocka_shared::network::is_host;
+use smocka_shared::network::{Simulated, is_host};
 
 /// Which chaotic non-damaging spell a fallen wizard casts.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -289,7 +289,7 @@ type SimulatedWizardRow<'w> = (
 fn step_wizards(
     time: Res<Time<Fixed>>,
     timeline: Res<LocalTimeline>,
-    mut wizards: Query<SimulatedWizardRow, (With<Fighter>, Without<Interpolated>)>,
+    mut wizards: Query<SimulatedWizardRow, (With<Fighter>, Simulated)>,
 ) {
     let dt = time.delta_secs();
     let tick = timeline.tick();

@@ -21,7 +21,7 @@ use super::track::{Surface, TrackId};
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::outcome::Participants;
 use smocka_shared::minigames::settings::MinigameSettings;
-use smocka_shared::network::is_host;
+use smocka_shared::network::{Simulated, is_host};
 use smocka_shared::players::Player;
 use smocka_shared::standings::Points;
 use smocka_shared::standings::standings;
@@ -236,7 +236,7 @@ fn drive_cars(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
     race: Option<Single<(&StartTick, &TrackId)>>,
-    mut cars: Query<SimulatedCar, Without<Interpolated>>,
+    mut cars: Query<SimulatedCar, Simulated>,
 ) {
     let Some((start, track)) = race.map(|race| (*race.0, race.1.track())) else {
         return;

@@ -21,6 +21,7 @@ use smocka_shared::minigames::kinematic_3d::{
     step_kinematic_body,
 };
 use smocka_shared::minigames::util::approach_velocity;
+use smocka_shared::network::Simulated;
 
 const KINEMATIC_CONFIG: KinematicConfig = KinematicConfig {
     gravity: GRAVITY,
@@ -125,7 +126,7 @@ type ReadShooter<'w, 's> = Query<
         &'static Collider,
         Option<&'static ActionState<ShooterInput>>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 type WriteShooter<'w, 's> = Query<
@@ -137,7 +138,7 @@ type WriteShooter<'w, 's> = Query<
         &'static mut LinearVelocity,
         &'static mut ShooterState,
     ),
-    (With<Shooter>, Without<Interpolated>),
+    (With<Shooter>, Simulated),
 >;
 
 /// Runs on the host for every player and on each joiner for their own predicted player.
@@ -191,14 +192,13 @@ type ReadSimulatedForSep<'w, 's> = Query<
         &'static Health,
         &'static Collider,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 type ReadInterpolatedForSep<'w, 's> =
     Query<'w, 's, (&'static Position, &'static Health), (With<Shooter>, With<Interpolated>)>;
 
-type WritePositions<'w, 's> =
-    Query<'w, 's, &'static mut Position, (With<Shooter>, Without<Interpolated>)>;
+type WritePositions<'w, 's> = Query<'w, 's, &'static mut Position, (With<Shooter>, Simulated)>;
 type SeparationRead<'w, 's> = (
     MoveAndSlide<'w, 's>,
     ReadSimulatedForSep<'w, 's>,

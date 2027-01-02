@@ -21,6 +21,7 @@ use super::run::RunStatus;
 use super::runner::{Runner, RunnerState, normalize_angle};
 use super::{ObstacleSystems, PHASE};
 use smocka_shared::minigames::countdown::{StartTick, has_started};
+use smocka_shared::network::Simulated;
 
 /// Vertical step-up tolerance for smooth landing on slides and moving platforms.
 const FOOT_SNAP_TOLERANCE: f32 = 0.25;
@@ -67,7 +68,7 @@ type SimulatedRunners<'w, 's> = Query<
         &'static RunStatus,
         Option<&'static ActionState<CourseInput>>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 fn move_runners(
@@ -476,7 +477,7 @@ fn collide_hazard(state: &mut RunnerState, hazard: Hazard, time: f32) -> bool {
 /// Deterministic player-to-player separation and dive shoves when `Player bumps` is enabled.
 fn bump_runners(
     course: Single<&BuiltCourse>,
-    mut runners: Query<(Entity, &Runner, &mut RunnerState, &RunStatus), Without<Interpolated>>,
+    mut runners: Query<(Entity, &Runner, &mut RunnerState, &RunStatus), Simulated>,
 ) {
     if !course.spec.bumps {
         return;

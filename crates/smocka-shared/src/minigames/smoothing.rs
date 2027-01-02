@@ -17,6 +17,7 @@
 //! Interpolated entities (a spectator's cars, the other player's paddle, a joiner's ball) are
 //! already moved every frame by Lightyear, so they're drawn as they are.
 
+use crate::network::Simulated;
 use bevy::prelude::*;
 use lightyear::prelude::Interpolated;
 
@@ -34,13 +35,13 @@ pub type Smoothed<C> = (
 );
 
 /// Simulated entities with a `C` that [`remember_previous_tick`] hasn't seen yet.
-type Unremembered<C> = (Without<PreviousTick<C>>, Without<Interpolated>);
+type Unremembered<C> = (Without<PreviousTick<C>>, Simulated);
 
 /// Keeps [`PreviousTick<C>`] up to date on every entity with `C` that isn't interpolated. Add it
 /// to `FixedFirst`: it then also runs at the start of each tick a rollback replays, so after a
 /// rollback [`PreviousTick`] holds the replayed value.
 pub fn remember_previous_tick<C: Component + Clone>(
-    mut remembered: Query<(&C, &mut PreviousTick<C>), Without<Interpolated>>,
+    mut remembered: Query<(&C, &mut PreviousTick<C>), Simulated>,
     new: Query<(Entity, &C), Unremembered<C>>,
     interpolated: Query<Entity, (With<PreviousTick<C>>, With<Interpolated>)>,
     mut commands: Commands,

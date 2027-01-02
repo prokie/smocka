@@ -14,6 +14,7 @@ use super::dodger::{Dodger, DodgerState, Hearts};
 use super::{DodgeSystems, PHASE};
 use smocka_shared::minigames::countdown::has_started;
 use smocka_shared::minigames::util::normalize_angle;
+use smocka_shared::network::Simulated;
 
 /// Separation passes per tick: resolves chains of dodgers pushed against each other or the rim.
 const SEPARATION_PASSES: usize = 3;
@@ -43,7 +44,7 @@ type SimulatedDodgers<'w, 's> = Query<
         &'static Hearts,
         Option<&'static ActionState<DodgeInput>>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 /// Runs on the host for every dodger, and on each player's machine for their own (the one it
@@ -132,7 +133,7 @@ pub fn keep_in_arena(ground: Vec2) -> Vec2 {
 /// simulated while everyone else's is [`Interpolated`], so the local dodger is pushed out of
 /// other dodgers without modifying interpolated components.
 fn separate_dodgers(
-    mut simulated: Query<(Entity, &Dodger, &mut DodgerState), Without<Interpolated>>,
+    mut simulated: Query<(Entity, &Dodger, &mut DodgerState), Simulated>,
     interpolated: Query<&DodgerState, With<Interpolated>>,
 ) {
     let mut order: Vec<(PeerId, Entity)> = simulated

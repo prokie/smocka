@@ -23,7 +23,7 @@ use super::keep_input::KeepInput;
 use super::missiles::{Missile, MissileKind};
 use super::round::{Siege, Watch};
 use smocka_shared::minigames::countdown::countdown_ticks;
-use smocka_shared::network::is_host;
+use smocka_shared::network::{Simulated, is_host};
 
 /// How far Rally, Thunderclap and Toll reach.
 pub const RALLY_RADIUS: f32 = 9.0;
@@ -135,7 +135,7 @@ impl Plugin for CombatPlugin {
 fn start_attacks(
     time: Res<Time<Fixed>>,
     timeline: Res<LocalTimeline>,
-    mut heroes: Query<(&Hero, &Vitals, &mut Deeds, &ActionState<KeepInput>), Without<Interpolated>>,
+    mut heroes: Query<(&Hero, &Vitals, &mut Deeds, &ActionState<KeepInput>), Simulated>,
 ) {
     let (dt, tick) = (time.delta_secs(), timeline.tick());
     for (hero, vitals, mut deeds, action) in &mut heroes {

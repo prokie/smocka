@@ -24,6 +24,7 @@ use smocka_shared::minigames::kinematic_3d::{
     step_kinematic_body,
 };
 use smocka_shared::minigames::util::approach_velocity;
+use smocka_shared::network::Simulated;
 
 const KINEMATIC_CONFIG: KinematicConfig = KinematicConfig {
     gravity: GRAVITY,
@@ -167,7 +168,7 @@ type ReadFighter<'w, 's> = Query<
         &'static Health,
         Option<&'static ActionState<MeleeInput>>,
     ),
-    (With<Fighter>, Without<Interpolated>),
+    (With<Fighter>, Simulated),
 >;
 
 type WriteFighter<'w, 's> = Query<
@@ -180,7 +181,7 @@ type WriteFighter<'w, 's> = Query<
         &'static mut FighterState,
         &'static mut CombatState,
     ),
-    (With<Fighter>, Without<Interpolated>),
+    (With<Fighter>, Simulated),
 >;
 
 /// Uses a [`ParamSet`] so Avian's [`MoveAndSlide`] (which reads `&Position` and `&Rotation`) does
@@ -255,14 +256,13 @@ type ReadSimulatedForSep<'w, 's> = Query<
         &'static Health,
         &'static Collider,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 type ReadInterpolatedForSep<'w, 's> =
     Query<'w, 's, (&'static Position, &'static Health), (With<Fighter>, With<Interpolated>)>;
 
-type WritePositions<'w, 's> =
-    Query<'w, 's, &'static mut Position, (With<Fighter>, Without<Interpolated>)>;
+type WritePositions<'w, 's> = Query<'w, 's, &'static mut Position, (With<Fighter>, Simulated)>;
 type SeparationRead<'w, 's> = (
     MoveAndSlide<'w, 's>,
     ReadSimulatedForSep<'w, 's>,

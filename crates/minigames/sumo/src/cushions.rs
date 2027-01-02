@@ -21,7 +21,7 @@ use super::sumo_input::SumoInput;
 use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use super::{PHASE, SumoSystems};
 use smocka_shared::minigames::countdown::{StartTick, countdown_ticks};
-use smocka_shared::network::is_host;
+use smocka_shared::network::{Simulated, is_host};
 use smocka_shared::players::{Player, local_peer_id};
 
 /// How many can sit beside the ring: everyone but one.
@@ -251,7 +251,7 @@ type SimulatedThrowers<'w, 's> = Query<
         &'static mut CushionAim,
         Option<&'static ActionState<SumoInput>>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 /// Runs on the host for every thrower, and on a joiner's machine for their own. Lightyear re-runs
@@ -302,7 +302,7 @@ fn aim_and_throw(
 fn land_cushions(
     timeline: Res<LocalTimeline>,
     cushions: Query<&Cushion>,
-    mut wrestlers: Query<(&SumoWrestler, &mut SumoWrestlerState), Without<Interpolated>>,
+    mut wrestlers: Query<(&SumoWrestler, &mut SumoWrestlerState), Simulated>,
     mut director: Option<ResMut<SumoDirector>>,
 ) {
     let tick = timeline.tick();

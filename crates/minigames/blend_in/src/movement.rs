@@ -19,6 +19,7 @@ use super::townsfolk::Townsperson;
 use super::{BlendInSystems, PHASE};
 use smocka_shared::minigames::countdown::{countdown_ticks, has_started};
 use smocka_shared::minigames::util::normalize_angle;
+use smocka_shared::network::Simulated;
 
 /// Moves everyone each tick.
 pub struct MovementPlugin;
@@ -46,7 +47,7 @@ type SimulatedFigures<'w, 's> = Query<
         Option<&'static ActionState<BlendInput>>,
         Option<&'static Townsperson>,
     ),
-    (Without<Interpolated>, Without<Unmasked>),
+    (Simulated, Without<Unmasked>),
 >;
 
 /// The figures this peer sees a little in the past.

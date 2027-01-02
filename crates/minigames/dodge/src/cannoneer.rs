@@ -23,7 +23,7 @@ use super::launcher::{Launcher, blend, spawn_hazard};
 use super::round::{DodgeDirector, end_round};
 use super::{DodgeSystems, PHASE};
 use smocka_shared::minigames::countdown::{StartTick, countdown_ticks, has_started};
-use smocka_shared::network::is_host;
+use smocka_shared::network::{Simulated, is_host};
 use smocka_shared::players::{Player, local_peer_id};
 
 /// A knocked-out player at their cannon. Set once at spawn, like
@@ -199,7 +199,7 @@ type SimulatedCannoneers<'w, 's> = Query<
         &'static mut CannonAim,
         Option<&'static ActionState<DodgeInput>>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 /// Runs on the host for every cannoneer, and on a joiner's machine for their own. Lightyear re-runs

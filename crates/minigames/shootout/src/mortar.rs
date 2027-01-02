@@ -22,7 +22,7 @@ use super::shootout_input::ShootoutInput;
 use super::team::Team;
 use super::{PHASE, ShootoutSystems};
 use smocka_shared::minigames::countdown::countdown_ticks;
-use smocka_shared::network::is_host;
+use smocka_shared::network::{Simulated, is_host};
 use smocka_shared::party::PartyStats;
 use smocka_shared::players::{Player, local_peer_id};
 use smocka_shared::session::{WinningMoment, undecided};
@@ -233,7 +233,7 @@ type SimulatedMortars<'w, 's> = Query<
         &'static mut MortarAim,
         Option<&'static ActionState<ShootoutInput>>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 /// Runs on the host for every mortar, and on a joiner's machine for their own. Lightyear re-runs
@@ -342,6 +342,7 @@ mod tests {
     use crate::gunner::{Gunner, GunnerState, Health};
     use crate::round::ShootoutDirector;
     use crate::team::Team;
+    use smocka_shared::network::Simulated;
     use smocka_shared::session::WinningMoment;
 
     const DT: f32 = 1.0 / 128.0;
@@ -471,7 +472,7 @@ mod tests {
 
         let mut joiner = world(10);
         assert_eq!(fired(&mut joiner), 0);
-        let mut aims = joiner.query_filtered::<&MortarAim, Without<Interpolated>>();
+        let mut aims = joiner.query_filtered::<&MortarAim, Simulated>();
         let own = aims.single(&joiner).unwrap();
         assert!(!own.is_loaded(Tick(11)), "but sees their own reload");
     }

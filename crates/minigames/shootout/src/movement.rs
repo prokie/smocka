@@ -12,6 +12,7 @@ use super::gunner::{Gunner, GunnerState};
 use super::roll::Roll;
 use super::shootout_input::ShootoutInput;
 use super::{PHASE, ShootoutSystems};
+use smocka_shared::network::Simulated;
 
 /// Separation passes per tick: resolves chains of gunners pushed against each other or a wall.
 const SEPARATION_PASSES: usize = 3;
@@ -52,7 +53,7 @@ fn walk_gunners(
     time: Res<Time>,
     timeline: Res<LocalTimeline>,
     arena: Option<Single<&ArenaId>>,
-    mut gunners: Query<WalkingGunner, Without<Interpolated>>,
+    mut gunners: Query<WalkingGunner, Simulated>,
 ) {
     let tick = timeline.tick();
     let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;
@@ -76,7 +77,7 @@ fn walk_gunners(
 /// other gunners without modifying interpolated components.
 fn separate_gunners(
     arena: Option<Single<&ArenaId>>,
-    mut simulated: Query<(Entity, &Gunner, &mut GunnerState), Without<Interpolated>>,
+    mut simulated: Query<(Entity, &Gunner, &mut GunnerState), Simulated>,
     interpolated: Query<&GunnerState, With<Interpolated>>,
 ) {
     let cover = arena.map(|id| **id).unwrap_or_default().layout().cover;

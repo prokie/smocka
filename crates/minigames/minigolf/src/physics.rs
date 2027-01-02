@@ -24,6 +24,7 @@ use super::minigolf_input::MinigolfInput;
 use super::round::GolfMatch;
 use super::{MinigolfSystems, PHASE};
 use smocka_shared::minigames::countdown::{StartTick, has_started};
+use smocka_shared::network::Simulated;
 
 /// Vertical step-up tolerance for smooth ramp transitions.
 const SURFACE_STEP_TOLERANCE: f32 = 0.14;
@@ -76,7 +77,7 @@ type SimulatedBalls<'w, 's> = Query<
         &'static mut BallState,
         Option<&'static ActionState<MinigolfInput>>,
     ),
-    Without<Interpolated>,
+    Simulated,
 >;
 
 fn move_balls(
@@ -593,7 +594,7 @@ fn collide_obstacle(
 /// Deterministic ball-to-ball elastic collisions when `Ball bumps` is enabled.
 fn bump_balls(
     golf_match: Single<&GolfMatch>,
-    mut balls: Query<(Entity, &GolfBall, &mut BallState), Without<Interpolated>>,
+    mut balls: Query<(Entity, &GolfBall, &mut BallState), Simulated>,
 ) {
     if !golf_match.ball_bumps || golf_match.between_holes {
         return;

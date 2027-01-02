@@ -17,7 +17,7 @@ use super::sumo_input::SumoInput;
 use super::{PHASE, SumoSystems};
 use smocka_shared::minigames::countdown::StartTick;
 use smocka_shared::minigames::outcome::Participants;
-use smocka_shared::network::is_host;
+use smocka_shared::network::{Simulated, is_host};
 use smocka_shared::party::PartyStats;
 use smocka_shared::players::Player;
 use smocka_shared::session::SessionPhase;
@@ -224,7 +224,7 @@ fn move_wrestlers(
     rollback: Option<Res<Rollback>>,
     mut party_stats: Option<ResMut<PartyStats>>,
     start: Option<Single<&StartTick>>,
-    mut wrestlers: Query<SimulatedWrestler, Without<Interpolated>>,
+    mut wrestlers: Query<SimulatedWrestler, Simulated>,
 ) {
     let Some(start) = start else {
         return;

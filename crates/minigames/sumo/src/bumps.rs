@@ -2,7 +2,7 @@
 //! heavier mass and launch rivals sliding toward the *tawara* edge.
 
 use bevy::prelude::*;
-use lightyear::prelude::{Interpolated, LocalTimeline, PeerId, Rollback};
+use lightyear::prelude::{LocalTimeline, PeerId, Rollback};
 
 use super::config::{
     BUMP_RESTITUTION, CHARGE_MASS, CHARGE_SHOVE_BONUS, CHARGE_SPEED, WRESTLER_RADIUS,
@@ -11,6 +11,7 @@ use super::round::SumoDirector;
 use super::wrestler::{SumoWrestler, SumoWrestlerState};
 use super::{PHASE, SumoSystems};
 use smocka_shared::config::network::TICK_RATE;
+use smocka_shared::network::Simulated;
 use smocka_shared::party::PartyStats;
 
 // Two wrestlers charging head-on must never tunnel past each other in a single tick.
@@ -138,7 +139,7 @@ fn bump_wrestlers(
     timeline: Res<LocalTimeline>,
     mut party_stats: Option<ResMut<PartyStats>>,
     mut director: Option<ResMut<SumoDirector>>,
-    mut wrestlers: Query<(Entity, &SumoWrestler, &mut SumoWrestlerState), Without<Interpolated>>,
+    mut wrestlers: Query<(Entity, &SumoWrestler, &mut SumoWrestlerState), Simulated>,
     mut touching: Local<Vec<(Entity, Entity)>>,
     mut commands: Commands,
 ) {
